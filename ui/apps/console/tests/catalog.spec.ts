@@ -117,6 +117,13 @@ async function axe(page: Page) {
   expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 }
 
+/** The links that show an object's parts, one of them, the part shown, and the facts under the name. */
+const tabs = (page: Page) => page.getByRole("navigation", { name: "Object pages" }).getByRole("link");
+const tab = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "Object pages" }).getByRole("link", { name });
+const shownPart = (page: Page) => page.locator(".o-panel");
+const facts = (page: Page) => page.locator(".k-facts");
+
 test.describe("recover a dropped schema", () => {
   test("find it in Recently deleted: the schema with its table under it, days left", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
@@ -511,27 +518,35 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("an address with names reads the lookup once, then the object by id", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, LOOKUP);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
     await expect(page.getByText("One row per order.")).toBeVisible();
     const lookups = stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup");
     expect(lookups.map((s) => new URL(s.request.url()).searchParams.get("name"))).toEqual(["main.sales.order"]);
     expect(
       stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order"),
     ).toHaveLength(1);
-    await expect(page.getByRole("tab")).toHaveText(["Columns", "Sample", "Details", "History", "Branches", "Grants"]);
+    await expect(tabs(page)).toHaveText([
+      "Overview",
+      /^Columns\s*2$/,
+      "Sample data",
+      "History",
+      "Branches",
+      "Permissions",
+      "Details",
+    ]);
   });
 
   test("Columns: name, type, comment, nulls; a masked column says 'masked for you' and never shows values", async ({
     page,
   }) => {
     const masked = { name: "email", type: "string", nullable: true, comment: null, masked: true };
-    await open(page, ORDER_PAGE, {
+    await open(page, `${ORDER_PAGE}?tab=columns`, {
       ...LOOKUP,
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order": {
         json: { ...OBJECT_ORDER, columns: [...OBJECT_ORDER.columns, masked] },
       },
     });
-    const rows = page.getByRole("tabpanel").getByRole("row");
+    const rows = shownPart(page).getByRole("row");
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(1)).toContainText("order_id");
     await expect(rows.nth(1)).toContainText("bigint");
@@ -543,8 +558,8 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("Details: the table's own fields, format first, a size in byte units", async ({ page }) => {
     await open(page, `${ORDER_PAGE}?tab=details`, LOOKUP);
-    await expect(page.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
-    const panel = page.getByRole("tabpanel");
+    await expect(tab(page, "Details")).toHaveAttribute("aria-current", "page");
+    const panel = shownPart(page);
     await expect(panel.locator("dt")).toHaveText(["format", "managed", "location", "size_bytes"]);
     await expect(panel.locator("dd").first()).toHaveText("iceberg");
     await expect(panel.locator("dd").nth(3)).toContainText("2.4 MiB");
@@ -559,7 +574,7 @@ test.describe("Catalog explorer and object pages", () => {
       ...LOOKUP,
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/commits": { json: COMMITS },
     });
-    await page.getByRole("tab", { name: "History" }).click();
+    await tab(page, "History").click();
     await expect(page).toHaveURL(/\?tab=history$/);
     const items = page.getByRole("list", { name: "History" }).getByRole("listitem");
     await expect(items).toHaveCount(2);
@@ -762,7 +777,7 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("a name with a slash is one part of the address", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/main/sales/in%2Fout", LOOKUP);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("in/out");
     const asked = stubs.sent.find((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup");
     expect(new URL(asked?.request.url() ?? "").searchParams.get("name")).toBe("main.sales.`in/out`");
   });
@@ -782,7 +797,7 @@ test.describe("Catalog explorer and object pages", () => {
     page,
   }) => {
     await open(page, "/w/acme/catalog");
-    const list = page.getByRole("list", { name: "Catalogs" });
+    const list = page.getByRole("table", { name: "Catalogs" });
     await expect(list.getByRole("link")).toHaveText(["main", "samples"]);
     await expect(list.getByRole("link", { name: "main" })).toHaveAttribute("href", "/w/acme/catalog/main");
     await expect(list.getByText("The workspace's own tables.")).toBeVisible();
@@ -795,9 +810,9 @@ test.describe("Catalog explorer and object pages", () => {
   test("find a table by name: Go to reads GET …/lookup once and opens the name it resolved to", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog", LOOKUP);
     await page.getByLabel("Go to", { exact: true }).fill("main.sales.order");
-    await page.getByRole("button", { name: "Open" }).click();
+    await page.getByRole("search").getByRole("button", { name: "Open" }).click();
     await expect(page).toHaveURL("/w/acme/catalog/main/sales/order");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
     await expect(page.getByText("One row per order.")).toBeVisible();
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);
   });
@@ -807,17 +822,71 @@ test.describe("Catalog explorer and object pages", () => {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": refusal(404, "not_found"),
     });
     await page.getByLabel("Go to", { exact: true }).fill("main.secret.t");
-    await page.getByRole("button", { name: "Open" }).click();
+    await page.getByRole("search").getByRole("button", { name: "Open" }).click();
     await expect(page.getByRole("alert")).toHaveText("No main.secret.t, or it is not visible to you.");
     await expect(page).toHaveURL("/w/acme/catalog");
+  });
+
+  test("a table's head: the way back, its kind, Query with the table, and the rest in one menu", async ({ page }) => {
+    await open(page, ORDER_PAGE, LOOKUP);
+    const main = page.getByRole("main");
+    await expect(main.locator(".k-crumbs").getByRole("link")).toHaveText(["Catalog", "main", "sales"]);
+    await expect(main.locator(".k-badge").first()).toHaveText("Table");
+    await expect(main.getByRole("link", { name: "Query", exact: true })).toHaveAttribute(
+      "href",
+      /^\/w\/acme\/sql\/?\?from=main\.sales\.order$/,
+    );
+    await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
+    await expect(page.getByRole("menuitem")).toHaveText(["Copy name"]);
+    await axe(page);
+  });
+
+  test("Overview: what it is, a sample that waits to be asked, and what it is connected to", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, LOOKUP);
+    await expect(tab(page, "Overview")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("region", { name: "About" })).toContainText("One row per order.");
+    await expect(page.getByRole("region", { name: "Sample data" })).toBeVisible();
+    const connected = page.getByRole("region", { name: "Connected" });
+    await expect(connected.getByRole("link", { name: "main.sales" })).toHaveAttribute(
+      "href",
+      "/w/acme/catalog/main/sales",
+    );
+    expect(stubs.sent.filter((s) => s.path.endsWith("/statements"))).toHaveLength(0);
+    await connected.getByRole("link", { name: "Permissions" }).click();
+    await expect(page).toHaveURL(/\?tab=grants$/);
+    await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
+  });
+
+  test("the tree stands beside the page from 1024 pixels, in a drawer on a tablet, and not on a phone", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, ORDER_PAGE, LOOKUP);
+    const browse = page.getByRole("button", { name: "Browse", exact: true });
+    const side = page.getByRole("tree");
+    await expect(side).toBeVisible();
+    await expect(browse).toBeHidden();
+    await page.setViewportSize({ width: 800, height: 1100 });
+    await expect(side).toBeHidden();
+    await browse.click();
+    const drawer = page.getByRole("dialog", { name: "Catalog" });
+    await expect(drawer.getByRole("tree")).toBeVisible();
+    await axe(page);
+    await drawer.getByRole("button", { name: "Close" }).click();
+    await expect(drawer).toBeHidden();
+    await expect(browse).toBeFocused();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(browse).toBeHidden();
+    await expect(side).toBeHidden();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
   });
 
   test("a catalog page: owner and comment, its schemas as links below it", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/main", lookupOf("cat_main", "catalog", "main"));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("main");
-    await expect(page.getByText("catalog · owner Asha Rao")).toBeVisible();
+    await expect(facts(page)).toContainText("Asha Rao");
     await expect(page.getByText("The workspace's own tables.")).toBeVisible();
-    const list = page.getByRole("list", { name: "Schemas" });
+    const list = page.getByRole("table", { name: "Schemas" });
     await expect(list.getByRole("link")).toHaveText(["sales", "ops"]);
     await expect(list.getByRole("link", { name: "sales" })).toHaveAttribute("href", "/w/acme/catalog/main/sales");
     expect(
@@ -827,18 +896,13 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("catalog, schema and table pages name the owner, from one read of the grants", async ({ page }) => {
     const grants = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
-    for (const [path, lookup, object, text] of [
-      ["/w/acme/catalog/main", lookupOf("cat_main", "catalog", "main"), "catalog/cat_main", "catalog · owner"],
-      [
-        "/w/acme/catalog/main/sales",
-        lookupOf("sch_sales", "schema", "main.sales"),
-        "schema/sch_sales",
-        "schema · owner",
-      ],
-      [ORDER_PAGE, LOOKUP, "table/tbl_order", "table · owner"],
+    for (const [path, lookup, object] of [
+      ["/w/acme/catalog/main", lookupOf("cat_main", "catalog", "main"), "catalog/cat_main"],
+      ["/w/acme/catalog/main/sales", lookupOf("sch_sales", "schema", "main.sales"), "schema/sch_sales"],
+      [ORDER_PAGE, LOOKUP, "table/tbl_order"],
     ] as const) {
       const stubs = await open(page, path, lookup);
-      await expect(page.getByText(`${text} Asha Rao`)).toBeVisible();
+      await expect(facts(page)).toContainText("Asha Rao");
       await expect(page.getByRole("main")).not.toContainText("usr_asha");
       const asked = stubs.sent.filter((s) => s.method === "GET" && s.path === grants);
       expect(asked.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual([object]);
@@ -849,13 +913,13 @@ test.describe("Catalog explorer and object pages", () => {
   test("an owner whose name cannot be read is shown by id", async ({ page }) => {
     const grants = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
     const lookup = lookupOf("cat_main", "catalog", "main");
-    await open(page, "/w/acme/catalog/main", { ...lookup, [grants]: refusal(403, "permission_denied") });
-    await expect(page.getByText("catalog · owner usr_asha")).toBeVisible();
-    // The refusal is told once, by the page's Grants section, which reads the same answer.
+    await open(page, "/w/acme/catalog/main?tab=grants", { ...lookup, [grants]: refusal(403, "permission_denied") });
+    await expect(facts(page)).toContainText("usr_asha");
+    // The refusal is told once, by the Permissions tab, which reads the same answer.
     const alert = page.getByRole("alert");
     await expect(alert).toContainText("permission_denied");
     await expect(alert).toHaveCount(1);
-    await expect(page.getByText("catalog · owner usr_asha")).toBeVisible();
+    await expect(facts(page)).toContainText("usr_asha");
   });
 
   test("an owner of a kind without grants is shown by id at once, and no grants are asked for", async ({ page }) => {
@@ -866,21 +930,26 @@ test.describe("Catalog explorer and object pages", () => {
         json: { ...model, full_name: "main.sales.churn", details: {} },
       },
     });
-    await expect(page.getByText("owner usr_asha")).toBeVisible();
+    await expect(facts(page)).toContainText("usr_asha");
     await stubs.idle();
     expect(stubs.sent.filter((s) => s.path.endsWith("/grants"))).toHaveLength(0);
   });
 
   test("a schema page lists its objects with their kind; a name with a space is one encoded part", async ({ page }) => {
     await open(page, "/w/acme/catalog/main/sales", lookupOf("sch_sales", "schema", "main.sales"));
-    const list = page.getByRole("list", { name: "Objects" });
+    const list = page.getByRole("table", { name: "Objects" });
     await expect(list.getByRole("link")).toHaveText(["order", "daily totals", "tax"]);
-    await expect(list.getByRole("listitem").filter({ hasText: "daily totals" })).toContainText("view");
+    await expect(list.getByRole("row").filter({ hasText: "daily totals" })).toContainText("View");
     await expect(list.getByRole("link", { name: "daily totals" })).toHaveAttribute(
       "href",
       "/w/acme/catalog/main/sales/daily%20totals",
     );
-    await expect(page.getByRole("link", { name: "Recently deleted here" })).toHaveAttribute(
+    await expect(list.getByRole("link", { name: "tax" })).toHaveAttribute(
+      "href",
+      "/w/acme/catalog/main/sales/tax?kind=function",
+    );
+    await page.getByRole("button", { name: "More actions: main.sales" }).click();
+    await expect(page.getByRole("menuitem", { name: "Recently deleted here" })).toHaveAttribute(
       "href",
       "/w/acme/catalog/__deleted?parent=sch_sales&name=main.sales",
     );
@@ -909,14 +978,31 @@ test.describe("Catalog explorer and object pages", () => {
       return route.fulfill({ json: { items: both.items.filter((i) => i.kind === kinds.at(-1)) } });
     });
     await expect(page.getByText("One row per order.")).toBeVisible();
-    const other = page.getByRole("link", { name: "function" });
+    const other = page.getByRole("link", { name: "Function", exact: true });
     await expect(other).toHaveAttribute("href", "?kind=function");
     await other.click();
     await expect(page).toHaveURL(`${ORDER_PAGE}?kind=function`);
     await expect(page.getByText("Order number of a row.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "function" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Function", exact: true })).toHaveCount(0);
     expect(kinds).toEqual(["function"]);
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);
+  });
+
+  test("the tree marks the table or the function that is shown when they share a name", async ({ page }) => {
+    const WS = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+    const fn = { ...OBJECT_ORDER, id: "fn_order", kind: "function", comment: "Order number of a row." };
+    await open(page, `${ORDER_PAGE}?kind=function`, {
+      [`${WS}/lookup`]: { json: { items: [{ id: "fn_order", kind: "function", full_name: "main.sales.order" }] } },
+      [`${WS}/objects/fn_order`]: { json: fn },
+      [`${WS}/schemas/sch_sales/objects`]: { json: { items: [OBJECT_ORDER, fn] } },
+    });
+    const rows = page.getByRole("tree").getByRole("treeitem", { level: 3 });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.locator("a")).toHaveCount(2);
+    await expect(rows.nth(0)).toHaveAttribute("data-href", ORDER_PAGE);
+    await expect(rows.nth(1)).toHaveAttribute("data-href", `${ORDER_PAGE}?kind=function`);
+    await expect(rows.nth(0)).toHaveAttribute("aria-selected", "false");
+    await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   });
 
   test("a schema with nothing the person may see says only what is visible is listed", async ({ page }) => {
@@ -956,7 +1042,7 @@ test.describe("Catalog explorer and object pages", () => {
     expect(sentAt(stubs, "POST", EXPLAIN_API).map((s) => s.request.postDataJSON())).toEqual([
       { verb: "MANAGE", object: "table/tbl_order" },
     ]);
-    await expect(page.getByRole("tab", { name: "Grants" })).toHaveAttribute("aria-selected", "true");
+    await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
   });
 
   test("Grants: a MANAGE question that fails reads as no; the rows still show", async ({ page }) => {
@@ -971,7 +1057,7 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("Grants: grant READ to a team, then remove a direct grant after asking", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, { ...LOOKUP, ...MANAGER, [`GET ${GRANTS_API}`]: { json: GRANTS } });
-    await page.getByRole("tab", { name: "Grants" }).click();
+    await tab(page, "Permissions").click();
     await expect(page).toHaveURL(/\?tab=grants$/);
     await page.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
     await page.getByRole("combobox", { name: "Verb" }).selectOption("READ");
@@ -1020,12 +1106,12 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(rows.filter({ hasText: "data-eng" })).toHaveCount(0);
   });
 
-  test("a schema page lists its grants below its objects, by the schema's id", async ({ page }) => {
-    const stubs = await open(page, "/w/acme/catalog/main/sales", {
+  test("a schema page lists its grants on their own tab, by the schema's id", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/main/sales?tab=grants", {
       ...lookupOf("sch_sales", "schema", "main.sales"),
       [`GET ${GRANTS_API}`]: { json: { items: [], warnings: [] } },
     });
-    await expect(page.getByRole("heading", { name: "Grants", level: 2 })).toBeVisible();
+    await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
     await expect(page.getByText("No grants to show on this object.")).toBeVisible();
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["schema/sch_sales"]);
@@ -1051,19 +1137,19 @@ test.describe("Catalog explorer and object pages", () => {
       },
     },
   };
-  const sampleTab = (page: Page) => page.getByRole("tab", { name: "Sample" }).click();
+  const sampleTab = (page: Page) => tab(page, "Sample data").click();
 
   test("Sample: the compute comes first; nothing runs until asked, then LIMIT 100 on the person's compute", async ({
     page,
   }) => {
     const stubs = await open(page, ORDER_PAGE, SAMPLE);
     await sampleTab(page);
-    const panel = page.getByRole("tabpanel");
+    const panel = shownPart(page);
     await expect(panel.getByText("SELECT * FROM main.sales.`order` LIMIT 100")).toBeVisible();
     await expect(panel.getByText("Runs on default. No estimate of what it reads.")).toBeVisible();
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements")).toHaveLength(0);
     await panel.getByRole("button", { name: "Run sample" }).click();
-    const grid = panel.getByRole("table", { name: "Sample" });
+    const grid = panel.getByRole("table", { name: "Sample data" });
     await expect(grid.getByRole("row")).toHaveCount(3);
     await expect(grid.getByRole("row").nth(1)).toContainText("9223372036854775807");
     await expect(grid.getByRole("row").nth(2)).toContainText("NULL");
@@ -1081,7 +1167,7 @@ test.describe("Catalog explorer and object pages", () => {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: stopped } },
     });
     await sampleTab(page);
-    const panel = page.getByRole("tabpanel");
+    const panel = shownPart(page);
     await expect(
       panel.getByText("default is stopped. Sampling starts it first, and it is billed while it runs."),
     ).toBeVisible();
@@ -1219,7 +1305,7 @@ test.describe("data in", () => {
     page,
   }) => {
     const stubs = await openVolume(page);
-    await expect(page.getByRole("tab")).toHaveText(["Files", "Details", "Grants"]);
+    await expect(tabs(page)).toHaveText(["Files", "Overview", "Permissions", "Details"]);
     const rows = page.getByRole("table", { name: "Files" }).getByRole("row");
     await expect(rows).toHaveCount(3);
     await expect(rows.nth(1)).toContainText("incoming/");
@@ -2599,10 +2685,10 @@ test.describe("A metric view's page", () => {
     [READ]: { json: { ...METRIC_VIEW, details: { ...METRIC_VIEW.details, source } } },
   });
 
-  test("Definition comes first: measures, dimensions, source, filter and YAML", async ({ page }) => {
-    await open(page, PAGE, METRIC_VIEW_PAGE);
-    await expect(page.getByRole("tab")).toHaveText(["Definition", "Columns", "Details", "Grants"]);
-    const panel = page.getByRole("tabpanel", { name: "Definition" });
+  test("Definition: measures, dimensions, source, filter and YAML", async ({ page }) => {
+    await open(page, `${PAGE}?tab=definition`, METRIC_VIEW_PAGE);
+    await expect(tabs(page)).toHaveText(["Overview", "Definition", /^Columns/, "Permissions", "Details"]);
+    const panel = page.getByRole("region", { name: "Definition", exact: true });
     const measures = panel.getByRole("table", { name: "Measures" }).getByRole("row");
     await expect(measures).toHaveCount(3);
     await expect(measures.nth(1).getByRole("cell")).toHaveText([
@@ -2633,15 +2719,11 @@ test.describe("A metric view's page", () => {
 
   test("Details leaves the definition to its own tab", async ({ page }) => {
     await open(page, `${PAGE}?tab=details`, METRIC_VIEW_PAGE);
-    await expect(page.getByRole("tabpanel").locator("dt")).toHaveText([
-      "dimension_count",
-      "measure_count",
-      "spec_version",
-    ]);
+    await expect(shownPart(page).locator("dt")).toHaveText(["dimension_count", "measure_count", "spec_version"]);
   });
 
   test("a source the person may not see is its name, not a link", async ({ page }) => {
-    await open(page, PAGE, withSource({ type: "asset", text: "main.hr.salaries", objects: [] }));
+    await open(page, `${PAGE}?tab=definition`, withSource({ type: "asset", text: "main.hr.salaries", objects: [] }));
     const source = page.getByRole("region", { name: "Source" });
     await expect(source).toContainText("main.hr.salaries");
     await expect(source.getByRole("link")).toHaveCount(0);
@@ -2649,7 +2731,11 @@ test.describe("A metric view's page", () => {
 
   test("a query source shows its SQL as text, and links what it reads from", async ({ page }) => {
     const text = "SELECT * FROM main.sales.order WHERE note <> '<b>x</b>'";
-    await open(page, PAGE, withSource({ type: "sql", text, objects: METRIC_VIEW.details.source.objects }));
+    await open(
+      page,
+      `${PAGE}?tab=definition`,
+      withSource({ type: "sql", text, objects: METRIC_VIEW.details.source.objects }),
+    );
     const source = page.getByRole("region", { name: "Source" });
     await expect(source.locator("pre")).toHaveText(text);
     await expect(source.getByText("Reads from")).toBeVisible();
@@ -2657,7 +2743,7 @@ test.describe("A metric view's page", () => {
   });
 
   test("without READ: the counts and what is missing, no Columns tab and no empty tables", async ({ page }) => {
-    await open(page, PAGE, {
+    await open(page, `${PAGE}?tab=definition`, {
       ...METRIC_VIEW_PAGE,
       [READ]: {
         json: {
@@ -2667,8 +2753,8 @@ test.describe("A metric view's page", () => {
         },
       },
     });
-    await expect(page.getByRole("tab")).toHaveText(["Definition", "Details", "Grants"]);
-    const panel = page.getByRole("tabpanel");
+    await expect(tabs(page)).toHaveText(["Overview", "Definition", "Permissions", "Details"]);
+    const panel = shownPart(page);
     await expect(panel.getByRole("listitem")).toHaveText(["2 measures", "1 dimension"]);
     await expect(panel).toContainText("You need READ on this metric view to see its definition.");
     await expect(panel.getByRole("table")).toHaveCount(0);
@@ -2685,15 +2771,15 @@ test.describe("a part whose code does not load", () => {
       },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order": { json: OBJECT_ORDER },
     });
-    await expect(page.getByRole("tab", { name: "Grants" })).toBeVisible();
+    await expect(tab(page, "Permissions")).toBeVisible();
     chunks.failing = true;
-    await page.getByRole("tab", { name: "Grants" }).click();
-    await expect(page.getByRole("tabpanel").getByRole("heading", NOT_LOADED)).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
+    await tab(page, "Permissions").click();
+    await expect(shownPart(page).getByRole("heading", NOT_LOADED)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
-    await page.getByRole("tabpanel").getByRole("button", { name: "Reload" }).click();
-    await expect(page.getByRole("tab", { name: "Grants" })).toBeVisible();
+    await shownPart(page).getByRole("button", { name: "Reload" }).click();
+    await expect(tab(page, "Permissions")).toBeVisible();
     await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
   });
 });

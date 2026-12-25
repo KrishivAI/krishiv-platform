@@ -17,7 +17,19 @@
   import Loading from "#lib/states/Loading.svelte";
   import { cellText, sampleText } from "./sample.ts";
 
-  let { ws, parts }: { ws: string; parts: string[] } = $props();
+  let {
+    ws,
+    parts,
+    runId = $bindable(),
+    first,
+  }: {
+    ws: string;
+    parts: string[];
+    /** The statement this shows, kept by the page: the Overview and this tab show one run, paid for once. */
+    runId?: string;
+    /** Show only this many rows, and not the statement's text. */
+    first?: number;
+  } = $props();
 
   const text = $derived(sampleText(parts));
   const usable = createQuery(() => usableComputesQuery(ws));
@@ -25,7 +37,6 @@
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const stopped = $derived(compute !== null && compute.state !== "running");
 
-  let runId = $state<string>();
   let runError = $state<unknown>();
   let starting = $state(false);
   const run = createQuery(() => statementQuery(ws, runId));
@@ -57,7 +68,7 @@
 </script>
 
 <div class="s-wrap">
-  <pre class="s-text"><code>{text}</code></pre>
+  {#if first === undefined}<pre class="s-text"><code>{text}</code></pre>{/if}
 
   {#if usable.isPending || wsDefault.isPending}
     <Loading />
@@ -78,7 +89,7 @@
         <button class="k-btn" type="button" onclick={cancel} disabled={!runId}>{m.sampleCancel()}</button>
         <span role="status">{stopped ? m.sampleStarting({ compute: compute.name }) : m.sampleRunning()}</span>
       {:else}
-        <button class="k-btn k-btn--primary" type="button" onclick={sample}>
+        <button class="k-btn" type="button" onclick={sample}>
           {stopped ? m.sampleStartRun({ compute: compute.name }) : runId ? m.sampleAgain() : m.sampleRun()}
         </button>
       {/if}
@@ -99,7 +110,12 @@
         <ErrorState read error={result.error} onRetry={() => result.refetch()} />
       {:else if page}
         <p class="s-meta">
-          {[m.sampleRows({ count: page.rows.length }), credits === null ? null : m.sampleCost({ count: credits })]
+          {[
+            first !== undefined && page.rows.length > first
+              ? m.sampleFirst({ count: first })
+              : m.sampleRows({ count: page.rows.length }),
+            credits === null ? null : m.sampleCost({ count: credits }),
+          ]
             .filter(Boolean)
             .join(" · ")}
         </p>
@@ -116,7 +132,7 @@
                 </tr>
               </thead>
               <tbody>
-                {#each page.rows as row, r (r)}
+                {#each page.rows.slice(0, first) as row, r (r)}
                   <tr>
                     {#each row as v, i (i)}
                       {@const t = cellText(v)}

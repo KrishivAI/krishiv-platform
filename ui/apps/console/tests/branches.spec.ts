@@ -182,8 +182,12 @@ test("a table that is not managed has no Branches tab", async ({ page }) => {
       json: { ...OBJECT_ORDER, details: { format: "parquet", managed: false } },
     },
   });
-  await expect(page.getByRole("tab", { name: "History" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Branches" })).toHaveCount(0);
+  await expect(
+    page.getByRole("navigation", { name: "Object pages" }).getByRole("link", { name: "History" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Object pages" }).getByRole("link", { name: "Branches" }),
+  ).toHaveCount(0);
 });
 
 test("a discard by someone else is refused, and the branch stays", async ({ page }) => {

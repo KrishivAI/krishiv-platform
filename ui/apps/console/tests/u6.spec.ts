@@ -171,33 +171,33 @@ const PAGES: {
   { path: "/w/acme/catalog", ready: "Catalog", controls: 18 },
   {
     path: "/w/acme/catalog/main/sales",
-    ready: "main.sales",
-    longReady: "main.sales",
+    ready: "sales",
+    longReady: "sales",
     controls: 27,
-    part: "form h2",
+    part: ".k-grid",
     overrides: SCHEMA_PAGE,
   },
   {
     path: "/w/acme/catalog/main/sales/order",
-    ready: "main.sales.order",
-    longReady: "main.sales.order",
+    ready: "order",
+    longReady: "order",
     controls: 16,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
-    path: "/w/acme/catalog/main/sales/sales_metrics",
-    ready: "main.sales.sales_metrics",
-    longReady: "main.sales.sales_metrics",
+    path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
+    ready: "sales_metrics",
+    longReady: "sales_metrics",
     controls: 18,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
   {
     path: "/w/acme/catalog/main/raw/landing",
-    ready: "main.raw.landing",
-    longReady: "main.raw.landing",
+    ready: "landing",
+    longReady: "landing",
     controls: 25,
-    part: "[role=tabpanel] input[type=file]",
+    part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/files", ready: "Files", controls: 17, part: ".fp-places ul", overrides: FILES_PAGE },
@@ -288,13 +288,13 @@ const PAGES: {
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
-    ready: "main.sales.order",
-    longReady: "main.sales.order",
+    ready: "order",
+    longReady: "order",
     controls: 25,
-    part: "[role=tabpanel] form h2",
+    part: ".o-panel form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -306,8 +306,8 @@ const PAGES: {
   // A table's History tab: the freshness and size of the table, its trend chart, and the commits.
   {
     path: "/w/acme/catalog/main/sales/order?tab=history",
-    ready: "main.sales.order",
-    longReady: "main.sales.order",
+    ready: "order",
+    longReady: "order",
     controls: 22,
     part: ".db-plot svg",
     overrides: {
@@ -507,7 +507,7 @@ async function screenProblems(page: Page): Promise<string[]> {
       const right = area.right - r.right;
       if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
     }
-    for (const row of document.querySelectorAll<HTMLElement>("[role=tablist]")) {
+    for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
       if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());

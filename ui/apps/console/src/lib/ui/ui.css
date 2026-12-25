@@ -1718,6 +1718,14 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.k-tree-item a.nm {
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+}
+.k-tree-item a.nm:hover {
+  text-decoration: underline;
+}
 .k-tree-item .ty {
   margin-left: auto;
   padding-left: 8px;

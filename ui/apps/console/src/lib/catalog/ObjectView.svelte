@@ -1,27 +1,32 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An object's page under the lookup: read by id, its comment changed on
-     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Definition (metric views; MetricView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
-     Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
-     grants. The tab is kept in the address (`?tab=`). -->
+<!-- An object's page under its head: its facts, then its tabs, each filled only by what the API answers. Overview has
+     the comment, changed on the version shown (If-Match; a 412 is "Changed since you opened it"), the first rows of a
+     sample, run only when asked, and what the object is connected to. The other views are a chunk each. The tab is
+     kept in the address (`?tab=`). -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as s from "#lib/i18n/gen/states.ts";
+  import * as t from "#lib/i18n/gen/tablestats.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { withoutDefinition } from "./metricview.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
+  import { rowCount, statsQuery } from "./tablestats.ts";
 
   let { ws, id }: { ws: string; id: string } = $props();
 
@@ -32,54 +37,38 @@
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
-  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
-  const ALL: readonly Tab[] = ["files", "definition", "columns", "sample", "details", "history", "branches", "grants"];
-  const TABS = $derived(
-    ALL.filter((t) =>
-      t === "files"
-        ? o?.kind === "volume"
-        : t === "definition"
-          ? isMetricView
-          : t === "columns"
-            ? HAS_COLUMNS.includes(o?.kind ?? "") && !(isMetricView && o?.columns === undefined)
-            : t === "sample"
-              ? SAMPLED.includes(o?.kind ?? "")
-              : t === "branches"
-                ? isTable && branchable(o?.details)
-                : t !== "history" || isTable,
-    ),
-  );
-  const fromUrl = page.url.searchParams.get("tab") as Tab | null;
-  let chosen = $state<Tab | undefined>(fromUrl && ALL.includes(fromUrl) ? fromUrl : undefined);
-  const tab = $derived<Tab>(chosen && TABS.includes(chosen) ? chosen : (TABS[0] ?? "details"));
-  const label: Record<Tab, () => string> = {
+  const LABELS = {
     files: m.tabFiles,
+    overview: m.tabOverview,
     definition: m.tabDefinition,
     columns: m.tabColumns,
     sample: m.tabSample,
-    details: m.tabDetails,
     history: m.tabHistory,
     branches: m.tabBranches,
     grants: m.tabGrants,
+    details: m.tabDetails,
   };
-  function choose(t: Tab) {
-    chosen = t;
-    const url = new URL(page.url.href);
-    if (t === TABS[0]) url.searchParams.delete("tab");
-    else url.searchParams.set("tab", t);
-    url.searchParams.delete("prefix");
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
-  }
-  function tabKey(e: KeyboardEvent) {
-    const at = TABS.indexOf(tab);
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? TABS.length - 1 : 0;
-    if (step === 0) return;
-    e.preventDefault();
-    const to = TABS[(at + step) % TABS.length] ?? tab;
-    choose(to);
-    document.getElementById(`tab-${to}`)?.focus();
-  }
+  type Tab = keyof typeof LABELS;
+  const kind = $derived(o?.kind ?? "");
+  // A volume opens on its files: they are what it is for.
+  const shown = $derived<Record<Tab, boolean>>({
+    files: kind === "volume",
+    overview: true,
+    definition: isMetricView,
+    columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
+    sample: SAMPLED.includes(kind),
+    history: isTable,
+    branches: isTable && branchable(o?.details),
+    grants: true,
+    details: true,
+  });
+  const ids = $derived((Object.keys(LABELS) as Tab[]).filter((id) => shown[id]) as [Tab, ...Tab[]]);
+  const tab = $derived(openTab(page.url, ids));
+  const tabs = $derived(
+    ids.map((id) => ({ id, label: LABELS[id](), ...(id === "columns" && { count: o?.columns?.length ?? 0 }) })),
+  );
+  const toTab = (id: Tab) => tabHref(page.url, id, ids[0], ["prefix"]);
+  let sampleRun = $state<string>();
 
   const when = $derived(
     new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
@@ -88,6 +77,34 @@
     const t = Date.parse(iso);
     return Number.isFinite(t) ? when.format(t) : iso;
   };
+
+  // Rows and size as the last commit recorded them; a table whose statistics cannot be read shows neither.
+  const stats = createInfiniteQuery(() => ({ ...statsQuery(ws, id), enabled: isTable, retry: false }));
+  const last = $derived(stats.data?.pages[0]?.items[0]);
+  const WHY = { missing: t.rowsMissing, deletes: t.rowsDeletes, inconsistent: t.rowsInconsistent };
+  const measured = $derived.by(() => {
+    if (!last) return [];
+    const count = rowCount(last);
+    return [
+      "rows" in count
+        ? { label: m.factRows(), value: new Intl.NumberFormat(locale()).format(count.rows) }
+        : { label: m.factRows(), value: m.factUnknown(), help: WHY[count.unknown]() },
+      last.total_bytes == null
+        ? { label: m.factSize(), value: m.factUnknown(), help: t.sizeUnknown() }
+        : { label: m.factSize(), value: dataBytes(last.total_bytes, locale()) },
+    ];
+  });
+  const facts = $derived(
+    o
+      ? [
+          ...measured,
+          { label: m.factUpdated(), value: dateText(o.updated_at) },
+          { label: m.factOwner(), value: ownerText(owner, o.owner) },
+          { label: m.factCreated(), value: dateText(o.created_at) },
+        ]
+      : [],
+  );
+  const schemaParts = $derived(nameParts(o?.full_name ?? "").slice(0, -1));
 
   // The comment, changed on the version it was read at when the edit began: the object may be read again meanwhile.
   let editVersion = 0;
@@ -144,56 +161,88 @@
 {:else if object.isError}
   <ErrorState read error={object.error} title={m.objectNotFound()} onRetry={() => object.refetch()} />
 {:else if o}
-  <div class="o-head">
-    <p class="o-meta" aria-busy={owner.isLoading}>
-      {m.objectMeta({ kind: o.kind, owner: ownerText(owner, o.owner), when: dateText(o.updated_at) })}
-    </p>
-    {#if editing}
-      <form
-        class="o-comment"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <label for="o-comment">{m.commentLabel()}</label>
-        <textarea id="o-comment" class="k-textarea" rows="2" bind:value={draft}></textarea>
-        <div class="o-actions">
-          <button class="k-btn k-btn--primary" type="submit" disabled={saving}>{m.commentSave()}</button>
-          <button class="k-btn k-btn--ghost" type="button" onclick={() => (editing = false)}>{s.cancel()}</button>
+  <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
+  <Tabs label={m.tabsLabel()} {tabs} current={tab} drops={["prefix"]} />
+
+  <section class="o-panel" aria-label={LABELS[tab]()}>
+    {#if tab === "overview"}
+      <div class="o-cols">
+        <div class="o-main">
+          <section class="k-panel" aria-labelledby="o-about">
+            <div class="k-panel-head">
+              <h2 id="o-about">{m.about()}</h2>
+              {#if !editing}
+                <button class="k-btn k-btn--sm k-btn--ghost o-end" type="button" onclick={startEdit}>
+                  {m.commentEdit()}
+                </button>
+              {/if}
+            </div>
+            <div class="k-panel-body">
+              {#if editing}
+                <form
+                  class="o-comment"
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    void save();
+                  }}
+                >
+                  <label for="o-comment">{m.commentLabel()}</label>
+                  <textarea id="o-comment" class="k-textarea" rows="2" bind:value={draft}></textarea>
+                  <div class="o-actions">
+                    <button class="k-btn" type="submit" disabled={saving}>{m.commentSave()}</button>
+                    <button class="k-btn k-btn--ghost" type="button" onclick={() => (editing = false)}>
+                      {s.cancel()}
+                    </button>
+                  </div>
+                </form>
+                {#if commentError}
+                  <ErrorState error={commentError} onRetry={changed ? reload : save} />
+                {/if}
+              {:else}
+                <p class="o-comment-text">
+                  {o.comment ?? m.commentNone()}
+                </p>
+                {#if saved}<p role="status">{m.commentSaved()}</p>{/if}
+              {/if}
+            </div>
+          </section>
+          {#if shown.sample}
+            <section class="k-panel" aria-labelledby="o-sample">
+              <div class="k-panel-head"><h2 id="o-sample">{m.tabSample()}</h2></div>
+              <div class="k-panel-body">
+                <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} first={6} />
+              </div>
+            </section>
+          {/if}
         </div>
-      </form>
-      {#if commentError}
-        <ErrorState error={commentError} onRetry={changed ? reload : save} />
-      {/if}
-    {:else}
-      <p class="o-comment-text">
-        {o.comment ?? m.commentNone()}
-        <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={startEdit}>{m.commentEdit()}</button>
-      </p>
-      {#if saved}<p role="status">{m.commentSaved()}</p>{/if}
-    {/if}
-  </div>
-
-  <div class="k-tabs o-tabs" role="tablist" aria-label={m.tabsLabel()}>
-    {#each TABS as t (t)}
-      <button
-        class="k-tab"
-        role="tab"
-        id="tab-{t}"
-        aria-selected={tab === t}
-        aria-controls="panel-{t}"
-        tabindex={tab === t ? 0 : -1}
-        onclick={() => choose(t)}
-        onkeydown={tabKey}
-      >
-        {label[t]()}
-      </button>
-    {/each}
-  </div>
-
-  <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="o-panel">
-    {#if tab === "files"}
+        <section class="k-panel" aria-labelledby="o-connected">
+          <div class="k-panel-head"><h2 id="o-connected">{m.connected()}</h2></div>
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- this page's own tabs -->
+          <dl class="k-panel-body o-links">
+            {#if schemaParts.length > 0}
+              <dt>{m.connectedSchema()}</dt>
+              <dd>
+                <a
+                  href={resolve("/(app)/w/[ws]/catalog/[...path]", {
+                    ws,
+                    path: schemaParts.map(encodeURIComponent).join("/"),
+                  })}
+                >
+                  {schemaParts.join(".")}
+                </a>
+              </dd>
+            {/if}
+            {#if last}
+              <dt>{m.connectedChange()}</dt>
+              <dd><a href={toTab("history")}>{dateText(last.committed_at)}</a></dd>
+            {/if}
+            <dt>{m.connectedAccess()}</dt>
+            <dd><a href={toTab("grants")}>{m.connectedAccessOpen()}</a></dd>
+          </dl>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        </section>
+      </div>
+    {:else if tab === "files"}
       <Lazy load={filesView} loading={Loading}>
         {#snippet children(FilesView)}
           <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} versioned={keepsVersions(o.details)} />
@@ -251,7 +300,7 @@
         {/snippet}
       </Lazy>
     {:else if tab === "sample"}
-      <SampleView {ws} parts={nameParts(o.full_name)} />
+      <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} />
     {:else}
       <Lazy load={grantsView} loading={Loading}>
         {#snippet children(GrantsView)}
@@ -259,18 +308,45 @@
         {/snippet}
       </Lazy>
     {/if}
-  </div>
+  </section>
 {/if}
 
 <style>
-  .o-head {
-    display: grid;
-    gap: var(--space-2);
-    margin-bottom: var(--space-4);
+  /* By the room the page has, not the window: beside the tree there is less of it. */
+  .o-panel {
+    container-type: inline-size;
   }
-  .o-meta,
+  .o-cols,
+  .o-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+  }
+  @container (min-width: 760px) {
+    .o-cols {
+      grid-template-columns: minmax(0, 1fr) 280px;
+    }
+  }
+  .o-end {
+    margin-left: auto;
+  }
+  .o-links {
+    display: grid;
+    gap: var(--space-1);
+    margin: 0;
+  }
+  .o-links dt {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .o-links dd {
+    margin: 0 0 var(--space-2);
+    overflow-wrap: anywhere;
+  }
   .o-comment-text {
     margin: 0;
+    overflow-wrap: anywhere;
   }
   .o-comment {
     display: grid;
@@ -280,21 +356,6 @@
   .o-actions {
     display: flex;
     gap: var(--space-2);
-  }
-  /* Six tabs fit one row of a 360 px phone with smaller words and less padding. Longer words (another language) still
-     wrap rather than scroll out of sight. */
-  @media (max-width: 767px) {
-    .o-tabs {
-      flex-wrap: wrap;
-      gap: 0;
-    }
-    .o-tabs .k-tab {
-      padding: 0 4px;
-      font-size: 12px;
-    }
-  }
-  .o-panel {
-    margin-top: var(--space-4);
   }
   .o-masked {
     margin-left: var(--space-2);

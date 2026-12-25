@@ -5,9 +5,11 @@
      schema) by id. A table and a function may share a name: the first (relations come first) is
      shown, the others are links with `?kind=`. -->
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { addressName, addressParts, lookupQuery } from "#lib/catalog/objects.ts";
+  import { kindName, queryable } from "#lib/catalog/kinds.ts";
+  import { addressName, addressParts, droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
   import ObjectView from "#lib/catalog/ObjectView.svelte";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -16,6 +18,9 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { capabilitiesQuery } from "#lib/session.ts";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const segments = $derived(addressParts(page.url.pathname));
@@ -33,6 +38,34 @@
   }));
   const found = $derived(lookup.data?.items[0]);
   const others = $derived(lookup.data?.items.slice(1) ?? []);
+
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const canQuery = $derived(found !== undefined && queryable(found.kind) && caps.data?.menu.includes("sql") === true);
+  const catalogHome = $derived({ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: m.explorerTitle() });
+  /** The steps above a schema or an object: Catalog, its catalog, its schema. */
+  const crumbs = $derived([
+    catalogHome,
+    ...segments.slice(0, -1).map((label, i) => ({
+      label,
+      href: resolve("/(app)/w/[ws]/catalog/[...path]", {
+        ws,
+        path: segments
+          .slice(0, i + 1)
+          .map(encodeURIComponent)
+          .join("/"),
+      }),
+    })),
+  ]);
+  const isFolder = $derived(found?.kind === "catalog" || found?.kind === "schema");
+
+  let copied = $state(false);
+  async function copyName(text: string) {
+    copied = false;
+    await navigator.clipboard.writeText(text).then(
+      () => (copied = true),
+      () => undefined,
+    );
+  }
 
   // Loaded when first shown.
   const branchesPage = () => import("#lib/catalog/BranchesPage.svelte");
@@ -66,21 +99,63 @@
   </Lazy>
 {:else}
   <div class="k-page">
-    <div class="k-page-head">
-      <h1>{found?.full_name ?? segments.join(".")}</h1>
-      {#if found}
-        {@const object = `${found.kind}/${found.id}`}
-        <div class="actions">
+    <PageHead
+      title={segments.at(-1) ?? ""}
+      back={segments.length < 2 ? catalogHome : undefined}
+      crumbs={segments.length < 2 ? undefined : crumbs}
+    >
+      {#snippet badge()}
+        {#if found}<span class="k-badge">{kindName(found.kind)}</span>{/if}
+      {/snippet}
+      {#snippet actions()}
+        {#if found}
+          {@const object = `${found.kind}/${found.id}`}
           {#key object}<ShareActions {ws} {object} name={found.full_name} />{/key}
-        </div>
-      {/if}
-    </div>
+          {#if canQuery}
+            <!-- eslint-disable svelte/no-navigation-without-resolve -- the SQL page resolved, plus the table to start from -->
+            <a
+              class="k-btn k-btn--primary"
+              href={`${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(name ?? "")}`}
+            >
+              {m.query()}
+            </a>
+            <!-- eslint-enable svelte/no-navigation-without-resolve -->
+          {/if}
+          <MoreMenu name={found.full_name}>
+            {#snippet items(close)}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  void copyName(name ?? "");
+                }}
+              >
+                {m.copyName()}
+              </button>
+              {#if isFolder}
+                <!-- eslint-disable svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
+                <a
+                  role="menuitem"
+                  href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
+                    droppedSearch({ parent: found.id, name })}
+                  onclick={close}
+                >
+                  {m.folderDeleted()}
+                </a>
+                <!-- eslint-enable svelte/no-navigation-without-resolve -->
+              {/if}
+            {/snippet}
+          </MoreMenu>
+        {/if}
+      {/snippet}
+    </PageHead>
+    <span class="sr-only" role="status">{copied ? m.nameCopied() : ""}</span>
     {#if others.length > 0}
       <p>
         {m.alsoNamed()}
         {#each others as o (o.id)}
           <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page, plus its own query string -->
-          <a href={`?kind=${encodeURIComponent(o.kind)}`}>{o.kind}</a>
+          <a href={`?kind=${encodeURIComponent(o.kind)}`}>{kindName(o.kind)}</a>
         {/each}
       </p>
     {/if}
