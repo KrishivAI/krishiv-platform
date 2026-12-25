@@ -54,6 +54,10 @@
 //! one. A loss sent again changes nothing. One loss can have two rows (an empty batch names it, then its first line
 //! comes in a later segment): the same record closes both.
 //!
+//! **A refused batch.** A batch refused whole is refused for good, so its collector reads no further. The refusal
+//! writes an open `ingest_gaps` row from the stored `read_through` (and the member's position row, before its first
+//! batch): the stretch counts as not read, not as idle.
+//!
 //! **`query.state`** (the note's item 2): each record that changes the live row's state raises
 //! `query_live.state_seq` by one under the row's lock and appends one event in the same transaction
 //! ([`outbox::append_holder`]), its `seq` that counter, so a query's events are 1, 2, 3 with no hole. An insert
@@ -160,7 +164,7 @@ impl From<sqlx::Error> for IngestError {
 /// Checks and writes one batch of `member`'s, in one transaction.
 ///
 /// # Errors
-/// [`IngestError::Refused`] when the batch is refused whole (nothing written); the database otherwise.
+/// [`IngestError::Refused`] when the batch is refused whole (only its gap is written); the database otherwise.
 pub async fn ingest(
     store: &Store,
     member: &Member,
@@ -172,6 +176,7 @@ pub async fn ingest(
     let stored = stored_position(&mut tx, member).await?;
     let (position, read_before) =
         stored.map_or((None, None), |s| (Some(s.position), s.read_through));
+    let through = batch.through.generation;
     let engine_name = member.engine_name();
     let names: Vec<&str> = std::iter::once(member.compute_id.as_str())
         .chain(engine_name.as_deref())
@@ -179,7 +184,8 @@ pub async fn ingest(
     let prepared = match prepare(batch, position, &names, window) {
         Ok(p) => p,
         Err(refusal) => {
-            tx.rollback().await?;
+            mark_refused(&mut tx, member, through, read_before).await?;
+            tx.commit().await?;
             return Err(refusal.into());
         }
     };
@@ -330,15 +336,42 @@ async fn put_position(
     Ok(())
 }
 
-/// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
-/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before.
-async fn open_gap(
+/// Marks that nothing of the member is read from here on: an open gap, after the member's position row (the start of
+/// the file before its first batch, which no line is at or below). That row has no `read_through` and is not final, so the job
+/// sweeper waits its full wait for the member's events, as for one that is behind, not as for one with no reader.
+async fn mark_refused(
     tx: &mut CrossOrgTx,
     member: &Member,
     generation: u64,
     read_before: Option<String>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
+        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(json!({"generation": 0, "line": 0}))
+    .execute(&mut **tx)
+    .await?;
+    if !open_gap(tx, member, generation, read_before.clone()).await? {
+        // A loss sent before holds this segment's row, which may be closed: the stretch goes under the next one.
+        open_gap(tx, member, generation.saturating_add(1), read_before).await?;
+    }
+    Ok(())
+}
+
+/// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
+/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before, and answers `false` when there is one.
+async fn open_gap(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    generation: u64,
+    read_before: Option<String>,
+) -> Result<bool, sqlx::Error> {
+    let written = sqlx::query(
         "INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation, lost_from) \
          VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING",
     )
@@ -350,7 +383,7 @@ async fn open_gap(
     .bind(read_before)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(written.rows_affected() > 0)
 }
 
 /// Ends the member's open stretches at the time of `first`, the batch's first record.

@@ -21,8 +21,8 @@ bytes = { workspace = true }
 http = { workspace = true }
 http-body = { workspace = true }
 http-body-util = { workspace = true }
-hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-util = { workspace = true, features = ["service", "tokio"] }
 jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-agent = { workspace = true }
@@ -59,9 +59,9 @@ sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tower = { workspace = true, features = ["util"] }
 toml = { workspace = true }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+tower = { workspace = true, features = ["util"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
 

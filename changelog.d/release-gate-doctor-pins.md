@@ -1,0 +1,1 @@
+- Internal: `cargo xtask doctor` refuses a database URL whose password has an unescaped `/`, `?` or `#`, and a tool pin that is not one exact version.

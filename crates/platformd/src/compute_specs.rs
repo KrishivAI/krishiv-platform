@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_computes::backend::{
-    BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
-    TrustMaterial,
+    BackendError, BackendRef, COMPUTE_INTERNAL_URL, EngineArtifact, MEMBER_TOKEN_PATH, MemberId,
+    MemberSize, MemberSpec, MemberToken, TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
@@ -47,12 +47,16 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_identity::authority::{AdminTrust, Authority, Issued, StatementsCertificate};
+use krishiv_platform_http::internal::Program;
+use krishiv_platform_identity::authority::{
+    AdminTrust, Authority, Issued, ListenerNames, ROLE_STATEMENTS, StatementsCertificate,
+};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ComputeId, PlatformId as _, ServicePrincipalId, WorkspaceId};
 use serde_json::Value;
 use sqlx::Row as _;
 
+use crate::access_check::{ACCESS_CHECK, confirmed_program};
 use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
 
@@ -86,6 +90,9 @@ pub struct MemberEngine {
     /// Whether it takes the catalog settings ([`krishiv_platform_computes::catalog_settings`]: a `token` read
     /// per request and `option.actAsUser`, engine PR #1239); an older engine refuses them at start.
     pub catalogs: bool,
+    /// Whether it asks `platformd` before it opens a session ([`access_check_settings`], engine need MCP-E3,
+    /// both of its PRs); an older engine refuses those settings at start.
+    pub access_check: bool,
     /// Whether it takes the signed-assertion and delegated catalog settings (built with `oidc`; design C-6): a new
     /// member with catalogs then takes the statement path ([`ActAsPath::Statement`]).
     pub statements: bool,
@@ -145,6 +152,8 @@ pub struct PlatformSpecs {
     /// With [`PlatformSpecs::with_catalogs`]: the store the workspace's name and catalogs are read from, and the
     /// wiring. `None`: a member declares no catalog.
     catalogs: Option<(Store, CatalogWiring)>,
+    /// The program-internal listener's DNS names: no member is issued a leaf named like one.
+    listener_names: ListenerNames,
     /// With [`PlatformSpecs::with_groups`]: the store a compute's limits and its workspace's agents are read from, for
     /// the members' resource groups. `None`: the pass sets no group on a member.
     groups: Option<Store>,
@@ -173,12 +182,15 @@ fn invalid(reason: impl std::fmt::Display) -> BackendError {
 impl PlatformSpecs {
     /// A resolver running `engine` at `sizes`, with the authority and program certificates of `certificates` and the
     /// keys and tokens of `credentials`.
+    /// A member named like one of `listener_names` (the program-internal listener's DNS names; empty without that
+    /// listener) is refused a certificate.
     #[must_use]
     pub fn new(
         engine: MemberEngine,
         sizes: SizeList,
         certificates: ProgramCertificates,
         credentials: Arc<dyn MemberCredentials>,
+        listener_names: ListenerNames,
     ) -> Self {
         Self {
             engine,
@@ -187,6 +199,7 @@ impl PlatformSpecs {
             credentials,
             issued: Mutex::new(HashMap::new()),
             catalogs: None,
+            listener_names,
             groups: None,
         }
     }
@@ -298,7 +311,7 @@ impl PlatformSpecs {
             return Ok(current.clone());
         }
         let fresh = authority
-            .issue_member_server(&server_name(member), now)
+            .issue_member_server(&server_name(member), &self.listener_names, now)
             .map_err(unavailable)?;
         // A certificate past its end belongs to a member that is gone (a running one is renewed 14 days before):
         // its key is dropped here, so the map holds the members of the last 30 days at most.
@@ -319,8 +332,8 @@ impl PlatformSpecs {
     }
 
     /// The engine configuration of member `member` of the compute `key`, whose row records `trust`: the
-    /// client-certificate settings of that trust, the compute's name and, when the engine takes it, the member id.
-    /// Sorted by key.
+    /// client-certificate settings of that trust, the compute's name and, when the engine takes them, the member id and
+    /// the session-open check. Sorted by key.
     ///
     /// The row may be from another release than this `platformd`, so the settings come from it and not from
     /// [`ADMIN_TRUST`]: [`admin_tls`] picks the certificate from the same record. A row without one is managed with the
@@ -343,6 +356,9 @@ impl PlatformSpecs {
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
+        if self.engine.access_check {
+            config.extend(access_check_settings());
+        }
         config.sort();
         Ok(config)
     }
@@ -352,6 +368,34 @@ impl PlatformSpecs {
 /// editors ask the same query again, a batch job does not.
 fn result_cache(profile: Profile) -> bool {
     matches!(profile, Profile::Sql)
+}
+
+/// The settings that make a member ask `platformd` ([`ACCESS_CHECK`]) before it opens a session (MCP-E3), all of them
+/// or none: the engine refuses at start a check without the token, and confirmed roles without a check. The check
+/// also needs the compute's name in the question, which every member has ([`COMPUTE_ID_KEY`]).
+///
+/// - `platformd`'s own statements certificate opens a session without a confirmation (`trustedRoles`, set here); the
+///   data plane's platform MCP certificate opens one only when the check confirms it (`confirmedRoles`).
+/// - The check's URL on the compute-internal listener and the member's own token, as a plain path.
+#[must_use]
+pub fn access_check_settings() -> Vec<(String, String)> {
+    [
+        (
+            "krishiv.auth.program.trustedRoles",
+            format!("{}/{ROLE_STATEMENTS}", Program::Platformd.as_str()),
+        ),
+        ("krishiv.auth.program.confirmedRoles", confirmed_program()),
+        (
+            "krishiv.platform.accessCheck.url",
+            format!("{COMPUTE_INTERNAL_URL}{}", ACCESS_CHECK.path),
+        ),
+        (
+            "krishiv.platform.accessCheck.tokenFile",
+            MEMBER_TOKEN_PATH.to_owned(),
+        ),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into()
 }
 
 /// A workspace's managed folder under the storage root's folder.

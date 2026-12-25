@@ -229,7 +229,7 @@ async fn local_passes_the_lifecycle() -> TestResult {
         &Files(&b),
     )
     .await?;
-    // No wall between a member's code and `platformd` in this form: the page and `krishiv doctor` say so.
+    // No wall between a member's code and `platformd` in this form, and the capabilities say so.
     assert!(!caps.separates_customer_code && !caps.limits_enforced);
     Ok(())
 }
