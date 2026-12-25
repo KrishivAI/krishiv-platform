@@ -213,6 +213,8 @@ pub struct RouteEntry {
     pub stability: Stability,
     /// The version field of a changeable resource, for its `GET`, `PATCH`, `PUT` and `DELETE`.
     pub version_field: Option<VersionField>,
+    /// Whether a change without `If-Match` is refused. The handler refuses it; this is what the document says.
+    pub version_required: bool,
     /// The release that deprecated the route.
     pub deprecated_since: Option<&'static str>,
     /// The day the deprecation was released (RFC 3339 date), the `Deprecation` header of every answer.
@@ -284,6 +286,7 @@ impl RouteEntry {
             phase: 0,
             stability: Stability::Stable,
             version_field: None,
+            version_required: false,
             deprecated_since: None,
             deprecated_on: None,
             sunset_at: None,
@@ -463,6 +466,13 @@ impl RouteEntry {
     #[must_use]
     pub const fn versioned(mut self, field: VersionField) -> Self {
         self.version_field = Some(field);
+        self
+    }
+
+    /// Says that a change needs `If-Match`: the handler refuses one without it.
+    #[must_use]
+    pub const fn needs_version(mut self) -> Self {
+        self.version_required = true;
         self
     }
 

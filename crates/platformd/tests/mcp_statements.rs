@@ -945,6 +945,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),

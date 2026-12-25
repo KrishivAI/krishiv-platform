@@ -6,7 +6,7 @@
 // again.
 import { expect, test, type Page } from "@playwright/test";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
-import { CAPABILITIES, onboarding, stubApi, WORKSPACE } from "./stubs";
+import { CAPABILITIES, followLink, onboarding, stubApi, WORKSPACE } from "./stubs";
 
 const READ_BETA = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding";
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding";
@@ -450,18 +450,14 @@ pageTest("each workspace opens its own setup page once, also after a switch of w
     [READ]: { json: onboarding(2) },
     [READ_BETA]: { json: { ...onboarding(2), workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37c" } },
   });
-  const switchTo = async (from: string, to: string) => {
-    await page.getByRole("button", { name: `${from}. Change workspace or organization` }).click();
-    await page.getByRole("menuitemradio", { name: to, exact: true }).click();
-  };
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
   await page.getByRole("link", { name: "Go to Home" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   // acme's opening is spent, beta's is not.
-  await switchTo("acme", "beta");
+  await followLink(page, "/w/beta");
   await expect(page).toHaveURL(/\/w\/beta\/onboarding$/);
-  await switchTo("beta", "acme");
+  await followLink(page, "/w/acme");
   await expect(page).toHaveURL(/\/w\/acme$/);
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);

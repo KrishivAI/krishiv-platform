@@ -2414,6 +2414,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/search": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The securables whose name holds a text: the exact name first, then the names that start with it. */
+    get: operations["search_names"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/lookup": {
     parameters: {
       query?: never;
@@ -4818,6 +4835,16 @@ export interface components {
       details: Record<string, never>;
       /** @description Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds). */
       columns?: components["schemas"]["CatalogColumn"][];
+    };
+    /**
+     * @description `GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+     *     an empty list, whether or not there is one the caller may not see.
+     */
+    SearchAnswer: {
+      /** @description The matches: the exact name first, then the names that start with the text, then the others, each by name. */
+      items: components["schemas"]["LookupItem"][];
+      /** @description Whether the caller may see more matches than these. A longer text finds them. */
+      more: boolean;
     };
     /** @description GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json. */
     LookupAnswer: {
@@ -16740,6 +16767,82 @@ export interface operations {
       };
     };
   };
+  search_names: {
+    parameters: {
+      query: {
+        /** @description A part of a name, upper and lower case alike. With dots, one to three parts: the last is looked for in the name itself and the ones before it in the names of its schema and catalog. A last part that is empty (`sales.`) finds everything directly in what the others match. */
+        q: string;
+        /** @description Only securables of this kind. */
+        kind?:
+          | "catalog"
+          | "schema"
+          | "table"
+          | "view"
+          | "metric_view"
+          | "materialized_view"
+          | "streaming_table"
+          | "function"
+          | "volume"
+          | "registered_model"
+          | "index"
+          | "model"
+          | "mcp_service"
+          | "space"
+          | "secret";
+        /** @description The most securables to answer. */
+        page_size?: number;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The matches. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SearchAnswer"];
+        };
+      };
+      /** @description `q` is empty, too long or more than three dotted parts, or another value is not valid. */
+      400: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No such securable, or the caller cannot see it. */
+      404: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   lookup_name: {
     parameters: {
       query: {
@@ -21753,9 +21856,9 @@ export interface operations {
   update_backup_schedule: {
     parameters: {
       query?: never;
-      header?: {
-        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-        "If-Match"?: string;
+      header: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`). */
+        "If-Match": string;
         /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
         "X-Krishiv-Csrf"?: string;
       };

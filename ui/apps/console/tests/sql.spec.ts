@@ -1053,7 +1053,10 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
   await page.getByRole("tablist", { name: "Result" }).getByRole("tab", { name: "Plan" }).click();
   await expect(page.getByRole("tabpanel", { name: "Plan" })).toContainText("Query plans are not shown here yet.");
 
-  await page.getByRole("navigation").getByRole("link", { name: "Queries", exact: true }).first().click();
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: "Activity", exact: true })
+    .click();
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
   await grid.getByRole("link", { name: text }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);

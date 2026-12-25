@@ -288,3 +288,6 @@ export function startedText(iso: string, now: number, locale?: string): string {
     : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
   return new Intl.DateTimeFormat(locale, opts).format(t);
 }
+
+/** What a list's action could not do. */
+export type Notice = { title: string; error?: unknown };

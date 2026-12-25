@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
+    // The backup: the schedule's one fixed query with `FOR UPDATE` after it; the health part's fixed text with the
+    // crate's constants in it; and the row count of each table, whose name the server itself quoted.
+    ("crates/platformd/src/backup/routes.rs", "AssertSqlSafe"),
+    ("crates/platformd/src/backup/health.rs", "AssertSqlSafe"),
+    ("crates/platformd/src/backup/dump.rs", "AssertSqlSafe"),
     // `platformd doctor` reads `schema_compat`, the one row that belongs to no organization, in a transaction
     // it rolls back (CLI-n).
     (
@@ -215,6 +220,13 @@ const ALLOWED: &[(&str, &str)] = &[
     // due claims with no holder set and claims and writes each compute under that compute's settings.
     (
         "crates/krishiv-platform-computes/src/claims.rs",
+        ".cross_organization()",
+    ),
+    // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
+    // organization, with no holder set: ids, states and the compute's name. It frees a member's user and writes the
+    // event under that compute's settings.
+    (
+        "crates/krishiv-platform-computes/src/orphans.rs",
         ".cross_organization()",
     ),
     // The sample sweep at start (AO1-5) lists the installs a stopped `platformd` left `installing` in every
@@ -448,6 +460,15 @@ fn cross_organization_entry_points_and_unchecked_sql_are_listed() -> Result<(), 
 /// The files outside the store crate that may build connection options, each with the one pattern it may use, as
 /// [`ALLOWED`] lists them: `::connect(` also matches a `TcpStream::connect(`.
 const ALLOWED_CONNECT: &[(&str, &str)] = &[
+    // The backup worker is a program of its own beside `platformd serve`: it holds one connection as the
+    // cross-organization role (`db.rs`), and `dump.rs` one as the backup role for the snapshot `pg_dump` reads.
+    // `init.rs` and `worker.rs` call `Ledger::connect` of `db.rs`.
+    ("crates/platformd/src/backup/db.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/dump.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/init.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/init.rs", "::connect("),
+    ("crates/platformd/src/backup/worker.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/worker.rs", "::connect("),
     // `platformd serve`'s composition root parses the four database URL files into the `StoreConfig` it hands the
     // store (API1-5); it opens no connection and holds no pool.
     ("crates/platformd/src/serve.rs", "PgConnectOptions"),

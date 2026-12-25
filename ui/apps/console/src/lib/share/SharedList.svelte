@@ -4,15 +4,13 @@
      kind filter kept in the address. The server reads them a page at a time and may stop early, which is said. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { endText } from "#lib/access/ends.ts";
-  import { nameOf } from "#lib/access/model.ts";
+  import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
-  import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -21,6 +19,7 @@
   import { shareKeys } from "./keys.ts";
   import { kindOf } from "./levels.ts";
   import { shares } from "./people.ts";
+  import SharedHead from "./SharedHead.svelte";
   import { kindName, levelWord, pageOf, SHARED_KINDS } from "./words.ts";
 
   let { direction }: { direction: "with_me" | "by_me" } = $props();
@@ -68,24 +67,7 @@
 
 <svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{title}</h1>
-      <p class="muted">{mine ? m.byMeIntro({ ws }) : m.withMeIntro({ ws })}</p>
-    </div>
-  </div>
-  <nav class="row places" aria-label={m.listPlaces()}>
-    <a href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" })}>{m.listFiles()}</a>
-    <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })} aria-current={mine ? undefined : "page"}>
-      {m.withMe()}
-    </a>
-    <a href={resolve("/(app)/w/[ws]/files/shared-by-me", { ws })} aria-current={mine ? "page" : undefined}>
-      {m.byMe()}
-    </a>
-    {#if ACCESS_REQUESTS_SERVED}
-      <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })}>{m.requests()}</a>
-    {/if}
-  </nav>
+  <SharedHead {ws} open={direction} help={mine ? m.byMeHelp() : m.withMeHelp()} />
   <div class="row kinds">
     <label for="{id}-k">{m.listKind()}</label>
     <span class="k-select-wrap">
@@ -167,12 +149,8 @@
 </div>
 
 <style>
-  /* Padding, so that the links are large enough to press and stand clear of what follows. */
-  .places a {
-    padding-block: var(--space-1);
-  }
   .kinds {
-    margin-block: var(--space-2) var(--space-4);
+    margin-block-end: var(--space-4);
   }
   /* A person's name and an access with its end date take a second line before the list has to scroll. */
   .wraps {
