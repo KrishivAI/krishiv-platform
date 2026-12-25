@@ -539,8 +539,11 @@
               </button>
             {/if}
           </div>
-          <fieldset class="k-panel-body n-set n-form" disabled={asSent}>
-            {#if editOpen}{@render readOptions()}{/if}
+          <!-- Not one disabled fieldset: the rows stay within the keyboard's reach while they are as sent. -->
+          <div class="k-panel-body n-form">
+            {#if editOpen}
+              <fieldset class="n-set n-form" disabled={asSent}>{@render readOptions()}</fieldset>
+            {/if}
             {#if usable.isPending}
               <Loading />
             {:else if usable.isError}
@@ -552,7 +555,7 @@
                 <p role="status">{m.reading()}</p>
               {:else if readId === undefined || stale || readFailed}
                 <div class="n-row">
-                  <button class="k-btn k-btn--primary" type="button" onclick={read}>
+                  <button class="k-btn k-btn--primary" type="button" onclick={read} disabled={asSent}>
                     {readId === undefined ? m.read() : m.readAgain()}
                   </button>
                   <span class="n-muted">
@@ -562,7 +565,7 @@
               {/if}
               {@render found()}
             {/if}
-          </fieldset>
+          </div>
         </section>
 
         <section class="k-panel" aria-labelledby="nt-where">
@@ -738,7 +741,7 @@
       {#each plans as c, i (i)}
         {@const b = bad[i]}
         {#if b?.example}
-          <fieldset class="k-callout k-callout--warn n-bad">
+          <fieldset class="k-callout k-callout--warn n-bad" disabled={asSent}>
             <Icon name="warn" />
             <legend class="n-legend">
               <strong>{m.badTitle({ count: b.count, column: c.name, type: c.type })}</strong>
@@ -760,7 +763,8 @@
           </fieldset>
         {/if}
       {/each}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the keyboard scrolls the rows -->
+      <!-- In the tab order, so the keyboard can scroll the rows. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap n-scroll" tabindex="0" role="region" aria-label={m.preview()}>
         <table class="k-grid" aria-label={m.preview()}>
           <thead>
@@ -778,6 +782,7 @@
                     <span class="k-select-wrap n-type">
                       <select
                         class="k-select"
+                        disabled={asSent}
                         aria-label={m.typeOf({ column: c.name })}
                         aria-invalid={(bad[i]?.count ?? 0) > 0 && c.choice !== "empty" ? "true" : undefined}
                         value={c.type}

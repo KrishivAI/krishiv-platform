@@ -222,11 +222,11 @@ const PAGES: {
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 20, overrides: DROPPED_PAGE },
   ...(TABLE_LOADS_SERVED
     ? [
-        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 15 },
+        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 21 },
         {
           path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
           ready: "Load data",
-          controls: 20,
+          controls: 29,
           overrides: {
             "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
               json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
