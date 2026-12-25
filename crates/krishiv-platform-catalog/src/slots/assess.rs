@@ -10,7 +10,8 @@ use jiff::Timestamp;
 /// How often a slot is checked.
 pub const CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// How many checks of a slot count: the write rate and the alerts look no further back.
+/// How many checks of a slot count, up to the newest one with an answer: the write rate and the alerts look no further
+/// back. Checks without an answer after that one do not push it out, so a long outage keeps what was last seen.
 pub const KEPT_CHECKS: usize = 10;
 
 /// This many checks in a row without an answer, and the slot counts as not seen.
@@ -124,7 +125,8 @@ pub enum Alert {
     },
     /// Nobody reads the slot, though its pipeline should.
     Inactive {
-        /// Since when.
+        /// Since then at least: the first of the kept checks that saw no reader, or when the pipeline should have
+        /// started. A longer idle time is not known here, as [`KEPT_CHECKS`] bounds how far back this looks.
         since: Timestamp,
     },
     /// We cannot see this slot. The other alerts then speak of the last time it was seen.
@@ -165,13 +167,12 @@ impl Assessment {
     }
 }
 
-/// What `checks` (oldest first) mean at `now`. Only the last [`KEPT_CHECKS`] count.
+/// What `checks` (oldest first) mean at `now`. The caller passes at least the last [`KEPT_CHECKS`] up to the newest
+/// one with an answer, and every check after it.
 #[must_use]
 pub fn assess(slot: &Slot, checks: &[Check], now: Timestamp) -> Assessment {
-    let checks = last(checks);
-    let seen = checks
-        .iter()
-        .rfind(|check| !matches!(check.outcome, Outcome::Unread));
+    let (checks, unread) = last(checks);
+    let seen = checks.last();
     let write_rate = write_rate(checks);
     let mut alerts = Vec::new();
     match seen.map(|check| check.outcome) {
@@ -186,11 +187,6 @@ pub fn assess(slot: &Slot, checks: &[Check], now: Timestamp) -> Assessment {
         Some(Outcome::Unread) | None => {}
     }
     let last = seen.map(|check| check.at);
-    let unread = checks
-        .iter()
-        .rev()
-        .take_while(|check| matches!(check.outcome, Outcome::Unread))
-        .count();
     if unread >= UNREAD_CHECKS || since(last.unwrap_or(slot.watched_since), now) >= UNREAD_FOR {
         alerts.push(Alert::Unseen { last });
     }
@@ -201,14 +197,14 @@ pub fn assess(slot: &Slot, checks: &[Check], now: Timestamp) -> Assessment {
     }
 }
 
-/// The bytes the source writes in a second, over the last [`KEPT_CHECKS`] of `checks` (oldest first). None with fewer
-/// than two answers. A write position that goes back is another server (a failover, a restore): the rate starts again
-/// there.
+/// The bytes the source writes in a second, over the last [`KEPT_CHECKS`] of `checks` (oldest first) up to the newest
+/// answer. None with fewer than two answers. A write position that goes back is another server (a failover, a restore):
+/// the rate starts again there.
 #[must_use]
 pub fn write_rate(checks: &[Check]) -> Option<u64> {
     let mut first: Option<(Timestamp, u64)> = None;
     let mut newest: Option<(Timestamp, u64)> = None;
-    for check in last(checks) {
+    for check in last(checks).0 {
         let Outcome::Read(reading) = check.outcome else {
             continue;
         };
@@ -223,8 +219,14 @@ pub fn write_rate(checks: &[Check]) -> Option<u64> {
         .checked_div(since(from, to).as_secs())
 }
 
-fn last(checks: &[Check]) -> &[Check] {
-    &checks[checks.len().saturating_sub(KEPT_CHECKS)..]
+/// The last [`KEPT_CHECKS`] up to the newest one with an answer, and how many without one came after it.
+fn last(checks: &[Check]) -> (&[Check], usize) {
+    let end = checks
+        .iter()
+        .rposition(|check| !matches!(check.outcome, Outcome::Unread))
+        .map_or(0, |newest| newest + 1);
+    let kept = &checks[end.saturating_sub(KEPT_CHECKS)..end];
+    (kept, checks.len() - end)
 }
 
 /// The time from `from` to `to`; zero when `to` is earlier.
@@ -485,6 +487,30 @@ mod tests {
             ),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn a_long_outage_keeps_the_alert_and_the_time_last_seen() {
+        let low = Reading {
+            safe_wal_size: Some(GIB.cast_signed()),
+            ..reading()
+        };
+        for (outcome, critical) in [
+            (Outcome::Read(low), "room left"),
+            (Outcome::Gone, "slot gone"),
+        ] {
+            let mut checks = vec![check(0, outcome)];
+            checks.extend((1..=60).map(|minute| check(minute, Outcome::Unread)));
+            let found = alerts(&checks);
+            assert_eq!(found.len(), 2, "{critical}: {found:?}");
+            assert_eq!(found[0].severity(), Severity::Critical, "{critical}");
+            assert_eq!(found[1], Alert::Unseen { last: Some(at(0)) }, "{critical}");
+        }
+        // A slot that never answered has nothing to keep.
+        let never: Vec<Check> = (0..=60)
+            .map(|minute| check(minute, Outcome::Unread))
+            .collect();
+        assert_eq!(alerts(&never), [Alert::Unseen { last: None }]);
     }
 
     #[test]
