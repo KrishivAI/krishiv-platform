@@ -33,7 +33,7 @@ export interface TableColumn<T> extends Column<T> {
   readonly kind?: "lead" | "state" | "num" | "data";
   /** On the `lead` column: where a press anywhere on the row goes. Already resolved. */
   readonly href?: (row: T) => string | undefined;
-  /** Only from 1024 px on, unless the person chose it. */
+  /** Only from 1280 px on, unless the person chose it. */
   readonly wide?: boolean;
 }
 

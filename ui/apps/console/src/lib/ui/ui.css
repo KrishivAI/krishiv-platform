@@ -1348,6 +1348,16 @@ code {
 .k-sort .dir.asc {
   transform: rotate(180deg);
 }
+/* Where the room is short, headings and words wrap; a figure stays in one piece. */
+@media (min-width: 768px) {
+  .k-grid--rows :is(th, td):not(td.num) {
+    padding-block: 4px;
+    white-space: normal;
+  }
+}
+.k-grid--rows .k-sort {
+  text-align: inherit;
+}
 .k-grid--rows td.lead {
   min-width: 16ch;
   white-space: normal;
@@ -1371,11 +1381,13 @@ code {
 .k-grid--rows td.acts {
   position: relative;
 }
-@media (max-width: 1023px) {
-  .k-table-bar .desk {
+@media (max-width: 1279px) {
+  .k-grid--rows .wide {
     display: none;
   }
-  .k-grid--rows .wide {
+}
+@media (max-width: 1023px) {
+  .k-table-bar .desk {
     display: none;
   }
 }
@@ -1411,6 +1423,9 @@ code {
     min-height: 60px;
     padding: 8px 56px 8px 14px;
     border-bottom: 1px solid var(--border);
+  }
+  .k-grid--rows tbody tr:not(:has(> td.acts)) {
+    padding-right: 14px;
   }
   .k-grid--rows tbody tr:last-child {
     border-bottom: 0;
