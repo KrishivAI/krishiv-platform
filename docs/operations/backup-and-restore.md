@@ -52,7 +52,8 @@ The old database is not deleted; the command prints its name.
 
 People sign in, read and query. Until you end the hold, no file of a table or volume is deleted, no schedule fires, and
 no sandbox is destroyed because of the restore, so you can look around and still go back. A sandbox that was open at the
-time of the backup shows as failed, and is destroyed when you end the hold. These things go on:
+time of the backup shows as failed. One that was started after it is not in the restored database, so it is not listed.
+Both are destroyed after you end the hold. These things go on:
 
 - finished statements leave the list of recent statements when their results expire;
 - a job that somebody starts by hand runs, and writes what it writes. Its timeout holds, and a job that keeps failing is
