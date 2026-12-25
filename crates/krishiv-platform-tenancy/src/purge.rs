@@ -47,7 +47,7 @@ macro_rules! tables {
 }
 
 /// The tables that locate no file, each before the tables it refers to.
-const ROWS: [(&str, &str); 78] = tables![
+const ROWS: [(&str, &str); 79] = tables![
     "notebook_presence",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
@@ -130,12 +130,13 @@ const ROWS: [(&str, &str); 78] = tables![
 ];
 
 /// The catalog tree and what hangs on it, each before the tables it refers to: emptied when no object has files.
-const TREE: [(&str, &str); 23] = tables![
+const TREE: [(&str, &str); 24] = tables![
     "branch_tables",
     "branches",
     "commit_log",
     "refused_commits",
     "table_commit_stats",
+    "table_scan_stats",
     "table_quality_state",
     "maintenance_runs",
     "table_loads",
