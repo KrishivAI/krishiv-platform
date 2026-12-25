@@ -1281,10 +1281,6 @@ code {
   overflow-x: auto;
   scrollbar-width: none;
 }
-/* The pages of an entry are links to find, so on a narrow screen they take a second line, not a hidden scroll. */
-.k-page-tabs {
-  flex-wrap: wrap;
-}
 .k-tab {
   position: relative;
   display: inline-flex;
