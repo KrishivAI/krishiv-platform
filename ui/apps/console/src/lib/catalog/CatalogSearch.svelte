@@ -9,7 +9,8 @@
   import * as m from "#lib/i18n/gen/catalog.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { addressOf, lookupQuery, nameParts, PAGE_PREFIX } from "./objects.ts";
+  import { addressOf, PAGE_PREFIX } from "./address.ts";
+  import { lookupQuery, nameParts } from "./objects.ts";
 
   let { ws }: { ws: string } = $props();
 

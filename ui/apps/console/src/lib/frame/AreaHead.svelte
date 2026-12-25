@@ -6,12 +6,12 @@
   /* eslint-disable svelte/no-navigation-without-resolve -- the menu's paths go through consolePath (nav.ts), which applies the base as resolve() does */
   import type { Snippet } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
-  import { ACCESS_TABS } from "#lib/access/model.ts";
+  import { ACCESS_TABS } from "#lib/access/tabs.ts";
   import { waitingQuery } from "#lib/approvals/queries.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { menuLabel } from "#lib/frame/labels.ts";
   import { shownMenu, workspaceBase } from "#lib/frame/menu.ts";
-  import * as a from "#lib/i18n/gen/access.ts";
+  import * as f from "#lib/i18n/gen/frame.ts";
   import { consolePath } from "#lib/nav.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -44,7 +44,7 @@
     ...waitingQuery(ws),
     enabled: entry === "access" && pages.some((p) => p.id === "approvals"),
   }));
-  const VIEW = { members: a.tabMembers, grants: a.tabGrants, explain: a.tabExplain };
+  const VIEW = { members: f.viewMembers, grants: f.viewGrants, explain: f.viewExplain };
   const tabs = $derived(
     pages.flatMap((p) => {
       const href = consolePath(workspaceBase(ws)) + p.path;

@@ -9,12 +9,11 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { kindName, queryable } from "#lib/catalog/kinds.ts";
-  import { addressName, addressParts, droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
-  import ObjectView from "#lib/catalog/ObjectView.svelte";
+  import { addressName, addressParts } from "#lib/catalog/address.ts";
+  import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ShareActions from "#lib/share/ShareActions.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -72,6 +71,8 @@
   const deletedPage = () => import("#lib/catalog/DeletedPage.svelte");
   const newTablePage = () => import("#lib/catalog/NewTablePage.svelte");
   const folderView = () => import("#lib/catalog/FolderView.svelte");
+  const objectView = () => import("#lib/catalog/ObjectView.svelte");
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
 </script>
 
 <svelte:head>
@@ -110,7 +111,11 @@
       {#snippet actions()}
         {#if found}
           {@const object = `${found.kind}/${found.id}`}
-          {#key object}<ShareActions {ws} {object} name={found.full_name} />{/key}
+          <Lazy load={shareActions}>
+            {#snippet children(ShareActions)}
+              {#key object}<ShareActions {ws} {object} name={found.full_name} />{/key}
+            {/snippet}
+          </Lazy>
           {#if canQuery}
             <!-- eslint-disable svelte/no-navigation-without-resolve -- the SQL page resolved, plus the table to start from -->
             <a
@@ -167,14 +172,17 @@
       <ErrorState read error={lookup.error} title={m.objectNotFound()} onRetry={() => lookup.refetch()} />
     {:else if found.kind === "catalog" || found.kind === "schema"}
       {@const kind = found.kind}
-      <!-- Its own chunk: a table's page, the one opened most, does not load it. -->
       <Lazy load={folderView} loading={Loading}>
         {#snippet children(FolderView)}
           {#key found.id}<FolderView {ws} {kind} id={found.id} parts={segments} />{/key}
         {/snippet}
       </Lazy>
     {:else}
-      {#key found.id}<ObjectView {ws} id={found.id} />{/key}
+      <Lazy load={objectView} loading={Loading}>
+        {#snippet children(ObjectView)}
+          {#key found.id}<ObjectView {ws} id={found.id} />{/key}
+        {/snippet}
+      </Lazy>
     {/if}
   </div>
 {/if}

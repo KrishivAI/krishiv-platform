@@ -12,7 +12,7 @@
   import * as m from "#lib/i18n/gen/sql.ts";
   import type { IconName } from "#lib/ui/icons.ts";
   import { foreignSchemasQuery, foreignTablesQuery } from "./external.ts";
-  import { addressOf } from "./objects.ts";
+  import { addressOf } from "./address.ts";
   import { qualified } from "./names.ts";
   import {
     catalogsQuery,

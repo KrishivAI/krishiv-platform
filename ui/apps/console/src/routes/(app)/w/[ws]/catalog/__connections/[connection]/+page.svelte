@@ -7,7 +7,6 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import ConnectionCheck from "#lib/catalog/ConnectionCheck.svelte";
   import { connectionQuery, connectionSessionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import * as c from "#lib/i18n/gen/catalog.ts";
@@ -15,10 +14,13 @@
   import * as f from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const check = () => import("#lib/catalog/ConnectionCheck.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -83,7 +85,9 @@
       ]}
     />
     <div class="stack">
-      {#if CONNECTION_TEST_SERVED}{#key id}<ConnectionCheck {ws} {id} />{/key}{/if}
+      {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>
+            {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} />{/snippet}
+          </Lazy>{/key}{/if}
       {#if limits.length > 0}
         <section>
           <h2>{m.limits()}</h2>

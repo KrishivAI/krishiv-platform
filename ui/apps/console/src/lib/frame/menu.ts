@@ -67,48 +67,6 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
   { id: "settings", icon: "sliders", path: "/settings", group: "manage" },
 ];
 
-/** The groups of "+ New", in order. */
-export const NEW_GROUPS = ["explore", "data", "run"] as const;
-export type NewGroup = (typeof NEW_GROUPS)[number];
-
-/**
- * What the page a person is on hands to the page "+ New" opens: `from`, a table to start from, or `into`, the schema
- * the new object goes to. Both are dotted names, as `addressName` writes them, in the address (`?from=`, `?into=`).
- */
-export type Origin = { from?: string; into?: string };
-
-/** "+ New": each entry only with the right to create it; `create` is the capability report's kind. */
-export type NewEntry = { create: string; path: string; group: NewGroup; takes?: keyof Origin };
-export const NEW_MENU: readonly NewEntry[] = [
-  { create: "query", path: "/sql", group: "explore", takes: "from" },
-  { create: "notebook", path: "/files?new=notebook", group: "explore", takes: "from" },
-  { create: "dashboard", path: "/dashboards?new=dashboard", group: "explore", takes: "from" },
-  { create: "file", path: "/files?new=file", group: "explore" },
-  { create: "ingest", path: "/ingest/new", group: "data", takes: "into" },
-  { create: "table", path: "/catalog/__new-table", group: "data", takes: "into" },
-  { create: "catalog", path: "/catalog?new=catalog", group: "data" },
-  { create: "connection", path: "/catalog/__connect", group: "data" },
-  { create: "job", path: "/jobs/new", group: "run", takes: "from" },
-  { create: "pipeline", path: "/pipelines/new", group: "run", takes: "from" },
-  { create: "alert", path: "/alerts/new", group: "run", takes: "from" },
-  { create: "compute", path: "/computes/new", group: "run" },
-];
-
-/** The "+ New" kinds whose page reads its `takes` parameter. Add a kind here with the page that reads it. */
-export const FILLED_IN: ReadonlySet<string> = new Set(["table"]);
-
-/** What an entry takes from the page a person is on, or nothing when its page would not read it. */
-export function takenBy(e: NewEntry, origin: Origin): string | undefined {
-  return e.takes && FILLED_IN.has(e.create) ? origin[e.takes] : undefined;
-}
-
-/** The address an entry opens, with what it takes from the page a person is on. */
-export function newPath(e: NewEntry, origin: Origin): string {
-  const name = takenBy(e, origin);
-  if (!e.takes || name === undefined) return e.path;
-  return `${e.path}${e.path.includes("?") ? "&" : "?"}${e.takes}=${encodeURIComponent(name)}`;
-}
-
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
  * an area whose page ships in a later release (pipelines): its entry
@@ -149,15 +107,9 @@ export const NEW_PAGES: ReadonlySet<string> = new Set([
   ...(TABLE_LOADS_SERVED ? ["table"] : []),
 ]);
 
-/** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
-export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {
-  const set = new Set(ids ?? []);
-  return entries.filter((e) => set.has(id(e)));
-}
-
-/** The entries that have a page in this console build. */
-export function withPages<T>(entries: readonly T[], pages: ReadonlySet<string>, id: (e: T) => string): T[] {
-  return entries.filter((e) => pages.has(id(e)));
+/** The kinds of "+ New" a person may make here: what the capability report allows and this build has a page for. */
+export function newKinds(create: readonly string[] | undefined): string[] {
+  return (create ?? []).filter((kind) => NEW_PAGES.has(kind));
 }
 
 /**

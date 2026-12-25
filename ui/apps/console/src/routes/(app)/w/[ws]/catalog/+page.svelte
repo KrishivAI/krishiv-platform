@@ -9,7 +9,6 @@
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
-  import CatalogSearch from "#lib/catalog/CatalogSearch.svelte";
   import { branchesQuery } from "#lib/catalog/branches.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
@@ -21,6 +20,7 @@
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -48,6 +48,7 @@
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canConnect = $derived(caps.data?.create.includes("connection") ?? false);
   const phone = new MediaQuery("(max-width: 767px)");
+  const search = () => import("#lib/catalog/CatalogSearch.svelte");
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 </script>
 
@@ -74,7 +75,9 @@
   </PageHead>
 
   {#if phone.current}
-    <div class="find"><CatalogSearch {ws} /></div>
+    <div class="find">
+      <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
+    </div>
   {/if}
 
   {#if catalogs.isPending}

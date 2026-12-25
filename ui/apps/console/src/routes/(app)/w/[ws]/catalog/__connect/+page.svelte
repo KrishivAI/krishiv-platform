@@ -12,7 +12,6 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import ConnectionCheck from "#lib/catalog/ConnectionCheck.svelte";
   import {
     catalogNameOk,
     connectionBody,
@@ -32,10 +31,13 @@
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Field from "#lib/ui/Field.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const check = () => import("#lib/catalog/ConnectionCheck.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const uid = $props.id();
@@ -237,7 +239,9 @@
   {:else}
     <div class="stack x-form">
       <p><strong>{connection.data.name}</strong></p>
-      {#if CONNECTION_TEST_SERVED}{#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}{/if}
+      {#if CONNECTION_TEST_SERVED}{#key chosen}<Lazy load={check}>
+            {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} id={chosen} />{/snippet}
+          </Lazy>{/key}{/if}
       <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
         <fieldset class="stack" disabled={register.isPending}>
           <div class="k-form-row">

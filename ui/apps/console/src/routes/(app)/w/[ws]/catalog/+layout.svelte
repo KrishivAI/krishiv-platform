@@ -8,10 +8,10 @@
   import { page } from "$app/state";
   import type { Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import CatalogSearch from "#lib/catalog/CatalogSearch.svelte";
-  import CatalogTree from "#lib/catalog/CatalogTree.svelte";
-  import { addressParts, PAGE_PREFIX } from "#lib/catalog/objects.ts";
+  import { addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
+  import { loadPart } from "#lib/nav.ts";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -19,6 +19,11 @@
   const ws = $derived(page.params.ws ?? "");
   const beside = new MediaQuery("(min-width: 1024px)");
   const drawer = new MediaQuery("(min-width: 768px) and (max-width: 1023px)");
+  const search = () => import("#lib/catalog/CatalogSearch.svelte");
+  const tree = () => import("#lib/catalog/CatalogTree.svelte");
+  // What stands beside the page is asked for with it; a part that does not load says so in its place.
+  if (beside.current || drawer.current) void loadPart(search).catch(() => undefined);
+  if (beside.current) void loadPart(tree).catch(() => undefined);
   /** The names of the page shown; a registered database stands in the tree like a catalog, other pages do not. */
   const at = $derived.by(() => {
     const parts = addressParts(page.url.pathname).filter((p) => p !== "");
@@ -39,8 +44,12 @@
 {#if beside.current}
   <div class="ex">
     <div class="side">
-      <CatalogSearch {ws} />
-      <CatalogTree {ws} {at} {kind} />
+      <div class="field">
+        <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
+      </div>
+      <Lazy load={tree}>
+        {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
+      </Lazy>
     </div>
     <div class="page">{@render children()}</div>
   </div>
@@ -50,7 +59,9 @@
       <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (open = true)}>
         <Icon name="db" />{m.browse()}
       </button>
-      <div class="find"><CatalogSearch {ws} /></div>
+      <div class="field find">
+        <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
+      </div>
     </div>
     {#if open}
       <dialog bind:this={dialog} class="drawer" aria-label={m.explorerTitle()} onclose={() => (open = false)}>
@@ -60,7 +71,9 @@
             <Icon name="x" />
           </button>
         </header>
-        <CatalogTree {ws} {at} {kind} />
+        <Lazy load={tree}>
+          {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
+        </Lazy>
       </dialog>
     {/if}
   {/if}
@@ -93,6 +106,10 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-6);
     border-bottom: 1px solid var(--border);
+  }
+  /* The field's place is kept while its code loads. */
+  .field {
+    min-height: 40px;
   }
   .find {
     flex: 1;

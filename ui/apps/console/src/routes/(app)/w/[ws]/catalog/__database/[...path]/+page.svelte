@@ -9,16 +9,22 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import ForeignView from "#lib/catalog/ForeignView.svelte";
-  import { addressName, addressParts, lookupQuery } from "#lib/catalog/objects.ts";
+  import { addressName, addressParts } from "#lib/catalog/address.ts";
+  import { lookupQuery } from "#lib/catalog/objects.ts";
   import * as c from "#lib/i18n/gen/catalog.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { loadPart } from "#lib/nav.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  // Asked for with the page, not after its first answer.
+  const view = () => import("#lib/catalog/ForeignView.svelte");
+  void loadPart(view).catch(() => undefined);
 
   const ws = $derived(page.params.ws ?? "");
   const parts = $derived(addressParts(page.url.pathname).slice(1));
@@ -78,6 +84,8 @@
   {:else if lookup.isError || !found}
     <ErrorState read error={lookup.error} onRetry={() => lookup.refetch()} />
   {:else}
-    {#key found.id}<ForeignView {ws} cat={found.id} {parts} />{/key}
+    {#key found.id}<Lazy load={view} loading={Loading}>
+        {#snippet children(ForeignView)}<ForeignView {ws} cat={found.id} {parts} />{/snippet}
+      </Lazy>{/key}
   {/if}
 </div>

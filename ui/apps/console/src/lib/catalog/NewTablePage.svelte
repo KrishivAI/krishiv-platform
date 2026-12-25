@@ -42,7 +42,8 @@
     startLoad,
     type LoadRequest,
   } from "#lib/catalog/loads.ts";
-  import { addressOf, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
+  import { addressOf } from "#lib/catalog/address.ts";
+  import { lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { cellText } from "#lib/catalog/sample.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";

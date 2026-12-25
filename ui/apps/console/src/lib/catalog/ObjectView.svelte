@@ -22,18 +22,9 @@
   import Facts from "#lib/ui/Facts.svelte";
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
-  import {
-    addressOf,
-    branchable,
-    detailRows,
-    HAS_COLUMNS,
-    keepsVersions,
-    nameParts,
-    SAMPLED,
-    setComment,
-  } from "./objects.ts";
+  import { addressOf } from "./address.ts";
+  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { metricDefinition, withoutDefinition } from "./metricview.ts";
-  import SampleView from "./SampleView.svelte";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
 
@@ -161,6 +152,7 @@
 
   // Loaded when first shown.
   const filesView = () => import("./FilesView.svelte");
+  const sampleView = () => import("./SampleView.svelte");
   const metricView = () => import("./MetricView.svelte");
   const historyView = () => import("./HistoryView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
@@ -221,7 +213,11 @@
             <section class="k-panel" aria-labelledby="o-sample">
               <div class="k-panel-head"><h2 id="o-sample">{m.tabSample()}</h2></div>
               <div class="k-panel-body">
-                <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} first={6} />
+                <Lazy load={sampleView} loading={Loading}>
+                  {#snippet children(SampleView)}
+                    <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} first={6} />
+                  {/snippet}
+                </Lazy>
               </div>
             </section>
           {/if}
@@ -317,7 +313,11 @@
         {/snippet}
       </Lazy>
     {:else if tab === "sample"}
-      <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} />
+      <Lazy load={sampleView} loading={Loading}>
+        {#snippet children(SampleView)}
+          <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} />
+        {/snippet}
+      </Lazy>
     {:else}
       <Lazy load={grantsView} loading={Loading}>
         {#snippet children(GrantsView)}
