@@ -43,6 +43,7 @@ use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{ApiJson, Audit, HttpError, Listener, Method, RouteEntry, store_cause};
 use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision};
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
+use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_mcp::internal::MCP_ROLE;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
@@ -279,6 +280,8 @@ pub(crate) struct SessionAccess {
     store: Store,
     decisions: DecisionStatements,
     authority: Option<Arc<InstallAuthority>>,
+    /// Signs the gateway's tokens (`crate::gateway_token`); empty until [`Self::with_signer`] and before `init`.
+    pub(crate) signer: SignerSlot,
 }
 
 impl SessionAccess {
@@ -293,7 +296,13 @@ impl SessionAccess {
             decisions: DecisionStatements::new(store.clone(), clock),
             store,
             authority,
+            signer: SignerSlot::default(),
         }
+    }
+
+    /// With the signer in `signer` for the gateway's tokens.
+    pub(crate) fn with_signer(self, signer: SignerSlot) -> Self {
+        Self { signer, ..self }
     }
 
     /// The name of this install's statements program; `None` before `init` or without an authority.

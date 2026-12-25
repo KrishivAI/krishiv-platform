@@ -656,6 +656,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.device_approve", &["approve_device_request"]),
     action("token.device_deny", &["deny_device_request"]),
     action("token.exchange", &[]),
+    action("token.gateway", &["create_gateway_token"]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),

@@ -2,25 +2,34 @@
 // Copyright 2026 Krishiv AI
 //! `POST /internal/compute/v1/access:check` on the compute-internal listener (ACC-1; Postgres): who may open a
 //! session on a compute, each refusal's reason, and the record of a refused `RUN`; and the grant of a session: its
-//! open, renewal, close and sweep.
+//! open, renewal, close and sweep, and its exchange for a token of the AI gateway.
 
 use std::error::Error;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode, header};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::FrameConfig;
 use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
 use krishiv_platform_identity::authority::{Authority, ROLE_STATEMENTS};
+use krishiv_platform_identity::compute_token::SignerSlot;
+use krishiv_platform_identity::signer::Signer;
+use krishiv_platform_identity::throttle::ActAsLimits;
+use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_store::queue::housekeeping::{ExpiredSessionGrants, Step, Work as _};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, OrgId, PersonId, PlatformId as _, WorkspaceId};
-use platformd::compute_internal::router;
+use platformd::compute_internal::{router, router_with_exchange};
 use platformd::install_authority::InstallAuthority;
+use platformd::statement_exchange::Exchange;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -1147,5 +1156,308 @@ async fn an_expired_sessions_id_opened_again_is_another_session() -> TestResult 
     w.sweep().await?;
     assert_eq!(w.events().await?.len(), 4);
     assert!(w.hashes().await?.is_empty());
+    Ok(())
+}
+
+const GATEWAY: &str = "/internal/compute/v1/identity/gateway-token";
+const QUERY: &str = "01980000-0000-7000-8000-000000000001";
+
+/// A folder for a signer's keys, removed at the end.
+struct KeyDir(PathBuf);
+
+impl KeyDir {
+    fn new() -> Result<Self, std::io::Error> {
+        let dir = std::env::temp_dir().join(format!("platformd-gateway-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for KeyDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A `token.gateway` record: the principal, the outcome, the reason, the compute, the session, the query, and the
+/// whole row as text.
+type Exchanged = (
+    Option<String>,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
+impl World {
+    /// The listener for a token of `member`, with a signer when `signs`.
+    fn signing_app(&self, member: Uuid, signs: bool) -> Result<Router, Box<dyn Error>> {
+        let slot = SignerSlot::default();
+        if signs {
+            let dir = KeyDir::new()?;
+            let (signer, _) = Signer::load_or_create(&dir.0, SystemTime::now())?;
+            slot.put(Arc::new(signer));
+        }
+        let verifier = Fixed(json!({
+            "aud": COMPUTE_INTERNAL_AUDIENCE,
+            "kind": "compute",
+            "member_id": member,
+            "workspace_id": self.ws,
+            "org_id": self.org,
+        }));
+        let exchange = Exchange {
+            store: self.db.store.clone(),
+            keys: PlatformKeys::new(),
+            signer: slot,
+            issuer: Arc::from("http://127.0.0.1:7400"),
+            limits: Arc::new(ActAsLimits::default()),
+            metrics: Arc::new(Metrics::new()),
+        };
+        Ok(router_with_exchange(
+            &self.db.store,
+            verifier,
+            FrameConfig::default(),
+            exchange,
+        )?)
+    }
+
+    fn exchange(&self, id: &str) -> Value {
+        json!({
+            "compute_id": self.compute_id(),
+            "session_id": SESSION,
+            "grant_id": id,
+            "query_id": QUERY,
+            "lifetime_seconds": 60,
+        })
+    }
+
+    /// The `token.gateway` records, oldest first.
+    async fn exchanges(&self) -> Result<Vec<Exchanged>, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(sqlx::query_as(
+            "SELECT principal_id, outcome, reason_class, compute_id, session_id, query_id, r::text \
+             FROM audit_records r WHERE workspace_id = $1 AND action = 'token.gateway' ORDER BY at, id",
+        )
+        .bind(self.ws)
+        .fetch_all(&mut admin)
+        .await?)
+    }
+
+    /// Exchanges `id` and checks that the answer is a final refusal for `reason`, with one record more.
+    async fn refuses(&self, app: &Router, id: &str, reason: &str) -> TestResult {
+        let before = self.exchanges().await?.len();
+        let (status, answer) = post(app, GATEWAY, &self.exchange(id)).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{reason}: {answer}");
+        assert_eq!(answer["error"]["details"], json!({ "reason": reason }));
+        let records = self.exchanges().await?;
+        assert_eq!(records.len(), before + 1, "{reason}: {records:?}");
+        let last = records
+            .iter()
+            .filter(|r| r.1 == "denied" && r.2.as_deref() == Some(reason))
+            .count();
+        assert!(last > 0, "{reason}: {records:?}");
+        assert!(!format!("{records:?}").contains(id), "{reason}: the grant");
+        Ok(())
+    }
+}
+
+/// The claims of a token, unverified.
+fn claims_of(token: &str) -> Result<Value, Box<dyn Error>> {
+    let payload = token.split('.').nth(1).ok_or("no payload")?;
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload)?)?)
+}
+
+#[tokio::test]
+async fn a_live_grant_gives_a_gateway_token_and_one_record() -> TestResult {
+    let w = world().await?;
+    let app = w.signing_app(w.member, true)?;
+    let id = grant_id(ask(&app, &granting(w.token(w.asha, "oidc"))).await?)?;
+    let request = HttpRequest::post(GATEWAY)
+        .header(header::AUTHORIZATION, "Bearer good")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(w.exchange(&id).to_string()))?;
+    let response = app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .ok_or("no Cache-Control")?,
+        "no-store"
+    );
+    let answer: Value = serde_json::from_slice(&to_bytes(response.into_body(), 1 << 16).await?)?;
+    assert_eq!(answer["expires_in_seconds"], 60);
+    let token = answer["token"].as_str().ok_or("no token")?;
+    let claims = claims_of(token)?;
+    let workspace = WorkspaceId::from_uuid(w.ws);
+    assert_eq!(claims["aud"], format!("krishiv:ws:{workspace}:gateway"));
+    assert_eq!(claims["principal_kind"], "person");
+    assert!(claims.get("actor").is_none() && claims.get("delegated_by").is_none());
+
+    let records = w.exchanges().await?;
+    let [record] = records.as_slice() else {
+        return Err(format!("not one record: {records:?}").into());
+    };
+    assert_eq!(
+        record.0,
+        Some(PersonId::from_uuid(w.asha).to_string()),
+        "the principal"
+    );
+    assert_eq!((record.1.as_str(), &record.2), ("allowed", &None));
+    let compute = ComputeId::from_uuid(w.compute).to_string();
+    assert_eq!(record.3.as_deref(), Some(compute.as_str()));
+    assert_eq!(record.4.as_deref(), Some(SESSION));
+    assert_eq!(record.5.as_deref(), Some(QUERY));
+    assert!(!record.6.contains(&id) && !record.6.contains(token));
+    assert!(w.records().await?.is_empty(), "no `compute.run` record");
+
+    let long = with(w.exchange(&id), "lifetime_seconds", json!(86_400));
+    let (status, answer) = post(&app, GATEWAY, &long).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["expires_in_seconds"], 900, "the limit");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_program_sessions_gateway_token_names_who_acts() -> TestResult {
+    let w = world().await?;
+    let app = w.signing_app(w.member, true)?;
+    w.mcp_token("j1", w.asha, 600).await?;
+    w.sign_in(w.asha, CLIENT_UUID).await?;
+    let id = grant_id(ask(&app, &granting(w.program(w.asha, "j1"))).await?)?;
+    w.exec(
+        "UPDATE session_grants SET delegated_by = 'spiffe://o/platformd/mcp' \
+         WHERE org_id = $1 AND workspace_id = $2",
+        &[],
+    )
+    .await?;
+    let (status, answer) = post(&app, GATEWAY, &w.exchange(&id)).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let claims = claims_of(answer["token"].as_str().ok_or("no token")?)?;
+    assert_eq!(claims["actor"], CLIENT);
+    assert_eq!(claims["delegated_by"], "spiffe://o/platformd/mcp");
+
+    w.exec(
+        "UPDATE oauth_consents SET expires_at = now() - interval '1 second' \
+         WHERE org_id = $1 AND workspace_id = $2",
+        &[],
+    )
+    .await?;
+    w.refuses(&app, &id, "token_not_live").await
+}
+
+#[tokio::test]
+async fn an_exchange_decides_again_each_time() -> TestResult {
+    let w = world().await?;
+    let app = w.signing_app(w.member, true)?;
+    w.grant_run(w.mira).await?;
+    let id = grant_id(ask(&app, &granting(w.token(w.mira, "oidc"))).await?)?;
+    let ok = post(&app, GATEWAY, &w.exchange(&id)).await?;
+    assert_eq!(ok.0, StatusCode::OK, "{}", ok.1);
+    w.exec(
+        "DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 AND grantee_id = $3",
+        &[w.mira],
+    )
+    .await?;
+    w.refuses(&app, &id, "no_run").await?;
+    w.exec(
+        "DELETE FROM workspace_members WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3",
+        &[w.mira],
+    )
+    .await?;
+    w.refuses(&app, &id, "deactivated").await?;
+    assert!(w.records().await?.is_empty(), "no `compute.run` record");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_grant_asks_for_a_renewal_and_then_ends() -> TestResult {
+    let w = world().await?;
+    let app = w.signing_app(w.member, true)?;
+    let id = grant_id(ask(&app, &granting(w.token(w.asha, "oidc"))).await?)?;
+    w.exec(
+        "UPDATE session_grants SET renewed_at = renewed_at - interval '11 minutes' \
+         WHERE org_id = $1 AND workspace_id = $2",
+        &[],
+    )
+    .await?;
+    let (status, answer) = post(&app, GATEWAY, &w.exchange(&id)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    let records = w.exchanges().await?;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].2.as_deref(), Some("grant_not_renewed"));
+
+    let renewed = post(&app, RENEW, &w.renewal(w.asha, &id)).await?;
+    assert_eq!(outcome(&renewed), ALLOWED);
+    let again = post(&app, GATEWAY, &w.exchange(&id)).await?;
+    assert_eq!(again.0, StatusCode::OK, "after a renewal: {}", again.1);
+
+    w.a_day_later().await?;
+    w.refuses(&app, &id, "unknown_grant").await
+}
+
+#[tokio::test]
+async fn a_gateway_token_needs_the_members_own_open_grant() -> TestResult {
+    let w = world().await?;
+    let app = w.signing_app(w.member, true)?;
+    let id = grant_id(ask(&app, &granting(w.token(w.asha, "oidc"))).await?)?;
+    w.refuses(&app, "nonsense", "unknown_grant").await?;
+    let unnamed = w.exchanges().await?;
+    assert!(unnamed.iter().all(|r| r.0.is_none()), "{unnamed:?}");
+
+    let other = Uuid::new_v4();
+    w.exec(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+         accepts_new, address) VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true, '127.0.0.1:15004')",
+        &[other, w.compute],
+    )
+    .await?;
+    w.refuses(&w.signing_app(other, true)?, &id, "unknown_grant")
+        .await?;
+
+    let body = w.exchange(&id);
+    let collector = post(&w.app("collector", None)?, GATEWAY, &body).await?;
+    assert_eq!(collector.0, StatusCode::FORBIDDEN, "{}", collector.1);
+    let request = HttpRequest::post(GATEWAY)
+        .header(header::AUTHORIZATION, "Bearer a-persons-token")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))?;
+    let person = app.clone().oneshot(request).await?;
+    assert_eq!(person.status(), StatusCode::UNAUTHORIZED);
+
+    post(&app, CLOSE, &w.closing()).await?;
+    w.refuses(&app, &id, "unknown_grant").await
+}
+
+#[tokio::test]
+async fn an_exchange_that_cannot_be_decided_or_signed_writes_nothing() -> TestResult {
+    let w = world().await?;
+    let app = w.signing_app(w.member, true)?;
+    let id = grant_id(ask(&app, &granting(w.token(w.asha, "oidc"))).await?)?;
+    let body = w.exchange(&id);
+    for bad in [
+        with(body.clone(), "session_id", json!("s1")),
+        with(body.clone(), "query_id", json!("")),
+        with(body.clone(), "query_id", json!("a b")),
+        with(body.clone(), "query_id", json!("a".repeat(129))),
+        with(body.clone(), "lifetime_seconds", json!(0)),
+    ] {
+        let (status, answer) = post(&app, GATEWAY, &bad).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {answer}");
+    }
+    let elsewhere = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(w.ws),
+        ComputeId::from_uuid(Uuid::new_v4())
+    );
+    let elsewhere = with(body.clone(), "compute_id", json!(elsewhere));
+    let (status, answer) = post(&app, GATEWAY, &elsewhere).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "another compute: {answer}");
+    let unsigned = post(&w.signing_app(w.member, false)?, GATEWAY, &body).await?;
+    assert_eq!(unsigned.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(w.exchanges().await?.is_empty());
     Ok(())
 }

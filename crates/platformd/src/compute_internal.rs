@@ -4,7 +4,8 @@
 //! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the Iceberg
 //! REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
 //! statement's owner (`crate::act_as`), [`ACCESS_CHECK`], which says whether a session may open on the member, the
-//! renewal and the close of a session's grant (`crate::session_grants`), and records ingest (`records:ingest`, a member's collector posting its query events:
+//! renewal and the close of a session's grant (`crate::session_grants`), its exchange for a token of the AI gateway
+//! (`crate::gateway_token`), and records ingest (`records:ingest`, a member's collector posting its query events:
 //! `krishiv_platform_records::serve`).
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
@@ -24,8 +25,8 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds [`ACCESS_CHECK`], [`RENEW_GRANT`], [`CLOSE_GRANT`] and `records:ingest`; the catalog is a protocol root, so the frame gives it the
-//! support id, the deadline and the body limit.
+//! The table holds [`ACCESS_CHECK`], [`RENEW_GRANT`], [`CLOSE_GRANT`], [`GATEWAY_TOKEN`] and `records:ingest`; the
+//! catalog is a protocol root, so the frame gives it the support id, the deadline and the body limit.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -51,6 +52,7 @@ use serde_json::Value;
 
 use crate::access_check::{ACCESS_CHECK, SessionAccess, check_access};
 use crate::act_as::iceberg_internal;
+use crate::gateway_token::{GATEWAY_TOKEN, create_gateway_token};
 use crate::install_authority::InstallAuthority;
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::program_engine::Assertions;
@@ -109,7 +111,8 @@ pub fn router_with_exchange(
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
-        SessionAccess::new(store.clone(), Arc::new(SystemClock), None),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), None)
+            .with_signer(exchange.signer.clone()),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -132,7 +135,7 @@ pub(crate) fn router_over(
     let catalog =
         iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
     let mut entries = ingest_entries();
-    entries.extend([&ACCESS_CHECK, &RENEW_GRANT, &CLOSE_GRANT]);
+    entries.extend([&ACCESS_CHECK, &RENEW_GRANT, &CLOSE_GRANT, &GATEWAY_TOKEN]);
     let table = RouteTable::new(entries).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
@@ -140,7 +143,8 @@ pub(crate) fn router_over(
     let router = ApiRouter::internal(table, Listener::ComputeInternal, auth)?
         .mount(&ACCESS_CHECK, check_access)?
         .mount(&RENEW_GRANT, renew_grant)?
-        .mount(&CLOSE_GRANT, close_grant)?;
+        .mount(&CLOSE_GRANT, close_grant)?
+        .mount(&GATEWAY_TOKEN, create_gateway_token)?;
     let mut router = mount_ingest(router, ingest)?.protocol(protocol)?;
     if let Some(exchange) = exchange {
         router = router.protocol(statement_exchange::protocol(exchange))?;
@@ -165,6 +169,7 @@ pub(crate) struct Parts<'a> {
 pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, ServeError> {
     let issuer: Arc<str> = Arc::from(format!("http://{bound}"));
     parts.assertions.issued_at(Arc::clone(&issuer));
+    let access = parts.access.with_signer(parts.signer.clone());
     let exchange = Exchange {
         store: parts.store,
         keys: parts.keys.clone(),
@@ -176,7 +181,7 @@ pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, S
     let (state, config) = (parts.state, FrameConfig::default());
     router_over(
         state,
-        parts.access,
+        access,
         parts.ingest,
         parts.keys,
         config,

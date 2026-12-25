@@ -36,6 +36,7 @@ pub mod mcp_tokens;
 
 mod cli;
 pub mod ext;
+mod gateway_token;
 mod member_admin;
 pub mod migrate;
 mod mounts;
@@ -118,6 +119,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.push(&access_check::ACCESS_CHECK);
     entries.extend([&session_grants::RENEW_GRANT, &session_grants::CLOSE_GRANT]);
+    entries.push(&gateway_token::GATEWAY_TOKEN);
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.

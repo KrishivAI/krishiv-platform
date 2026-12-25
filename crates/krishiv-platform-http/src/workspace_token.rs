@@ -20,6 +20,11 @@
 //! sandbox's identity". `iss`, `iat`, `exp` and `jti` are the signer's to add. No token carries the role `operator`,
 //! a grant or a secret.
 //!
+//! **The gateway's token** is another type, [`GatewayClaims`], with an audience of its own ([`gateway_audience`]): no
+//! engine takes it, and the AI gateway takes no other. It has `sub`, `org_id`, `workspace_id`, the principal's kind from
+//! the directory as `principal_kind`, and, for a session a program opened, `actor` and `delegated_by`. The kind is not
+//! named `kind`, which stays a sandbox's, and there is no `role`: the gateway decides from the principal's grants.
+//!
 //! `sub` is the principal's id as bare UUID text, what the statement path sends as `x-krishiv-act-as-user`: the
 //! engine knows a person by that text, so a second form would make two people of one.
 
@@ -39,6 +44,13 @@ pub const KIND_SANDBOX: &str = "sandbox";
 #[must_use]
 pub fn workspace_audience(workspace: WorkspaceId) -> String {
     format!("krishiv:ws:{workspace}")
+}
+
+/// The audience of the AI gateway in a workspace: `krishiv:ws:<workspace id>:gateway`. It starts with
+/// [`workspace_audience`]'s text, so both are compared whole.
+#[must_use]
+pub fn gateway_audience(workspace: WorkspaceId) -> String {
+    format!("krishiv:ws:{workspace}:gateway")
 }
 
 /// The audience of the statement token for `compute` of `workspace`: `krishiv:cmp:<workspace>/<compute>`. Never
@@ -157,6 +169,54 @@ impl WorkspaceClaims {
     }
 }
 
+/// The kind of the principal of a gateway token, as the directory has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayPrincipal {
+    /// A person.
+    Person,
+    /// A service principal.
+    Service,
+    /// An agent.
+    Agent,
+}
+
+/// The claims of a token for the AI gateway (see the module documentation), without the signer's own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GatewayClaims {
+    aud: String,
+    sub: String,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    principal_kind: GatewayPrincipal,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    actor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delegated_by: Option<String>,
+}
+
+impl GatewayClaims {
+    /// `subject` at the gateway; `actor` is the OAuth client and `delegated_by` the program its session was opened
+    /// through.
+    #[must_use]
+    pub fn new(
+        subject: Subject,
+        principal_kind: GatewayPrincipal,
+        actor: Option<String>,
+        delegated_by: Option<String>,
+    ) -> Self {
+        Self {
+            aud: gateway_audience(subject.workspace_id),
+            sub: subject.principal_id.to_string(),
+            org_id: subject.org_id,
+            workspace_id: subject.workspace_id.as_uuid(),
+            principal_kind,
+            actor,
+            delegated_by,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::error::Error;
@@ -216,6 +276,35 @@ mod tests {
         let mut text = serde_json::to_value(attempt())?;
         text["added_later"] = json!(1);
         assert_eq!(serde_json::from_value::<JobAttempt>(text)?, attempt());
+        Ok(())
+    }
+
+    #[test]
+    fn a_gateway_token_is_for_the_gateway_alone_and_names_who_acts() -> Result<(), Box<dyn Error>> {
+        let of = |kind, actor: Option<&str>, by: Option<&str>| {
+            let own = |name: Option<&str>| name.map(ToOwned::to_owned);
+            serde_json::to_value(GatewayClaims::new(subject(), kind, own(actor), own(by)))
+        };
+        let mut want = json!({
+            "aud": "krishiv:ws:ws_00000000000000000000000002:gateway",
+            "sub": WHO.to_string(),
+            "org_id": ORG,
+            "workspace_id": WS,
+            "principal_kind": "person",
+        });
+        assert_eq!(of(GatewayPrincipal::Person, None, None)?, want);
+        want["principal_kind"] = json!("agent");
+        want["actor"] = json!("client");
+        want["delegated_by"] = json!("program");
+        assert_eq!(
+            of(GatewayPrincipal::Agent, Some("client"), Some("program"))?,
+            want
+        );
+        want["principal_kind"] = json!("service");
+        assert_eq!(
+            of(GatewayPrincipal::Service, Some("client"), Some("program"))?,
+            want
+        );
         Ok(())
     }
 
