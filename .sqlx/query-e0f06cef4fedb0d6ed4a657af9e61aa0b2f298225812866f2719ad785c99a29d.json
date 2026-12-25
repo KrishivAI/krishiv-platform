@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT generation FROM lineage_views\n         WHERE org_id = $1 AND workspace_id = $2 AND view_id = $3 AND generation = $4 AND attempts = $5 AND incomplete\n         FOR UPDATE NOWAIT",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "generation",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "lineage_views",
+            "name": "generation"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e0f06cef4fedb0d6ed4a657af9e61aa0b2f298225812866f2719ad785c99a29d"
+}
