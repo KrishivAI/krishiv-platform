@@ -217,6 +217,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, accepts_new) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000009a1'', ''small'', ''start'', '
          'true)', 'address = ''x''', false, NULL, false, NULL),
+        ('session_grants', 'org_id', 'workspace',
+         'INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000aa1'', '
+         'replace(gen_random_uuid()::text, ''-'', ''''), decode(repeat(''00'', 32), ''hex''), gen_random_uuid())',
+         'acting_app = ''x''', false, NULL, false, NULL),
         ('compute_intervals', 'org_id', 'workspace',
          'INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, '
          'started_at, billable, bill_reason) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', '
@@ -895,6 +900,10 @@ BEGIN
     INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, accepts_new)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mb_' || w), tap_tests.id('cm_' || w), 'small', 'start',
            true
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mb_' || w), repeat('s', 22),
+           decode(repeat('00', 32), 'hex'), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, started_at,
                                    billable, bill_reason, start_kind, start_path)

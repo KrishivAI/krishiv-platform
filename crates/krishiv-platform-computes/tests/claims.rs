@@ -849,3 +849,91 @@ async fn a_switch_whose_old_member_no_longer_serves_is_refused_and_leaves_the_ne
     assert!(!new_takes, "the new member was left as it was");
     Ok(())
 }
+
+/// `computes.md` section 10: a member that stops or fails ends its open sessions, each said once.
+#[tokio::test]
+async fn a_member_that_is_gone_ends_its_open_sessions() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "c1").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let mut ids = [Uuid::now_v7(), Uuid::now_v7()];
+    ids.sort_unstable();
+    for id in ids {
+        let member = NewMember {
+            id,
+            size: "small".to_owned(),
+            start_cause: StartCause::Start,
+            accepts_new: true,
+            created_at: Timestamp::now(),
+        };
+        f.insert_member(&member, None).await?;
+    }
+    f.commit().await?;
+    let person = Uuid::new_v4();
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    for (member, session, closed) in [
+        (ids[0], "an-open-session-of-the-first", false),
+        (ids[0], "a-closed-session-of-the-first", true),
+        (ids[1], "an-open-session-of-the-second", false),
+    ] {
+        sqlx::query(
+            "INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id, \
+             closed_at) VALUES ($1, $2, $3, $4, decode(repeat('00', 32), 'hex'), $5, CASE WHEN $6 THEN now() END)",
+        )
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .bind(member)
+        .bind(session)
+        .bind(person)
+        .bind(closed)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    for state in [
+        MemberState::Running,
+        MemberState::Failed,
+        MemberState::Failed,
+    ] {
+        let mut f = claims::fence(&db.store, &c, now, LEASE)
+            .await?
+            .ok_or("fence")?;
+        let members = f.snapshot(now).await?.ok_or("compute")?.members;
+        let mut m = members.into_iter().find(|m| m.id == ids[0]).ok_or("m")?;
+        m.state = state;
+        assert!(f.update_member(&m, Timestamp::now()).await?);
+        f.commit().await?;
+    }
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let open: Vec<String> =
+        sqlx::query_scalar("SELECT session_id FROM session_grants WHERE closed_at IS NULL")
+            .fetch_all(&mut *tx)
+            .await?;
+    assert_eq!(open, ["an-open-session-of-the-second"]);
+    tx.commit().await?;
+    let mut admin = db.connect_admin().await?;
+    let said: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+        "SELECT seq, data->>'session_id', data->>'state', data->>'reason', data->>'person_id' FROM outbox \
+         WHERE workspace_id = $1 AND type = 'session.changed'",
+    )
+    .bind(key.workspace_id)
+    .fetch_all(&mut admin)
+    .await?;
+    let word = str::to_owned;
+    assert_eq!(
+        said,
+        [(
+            2,
+            word("an-open-session-of-the-first"),
+            word("closed"),
+            word("member_gone"),
+            person.to_string()
+        )]
+    );
+    Ok(())
+}
