@@ -16,7 +16,7 @@ in review, or the design; its note says which, and values that are only design a
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Governed tags](console/governance.md): labels with fixed values, putting them on data, and access through a tag.
-- [Load data](console/load-data.md): make a table from a file, or add its rows to a table you have.
+- [Load data](console/load-data.md): make a table from a file or add its rows to one, connections to PostgreSQL databases outside the platform, and access to files in your own buckets.
 - [Dashboards and alerts](console/dashboards-and-alerts.md): build a dashboard, run its panels, and try an alert by hand.
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
 - [Computes and cost](console/computes-and-cost.md): create, start and stop a compute, limit sizes, see who used what, and set a budget.
@@ -26,8 +26,16 @@ in review, or the design; its note says which, and values that are only design a
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
 - [Limits](agents/limits.md): what an agent may use and what a refusal says.
 - [Approvals](agents/approvals.md): proposals, who approves them and their states.
+- [Developers](developers/index.md): which tool to build with: the API, an SDK, an orchestrator, projects or the MCP.
+- [Python SDK](developers/python.md): install, sign in, a worked example, errors and paging.
+- [TypeScript SDK](developers/typescript.md): build, sign in, a worked example, errors and paging.
 - [Run jobs from an orchestrator](developers/orchestrators.md): start, follow and cancel a job from Airflow, Dagster or Prefect.
 - [Projects as code](developers/projects.md): krishiv.yaml, targets, plans and deployments, and exporting from the console.
+- [OpenTofu and Terraform](developers/terraform.md): provider set-up, first resources and import.
+- [Webhooks](developers/webhooks.md): receive a workspace's events over HTTPS and check their signature.
+- [Operations](operations/index.md): checking, stopping and starting an install, and the pages for each task.
+- [Deployment](operations/deployment.md): the Compose form, its ports and data, and whether it fits your use.
+- [Upgrading from 0.1](operations/upgrade.md): before, the steps, the check and going back, for a one-machine install.
 - [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
 - [API overview](reference/api/index.md): the API's roots, errors, paging, idempotency, operations and versions.
 - [Deprecations and compatibility](reference/api/compatibility.md): what a client can rely on between releases.

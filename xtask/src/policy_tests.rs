@@ -885,41 +885,6 @@ fn workflow_lint_takes_the_cla_guard_only_over_default_branch_checkouts() {
 }
 
 #[test]
-fn workflow_lint_keeps_the_release_runner_to_the_release_workflows() {
-    let text = format!(
-        "on:\n  push:\n    tags: [\"v*\"]\njobs:\n  build:\n    runs-on: {RELEASE_RUNNER}\n"
-    );
-    assert_eq!(
-        workflow_lint(".github/workflows/release.yml", &text),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        workflow_lint("release-bundle.yml", &text),
-        Vec::<String>::new()
-    );
-    let errors = workflow_lint(".github/workflows/ci.yml", &text);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("the release runner"));
-    let pr = format!("on:\n  pull_request:\njobs:\n  build:\n    runs-on: {RELEASE_RUNNER}\n");
-    assert!(workflow_lint("release.yml", &pr)[0].contains("without"));
-    // A runner from an expression names the label elsewhere: a matrix value, a default.
-    let matrix = "on:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  a:\n    strategy:\n      matrix:\n        include:\n          - runner: vps2-release\n    runs-on: ${{ matrix.runner }}\n";
-    let errors = workflow_lint(".github/workflows/nightly.yml", matrix);
-    assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(
-        errors[0].contains("nightly.yml:9: the release runner"),
-        "{errors:?}"
-    );
-    assert_eq!(
-        workflow_lint("release-bundle.yml", matrix),
-        Vec::<String>::new()
-    );
-    // A comment naming it is no runner.
-    let comment = "on:\n  push:\njobs:\n  a:\n    # not vps2-release\n    runs-on: ubuntu-latest\n";
-    assert_eq!(workflow_lint("ci.yml", comment), Vec::<String>::new());
-}
-
-#[test]
 fn workflow_lint_refuses_a_colon_in_a_plain_step_name() {
     let bad = "on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - name: build (TA5.3 (a): x)\n        run: true\n";
     let errors = workflow_lint("x.yml", bad);
@@ -992,19 +957,16 @@ fn workflow_lint_takes_the_celesto_guard_on_trusted_runs_only() {
 }
 
 #[test]
-fn the_celesto_guard_sends_forks_away_and_falls_back_to_the_same_repo_guard() {
+fn the_celesto_guard_sends_forks_away_and_falls_back_to_a_hosted_runner() {
     // Its three arms, in order: a fork's pull request first, then the trusted events while the variable is not `off`,
-    // then exactly what SAME_REPO_GUARD gives.
+    // then a GitHub-hosted runner for everything else (vps2 was shut down on 2026-12-15).
     let fork = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest'";
     let trusted = "vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory'";
-    let same_repo = SAME_REPO_GUARD
-        .trim_start_matches("${{ ")
-        .trim_end_matches(" }}");
     assert_eq!(
         CELESTO_GUARD,
-        format!("${{{{ {fork} || {trusted} || {same_repo} }}}}")
+        format!("${{{{ {fork} || {trusted} || 'ubuntu-latest' }}}}")
     );
-    // ci.yml uses it on exactly the 12 light jobs, and SAME_REPO_GUARD on the rest of its own runners.
+    // ci.yml uses it on exactly the 12 light jobs; the rest of its own runners are GitHub-hosted.
     let ci = include_str!("../../.github/workflows/ci.yml");
     let guarded: Vec<&str> = ci
         .lines()
