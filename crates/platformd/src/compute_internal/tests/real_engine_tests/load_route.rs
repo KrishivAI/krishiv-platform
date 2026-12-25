@@ -135,7 +135,7 @@ fn route(lab: &Lab, text: &'static str) -> Result<(Router, TableLoads), Box<dyn 
     );
     let root = StorageRoot::parse(&format!("file://{}", lab.lake.display()))?;
     let loads = TableLoads::new(
-        iceberg_state(store.clone(), Arc::new(ManagedCommits::new(&root))),
+        iceberg_state(store.clone(), Arc::new(ManagedCommits::in_folder(&root)?)),
         Arc::new(OneFile(lab.lake.clone(), text)),
         Arc::new(StatementLoads::new(api, store.clone())),
         Arc::new(Open),
