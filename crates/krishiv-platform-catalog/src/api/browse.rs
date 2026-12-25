@@ -917,7 +917,7 @@ impl BrowseRoutes {
                     org: caller.org_id,
                     workspace,
                     action,
-                    privilege,
+                    privilege: Some(privilege),
                     policies: &policies,
                     party: &party,
                     kind,

@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_api::{ApiRouter, RouteEntry};
+use krishiv_platform_catalog::table_loads::runner::{LocalFiles, SourceFiles};
 use krishiv_platform_catalog::vended_keys::KeyRecords;
 use krishiv_platform_catalog::volumes::copy_loop::{CopyLoop, CopyPass, Failure};
 use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
@@ -119,6 +120,15 @@ pub fn leave_out(entries: &mut Vec<&'static RouteEntry>) {
 }
 
 impl VolumeStore {
+    /// Whether there is a folder of this machine for the files of table loads.
+    #[must_use]
+    pub const fn has_folder(&self) -> bool {
+        match self {
+            Self::Bucket { scratch, .. } => scratch.is_some(),
+            Self::Folder { .. } => true,
+        }
+    }
+
     /// The store `config` gives the volumes; `None` when it names no object store and no storage root.
     ///
     /// # Errors
@@ -160,7 +170,7 @@ impl VolumeStore {
         self,
         router: ApiRouter<S>,
         store: &Store,
-    ) -> Result<(ApiRouter<S>, VolumeCopies), ServeError> {
+    ) -> Result<(ApiRouter<S>, VolumeCopies, Option<Arc<dyn SourceFiles>>), ServeError> {
         let key = step("the volumes' copy key", async {
             let mut tx = store.cross_organization().await?;
             let key = volume_copy_key(&mut tx).await?;
@@ -179,9 +189,10 @@ impl VolumeStore {
             } => {
                 let to_make = make.then(|| files.clone());
                 let backend = Arc::new(StaticBackend::new(*files));
+                let sources = scratch.clone().map(|s| source_files(&backend, s));
                 let (router, work) =
                     BucketWork::over(backend, to_make, scratch, keys, router, store, None)?;
-                (router, VolumeCopies::Bucket(Box::new(work)))
+                (router, VolumeCopies::Bucket(Box::new(work)), sources)
             }
             Self::Bucket {
                 store: files,
@@ -209,13 +220,15 @@ impl VolumeStore {
                 .after_probe();
                 let backend = Arc::new(backend);
                 let unprobed = Some(Arc::clone(&backend));
+                let sources = scratch.clone().map(|s| source_files(&backend, s));
                 let (router, work) =
                     BucketWork::over(backend, to_make, scratch, keys, router, store, Some(client))?;
                 let work = Box::new(work);
-                (router, VolumeCopies::StsBucket { work, unprobed })
+                (router, VolumeCopies::StsBucket { work, unprobed }, sources)
             }
             Self::Folder { backend, scratch } => {
                 let backend = Arc::new(backend);
+                let sources = source_files(&backend, scratch.clone());
                 let loads = Box::new(load_sweep(&backend, scratch, store));
                 let (router, copies) = over(backend, keys, router, store, None)?;
                 (
@@ -224,6 +237,7 @@ impl VolumeStore {
                         copies: Box::new(copies),
                         loads,
                     },
+                    Some(sources),
                 )
             }
         })
@@ -275,6 +289,14 @@ where
         Uuid::new_v4(),
     );
     Ok((router, copies))
+}
+
+/// The files of table loads, brought from `backend` to the folder `scratch`.
+fn source_files<B: StorageBackend + 'static>(
+    backend: &Arc<B>,
+    scratch: ScratchFolders,
+) -> Arc<dyn SourceFiles> {
+    Arc::new(LocalFiles::new(Arc::clone(backend), scratch))
 }
 
 fn load_sweep<B: StorageBackend>(

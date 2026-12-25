@@ -14,7 +14,7 @@
 pub mod branch_routes;
 pub mod browse;
 mod columns;
-mod refusal;
+pub(crate) mod refusal;
 pub mod routes;
 pub mod secrets;
 pub mod securable;
