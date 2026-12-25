@@ -757,7 +757,7 @@ async fn the_groups_hold_all_running_time_and_add_up_to_the_total() -> TestResul
     );
     assert_eq!(body["other_keys"], json!(["project"]));
     assert_eq!(body["idle_basis"], "inferred");
-    assert_eq!(body["job_attribution"], json!({"task_kinds": []}));
+    assert_eq!(body["job_attribution"], json!({"task_kinds": ["sql"]}));
 
     // The idle time of a compute counts for its tag and its team, as in a budget of them.
     let body = read("tag:project").await?;

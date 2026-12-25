@@ -35,10 +35,11 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
-    HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PipelineId, PlatformId, ProjectDeploymentId, ProposalId, RunId, SavedQueryId,
-    ServicePrincipalId, SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
+    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
+    OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId, ProjectDeploymentId,
+    ProposalId, RunId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
+    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -64,10 +65,13 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     &[
         ("branch", "branch"),
         ("cat", "catalog"),
+        ("con", "connection"),
         ("id", "object"),
         ("item", "context_item"),
         ("sch", "schema"),
+        ("scr", "storage_credential"),
         ("vol", "volume"),
+        ("xlc", "external_location"),
     ],
     // Computes.
     &[
@@ -90,7 +94,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("token", "token"),
     ],
     // Jobs.
-    &[("job", "job"), ("run", "run")],
+    &[("job", "job"), ("run", "run"), ("backfill", "backfill")],
     // Notebooks.
     &[("kernel", "kernel")],
     // Organization.
@@ -393,6 +397,9 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "alert" => id::<AlertId>(text),
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
+        "con" => id::<ConnectionId>(text),
+        "scr" => id::<StorageCredentialId>(text),
+        "xlc" => id::<ExternalLocationId>(text),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
         // A key as the table takes it; a flag's scope is not named.

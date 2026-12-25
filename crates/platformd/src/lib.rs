@@ -16,6 +16,7 @@ pub mod compute_loop;
 pub mod compute_specs;
 mod computes_mount;
 pub mod config;
+pub mod connection_access;
 mod event_collectors;
 pub mod flag_routes;
 mod grant_gate;
@@ -23,6 +24,7 @@ pub mod init;
 pub mod install_authority;
 mod job_loops;
 mod job_placement;
+mod job_volumes;
 mod log_text;
 pub mod managed;
 
@@ -51,6 +53,7 @@ mod signer_keys;
 mod statement_access;
 pub mod statement_exchange;
 pub mod status;
+pub mod storage_access;
 pub mod system_health;
 mod task_logs;
 pub mod trash;
@@ -71,6 +74,7 @@ use std::sync::Arc;
 use krishiv_platform_access::decide::RoleCheck;
 
 pub use job_placement::JobPlacement;
+pub use job_volumes::JobVolumes;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 use krishiv_platform_catalog::context::ContextItems;
@@ -97,6 +101,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
+    entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
