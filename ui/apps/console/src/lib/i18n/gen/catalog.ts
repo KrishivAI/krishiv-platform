@@ -110,7 +110,6 @@ export const typeCatalog = (): string => msg("catalog", "typeCatalog", "Catalog"
 export const explorerPages = (): string => msg("catalog", "explorerPages", "Catalog pages");
 export const explorerNone = (): string => msg("catalog", "explorerNone", "No catalogs you can use");
 export const findLabel = (): string => msg("catalog", "findLabel", "Go to");
-export const findPlaceholder = (): string => msg("catalog", "findPlaceholder", "catalog.schema.table");
 export const findGo = (): string => msg("catalog", "findGo", "Open");
 export const findNone = (values: { name: string | number }): string => msg("catalog", "findNone", "No {name}, or it is not visible to you.", values);
 export const folderSchemas = (): string => msg("catalog", "folderSchemas", "Schemas");

@@ -19,7 +19,7 @@
   const ws = $derived(page.params.ws ?? "");
   const beside = new MediaQuery("(min-width: 1024px)");
   const drawer = new MediaQuery("(min-width: 768px) and (max-width: 1023px)");
-  const search = () => import("#lib/catalog/CatalogSearch.svelte");
+  const search = () => import("#lib/catalog/NameSearch.svelte");
   const tree = () => import("#lib/catalog/CatalogTree.svelte");
   // What stands beside the page is asked for with it; a part that does not load says so in its place.
   if (beside.current || drawer.current) void loadPart(search).catch(() => undefined);
@@ -45,7 +45,7 @@
   <div class="ex">
     <div class="side">
       <div class="field">
-        <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
+        <Lazy load={search}>{#snippet children(NameSearch)}<NameSearch {ws} />{/snippet}</Lazy>
       </div>
       <Lazy load={tree}>
         {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
@@ -60,7 +60,7 @@
         <Icon name="db" />{m.browse()}
       </button>
       <div class="field find">
-        <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
+        <Lazy load={search}>{#snippet children(NameSearch)}<NameSearch {ws} />{/snippet}</Lazy>
       </div>
     </div>
     {#if open}

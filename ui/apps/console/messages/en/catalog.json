@@ -124,7 +124,6 @@
   "explorerPages": "Catalog pages",
   "explorerNone": "No catalogs you can use",
   "findLabel": "Go to",
-  "findPlaceholder": "catalog.schema.table",
   "findGo": "Open",
   "findNone": "No {name}, or it is not visible to you.",
   "folderSchemas": "Schemas",
