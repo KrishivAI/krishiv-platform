@@ -161,7 +161,7 @@ pub struct HiddenObject {
 }
 
 /// The fixed message of `not_found`, the same whether the object is missing or hidden.
-const NOT_FOUND_MESSAGE: &str = "The resource does not exist.";
+const NOT_FOUND_MESSAGE: &str = "This does not exist, or you cannot see it.";
 
 impl ApiError {
     /// An error with `code`, its default status, and `message` (one English sentence for a person: never a stack,
@@ -225,10 +225,10 @@ impl ApiError {
     pub fn stale_version() -> Self {
         let mut error = Self::new(
             ErrorCode::Conflict,
-            "The resource has changed since it was read.",
+            "Someone changed this after you opened it.",
         );
         error.0.status = 412;
-        error.0.hint = Some("Read it again and retry with its new version.".to_owned());
+        error.0.hint = Some("Reload to see the change, then make yours again.".to_owned());
         error
     }
 
@@ -575,7 +575,7 @@ mod tests {
             body,
             Some(json!({"error": {
                 "code": "not_found",
-                "message": "The resource does not exist.",
+                "message": "This does not exist, or you cannot see it.",
                 "support_id": "11111111111111111111111111111111",
             }}))
         );
@@ -587,9 +587,12 @@ mod tests {
             field: "name".into(),
             problem: "is longer than 63 characters".into(),
         }];
-        let error = ApiError::invalid_fields("The request has a bad field.", problems)
-            .with_class("KRISHIV_NAME_INVALID", Some("42602".into()))
-            .with_hint("Use at most 63 characters.");
+        let error = ApiError::invalid_fields(
+            "A field of the request is not accepted; `details` says which.",
+            problems,
+        )
+        .with_class("KRISHIV_NAME_INVALID", Some("42602".into()))
+        .with_hint("Use at most 63 characters.");
         let envelope = error.into_envelope(support());
         let text = serde_json::to_string(&envelope).unwrap_or_default();
         assert_eq!(
@@ -635,7 +638,7 @@ mod tests {
 
     #[test]
     fn the_cause_stays_out_of_the_answer() {
-        let error = ApiError::new(ErrorCode::Internal, "The server failed to answer.")
+        let error = ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause("database: relation idempotency_keys violates policy");
         assert_eq!(
             error.cause().map(Cause::as_str),
@@ -643,6 +646,6 @@ mod tests {
         );
         let wire = serde_json::to_string(&error.into_envelope(support())).unwrap_or_default();
         assert!(!wire.contains("idempotency_keys"), "{wire}");
-        assert!(wire.contains("The server failed to answer."), "{wire}");
+        assert!(wire.contains("This did not finish. Try again. If it keeps happening, send the support id to your admin."), "{wire}");
     }
 }

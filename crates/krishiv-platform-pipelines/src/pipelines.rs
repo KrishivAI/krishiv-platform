@@ -294,6 +294,9 @@ impl Pipelines {
         let key = name_key(&body.name)?;
         check_description(&body.description)?;
         let (files, named) = checked(body.files).await?;
+        // Before the transaction: this takes a connection of its own, and `claim` runs under the organization's lock.
+        // Only a folder the project file names can be another pipeline's.
+        let reads_all = named.is_some() && self.holds(&by.caller, "read", ws).await?;
         let tx = self
             .store
             .workspace(by.caller.org_id, ws)
@@ -306,6 +309,7 @@ impl Pipelines {
             description: &body.description,
             files,
             named,
+            reads_all,
         };
         let made = self
             .create_in(attempt.tx(), &by, ws, new, reservation.as_ref())
@@ -354,7 +358,8 @@ impl Pipelines {
         .execute(&mut **tx)
         .await
         .map_err(|e| taken(e, new.name))?;
-        self.claim(tx, caller, ws, id, &storage).await?;
+        self.claim(tx, caller, ws, id, &storage, new.reads_all)
+            .await?;
         self.save(tx, caller, ws, (id, version, 1), &files).await?;
         let row = by_id(tx, id).await?;
         by.pipeline(tx, &CREATE, (id, new.name), &[], &[("files_version", "1")])
@@ -406,7 +411,9 @@ impl Pipelines {
         Ok((files, folder))
     }
 
-    /// Makes `folder` the pipeline's, unless it is, holds or lies in the folder of another of the organization.
+    /// Makes `folder` the pipeline's, unless it is, holds or lies in the folder of another of the organization. The
+    /// refusal names that pipeline to its owner and, with `reads_all`, to a caller who may read every pipeline of the
+    /// workspace.
     async fn claim(
         &self,
         tx: &mut TenantTx,
@@ -414,6 +421,7 @@ impl Pipelines {
         ws: Uuid,
         id: Uuid,
         folder: &StorageUri,
+        reads_all: bool,
     ) -> Result<(), ApiError> {
         lock(tx, "pipelines.storage", caller.org_id).await?;
         // The claims are the organization's; `pipelines` shows only the rows of this workspace.
@@ -434,7 +442,7 @@ impl Pipelines {
             let owner: Option<Uuid> = other.try_get("owner_principal").map_err(sql_error)?;
             let deleted: bool = other.try_get("deleted").map_err(sql_error)?;
             let known = match (name, owner) {
-                (Some(name), Some(owner)) if self.may(caller, "read", ws, owner).await? => {
+                (Some(name), Some(owner)) if reads_all || owner == caller.principal_id => {
                     Some(name)
                 }
                 _ => None,
@@ -951,6 +959,8 @@ struct New<'a> {
     files: Option<Files>,
     /// The `storage` its project file names.
     named: Option<StorageUri>,
+    /// Whether the caller may read every pipeline of the workspace; false where no folder is named.
+    reads_all: bool,
 }
 
 /// The changes of a `PATCH`, checked: a name goes with its key.

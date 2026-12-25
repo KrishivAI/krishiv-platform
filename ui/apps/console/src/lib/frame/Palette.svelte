@@ -7,7 +7,8 @@
 <script lang="ts">
   // Types only for the query client, and no router: every file this imports is named in the code each page loads.
   import type { QueryClient } from "@tanstack/svelte-query";
-  import * as m from "#lib/i18n/gen/frame.ts";
+  import { commandsPlaceholder, signOut as signOutLabel } from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/palette.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   import { type Theme, THEMES } from "#lib/theme.ts";
@@ -57,7 +58,7 @@
       label: m.paletteTheme({ theme: themeLabel(t) }),
       run: () => setTheme(t),
     })),
-    { id: "sign-out", label: m.signOut(), run: () => signOut(false) },
+    { id: "sign-out", label: signOutLabel(), run: () => signOut(false) },
   ]);
 
   // Loaded by itself, so its files are not named in the code every page loads. Until it is here, or when it does not
@@ -171,7 +172,7 @@
       aria-controls={listId}
       aria-activedescendant={items[at] ? `${listId}-${at}` : undefined}
       aria-label={m.paletteLabel()}
-      placeholder={more && ws !== undefined ? more.placeholder() : m.commandsPlaceholder()}
+      placeholder={more && ws !== undefined ? more.placeholder() : commandsPlaceholder()}
       onkeydown={onKey}
     />
   </div>

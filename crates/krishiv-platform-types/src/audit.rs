@@ -198,6 +198,21 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What may change of a connection: its name, its options as JSON text, and the id of the secret it signs in with. The
+/// secret's value is nowhere in a connection.
+const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_ref")];
+
+/// What may change of a storage credential: its name and the cloud identity it names, as JSON text (never a key).
+const STORAGE_CREDENTIAL: &[AuditField] = &[plain("name"), plain("identity")];
+
+/// What may change of an external location.
+const EXTERNAL_LOCATION: &[AuditField] = &[
+    plain("name"),
+    plain("url"),
+    plain("credential_id"),
+    plain("read_only"),
+];
+
 /// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
 /// the text.
 const CONTEXT_ITEM: &[AuditField] = &[
@@ -387,6 +402,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             ],
         )
     },
+    action("backfill.cancel", &["cancel_backfill"]),
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),
@@ -428,6 +444,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         &["update_compute_policy"],
         COMPUTE_POLICY,
     ),
+    action("connection.create", &["create_connection"]),
+    action("connection.delete", &["delete_connection"]),
+    changing("connection.update", &["update_connection"], CONNECTION),
     action("context_item.create", &["create_context_item"]),
     action("context_item.delete", &["delete_context_item"]),
     changing(
@@ -456,6 +475,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("dashboard.restore", &["restore_dashboard"]),
     action("dashboard.run", &["run_dashboard"]),
     action("dashboard.update", &["update_dashboard"]),
+    action("external_location.create", &["create_external_location"]),
+    action("external_location.delete", &["delete_external_location"]),
+    changing(
+        "external_location.update",
+        &["update_external_location"],
+        EXTERNAL_LOCATION,
+    ),
     action("file.commit", &["complete_file_upload"]),
     action("file.delete", &["delete_file"]),
     AuditAction {
@@ -473,6 +499,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
+    action("job.backfill", &["backfill_job"]),
     action("job.create", &["create_job"]),
     action("job.delete", &["delete_job"]),
     action("job.pause", &["pause_job"]),
@@ -560,6 +587,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("run.cancel", &["cancel_run"]),
     action("run.repair", &["repair_run"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    starting("sandbox.stop", &["stop_sandbox"], "sandbox.stop"),
     action("saved_query.create", &["create_saved_query"]),
     action("saved_query.delete", &["delete_saved_query"]),
     action("saved_query.restore", &["restore_saved_query"]),
@@ -601,6 +629,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ],
     ),
     action("session.sign_out", &["sign_out"]),
+    action("storage_credential.create", &["create_storage_credential"]),
+    action("storage_credential.delete", &["delete_storage_credential"]),
+    changing(
+        "storage_credential.update",
+        &["update_storage_credential"],
+        STORAGE_CREDENTIAL,
+    ),
     action("table.commit", &[]),
     AuditAction {
         records: AuditRecords::DeniedOnly,
@@ -774,7 +809,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 7);
+        assert_eq!(starts, 8);
     }
 
     #[test]

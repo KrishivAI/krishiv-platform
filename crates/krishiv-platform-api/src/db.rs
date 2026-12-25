@@ -18,10 +18,12 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 
 /// The message of a `500 internal` the server made.
-pub(crate) const INTERNAL_MESSAGE: &str = "The server failed to answer.";
+pub(crate) const INTERNAL_MESSAGE: &str =
+    "This did not finish. Try again. If it keeps happening, send the support id to your admin.";
 
 /// The message of a `503 unavailable` for a store that cannot be reached.
-pub(crate) const UNAVAILABLE_MESSAGE: &str = "The service is unavailable.";
+pub(crate) const UNAVAILABLE_MESSAGE: &str =
+    "Krishiv is not available right now. Try again in a minute.";
 
 /// A refusal of the store: `503 unavailable` when the database cannot be reached (the pool, the connection),
 /// else `500 internal`; [`store_cause`] is the cause (never the store's text, never the message). Module crates map their store refusals
@@ -38,7 +40,7 @@ pub fn store_error(error: StoreError) -> ApiError {
         )
     );
     let api = if unreachable {
-        ApiError::new(ErrorCode::Unavailable, UNAVAILABLE_MESSAGE).with_hint("Retry later.")
+        ApiError::new(ErrorCode::Unavailable, UNAVAILABLE_MESSAGE)
     } else {
         ApiError::new(ErrorCode::Internal, INTERNAL_MESSAGE)
     };

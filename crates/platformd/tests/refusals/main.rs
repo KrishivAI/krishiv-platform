@@ -26,6 +26,7 @@ mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -94,6 +95,7 @@ const AREAS: &[Area] = &[
     platform::AREA,
     projects::AREA,
     records::AREA,
+    sandboxes::AREA,
 ];
 
 /// The served operations that need a caller, by their id.
@@ -164,6 +166,7 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
@@ -389,6 +392,7 @@ impl World {
         pipelines::fill(self).await?;
         organization::fill(self, boss).await?;
         agents::fill(self, boss).await?;
+        sandboxes::fill(self).await?;
         identity::fill(self, token).await?;
         Ok(())
     }
