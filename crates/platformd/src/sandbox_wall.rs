@@ -66,6 +66,7 @@ pub fn wall_ports(
         // A socket in the file system, which a container is not given.
         programs_socket: _,
         mcp_spool_dir: _,
+        programs_tls,
         computes,
         object_store: _,
         console_dir: _,
@@ -86,6 +87,7 @@ pub fn wall_ports(
         ("public", Some(public)),
         ("ops", Some(ops)),
         ("compute-internal", compute_internal.as_ref()),
+        ("programs TLS", programs_tls.as_ref().map(|tls| &tls.addr)),
     ];
     let mut ports = extra.to_vec();
     for (name, address) in listeners {
@@ -126,11 +128,13 @@ mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops where it fails")]
 
     use krishiv_platform_api::limits::RequestLimits;
+    use krishiv_platform_identity::authority::ListenerNames;
     use krishiv_platform_identity::secret_ref::EnvOrFile;
     use krishiv_platform_outbound::Egress;
     use sqlx::postgres::PgConnectOptions;
 
     use super::*;
+    use crate::programs_tls::ProgramsTlsConfig;
     use crate::settings_file::JobSettings;
 
     fn config(public: &str, ops: &str, compute_internal: Option<&str>) -> ServeConfig {
@@ -152,6 +156,7 @@ mod tests {
             console_url: "https://console.example".to_owned(),
             programs_socket: None,
             mcp_spool_dir: None,
+            programs_tls: None,
             compute_internal: compute_internal.map(|address| address.parse().unwrap()),
             authority_dir: None,
             sandboxes: None,
@@ -181,6 +186,30 @@ mod tests {
         assert_eq!(
             wall_ports(InstallKind::MultiPerson, &config, &[]).unwrap(),
             [443, 6432, 6433, 9100]
+        );
+    }
+
+    fn programs_tls(address: &str) -> Option<ProgramsTlsConfig> {
+        Some(ProgramsTlsConfig {
+            addr: address.parse().unwrap(),
+            names: ListenerNames::default(),
+            root_file: None,
+        })
+    }
+
+    #[test]
+    fn the_programs_tls_listener_is_checked_and_needs_a_port() {
+        let mut config = config("0.0.0.0:443", "127.0.0.1:9100", None);
+        config.programs_tls = programs_tls("0.0.0.0:9300");
+        assert_eq!(
+            wall_ports(InstallKind::MultiPerson, &config, &[]).unwrap(),
+            [443, 6432, 6433, 9100, 9300]
+        );
+        config.programs_tls = programs_tls("0.0.0.0:0");
+        let refused = wall_ports(InstallKind::MultiPerson, &config, &[]).unwrap_err();
+        assert!(
+            refused.to_string().contains("the programs TLS listener"),
+            "{refused}"
         );
     }
 

@@ -76,7 +76,8 @@ impl VerifyToken for NoVerifier {
 /// inside the frame of `frame` (`serve` gives the default; a test, a capturing error log). Its commits are
 /// refused (`crate::mounts::NoCommits`); `serve` builds it with `router_over` and the public listener's
 /// Iceberg state, so both listeners commit through the same managed folder. `authority` names the program whose
-/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may.
+/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may. `metrics` counts
+/// the sessions refused there.
 ///
 /// # Errors
 /// [`ServeError`] when the router cannot be built (a bug: the table and the root are fixed).
@@ -85,10 +86,11 @@ pub fn router(
     verifier: impl VerifyToken,
     frame: FrameConfig,
     authority: Option<Arc<InstallAuthority>>,
+    metrics: Arc<Metrics>,
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
-        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority, metrics),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -109,7 +111,12 @@ pub fn router_with_exchange(
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
-        SessionAccess::new(store.clone(), Arc::new(SystemClock), None),
+        SessionAccess::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::clone(&exchange.metrics),
+        ),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,

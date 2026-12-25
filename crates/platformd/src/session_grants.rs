@@ -47,7 +47,7 @@ use crate::access_check::{
     AccessAnswer, AccessPrincipal, AccessReason, BODY_LIMIT, SessionAccess, is_signed_in, member_of,
 };
 use crate::act_as::principal_uuid;
-use crate::statement_access::{commit, failure};
+use crate::statement_access::{SessionAsked, commit, failure};
 
 /// How long a grant lives after its open or its last renewal.
 const LIFETIME_SECONDS: u32 = 600;
@@ -433,11 +433,17 @@ impl SessionAccess {
         let (mut tx, compute) = self.begin(member, &request.compute_id).await?;
         let refused =
             |reason, principal| Ok(bound.answer(AccessAnswer::refused(reason), principal));
+        // What a refused `RUN`'s record names: a renewal carries no token.
+        let asked = SessionAsked {
+            token_id: None,
+            session_id: &request.session_id,
+            program_sha256: None,
+        };
         let principal = match bound.named(&mut tx, &request.subject.name).await? {
             Named::Active(id) => id,
             Named::Ended(id) => {
                 // Nobody inactive holds `RUN`: this writes the refusal's record.
-                self.decide(&mut tx, id, recorder, None, member, compute)
+                self.decide(&mut tx, id, recorder, Some(&asked), member, compute)
                     .await?;
                 commit(tx, true).await?;
                 return refused(AccessReason::Deactivated, Some(id));
@@ -451,7 +457,7 @@ impl SessionAccess {
             return refused(AccessReason::TokenNotLive, Some(principal));
         }
         let decision = self
-            .decide(&mut tx, principal, recorder, None, member, compute)
+            .decide(&mut tx, principal, recorder, Some(&asked), member, compute)
             .await?;
         if !matches!(decision, RunDecision::Allowed { .. }) {
             let left = matches!(decision, RunDecision::Hidden)

@@ -944,6 +944,7 @@ async fn a_member_that_is_gone_ends_its_open_sessions() -> TestResult {
             size: "small".to_owned(),
             start_cause: StartCause::Start,
             accepts_new: true,
+            admin_trust: None,
             created_at: Timestamp::now(),
         };
         f.insert_member(&member, None).await?;
