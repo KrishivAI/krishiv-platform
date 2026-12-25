@@ -61,8 +61,8 @@
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
   let backfilled = $state<number | undefined>();
-  // The dialog's code is loaded at the first press, and stays for the next one.
-  let backfillAsked = $state(false);
+  // The dialog's code is loaded at the first press. Each press mounts it anew, so one after a failed load tries again.
+  let backfillPresses = $state(0);
   let backfillOpen = $state(false);
 
   const tab = $derived(openTab(page.url, ["runs", "tasks", "settings"]));
@@ -172,7 +172,8 @@
             role="menuitem"
             onclick={() => {
               close();
-              backfillAsked = backfillOpen = true;
+              backfillPresses++;
+              backfillOpen = true;
             }}
           >
             {m.backfill()}
@@ -200,12 +201,14 @@
     {badge}
     {actions}
   />
-  {#if j && backfillAsked}
-    <Lazy load={backfill}>
-      {#snippet children(Backfill)}
-        <Backfill bind:open={backfillOpen} {ws} job={j} onstarted={(n) => (backfilled = n)} />
-      {/snippet}
-    </Lazy>
+  {#if j && backfillPresses > 0}
+    {#key backfillPresses}
+      <Lazy load={backfill}>
+        {#snippet children(Backfill)}
+          <Backfill bind:open={backfillOpen} {ws} job={j} onstarted={(n) => (backfilled = n)} />
+        {/snippet}
+      </Lazy>
+    {/key}
   {/if}
 
   {#if job.isPending}

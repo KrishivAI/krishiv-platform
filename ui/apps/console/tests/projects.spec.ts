@@ -132,3 +132,23 @@ test("a job that a project deploys says so, and its Edit page is read-only", asy
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
   await expect(page.getByRole("textbox").first()).toBeDisabled();
 });
+
+test("the Edit page of a managed job offers a working Reload when its form does not load", async ({ page }) => {
+  const managed = job("daily_device_stats", ["succeeded"], { managed_by: "project:ptgt_1" });
+  // The page asks for the job once its own code is there; the form's code is what it loads after that.
+  let failing = false;
+  let refuse = true;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/jobs/daily_device_stats")) failing = refuse;
+  });
+  const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
+  await page.route(isChunk, (route) => (failing ? route.abort() : route.continue()));
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    [`${API}/jobs`]: { json: { items: [managed] } },
+    [`${API}/jobs/daily_device_stats`]: { json: managed },
+  });
+  await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
+  failing = refuse = false;
+  await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("textbox").first()).toBeDisabled();
+});

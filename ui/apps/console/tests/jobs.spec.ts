@@ -605,6 +605,32 @@ const openBackfill = async (page: Page) => {
   await page.getByRole("menuitem", { name: "Backfill" }).click();
 };
 
+test("a Backfill dialog whose code does not load says so, and the next press tries again", async ({ page }) => {
+  test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
+  const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
+  const loaded = new Set<string>();
+  let failing = false;
+  await page.route(isChunk, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!failing) loaded.add(path);
+    return loaded.has(path) ? route.continue() : route.abort();
+  });
+  await open(page, "/w/acme/jobs/daily_device_stats", {
+    ...DETAIL,
+    [BACKFILL]: { json: backfillPlan(22) },
+    [BACKFILLS]: { json: { items: [] } },
+  });
+  await expect(page.getByRole("button", { name: "More actions: daily_device_stats" })).toBeVisible();
+  failing = true;
+  await openBackfill(page);
+  const failed = page.getByRole("heading", { name: "This part of the page did not load" });
+  await expect(failed).toBeVisible();
+  failing = false;
+  await openBackfill(page);
+  await expect(page.getByRole("dialog", { name: "Backfill daily_device_stats" })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 test("Backfill 25 days: the plan first, then the runs; the days that succeeded are skipped", async ({ page }) => {
   test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
   const overrides: Overrides = {

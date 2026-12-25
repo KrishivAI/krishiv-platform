@@ -125,10 +125,11 @@
         <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{em.managedLink()}</a>
       </p>
     {/if}
-    <fieldset class="jb-readonly" disabled={isManaged(before)}>
-      <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>
-        {#snippet children(Form)}
-          {#if values}
+    <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>
+      {#snippet children(Form)}
+        {#if values}
+          <!-- Inside Lazy: the Reload button of a form that did not load stays usable for a managed job. -->
+          <fieldset class="jb-readonly" disabled={isManaged(before)}>
             <Form
               bind:values
               {ws}
@@ -141,10 +142,10 @@
                 <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
               {/snippet}
             </Form>
-          {/if}
-        {/snippet}
-      </Lazy>
-    </fieldset>
+          </fieldset>
+        {/if}
+      {/snippet}
+    </Lazy>
   {/if}
 </div>
 
