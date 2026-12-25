@@ -29,7 +29,9 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const PATH: &str = "/internal/compute/v1/access:check";
 const MCP: &str = "krishiv-dataplane/platform-mcp";
-const CLIENT: &str = "client-1";
+/// The id of the client [`CLIENT_UUID`].
+const CLIENT: &str = "mcpc_00000000000000000000000001";
+const CLIENT_UUID: Uuid = Uuid::from_u128(1);
 
 /// Workspace `w` with asha, who owns the compute, mira, a member without a grant, and one running member of the
 /// compute, whose token calls.
@@ -138,6 +140,33 @@ impl World {
         .bind(principal)
         .bind(CLIENT)
         .bind(f64::from(ends))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Registers the client `client` and signs `principal` in to it.
+    async fn sign_in(&self, principal: Uuid, client: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO oauth_clients (org_id, id, name, redirect_uris) \
+             VALUES ($1, $2, 'a client', ARRAY['http://127.0.0.1/cb']) ON CONFLICT DO NOTHING",
+        )
+        .bind(self.org)
+        .bind(client)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, \
+             challenge, code_hash, redeemed_at, expires_at) \
+             VALUES ($1, gen_random_uuid(), $3, $2, $4, 'http://127.0.0.1/cb', repeat('x', 43), \
+             sha256(convert_to(gen_random_uuid()::text, 'UTF8')), now(), now() + interval '1 day')",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(client)
+        .bind(principal)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -723,6 +752,8 @@ async fn a_grant_belongs_to_one_binding() -> TestResult {
     let open = granting(w.token(w.asha, "oidc"));
     let id = grant_id(ask(&app, &open).await?)?;
     let renewal = w.renewal(w.asha, &id);
+    // The renewal with an actor below is refused for the binding, not for the sign-in.
+    w.sign_in(w.asha, CLIENT_UUID).await?;
     for other in [
         w.renewal(w.mira, &id),
         with(renewal.clone(), "actor", json!(CLIENT)),
@@ -769,6 +800,7 @@ async fn a_program_sessions_token_is_checked_until_its_grant_is_known() -> TestR
     let app = w.app("compute", None)?;
     w.mcp_token("j1", w.asha, 600).await?;
     w.mcp_token("old", w.asha, -1).await?;
+    w.sign_in(w.asha, CLIENT_UUID).await?;
     let live = granting(w.program(w.asha, "j1"));
     let ended = granting(w.program(w.asha, "old"));
     let refusal = ask(&app, &ended).await?;
@@ -801,6 +833,101 @@ async fn a_program_sessions_token_is_checked_until_its_grant_is_known() -> TestR
         denied("token_not_live"),
         "a day later"
     );
+    Ok(())
+}
+
+/// A session of kind `program` lasts as long as the person's sign-in to the client, with MCP on.
+#[tokio::test]
+async fn a_program_session_ends_with_the_sign_in_to_its_client() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    w.mcp_token("j1", w.asha, 600).await?;
+    w.sign_in(w.asha, CLIENT_UUID).await?;
+    // Neither another person's sign-in nor one to another client counts below.
+    w.sign_in(w.mira, CLIENT_UUID).await?;
+    w.sign_in(w.asha, Uuid::from_u128(2)).await?;
+    let open = granting(w.program(w.asha, "j1"));
+    let id = grant_id(ask(&app, &open).await?)?;
+    let renewal = with(w.renewal(w.asha, &id), "actor", json!(CLIENT));
+    assert_eq!(outcome(&post(&app, RENEW, &renewal).await?), ALLOWED);
+
+    for (what, end, again) in [
+        (
+            "MCP is off",
+            "INSERT INTO workspace_agent_settings (org_id, workspace_id, mcp_enabled) \
+             SELECT $1, $2, false WHERE $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL",
+            "UPDATE workspace_agent_settings SET mcp_enabled = true \
+             WHERE org_id = $1 AND workspace_id = $2 AND $3::uuid IS NOT NULL AND $4::uuid IS NOT NULL",
+        ),
+        (
+            "the sign-in has run out",
+            "UPDATE oauth_consents SET expires_at = now() - interval '1 second' \
+             WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 AND client_id = $4",
+            "UPDATE oauth_consents SET expires_at = now() + interval '1 day' \
+             WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 AND client_id = $4",
+        ),
+        (
+            "the code was never redeemed",
+            "UPDATE oauth_consents SET redeemed_at = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 AND client_id = $4",
+            "UPDATE oauth_consents SET redeemed_at = now() \
+             WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 AND client_id = $4",
+        ),
+    ] {
+        w.exec(end, &[w.asha, CLIENT_UUID]).await?;
+        for answer in [post(&app, RENEW, &renewal).await?, ask(&app, &open).await?] {
+            assert_eq!(outcome(&answer), denied("token_not_live"), "{what}");
+            assert_eq!(answer.1["principal"], w.person(w.asha), "{what}");
+        }
+        w.exec(again, &[w.asha, CLIENT_UUID]).await?;
+        assert_eq!(
+            outcome(&post(&app, RENEW, &renewal).await?),
+            ALLOWED,
+            "not any more: {what}"
+        );
+    }
+
+    w.exec(
+        "DELETE FROM oauth_consents \
+         WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3 AND client_id = $4",
+        &[w.asha, CLIENT_UUID],
+    )
+    .await?;
+    for answer in [post(&app, RENEW, &renewal).await?, ask(&app, &open).await?] {
+        assert_eq!(
+            outcome(&answer),
+            denied("token_not_live"),
+            "the sign-in was ended"
+        );
+    }
+    Ok(())
+}
+
+/// The token of a known session is not checked, so no record names it.
+#[tokio::test]
+async fn a_known_sessions_refusal_names_no_token() -> TestResult {
+    let w = world().await?;
+    let app = w.app("compute", None)?;
+    w.grant_run(w.mira).await?;
+    w.mcp_token("j1", w.mira, 600).await?;
+    w.sign_in(w.mira, CLIENT_UUID).await?;
+    grant_id(ask(&app, &granting(w.program(w.mira, "j1"))).await?)?;
+    room_in_the_minute().await;
+    w.exec(
+        "DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 AND grantee_id = $3",
+        &[w.mira],
+    )
+    .await?;
+    let again = granting(w.program(w.mira, "a-token-nobody-issued"));
+    assert_eq!(outcome(&ask(&app, &again).await?), denied("no_run"));
+    let first = with(
+        granting(w.program(w.mira, "j1")),
+        "session_id",
+        json!("a-session-mira-never-opened"),
+    );
+    assert_eq!(outcome(&ask(&app, &first).await?), denied("no_run"));
+    let tokens: Vec<_> = w.records().await?.into_iter().map(|r| r.4).collect();
+    assert_eq!(tokens, [None, Some("j1".to_owned())]);
     Ok(())
 }
 
@@ -859,6 +986,7 @@ async fn an_ended_principal_is_deactivated_with_a_grant_only() -> TestResult {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    room_in_the_minute().await;
     for answer in [
         ask(&app, &open).await?,
         post(&app, RENEW, &w.renewal(w.asha, &id)).await?,
@@ -868,6 +996,10 @@ async fn an_ended_principal_is_deactivated_with_a_grant_only() -> TestResult {
         assert_eq!(outcome(&answer), denied("deactivated"));
         assert_eq!(answer.1["principal"], w.person(w.asha));
     }
+    let records = w.records().await?;
+    assert_eq!(records.len(), 2, "one for each renewal: {records:?}");
+    let person = PersonId::from_uuid(w.asha).to_string();
+    assert!(records.iter().all(|r| r.0 == person && r.2 == "denied"));
     assert_eq!(
         ask(&app, &w.token(w.asha, "oidc")).await?,
         refused("unknown_subject"),
