@@ -55,8 +55,6 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // The setup page. `onboarding-served.ts` keeps it out of reach until the server has these.
-  "AO1 server": ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
     "GET /w/{}/connections/{}/capabilities",
@@ -158,12 +156,19 @@ describe("the routes the console calls", () => {
 
   it("lead to the guided setup only when the server answers all of it", () => {
     // Not "exactly when": the page also waits for the address its agent prompt names (onboarding-served.ts).
-    if (ONBOARDING_SERVED) expect(WAITING["AO1 server"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
+    const routes = ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"];
+    if (ONBOARDING_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
   });
 
   it("lead to Backups only when the server answers all of it", () => {
     // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
-    if (BACKUPS_SERVED) expect(WAITING["BKP-1 routes"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
+    const routes = [
+      "GET /org/system/backup-schedule",
+      "PUT /org/system/backup-schedule",
+      "GET /org/system/backups",
+      "POST /org/system/backups",
+    ];
+    if (BACKUPS_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {

@@ -4,6 +4,7 @@
 // (System health, organization administrators only). Neither answer has a person's name in it.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
+import { WEEKS } from "./coverage.ts";
 import { POLL_MS } from "./model.ts";
 
 export const healthQuery = (ws: string) => ({
@@ -11,6 +12,14 @@ export const healthQuery = (ws: string) => ({
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/health", { params: { path: { ws } } })),
   staleTime: 0,
   refetchInterval: POLL_MS,
+});
+
+/** Failures by cause, by week: read when the page opens, and at most once a minute. Weekly counts need no polling. */
+export const failureCausesQuery = (ws: string) => ({
+  queryKey: keys.failureCauses(ws),
+  queryFn: async () =>
+    body(await api.GET("/api/v1/w/{ws}/failure-causes", { params: { path: { ws }, query: { weeks: String(WEEKS) } } })),
+  staleTime: 60_000,
 });
 
 export const systemHealthQuery = () => ({

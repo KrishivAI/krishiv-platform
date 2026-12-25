@@ -1643,7 +1643,7 @@ async fn a_list_reads_only_what_the_view_says_it_may_hold() -> TestResult {
     let only = |ids| {
         Some(Children::Only {
             ids,
-            owner: Uuid::new_v4(),
+            owner: Some(Uuid::new_v4()),
         })
     };
     for (children, listed, counted) in [

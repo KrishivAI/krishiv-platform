@@ -499,7 +499,7 @@ async fn a_list_reads_in_bounded_rounds() -> TestResult {
     assert!(page.items.is_empty() && page.truncated, "the case at hand");
     let reads = Children::Only {
         ids: vec![last, Uuid::new_v4()],
-        owner: me,
+        owner: Some(me),
     };
     let page = store::list_schemas(&mut tx, w.catalog, None, 10, &reads, &mine).await?;
     let names: Vec<_> = page.items.iter().map(|s| s.name.as_str()).collect();
@@ -560,9 +560,12 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
 
     let stranger = Uuid::new_v4();
     for (ids, owner, listed) in [
-        (vec![external], stranger, vec!["ext"]),
-        (Vec::new(), stranger, Vec::new()),
-        (Vec::new(), w.owner, vec!["ext", "orders"]),
+        (vec![external], Some(stranger), vec!["ext"]),
+        (Vec::new(), Some(stranger), Vec::new()),
+        (Vec::new(), Some(w.owner), vec!["ext", "orders"]),
+        // An agent: no owner is named, and that matches no row.
+        (vec![external], None, vec!["ext"]),
+        (Vec::new(), None, Vec::new()),
     ] {
         let reads = Children::Only { ids, owner };
         let page = store::list_tables(&mut tx, sales.id, None, None, 10, &reads, &all).await?;

@@ -455,7 +455,7 @@ fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts [`GET_HEALTH`] on `router`, answered from `health`. The router needs the access check
