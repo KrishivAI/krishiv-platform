@@ -161,7 +161,10 @@ impl World {
         minio: Option<&Minio>,
     ) -> Result<Purges, Box<dyn Error>> {
         let root = root
-            .map(|root| KeptRoot::at_start(root.folder()).map(|kept| (root, kept)))
+            .map(|root| {
+                let kept = root.folder().map(KeptRoot::at_start).transpose()?;
+                Ok::<_, Box<dyn Error>>((root, kept))
+            })
             .transpose()?;
         let bucket = minio
             .map(|m| m.static_backend().map_err(|e| e.to_string()))
@@ -230,6 +233,11 @@ fn root_in(dir: &Path) -> Result<StorageRoot, Box<dyn Error>> {
     Ok(root)
 }
 
+/// The folder of `root`.
+fn folder(root: &StorageRoot) -> Result<&Path, Box<dyn Error>> {
+    root.folder().ok_or_else(|| "not a folder root".into())
+}
+
 #[tokio::test]
 async fn the_purge_deletes_the_files_of_managed_objects_only() -> TestResult {
     let w = world().await?;
@@ -247,24 +255,24 @@ async fn the_purge_deletes_the_files_of_managed_objects_only() -> TestResult {
     let url = |path: &str| format!("{}{}", root.url(), path.trim_end_matches('/'));
 
     write(
-        root.folder(),
+        folder(&root)?,
         &w.path('t', table),
         &["metadata/v1.json", "data/a=1/b.parquet"],
     )?;
     w.dropped("table", table, true, &url(&w.path('t', table)))
         .await?;
     write(
-        root.folder(),
+        folder(&root)?,
         &w.path('v', volume),
         &["a.csv", "deep/b.csv"],
     )?;
     w.dropped("volume", volume, true, &w.path('v', volume))
         .await?;
     // External objects, even with files below the root.
-    write(root.folder(), &w.path('t', external), &["a.parquet"])?;
+    write(folder(&root)?, &w.path('t', external), &["a.parquet"])?;
     w.dropped("table", external, false, &url(&w.path('t', external)))
         .await?;
-    write(root.folder(), &w.path('v', external_volume), &["a.csv"])?;
+    write(folder(&root)?, &w.path('v', external_volume), &["a.csv"])?;
     w.dropped(
         "volume",
         external_volume,
@@ -273,7 +281,7 @@ async fn the_purge_deletes_the_files_of_managed_objects_only() -> TestResult {
     )
     .await?;
     // Rows that name another object's folder, and a folder outside the root.
-    write(root.folder(), &w.path('t', live), &["a.parquet"])?;
+    write(folder(&root)?, &w.path('t', live), &["a.parquet"])?;
     w.dropped("table", wrong, true, &url(&w.path('t', live)))
         .await?;
     let outside = format!("file:///elsewhere/{}", w.path('t', elsewhere));
@@ -287,7 +295,8 @@ async fn the_purge_deletes_the_files_of_managed_objects_only() -> TestResult {
             .await?,
         [false, false, false, false, true, true]
     );
-    let there = |kind, id| root.folder().join(w.path(kind, id)).exists();
+    let files = folder(&root)?;
+    let there = |kind, id| files.join(w.path(kind, id)).exists();
     assert!(!there('t', table) && !there('v', volume));
     assert!(there('t', external) && there('v', external_volume) && there('t', live));
     let mut logged = w.logged()?;
@@ -311,16 +320,16 @@ async fn a_replaced_storage_root_holds_its_objects() -> TestResult {
     let root = root_in(dir.path())?;
     let (table, external) = (Uuid::new_v4(), Uuid::new_v4());
     let path = w.path('t', table);
-    write(root.folder(), &path, &["a.parquet"])?;
+    write(folder(&root)?, &path, &["a.parquet"])?;
     w.dropped("table", table, true, &format!("{}{path}", root.url()))
         .await?;
     w.dropped("table", external, false, "s3://theirs/t").await?;
     let work = trash_purge(Some(Arc::new(w.purges(Some(&root), None)?)), |_| {});
 
     let away = dir.path().join("away");
-    fs::rename(root.folder(), &away)?;
-    fs::create_dir(root.folder())?;
-    fs::set_permissions(root.folder(), fs::Permissions::from_mode(0o700))?;
+    fs::rename(folder(&root)?, &away)?;
+    fs::create_dir(folder(&root)?)?;
+    fs::set_permissions(folder(&root)?, fs::Permissions::from_mode(0o700))?;
     w.purge(&work).await?;
     w.purge(&work).await?;
     assert_eq!(w.left(&[table, external]).await?, [true, false]);
@@ -332,11 +341,11 @@ async fn a_replaced_storage_root_holds_its_objects() -> TestResult {
         )]
     );
 
-    fs::remove_dir(root.folder())?;
-    fs::rename(&away, root.folder())?;
+    fs::remove_dir(folder(&root)?)?;
+    fs::rename(&away, folder(&root)?)?;
     w.purge(&work).await?;
     assert_eq!(w.left(&[table]).await?, [false]);
-    assert!(!root.folder().join(path).exists());
+    assert!(!folder(&root)?.join(path).exists());
     Ok(())
 }
 
@@ -360,7 +369,7 @@ async fn minio_the_purge_deletes_a_volumes_files_in_both_stores() -> TestResult 
             .map_err(|e| e.to_string())?;
         assert_eq!(status, 200);
     }
-    write(root.folder(), &path, &["old.csv"])?;
+    write(folder(&root)?, &path, &["old.csv"])?;
     w.dropped("volume", volume, true, &path).await?;
 
     let purges = w
@@ -373,8 +382,52 @@ async fn minio_the_purge_deletes_a_volumes_files_in_both_stores() -> TestResult 
     let store = minio.static_backend().map_err(|e| e.to_string())?;
     assert_eq!(store.list(&Prefix::folder(&path)?).await?.len(), 0);
     assert_eq!(store.list(&Prefix::folder(&kept)?).await?.len(), 1);
-    assert!(!root.folder().join(&path).exists());
+    assert!(!folder(&root)?.join(&path).exists());
     assert_eq!(w.logged()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A managed table's files below a storage root in the object store's bucket; a table whose location is not its own
+/// folder there stays, with its files.
+#[tokio::test]
+async fn minio_the_purge_deletes_a_tables_files_below_a_root_in_the_bucket() -> TestResult {
+    let w = world().await?;
+    let minio = Minio::new().await.map_err(|e| e.to_string())?;
+    let root = StorageRoot::parse(&format!("s3://{}/lake/", minio.bucket()))?;
+    let (table, wrong, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let (path, kept) = (w.path('t', table), w.path('t', other));
+    // The same path at the bucket's top is not below the root.
+    let keys = [
+        format!("lake/{path}data/a.parquet"),
+        format!("lake/{path}metadata/v1.metadata.json"),
+        format!("lake/{kept}a.parquet"),
+        format!("{path}a.parquet"),
+    ];
+    for key in &keys {
+        let status = minio
+            .put_with(minio.root_key(), key, b"x")
+            .await
+            .map_err(|e| e.to_string())?;
+        assert_eq!(status, 200);
+    }
+    let at = |path: &str| format!("{}{path}", root.url());
+    w.dropped("table", table, true, &at(&path)).await?;
+    w.dropped("table", wrong, true, &at(&kept)).await?;
+
+    let work = trash_purge(Some(Arc::new(w.purges(Some(&root), Some(&minio))?)), |_| {});
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table, wrong]).await?, [false, true]);
+    let store = minio.static_backend().map_err(|e| e.to_string())?;
+    let mut left = Vec::new();
+    for folder in [format!("lake/{path}"), format!("lake/{kept}"), path] {
+        left.push(store.list(&Prefix::folder(&folder)?).await?.len());
+    }
+    assert_eq!(left, [0, 1, 1]);
+    let logged = w.logged()?;
+    assert!(
+        matches!(&logged[..], [line] if line.contains(&wrong.to_string())),
+        "{logged:?}"
+    );
     Ok(())
 }
 
@@ -430,7 +483,7 @@ async fn a_store_that_does_not_delete_holds_the_object() -> TestResult {
         let root = root_in(dir.path())?;
         let volume = Uuid::new_v4();
         let path = w.path('v', volume);
-        write(root.folder(), &path, &["old.csv"])?;
+        write(folder(&root)?, &path, &["old.csv"])?;
         w.dropped("volume", volume, true, &path).await?;
 
         let key = VendedKey {
@@ -446,7 +499,7 @@ async fn a_store_that_does_not_delete_holds_the_object() -> TestResult {
         let store = S3Store::new(stuck, "http://store.test", "local", "bucket", "root", key)?;
         let lines = Arc::clone(&w.lines);
         let purges = FolderPurges::new(
-            Some((&root, KeptRoot::at_start(root.folder())?)),
+            Some((&root, Some(KeptRoot::at_start(folder(&root)?)?))),
             Some(Arc::new(StaticBackend::new(store))),
             Arc::new(move |line: &str| {
                 if let Ok(mut lines) = lines.lock() {
@@ -457,7 +510,7 @@ async fn a_store_that_does_not_delete_holds_the_object() -> TestResult {
         let work = trash_purge(Some(Arc::new(purges)), |_| {});
         w.purge(&work).await?;
         assert_eq!(w.left(&[volume]).await?, [true], "{deletes}");
-        assert!(root.folder().join(&path).join("old.csv").exists());
+        assert!(folder(&root)?.join(&path).join("old.csv").exists());
         let logged = w.logged()?;
         assert!(
             matches!(&logged[..], [line] if line.contains(cause) && line.contains(&volume.to_string())),
@@ -473,10 +526,10 @@ async fn the_sweep_removes_old_temporary_files() -> TestResult {
     let dir = tempfile::tempdir()?;
     let root = root_in(dir.path())?;
     let path = w.path('t', Uuid::new_v4());
-    write(root.folder(), &path, &[".krishiv-copy-1-2-3", "a.parquet"])?;
+    write(folder(&root)?, &path, &[".krishiv-copy-1-2-3", "a.parquet"])?;
     let lines = Arc::clone(&w.lines);
     let work = TemporaryFiles::new(
-        &root,
+        folder(&root)?,
         Arc::new(move |line: &str| {
             if let Ok(mut lines) = lines.lock() {
                 lines.push(line.to_owned());
@@ -500,7 +553,7 @@ async fn the_sweep_removes_old_temporary_files() -> TestResult {
             "1 temporary files older than a day removed from the managed storage root, 0 names skipped"
         ]
     );
-    let folder = root.folder().join(path);
+    let folder = folder(&root)?.join(path);
     assert!(!folder.join(".krishiv-copy-1-2-3").exists() && folder.join("a.parquet").exists());
     Ok(())
 }

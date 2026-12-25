@@ -4,8 +4,8 @@
 //! the temporary files a stopped copy leaves in the managed storage root.
 //!
 //! [`FolderPurges`] is the trash's folder purge. It deletes only what is Krishiv's: the folder of a managed table,
-//! below the storage root, and the folder of a managed volume, in the install's object store and below the storage
-//! root (an install that got its object store later has volumes from before it there). An external table or volume
+//! below the storage root (a folder, or a place in the install's object store), and the folder of a managed volume, in
+//! the object store and below the storage root's folder (an install that got its object store later has volumes from before it there). An external table or volume
 //! loses its row and none of its files.
 //!
 //! **What it refuses.** A stored location is used only when it is the object's own folder: below
@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
+use std::path::Path;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -61,12 +62,19 @@ const REST: Duration = Duration::from_mins(5);
 /// Hears why an object's files cannot be deleted: a line with its id and no path or key.
 pub type PurgeLog = Arc<dyn Fn(&str) + Send + Sync>;
 
-/// The managed storage root, as the purge needs it.
+/// A managed storage root that is a folder, as the purge needs it.
 #[derive(Clone)]
 struct Root {
     url: String,
     backend: FolderBackend,
     kept: KeptRoot,
+}
+
+/// A managed storage root in the object store's bucket.
+struct BucketRoot {
+    url: String,
+    /// Ends in `/`, or is empty.
+    prefix: String,
 }
 
 /// What one try at a folder did.
@@ -87,6 +95,7 @@ enum Cause {
 /// The trash's folder purge over the install's stores, `B` being its object store. See the module's documentation.
 pub struct FolderPurges<B> {
     root: Option<Root>,
+    bucket_root: Option<BucketRoot>,
     bucket: Option<Arc<B>>,
     log: PurgeLog,
     /// The cause last logged for each object that is held.
@@ -100,25 +109,34 @@ impl<B> fmt::Debug for FolderPurges<B> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FolderPurges")
             .field("root", &self.root.is_some())
+            .field("bucket_root", &self.bucket_root.is_some())
             .field("bucket", &self.bucket.is_some())
             .finish_non_exhaustive()
     }
 }
 
 impl<B: StorageBackend + 'static> FolderPurges<B> {
-    /// The purge over the storage root (with what identified it at start) and the object store, as far as the
-    /// install has them.
+    /// The purge over the storage root (a folder with what identified it at start) and the object store, as far as the
+    /// install has them. A folder without its identity is not used.
     #[must_use]
     pub fn new(
-        root: Option<(&StorageRoot, KeptRoot)>,
+        root: Option<(&StorageRoot, Option<KeptRoot>)>,
         bucket: Option<Arc<B>>,
         log: PurgeLog,
     ) -> Self {
         Self {
-            root: root.map(|(root, kept)| Root {
-                url: root.url().to_owned(),
-                backend: FolderBackend::new(root.folder()),
-                kept,
+            bucket_root: root.as_ref().and_then(|(root, _)| {
+                Some(BucketRoot {
+                    url: root.url().to_owned(),
+                    prefix: root.bucket_prefix()?.to_owned(),
+                })
+            }),
+            root: root.and_then(|(root, kept)| {
+                Some(Root {
+                    url: root.url().to_owned(),
+                    backend: FolderBackend::new(root.folder()?),
+                    kept: kept?,
+                })
             }),
             bucket,
             log,
@@ -138,12 +156,13 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
     async fn remove(&self, folder: &Folder) -> Result<Try, Cause> {
         let until = Instant::now() + self.object_time;
         let mut done = Try::default();
-        if let (Folder::Volume(folder), Some(bucket)) = (folder, &self.bucket) {
+        if let (Folder::Volume(folder) | Folder::BucketTable(folder), Some(bucket)) =
+            (folder, &self.bucket)
+        {
             done = empty_bucket(bucket, folder, until).await?;
         }
-        match &self.root {
-            Some(root) if !done.left => {
-                let (Folder::Table(folder) | Folder::Volume(folder)) = folder;
+        match (&self.root, folder) {
+            (Some(root), Folder::Table(folder) | Folder::Volume(folder)) if !done.left => {
                 let under = empty_folder(root, folder, until).await?;
                 Ok(Try {
                     removed: done.removed + under.removed,
@@ -171,18 +190,24 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
             if !managed {
                 return Ok(Ok(None));
             }
-            let Some(root) = &self.root else {
-                return Ok(Err(Cause::Location(
-                    "this install has no managed storage root",
-                )));
+            let folder = match (&self.root, &self.bucket_root, &self.bucket) {
+                (Some(root), _, _) => location
+                    .strip_prefix(&root.url)
+                    .and_then(|path| own_folder("", path, org, workspace, 't', id))
+                    .map(Folder::Table),
+                (None, Some(root), Some(_)) => location
+                    .strip_prefix(&root.url)
+                    .and_then(|path| own_folder(&root.prefix, path, org, workspace, 't', id))
+                    .map(Folder::BucketTable),
+                _ => {
+                    return Ok(Err(Cause::Location(
+                        "this install has no managed storage root",
+                    )));
+                }
             };
-            return Ok(location
-                .strip_prefix(&root.url)
-                .and_then(|path| own_folder(path, org, workspace, 't', id))
-                .map(|folder| Some(Folder::Table(folder)))
-                .ok_or(Cause::Location(
-                    "its location is not its own folder below the managed storage root",
-                )));
+            return Ok(folder.map(Some).ok_or(Cause::Location(
+                "its location is not its own folder below the managed storage root",
+            )));
         }
         let volume: Option<(String, String)> =
             sqlx::query_as("SELECT kind, location FROM volumes WHERE object_id = $1")
@@ -197,7 +222,7 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
             Some(_) if self.root.is_none() && self.bucket.is_none() => {
                 Err(Cause::Location("this install has no store for volumes"))
             }
-            Some((_, location)) => own_folder(&location, org, workspace, 'v', id)
+            Some((_, location)) => own_folder("", &location, org, workspace, 'v', id)
                 .map(|folder| Some(Folder::Volume(folder)))
                 .ok_or(Cause::Location(
                     "its location is not its own folder in the volumes' store",
@@ -274,22 +299,33 @@ impl<B: StorageBackend + 'static> FolderPurge for FolderPurges<B> {
     }
 }
 
-/// An object's own folder, below its store's root.
+/// An object's own folder.
 enum Folder {
+    /// Below the storage root's folder.
     Table(Prefix),
+    /// In the bucket, the storage root's prefix included.
+    BucketTable(Prefix),
+    /// Below the top of either store.
     Volume(Prefix),
 }
 
-/// `path` as the folder of object `id`: `o/<org>/w/<workspace>/…/<kind>/<id>`, with or without the last `/`.
-/// `None` for anything else, so a wrong row never makes the purge delete another object's files.
-fn own_folder(path: &str, org: Uuid, workspace: Uuid, kind: char, id: Uuid) -> Option<Prefix> {
+/// `path` as the folder of object `id`: `o/<org>/w/<workspace>/…/<kind>/<id>`, with or without the last `/`,
+/// put below `root` (a prefix ending in `/`, or empty). `None` for anything else, so a wrong row never makes the purge delete another object's files.
+fn own_folder(
+    root: &str,
+    path: &str,
+    org: Uuid,
+    workspace: Uuid,
+    kind: char,
+    id: Uuid,
+) -> Option<Prefix> {
     let path = path.strip_suffix('/').unwrap_or(path);
     if !path.starts_with(&format!("o/{org}/w/{workspace}/"))
         || !path.ends_with(&format!("/{kind}/{id}"))
     {
         return None;
     }
-    Prefix::folder(&format!("{path}/")).ok()
+    Prefix::folder(&format!("{root}{path}/")).ok()
 }
 
 /// Runs `work` while `conn`'s transaction is used often enough that PostgreSQL does not end it as idle.
@@ -422,11 +458,11 @@ impl fmt::Debug for TemporaryFiles {
 }
 
 impl TemporaryFiles {
-    /// The sweep of `root`.
+    /// The sweep of the storage root's folder `root`.
     #[must_use]
-    pub fn new(root: &StorageRoot, log: PurgeLog) -> Self {
+    pub fn new(root: &Path, log: PurgeLog) -> Self {
         Self {
-            root: FolderBackend::new(root.folder()),
+            root: FolderBackend::new(root),
             log,
             running: Mutex::default(),
         }

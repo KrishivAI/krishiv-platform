@@ -1,5 +1,5 @@
 - Added: the purge of the trash deletes the files of a dropped managed table or volume, from the managed storage root
-  and from the install's object store, and then its row; until now such an object stayed in the trash past its time.
+  (a folder or a place in the object store) and from the install's object store, and then its row; until now such an object stayed in the trash past its time.
   Files that cannot be deleted keep the object there: `platformd` logs `trash_purge_files` with the reason and tries
   again at the next run. The files of an external table or volume are never deleted.
 - Added: housekeeping's `storage.temporary_files` removes, every 6 hours, the temporary files older than a day that

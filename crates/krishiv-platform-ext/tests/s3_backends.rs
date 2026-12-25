@@ -126,6 +126,61 @@ fn store(script: &Script) -> S3Store<&Script> {
     .with_clock(t0)
 }
 
+/// The two writes only `platformd` itself makes: one key of the right shape, create-only, under the store's root and
+/// signed with the store's own key; any other key is refused before a request.
+#[tokio::test]
+async fn the_platforms_own_writes_are_create_only_and_of_one_shape() {
+    let script = Script::new(vec![(200, ""), (412, ""), (200, ""), (412, "")]);
+    let store = store(&script);
+    let data = Prefix::key("o/a/w/b/c/c1/t/t1/data/part-0.parquet").unwrap();
+    let staged = Prefix::key("system/product_events/_staging/1.ndjson").unwrap();
+    store.put_new_data(&data, b"PAR1".to_vec()).await.unwrap();
+    assert!(matches!(
+        store.put_new_data(&data, b"x".to_vec()).await,
+        Err(StorageError::AlreadyExists { .. })
+    ));
+    store
+        .put_staged_events(&staged, b"{}\n".to_vec())
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.put_staged_events(&staged, b"x".to_vec()).await,
+        Err(StorageError::AlreadyExists { .. })
+    ));
+    for (put, key) in script.sent().iter().zip([&data, &data, &staged, &staged]) {
+        assert_eq!(put.url(), format!("http://minio:9000/lake/root/{key}"));
+        assert_eq!(put.header("if-none-match"), Some("*"));
+        assert!(
+            put.header("authorization")
+                .unwrap()
+                .contains("AKIDPLATFORM")
+        );
+        assert_eq!(put.header("x-amz-security-token"), None);
+    }
+    for refused in [
+        "o/a/w/b/c/c1/t/t1/metadata/v1.json",
+        "o/a/w/b/c/c1/t/t1/data/x/y.parquet",
+        "o/a/w/b/c/c1/t/t1/data/.tmp",
+        "o/a/w/b/v/v1/.staging/h",
+        "system/product_events/_staging/x/1.ndjson",
+        "system/product_events/_staging/.tmp",
+        "system/product_events/1.ndjson",
+    ] {
+        let key = Prefix::key(refused).unwrap();
+        assert!(
+            matches!(
+                store.put_new_data(&key, Vec::new()).await,
+                Err(StorageError::WrongShape { .. })
+            ) && matches!(
+                store.put_staged_events(&key, Vec::new()).await,
+                Err(StorageError::WrongShape { .. })
+            ),
+            "{refused}"
+        );
+    }
+    assert_eq!(script.sent().len(), 4);
+}
+
 #[tokio::test]
 async fn a_bucket_is_made_once_and_never_taken_from_someone_else() {
     let owned = "<Error><Code>BucketAlreadyOwnedByYou</Code></Error>";
@@ -1397,12 +1452,14 @@ async fn a_backend_that_waits_for_its_probe_cuts_nothing_before_it_passed() {
     );
     assert!(script.sent().is_empty(), "STS was asked");
     assert!(backend.probe().await.is_err());
+    assert!(!backend.cuts_keys());
     let refused = backend.cut_key(&req).await;
     assert!(
         matches!(refused, Err(StorageError::NotProbed)),
         "{refused:?}"
     );
     backend.probe().await.unwrap();
+    assert!(backend.cuts_keys());
     backend.cut_key(&req).await.unwrap();
 }
 
