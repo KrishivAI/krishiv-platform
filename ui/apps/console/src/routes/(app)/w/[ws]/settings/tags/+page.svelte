@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Governed tags, `/w/{ws}/settings/tags`: the tags this person may use, a form to make one, and for each its values
-     and description, and Delete. A tag's key leads to the data it is on. One form is open at a time, above the list. The API does not say what a person may
-     do with each tag, so the actions are always there and a refusal says who can. -->
+<!-- Governed tags, `/w/{ws}/settings/tags`: the tags this person may use, a dialog to make one, and for each a menu to edit
+     its values and description or delete it. A tag's key leads to the data it is on. The API does not say what a person
+     may do with each tag, so the actions are always there and a refusal says who can. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -23,6 +23,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -41,8 +43,9 @@
   let opener: HTMLElement | undefined;
   let newButton: HTMLButtonElement | undefined = $state();
 
-  function show(e: MouseEvent, next: Open) {
-    opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  // From a menu, which has given the focus back to its button: that is where the focus returns.
+  function show(next: Open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     said = refused = "";
     open = next;
   }
@@ -89,24 +92,18 @@
 
 <svelte:head><title>{m.title()} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-    <div class="actions">
-      <a class="k-btn" href={resolve("/(app)/w/[ws]/settings", { ws })}>{m.backToSettings()}</a>
-      <button
-        class="k-btn k-btn--primary"
-        type="button"
-        bind:this={newButton}
-        onclick={(e) => show(e, { form: "create" })}
-      >
+  <PageHead
+    title={m.title()}
+    help={m.help()}
+    back={{ href: resolve("/(app)/w/[ws]/settings", { ws }), label: m.backToSettings() }}
+  >
+    {#snippet actions()}
+      <button class="k-btn k-btn--primary" type="button" bind:this={newButton} onclick={() => show({ form: "create" })}>
         <Icon name="plus" />
         {m.newTag()}
       </button>
-    </div>
-  </div>
+    {/snippet}
+  </PageHead>
 
   <div role="status">
     {#if said}<div class="k-callout k-callout--ok">
@@ -183,10 +180,31 @@
                 <td data-label={m.colOwner()}>{ownerText(t)}</td>
                 <td data-label={m.colChanged()}>{date.format(Date.parse(t.updated_at))}</td>
                 <td data-label={m.colActions()}>
-                  <div class="tg-acts">
-                    {@render act(m.edit(), t, (e) => show(e, { form: "edit", tag: t }))}
-                    {@render act(m.remove(), t, () => ask(t))}
-                  </div>
+                  <MoreMenu name={t.key}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "edit", tag: t });
+                        }}
+                      >
+                        {m.edit()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          ask(t);
+                        }}
+                      >
+                        {m.remove()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </td>
               </tr>
             {/each}
@@ -197,12 +215,6 @@
     <More {list} label={m.more()} />
   {/if}
 </div>
-
-{#snippet act(text: string, t: Tag, onclick: (e: MouseEvent) => void)}
-  <button class="k-btn k-btn--sm" type="button" aria-label={m.actionOn({ action: text, key: t.key })} {onclick}>
-    {text}
-  </button>
-{/snippet}
 
 <Confirm
   bind:open={asking}

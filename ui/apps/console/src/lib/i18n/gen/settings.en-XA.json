@@ -1,6 +1,7 @@
 {
   "title": "[Šéttîñgš ··]",
-  "intro": "[Höw {ws} wörkš för évérýöñé îñ ît. Öñlý wörkšpáçé ádmîñš šéé thîš págé. ···························]",
+  "lead": "[Höw {ws} wörkš för évérýöñé îñ ît. ············]",
+  "help": "[Öñlý wörkšpáçé ádmîñš šéé thîš págé. Å çháñgé ápplîéš tö évérýöñé îñ thé wörkšpáçé. ································]",
   "openSecrets": "[Šéçrétš ·]",
   "openTags": "[Tágš ·]",
   "openPolicies": "[Çömpüté pölîçîéš ·····]",
@@ -9,6 +10,7 @@
   "general": "[Géñérál ·]",
   "name": "[Wörkšpáçé ñámé ····]",
   "nameHelp": "[Párt öf thîš çöñšölé'š áddréšš: á ñéw ñámé çháñgéš thé lîñkš péöplé hávé képt. ······························]",
+  "nameLinks": "[Lîñkš tö thîš wörkšpáçé çháñgé. ···········]",
   "nameRequired": "[Éñtér á ñámé. ····]",
   "nameTaken": "[Åñöthér wörkšpáçé îš çálléd {name}. ············]",
   "compute": "[Défáült çömpüté ····]",

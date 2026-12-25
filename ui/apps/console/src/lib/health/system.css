@@ -36,6 +36,17 @@
 .hl-facts .muted {
   margin: 12px 0 0;
 }
+.hl-passed {
+  margin-top: var(--space-4);
+}
+.hl-passed > summary {
+  display: list-item;
+  width: fit-content;
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+  font-weight: 600;
+}
 /* On a phone a row is a card: long text reads from the left, under its label. */
 @media (max-width: 767px) {
   .k-page .hl-system td:not(.lead) {

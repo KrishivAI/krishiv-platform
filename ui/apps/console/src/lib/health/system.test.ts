@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { figures, spanText, systemPart, systemReason } from "./system";
+import { figures, spanText, systemPart, systemReason, needLook } from "./system";
 
 const rows = (counts: Record<string, number>, state = "ok") =>
   figures({ state, counts }, "en").map((f) => [f.name, f.value]);
@@ -66,4 +66,9 @@ describe("figures", () => {
 it("a span is rounded down to whole units", () => {
   expect(spanText(172_799, "en")).toBe("1 day");
   expect(spanText(3599, "en")).toBe("59 minutes");
+});
+
+it("what did not pass comes failed first, then attention, then what could not be read", () => {
+  const parts = ["ok", "unavailable", "attention", "new_state", "failing"].map((state) => ({ state }));
+  expect(needLook(parts).map((p) => p.state)).toEqual(["failing", "attention", "unavailable", "new_state"]);
 });

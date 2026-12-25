@@ -5,11 +5,13 @@
      offers to load theirs. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { onMount } from "svelte";
+  import { tick } from "svelte";
   import type { ComputeSize } from "#lib/computes/model.ts";
   import { sizeLine } from "#lib/computes/model.ts";
   import * as m from "#lib/i18n/gen/compute-policies.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import FieldRow from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import {
     draftOf,
@@ -59,9 +61,7 @@
   let refused = $state.raw<{ text: string; stale: boolean } | undefined>();
   /** The last "Load the current version" could not read it: the draft is kept. */
   let unread = $state(false);
-  let form: HTMLFormElement | undefined = $state();
-  const focusFirst = () => form?.querySelector<HTMLElement>("input")?.focus();
-  onMount(focusFirst);
+  let first: HTMLInputElement | undefined = $state();
 
   const order = $derived(sizes.map((s) => s.name));
   const sizeChoices = $derived(offered(order, base?.sizes_allowed));
@@ -86,17 +86,12 @@
   }));
   const busy = $derived(create.isPending || change.isPending);
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    if (busy) return;
+  function submit() {
     refused = undefined;
     unread = false;
     wrong = problems(d);
     if (!base && !who) wrong.who = m.whoRequired();
-    if (Object.keys(wrong).length > 0) {
-      queueMicrotask(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
-      return;
-    }
+    if (Object.keys(wrong).length > 0) return;
     if (base) change.mutate(base);
     else if (who) create.mutate(who);
   }
@@ -115,25 +110,23 @@
     d = draftOf(now);
     wrong = {};
     refused = undefined;
-    focusFirst();
+    await tick();
+    first?.focus();
   }
 </script>
 
-{#snippet text(field: "idleMin" | "idleMax" | "count", label: string, help: string)}
-  <div class="k-field" class:k-field--error={wrong[field]}>
-    <label for="{id}-{field}">{label}</label>
-    <input
-      id="{id}-{field}"
-      class="k-input"
-      inputmode={field === "count" ? "numeric" : "decimal"}
-      bind:value={d[field]}
-      autocomplete="off"
-      aria-invalid={wrong[field] ? "true" : undefined}
-      aria-describedby={wrong[field] ? `${id}-${field}-h ${id}-${field}-e` : `${id}-${field}-h`}
-    />
-    <p class="help" id="{id}-{field}-h">{help}</p>
-    {#if wrong[field]}<p class="k-field-msg" id="{id}-{field}-e">{wrong[field]}</p>{/if}
-  </div>
+{#snippet text(field: "idleMin" | "idleMax" | "count", label: string, help?: string)}
+  <FieldRow id="{id}-{field}" {label} {help} hint={m.emptyHint()} error={wrong[field]}>
+    {#snippet control(at)}
+      <input
+        {...at}
+        class="k-input"
+        inputmode={field === "count" ? "numeric" : "decimal"}
+        bind:value={d[field]}
+        autocomplete="off"
+      />
+    {/snippet}
+  </FieldRow>
 {/snippet}
 
 {#snippet checks(field: "sizes" | "profiles", label: string, items: string[], word: (item: string) => string)}
@@ -156,8 +149,7 @@
   </div>
 {/snippet}
 
-<form class="k-panel cp-form" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-  <h2 id="{id}-f">{base ? m.editTitle({ name }) : m.newTitle()}</h2>
+{#snippet notice()}
   {#if refused}
     <div class="k-callout k-callout--warn" role="alert">
       <Icon name="warn" />
@@ -168,10 +160,24 @@
       </div>
     </div>
   {/if}
+{/snippet}
+
+<FormDialog
+  open
+  wide
+  title={base ? m.editTitle({ name }) : m.newTitle()}
+  action={base ? (busy ? m.saving() : m.save()) : busy ? m.creating() : m.create()}
+  {busy}
+  onsubmit={submit}
+  {onclose}
+  notice={refused ? notice : undefined}
+>
   {#if !base}<WhoPicker {ws} bind:chosen={who} wrong={who ? undefined : wrong.who} />{/if}
-  <fieldset>
+  <fieldset class="cp-limits">
     <legend>{m.sizesLegend()}</legend>
-    <label class="k-check"><input type="checkbox" bind:checked={d.onlySizes} /><span>{m.sizesOnly()}</span></label>
+    <label class="k-check">
+      <input type="checkbox" bind:this={first} bind:checked={d.onlySizes} /><span>{m.sizesOnly()}</span>
+    </label>
     {#if d.onlySizes}
       {@render checks("sizes", m.sizesChoices(), sizeChoices, (s) => sizeLine(s, sizes, locale()))}
     {/if}
@@ -188,15 +194,15 @@
       {@render text("count", m.countLabel(), m.countHelp())}
     </div>
   </fieldset>
-  <fieldset>
+  <fieldset class="cp-limits">
     <legend>{m.idleLegend()}</legend>
     <div class="cp-row">
-      {@render text("idleMin", m.idleMinLabel(), m.idleHelp())}
-      {@render text("idleMax", m.idleMaxLabel(), m.idleHelp())}
+      {@render text("idleMin", m.idleMinLabel())}
+      {@render text("idleMax", m.idleMaxLabel())}
     </div>
     <label class="k-check"><input type="checkbox" bind:checked={d.never} /><span>{m.neverLabel()}</span></label>
   </fieldset>
-  <fieldset>
+  <fieldset class="cp-limits">
     <legend>{m.profilesLegend()}</legend>
     <label class="k-check">
       <input type="checkbox" bind:checked={d.onlyProfiles} /><span>{m.profilesOnly()}</span>
@@ -205,16 +211,10 @@
       {@render checks("profiles", m.profilesChoices(), profilesOffered(base), profileWord)}
     {/if}
   </fieldset>
-  <section aria-labelledby="{id}-p">
+  <section class="cp-preview" aria-labelledby="{id}-p">
     <h3 id="{id}-p">{subject ? m.previewTitle({ name: subject }) : m.previewTitleNobody()}</h3>
     <ul class="cp-rules">
       {#each preview as line (line)}<li>{line}</li>{/each}
     </ul>
   </section>
-  <div class="cp-acts">
-    <button class="k-btn k-btn--primary" type="submit" disabled={busy}>
-      {base ? (busy ? m.saving() : m.save()) : busy ? m.creating() : m.create()}
-    </button>
-    <button class="k-btn" type="button" onclick={onclose}>{m.cancel()}</button>
-  </div>
-</form>
+</FormDialog>

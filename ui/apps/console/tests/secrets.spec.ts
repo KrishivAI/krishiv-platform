@@ -29,13 +29,19 @@ const row = (page: Page, name: string) => page.getByRole("region", { name: "Secr
 // (`secrets-unserved.spec.ts`).
 test.skip(!SECRETS_SERVED, "PG2-g: the secrets routes are not served yet");
 
+const more = (page: Page, name: string) => page.getByRole("button", { name: `More actions: ${name}` });
+async function choose(page: Page, name: string, item: string) {
+  await more(page, name).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
 /** Opens New secret and fills it for `main.sales`. */
 async function fillNew(page: Page) {
   await page.getByRole("button", { name: "New secret" }).click();
-  const form = page.getByRole("form", { name: "New secret" });
-  await form.getByLabel("Catalog").selectOption("main");
-  await form.getByLabel("Schema").selectOption("sales");
-  await form.getByLabel("Name").fill("api_key");
+  const form = page.getByRole("dialog", { name: "New secret" });
+  await form.getByRole("combobox", { name: "Catalog" }).selectOption("main");
+  await form.getByRole("combobox", { name: "Schema" }).selectOption("sales");
+  await form.getByRole("textbox", { name: "Name" }).fill("api_key");
   await form.getByRole("textbox", { name: "Value" }).fill(VALUE);
   return form;
 }
@@ -77,7 +83,7 @@ test("New secret sends the value once, without a key, and keeps it nowhere", asy
   const form = await fillNew(page);
   const value = form.getByRole("textbox", { name: "Value" });
   await expect(value).toHaveCSS("-webkit-text-security", "disc");
-  await form.getByLabel("Show the value").check();
+  await form.getByRole("checkbox", { name: "Show the value" }).check();
   await expect(value).toHaveCSS("-webkit-text-security", "none");
   await form.getByRole("button", { name: "Make secret" }).click();
 
@@ -97,20 +103,34 @@ test("New secret sends the value once, without a key, and keeps it nowhere", asy
   await nowhere(page);
 });
 
+test("the page and its forms fit every screen", async ({ page }) => {
+  await open(page);
+  await fitsEverywhere(page, page.getByRole("main"));
+  const form = await fillNew(page);
+  await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
+  await fitsEverywhere(page, form, { modal: true });
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await choose(page, GIT.full_name, "Replace value");
+  await fitsEverywhere(page, page.getByRole("dialog", { name: "Replace the value of git_token" }), { modal: true });
+});
+
 test("New secret names what is missing and sends nothing", async ({ page }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "New secret" }).click();
-  const form = page.getByRole("form", { name: "New secret" });
-  await expect(form.getByLabel("Catalog")).toBeFocused();
+  const form = page.getByRole("dialog", { name: "New secret" });
+  await expect(form.getByRole("combobox", { name: "Catalog" })).toBeFocused();
   // An external database's catalog keeps no secrets.
-  await expect(form.getByLabel("Catalog").getByRole("option")).toHaveText(["Choose a catalog", "main"]);
-  await form.getByLabel("Used for").selectOption("Git sign-in");
-  await form.getByLabel("Git host").fill("https://github.com");
+  await expect(form.getByRole("combobox", { name: "Catalog" }).getByRole("option")).toHaveText([
+    "Choose a catalog",
+    "main",
+  ]);
+  await form.getByRole("combobox", { name: "Used for" }).selectOption("Git sign-in");
+  await form.getByRole("textbox", { name: "Git host" }).fill("https://github.com");
   await form.getByRole("button", { name: "Make secret" }).click();
   for (const text of ["Choose the catalog.", "Give the secret a name.", "Enter the value."])
     await expect(form.getByText(text)).toBeVisible();
   await expect(form.getByText("Give the host only")).toBeVisible();
-  await expect(form.getByLabel("Catalog")).toBeFocused();
+  await expect(form.getByRole("combobox", { name: "Catalog" })).toBeFocused();
   expect(sentTo(stubs, "POST", `${W}/secrets`)).toHaveLength(0);
 });
 
@@ -143,16 +163,15 @@ for (const [status, text] of [
 test("Replace value sends the new value with the secret's kind and host", async ({ page }) => {
   const path = `${W}/secrets/${GIT.id}:rotate`;
   const stubs = await open(page, { [`POST ${path}`]: { json: GIT } });
-  const button = page.getByRole("button", { name: "Replace value: main.sales.git_token" });
-  await button.click();
-  const form = page.getByRole("form", { name: "Replace the value of git_token" });
+  await choose(page, GIT.full_name, "Replace value");
+  const form = page.getByRole("dialog", { name: "Replace the value of git_token" });
   await expect(form.getByRole("textbox", { name: "New value" })).toBeFocused();
   await expect(form.getByRole("textbox", { name: "New value" })).toHaveValue("");
-  await expect(form.getByLabel("Git host")).toHaveValue("github.com");
+  await expect(form.getByRole("textbox", { name: "Git host" })).toHaveValue("github.com");
   await form.getByRole("textbox", { name: "New value" }).fill(VALUE);
   await form.getByRole("button", { name: "Replace value" }).click();
   await expect(page.getByRole("status").getByText("Replaced the value of git_token.")).toBeVisible();
-  await expect(button).toBeFocused();
+  await expect(more(page, GIT.full_name)).toBeFocused();
   const sent = sentTo(stubs, "POST", path);
   expect(sent).toHaveLength(1);
   expect(sent[0]?.request.postDataJSON()).toEqual({ value: VALUE, kind: "git_credential", host: "github.com" });
@@ -164,9 +183,9 @@ test("a comment is saved on the version read, and a newer one is loaded first", 
   const path = `${W}/secrets/${GIT.id}`;
   const overrides: Overrides = { [`PATCH ${path}`]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit comment: main.sales.git_token" }).click();
-  const form = page.getByRole("form", { name: "Comment of git_token" });
-  await form.getByLabel("Comment").fill("Mine");
+  await choose(page, GIT.full_name, "Edit comment");
+  const form = page.getByRole("dialog", { name: "Comment of git_token" });
+  await form.getByRole("textbox", { name: "Comment" }).fill("Mine");
   await form.getByRole("button", { name: "Save comment" }).click();
   await expect(form.getByRole("alert")).toContainText("Someone else changed git_token");
 
@@ -174,14 +193,14 @@ test("a comment is saved on the version read, and a newer one is loaded first", 
   overrides[`GET ${W}/secrets`] = { status: 403, json: ERROR("permission_denied") };
   await form.getByRole("button", { name: "Load current version" }).click();
   await expect(form.getByRole("alert")).toContainText("The current version of git_token could not be read");
-  await expect(form.getByLabel("Comment")).toHaveValue("Mine");
+  await expect(form.getByRole("textbox", { name: "Comment" })).toHaveValue("Mine");
 
   const theirs = { ...GIT, comment: "Theirs", version: 5 };
   overrides[`GET ${W}/secrets`] = { json: { items: [theirs, PG] } };
   overrides[`PATCH ${path}`] = { json: { ...theirs, comment: null, version: 6 } };
   await form.getByRole("button", { name: "Load current version" }).click();
-  await expect(form.getByLabel("Comment")).toHaveValue("Theirs");
-  await form.getByLabel("Comment").fill(" ");
+  await expect(form.getByRole("textbox", { name: "Comment" })).toHaveValue("Theirs");
+  await form.getByRole("textbox", { name: "Comment" }).fill(" ");
   await form.getByRole("button", { name: "Save comment" }).click();
   await expect(page.getByRole("status").getByText("Saved the comment of git_token.")).toBeVisible();
   const sent = sentTo(stubs, "PATCH", path);
@@ -198,18 +217,18 @@ test("a save that ends after its form was closed leaves the form opened since al
     await answered;
     await route.fulfill({ json: { ...GIT, comment: "Mine", version: 5 } });
   });
-  await page.getByRole("button", { name: "Edit comment: main.sales.git_token" }).click();
-  const first = page.getByRole("form", { name: "Comment of git_token" });
-  await first.getByLabel("Comment").fill("Mine");
+  await choose(page, GIT.full_name, "Edit comment");
+  const first = page.getByRole("dialog", { name: "Comment of git_token" });
+  await first.getByRole("textbox", { name: "Comment" }).fill("Mine");
   await first.getByRole("button", { name: "Save comment" }).click();
   await first.getByRole("button", { name: "Cancel" }).click();
 
-  await page.getByRole("button", { name: `Edit comment: ${PG.full_name}` }).click();
-  const second = page.getByRole("form", { name: `Comment of ${PG.name}` });
-  await second.getByLabel("Comment").fill("Draft");
+  await choose(page, PG.full_name, "Edit comment");
+  const second = page.getByRole("dialog", { name: `Comment of ${PG.name}` });
+  await second.getByRole("textbox", { name: "Comment" }).fill("Draft");
   answer();
-  await expect(page.getByRole("status").getByText("Saved the comment of git_token.")).toBeVisible();
-  await expect(second.getByLabel("Comment")).toHaveValue("Draft");
+  await expect(page.getByText("Saved the comment of git_token.")).toBeVisible();
+  await expect(second.getByRole("textbox", { name: "Comment" })).toHaveValue("Draft");
 });
 
 test("Delete asks for the name, says the value is gone for good, and sends the version", async ({ page }) => {
@@ -217,7 +236,7 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
   const stubs = await open(page, overrides);
   const remove = async () => {
-    await page.getByRole("button", { name: "Delete: main.ops.pg_password" }).click();
+    await choose(page, PG.full_name, "Delete");
     const dialog = page.getByRole("dialog", { name: "Delete pg_password?" });
     await fitsEverywhere(page, dialog, { modal: true });
     await expect(dialog).toContainText("does not go to Recently deleted");
@@ -246,11 +265,12 @@ test("another tab's change is read again, without closing the form", async ({ pa
   const stubs = await stubApi(page, overrides);
   await page.goto(PATH);
   await stubs.settled();
-  await page.getByRole("button", { name: "Replace value: main.sales.git_token" }).click();
+  await choose(page, GIT.full_name, "Replace value");
   await page.getByRole("textbox", { name: "New value" }).fill(VALUE);
   overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
   await nextPoll(page);
-  await expect(row(page, "pg_password")).toHaveCount(0);
+  // The list is behind the open dialog, so no role finds it.
+  await expect(page.getByText(PG.full_name)).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "New value" })).toHaveValue(VALUE);
 });
 

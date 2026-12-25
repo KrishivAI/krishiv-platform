@@ -27,6 +27,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -53,8 +55,9 @@
   let opener: HTMLElement | undefined;
   let newButton: HTMLButtonElement | undefined = $state();
 
-  function show(e: MouseEvent, next: Open) {
-    opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  // From a menu, which has given the focus back to its button: that is where the focus returns.
+  function show(next: Open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     said = refused = "";
     open = next;
   }
@@ -121,24 +124,23 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{m.title()}</h1>
-        <p class="sub">{m.intro()}</p>
-      </div>
-      <div class="actions">
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings", { ws })}>{m.backToSettings()}</a>
+    <PageHead
+      title={m.title()}
+      help={m.help()}
+      back={{ href: resolve("/(app)/w/[ws]/settings", { ws }), label: m.backToSettings() }}
+    >
+      {#snippet actions()}
         <button
           class="k-btn k-btn--primary"
           type="button"
           bind:this={newButton}
-          onclick={(e) => show(e, { form: "create" })}
+          onclick={() => show({ form: "create" })}
         >
           <Icon name="plus" />
           {m.newPolicy()}
         </button>
-      </div>
-    </div>
+      {/snippet}
+    </PageHead>
 
     <div role="status">
       {#if said}<div class="k-callout k-callout--ok">
@@ -209,10 +211,31 @@
                   </ul>
                 </td>
                 <td data-label={m.colActions()}>
-                  <div class="cp-acts">
-                    {@render act(m.edit(), p, (e) => show(e, { form: "edit", policy: p }))}
-                    {@render act(m.remove(), p, () => ask(p))}
-                  </div>
+                  <MoreMenu name={nameOf(p)}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "edit", policy: p });
+                        }}
+                      >
+                        {m.edit()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          ask(p);
+                        }}
+                      >
+                        {m.remove()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </td>
               </tr>
             {/each}
@@ -259,12 +282,6 @@
     {/if}
   {/if}
 </div>
-
-{#snippet act(text: string, p: Policy, onclick: (e: MouseEvent) => void)}
-  <button class="k-btn k-btn--sm" type="button" aria-label={m.actionOn({ action: text, name: nameOf(p) })} {onclick}>
-    {text}
-  </button>
-{/snippet}
 
 {#if doomed}
   {@const which = doomed}

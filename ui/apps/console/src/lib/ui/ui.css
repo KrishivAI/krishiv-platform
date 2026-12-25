@@ -991,6 +991,26 @@ code {
     margin-top: 0;
   }
 }
+/* The save bar of a page of settings (SaveBar.svelte). */
+.k-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.k-save-bar .spacer {
+  flex: 1;
+}
+/* A field that takes the focus is not left under the bar. */
+form:has(> .k-save-bar) :is(input, select, textarea, button) {
+  scroll-margin-bottom: 72px;
+}
 /* A label with its help beside it. */
 .k-label-row {
   display: flex;
@@ -1078,6 +1098,54 @@ code {
   height: 18px;
   accent-color: var(--gold);
   margin: 0;
+}
+/* An on/off setting: a checkbox with role="switch" and its label, which is the target (44 px tall). */
+.k-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.k-switch input {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--muted);
+  border-radius: 10px;
+  background: transparent;
+  cursor: inherit;
+}
+.k-switch input::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.k-switch input:checked {
+  border-color: var(--gold);
+  background: var(--gold);
+}
+.k-switch input:checked::before {
+  left: 19px;
+  background: var(--bg);
+}
+/* The system's colours have no fill to tell on from off by; the knob's side and this do. */
+@media (forced-colors: active) {
+  .k-switch input::before {
+    background: ButtonText;
+  }
+  .k-switch input:checked::before {
+    background: Highlight;
+  }
 }
 .k-input-icon {
   position: relative;
@@ -2196,6 +2264,12 @@ code {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
+}
+.k-dialog--wide {
+  width: min(720px, 100%);
+}
+.k-dialog .notice {
+  padding: 0 20px 12px;
 }
 .k-dialog header {
   padding: 18px 20px 6px;

@@ -1,8 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Secrets, `/w/{ws}/settings/secrets`: the secrets this person owns or may use, a form to make one, and for each a
-     new value, its comment and Delete. No call answers a value, so the page has none to show. One form is open at a
-     time, above the list. The API does not say what a person may do with each secret, so the actions are always
+<!-- Secrets, `/w/{ws}/settings/secrets`: the secrets this person owns or may use, a dialog to make one, and for each
+     a menu with a new value, its comment and Delete. No call answers a value, so the page has none to show. The API does not say what a person may do with each secret, so the actions are always
      there and a refusal says who can. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
@@ -25,6 +24,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -43,8 +44,9 @@
   let opener: HTMLElement | undefined;
   let newButton: HTMLButtonElement | undefined = $state();
 
-  function show(e: MouseEvent, next: Open) {
-    opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  // From a menu, which has given the focus back to its button: that is where the focus returns.
+  function show(next: Open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     said = refused = "";
     open = next;
   }
@@ -97,24 +99,18 @@
 
 <svelte:head><title>{m.title()} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-    <div class="actions">
-      <a class="k-btn" href={resolve("/(app)/w/[ws]/settings", { ws })}>{m.backToSettings()}</a>
-      <button
-        class="k-btn k-btn--primary"
-        type="button"
-        bind:this={newButton}
-        onclick={(e) => show(e, { form: "create" })}
-      >
+  <PageHead
+    title={m.title()}
+    help={m.help()}
+    back={{ href: resolve("/(app)/w/[ws]/settings", { ws }), label: m.backToSettings() }}
+  >
+    {#snippet actions()}
+      <button class="k-btn k-btn--primary" type="button" bind:this={newButton} onclick={() => show({ form: "create" })}>
         <Icon name="plus" />
         {m.newSecret()}
       </button>
-    </div>
-  </div>
+    {/snippet}
+  </PageHead>
 
   <div role="status">
     {#if said}<div class="k-callout k-callout--ok">
@@ -197,11 +193,41 @@
                   {s.rotated_at ? date.format(Date.parse(s.rotated_at)) : m.never()}
                 </td>
                 <td data-label={m.colActions()}>
-                  <div class="se-acts">
-                    {@render act(m.replaceValue(), s, (e) => show(e, { form: "replace", secret: s }))}
-                    {@render act(m.editComment(), s, (e) => show(e, { form: "comment", secret: s }))}
-                    {@render act(m.remove(), s, () => ask(s))}
-                  </div>
+                  <MoreMenu name={s.full_name}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "replace", secret: s });
+                        }}
+                      >
+                        {m.replaceValue()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "comment", secret: s });
+                        }}
+                      >
+                        {m.editComment()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          ask(s);
+                        }}
+                      >
+                        {m.remove()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </td>
               </tr>
             {/each}
@@ -212,12 +238,6 @@
     <More {list} label={m.more()} />
   {/if}
 </div>
-
-{#snippet act(text: string, s: Secret, onclick: (e: MouseEvent) => void)}
-  <button class="k-btn k-btn--sm" type="button" aria-label={m.actionOn({ action: text, name: s.full_name })} {onclick}>
-    {text}
-  </button>
-{/snippet}
 
 <Confirm
   bind:open={asking}

@@ -24,14 +24,17 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, name: string) => page.getByRole("region", { name: "Webhooks" }).getByRole("row", { name });
-const press = (page: Page, action: string, name: string) =>
-  page.getByRole("button", { name: `${action}: ${name}`, exact: true }).click();
+const more = (page: Page, name: string) => page.getByRole("button", { name: `More actions: ${name}`, exact: true });
+async function press(page: Page, action: string, name: string) {
+  await more(page, name).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
 
 async function make(page: Page, name = "alerts") {
   await page.getByRole("button", { name: "New webhook" }).click();
-  const form = page.getByRole("form", { name: "New webhook" });
-  await form.getByLabel("Name", { exact: true }).fill(name);
-  await form.getByLabel("Address").fill("https://hooks.acme.example/alerts");
+  const form = page.getByRole("dialog", { name: "New webhook" });
+  await form.getByRole("textbox", { name: "Name" }).fill(name);
+  await form.getByRole("textbox", { name: "Address" }).fill("https://hooks.acme.example/alerts");
   await form.getByRole("checkbox", { name: "A run changes state" }).check();
   await form.getByRole("button", { name: "Make webhook" }).click();
   return form;
@@ -105,14 +108,14 @@ test("making a second webhook keeps the first one's secret on the page", async (
 test("the form names what is wrong before it sends anything", async ({ page }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "New webhook" }).click();
-  const form = page.getByRole("form", { name: "New webhook" });
-  await expect(form.getByLabel("Name", { exact: true })).toBeFocused();
-  await form.getByLabel("Address").fill("http://hooks.acme.example");
+  const form = page.getByRole("dialog", { name: "New webhook" });
+  await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await form.getByRole("textbox", { name: "Address" }).fill("http://hooks.acme.example");
   await form.getByRole("button", { name: "Make webhook" }).click();
   await expect(form.getByText("Give the webhook a name.")).toBeVisible();
   await expect(form.getByText("Enter a full address that starts with https://.")).toBeVisible();
   await expect(form.getByText("Choose at least one event.")).toBeVisible();
-  await expect(form.getByLabel("Name", { exact: true })).toBeFocused();
+  await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
   expect(sentTo(stubs, "POST", `${W}/webhooks`)).toHaveLength(0);
 });
 
@@ -121,7 +124,7 @@ test("a server that cannot keep a secret says nothing was made; a lost answer sa
   await open(page, overrides);
   const form = await make(page);
   await expect(form.getByRole("alert")).toContainText("Nothing was made");
-  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("alerts");
+  await expect(form.getByRole("textbox", { name: "Name" })).toHaveValue("alerts");
   overrides[`POST ${W}/webhooks`] = { status: 502, json: {} };
   await form.getByRole("button", { name: "Make webhook" }).click();
   await expect(form.getByRole("alert")).toContainText("may or may not be made");
@@ -132,22 +135,22 @@ test("an edit keeps event types it does not list, and loads a newer version firs
   const overrides: Overrides = { [`PATCH ${path}`]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, overrides);
   await press(page, "Edit", "pager");
-  const form = page.getByRole("form", { name: "Edit pager" });
-  await expect(form.getByLabel("Other event types")).toHaveValue("beta.signal");
-  await form.getByLabel("Address").fill("https://mine.acme.example");
+  const form = page.getByRole("dialog", { name: "Edit pager" });
+  await expect(form.getByRole("textbox", { name: "Other event types" })).toHaveValue("beta.signal");
+  await form.getByRole("textbox", { name: "Address" }).fill("https://mine.acme.example");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByRole("alert")).toContainText("Someone changed pager");
 
   overrides[`GET ${W}/webhooks`] = { status: 403, json: ERROR("permission_denied") };
   await form.getByRole("button", { name: "Load the current version" }).click();
   await expect(form.getByRole("alert")).toContainText("could not be read");
-  await expect(form.getByLabel("Address")).toHaveValue("https://mine.acme.example");
+  await expect(form.getByRole("textbox", { name: "Address" })).toHaveValue("https://mine.acme.example");
 
   const theirs = { ...PAGER, url: "https://theirs.acme.example", version: 8 };
   overrides[`GET ${W}/webhooks`] = { json: { items: [DEPLOYS, theirs, AUDIT] } };
   overrides[`PATCH ${path}`] = { json: { ...theirs, version: 9 } };
   await form.getByRole("button", { name: "Load the current version" }).click();
-  await expect(form.getByLabel("Address")).toHaveValue("https://theirs.acme.example");
+  await expect(form.getByRole("textbox", { name: "Address" })).toHaveValue("https://theirs.acme.example");
   await form.getByRole("checkbox", { name: "A query changes state" }).check();
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").getByText("Saved pager.")).toBeVisible();
@@ -199,7 +202,7 @@ const DELIVERIES = {
   ],
 };
 
-test("the deliveries show each attempt's answer, and closing them goes back to the button", async ({ page }) => {
+test("the deliveries show each attempt's answer, and closing them goes back to the menu", async ({ page }) => {
   await open(page, { [`GET ${W}/webhooks/${DEPLOYS.id}/deliveries`]: { json: DELIVERIES } });
   await press(page, "Deliveries", "deploys");
   const panel = page.getByRole("region", { name: "Deliveries to deploys" }).first();
@@ -207,7 +210,7 @@ test("the deliveries show each attempt's answer, and closing them goes back to t
   await expect(panel.getByRole("row", { name: "evt_2" }).nth(1)).toContainText("No answer");
   await expect(panel.getByRole("row", { name: "evt_1" })).toContainText("500");
   await panel.getByRole("button", { name: "Close" }).click();
-  await expect(page.getByRole("button", { name: "Deliveries: deploys" })).toBeFocused();
+  await expect(more(page, "deploys")).toBeFocused();
 });
 
 test("the form, the secret and the deliveries fit every screen size, light and dark", async ({ page }) => {
@@ -217,7 +220,10 @@ test("the form, the secret and the deliveries fit every screen size, light and d
     [`GET ${W}/webhooks/${DEPLOYS.id}/deliveries`]: { json: DELIVERIES },
   });
   await page.getByRole("button", { name: "New webhook" }).click();
-  await fitsEverywhere(page, page.getByRole("form", { name: "New webhook" }));
+  const form = page.getByRole("dialog", { name: "New webhook" });
+  await fitsEverywhere(page, form, { modal: true });
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: "New webhook" })).toBeFocused();
   await make(page);
   await fitsEverywhere(page, page.getByRole("status").filter({ has: page.getByLabel("Signing secret of alerts") }));
   await press(page, "Deliveries", "deploys");

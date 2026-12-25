@@ -48,7 +48,7 @@ test("while the release has no backups, System health does not lead to the page,
   const stubs = await stubApi(page);
   await page.goto("/org/system");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("System health");
-  await expect(page.getByRole("region", { name: "Parts of this install" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Checks to look at" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Backups" })).toHaveCount(0);
   await page.goto("/org/system/backups");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
