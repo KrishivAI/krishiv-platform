@@ -5,7 +5,8 @@
 <script lang="ts">
   import * as m from "#lib/i18n/gen/catalog.ts";
   import { fieldCounts, metricDefinition, type MetricField } from "./metricview.ts";
-  import { addressOf, nameParts, type CatalogColumn } from "./objects.ts";
+  import { addressOf } from "./address.ts";
+  import { nameParts, type CatalogColumn } from "./objects.ts";
 
   let {
     ws,

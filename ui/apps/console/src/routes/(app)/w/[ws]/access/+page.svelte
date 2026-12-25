@@ -11,7 +11,7 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import "#lib/access/access.css";
   import MembersTab from "#lib/access/MembersTab.svelte";
-  import { ACCESS_TABS } from "#lib/access/model.ts";
+  import { ACCESS_TABS } from "#lib/access/tabs.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as st from "#lib/i18n/gen/states.ts";

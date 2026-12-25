@@ -11,15 +11,15 @@
   import Icon from "#lib/ui/Icon.svelte";
 
   import { type Theme, THEMES } from "#lib/theme.ts";
-  import type { Command, MenuEntry, NewEntry } from "./menu";
+  import type { Command, MenuEntry } from "./menu";
+  import { newEntries, newLabel } from "./new";
   import type { Entry } from "./palette";
   import type { QueryRecord } from "#lib/queries/model.ts";
 
   let {
     menu,
-    creatable,
+    kinds,
     label,
-    newLabel,
     themeLabel,
     setTheme,
     signOut,
@@ -30,11 +30,10 @@
     go,
     open = $bindable(false),
   }: {
-    /** The menu's entries and what may be created, each with its path under `base`. */
+    /** The menu's entries, each with its path under `base`, and the kinds that may be created. */
     menu: readonly MenuEntry[];
-    creatable: readonly NewEntry[];
+    kinds: readonly string[];
     label: (id: string) => string;
-    newLabel: (create: string) => string;
     themeLabel: (theme: Theme) => string;
     setTheme: (theme: Theme) => unknown;
     signOut: (everywhere: boolean) => unknown;
@@ -51,7 +50,11 @@
 
   const commands = $derived<Command[]>([
     ...menu.map((e) => ({ id: `go:${e.id}`, label: m.paletteGo({ page: label(e.id) }), run: () => go(base + e.path) })),
-    ...creatable.map((e) => ({ id: `new:${e.create}`, label: newLabel(e.create), run: () => go(base + e.path) })),
+    ...newEntries(kinds).map((e) => ({
+      id: `new:${e.create}`,
+      label: newLabel(e.create),
+      run: () => go(base + e.path),
+    })),
     ...THEMES.map((t) => ({
       id: `theme:${t}`,
       label: m.paletteTheme({ theme: themeLabel(t) }),

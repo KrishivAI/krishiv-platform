@@ -11,6 +11,7 @@
     items,
     buttonClass = "k-btn k-btn--icon",
     place,
+    ready,
   }: {
     label: string;
     button: Snippet;
@@ -18,6 +19,8 @@
     buttonClass?: string;
     /** Puts the menu somewhere else than under the button, for one inside a box that scrolls (`MoreMenu`). */
     place?: (button: HTMLElement, menu: HTMLElement) => void;
+    /** Waited for before the menu opens, for entries that are loaded when they are first asked for. */
+    ready?: () => Promise<unknown>;
   } = $props();
 
   let open = $state(false);
@@ -40,6 +43,7 @@
   }
 
   export async function show(first = true) {
+    if (ready) await ready();
     open = true;
     await Promise.resolve();
     put();

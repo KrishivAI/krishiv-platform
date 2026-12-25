@@ -15,7 +15,8 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
-  import { addressName, catalogQuery, droppedSearch, schemaQuery } from "./objects.ts";
+  import { addressName } from "./address.ts";
+  import { catalogQuery, droppedSearch, schemaQuery } from "./objects.ts";
   import { objectsQuery, ownerQuery, ownerText, schemasQuery } from "./queries.ts";
 
   let { ws, kind, id, parts }: { ws: string; kind: "catalog" | "schema"; id: string; parts: string[] } = $props();

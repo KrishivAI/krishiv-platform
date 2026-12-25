@@ -10,7 +10,8 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { lookupQuery, nameParts, PAGE_PREFIX } from "#lib/catalog/objects.ts";
+  import { PAGE_PREFIX } from "#lib/catalog/address.ts";
+  import { lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { branchesQuery } from "#lib/catalog/branches.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";

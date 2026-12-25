@@ -15,8 +15,6 @@ export type ObjectGrants = components["schemas"]["ObjectGrants"];
 export type ChainLink = components["schemas"]["ChainLink"];
 
 export const VERBS = ["USE", "READ", "WRITE", "RUN", "CREATE", "MANAGE"] as const;
-export const ACCESS_TABS = ["members", "grants", "explain"] as const;
-export type AccessTab = (typeof ACCESS_TABS)[number];
 
 /** The workspace roles a member may be given here, weakest first. */
 export const ROLES = ["viewer", "operator", "admin"] as const;

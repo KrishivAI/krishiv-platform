@@ -9,7 +9,8 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import ForeignView from "#lib/catalog/ForeignView.svelte";
-  import { addressName, addressParts, lookupQuery } from "#lib/catalog/objects.ts";
+  import { addressName, addressParts } from "#lib/catalog/address.ts";
+  import { lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import Empty from "#lib/states/Empty.svelte";
