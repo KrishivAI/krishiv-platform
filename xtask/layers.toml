@@ -34,6 +34,9 @@ krishiv-platform-api = 2
 krishiv-platform-http = 1
 # The one client for an address taken from data: the address rule, the checked resolution, the request.
 krishiv-platform-outbound = 1
+# The setup of a customer's Postgres for change data capture: the admin's script, the check's statement and its
+# verdict. No store, no driver, no credential.
+krishiv-platform-cdc-setup = 1
 # The one client for a customer's Postgres: the driver behind its guard. No store, never our own database.
 krishiv-platform-external-postgres = 1
 # Module crates (O3, O4): shapes and handlers; they meet only through krishiv-platform-api.
@@ -73,11 +76,17 @@ krishiv-platform-jobs = 3
 krishiv-platform-projects = 3
 # Notebook sessions, kernels, tickets and editing presence.
 krishiv-platform-notebooks = 3
+# Pipelines: definitions, versions, files and the folders they own.
+krishiv-platform-pipelines = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# The `ingest` task of a job: its definition and which load comes next; no store, no engine yet.
+krishiv-platform-loads = 3
 # Cost attribution and budgets: the declared cost tag keys; no edge to computes, jobs or records (the rules are the store's).
 krishiv-platform-cost = 3
+# A backup's keys, kit, signed manifest and encrypted parts; no store (the worker in `platformd` has the database).
+krishiv-platform-backup = 3
 # The sandbox manager: rows, leases, the loop, the orphan sweep.
 krishiv-platform-sandboxes = 3
 # The `local-process` sandbox backend: an agent process per sandbox on this machine; no store.
@@ -158,6 +167,8 @@ in = [
   "krishiv-platform-sandbox-agent-sandbox",
   # the statement path's engine client (it reaches members, never Postgres)
   "krishiv-platform-engine-client",
+  # what is asked of a customer's Postgres: it never reaches ours
+  "krishiv-platform-cdc-setup",
   # the client for a customer's Postgres: it never reaches ours
   "krishiv-platform-external-postgres",
   # programs that never connect to Postgres

@@ -190,6 +190,7 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         })

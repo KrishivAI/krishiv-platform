@@ -14,7 +14,10 @@ export const unverifiedHelp = (): string => msg("authorize", "unverifiedHelp", "
 export const workspace = (): string => msg("authorize", "workspace", "Workspace");
 export const redirect = (): string => msg("authorize", "redirect", "Answer goes to");
 export const redirectHelp = (): string => msg("authorize", "redirectHelp", "This address is on your own computer.");
-export const scope = (): string => msg("authorize", "scope", "It can see and query what you can in this workspace, but it cannot change data or reach your other workspaces. Signing out ends its access.");
+export const scope = (): string => msg("authorize", "scope", "If you allow it, the program:");
+export const scopeQuery = (): string => msg("authorize", "scopeQuery", "can see and query what you can in this workspace");
+export const scopeLimit = (): string => msg("authorize", "scopeLimit", "cannot change data or reach your other workspaces");
+export const scopeEnd = (): string => msg("authorize", "scopeEnd", "loses its access when you sign out");
 export const allow = (): string => msg("authorize", "allow", "Allow");
 export const deny = (): string => msg("authorize", "deny", "Deny");
 export const denyNote = (): string => msg("authorize", "denyNote", "Nothing is shared until you choose Allow.");

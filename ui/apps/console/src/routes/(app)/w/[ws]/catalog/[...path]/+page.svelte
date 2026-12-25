@@ -29,7 +29,7 @@
   const segments = $derived(addressParts(page.url.pathname));
   const name = $derived(addressName(segments));
   // No catalog's name starts with "__", so these addresses are the workspace's branches, Recently deleted and
-  // the new table from a file.
+  // the Load data page.
   const branches = $derived(page.params.path === "__branches");
   const deleted = $derived(page.params.path === "__deleted");
   const newTable = $derived(page.params.path === "__new-table");

@@ -1672,6 +1672,10 @@ code {
     align-items: center;
     width: auto;
   }
+  /* The row's action is a button with a word on it, not the menu's three dots. */
+  .k-grid--btn tbody tr {
+    padding-right: 104px;
+  }
 }
 .k-grid-foot {
   display: flex;

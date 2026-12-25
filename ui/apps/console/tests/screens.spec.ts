@@ -218,7 +218,7 @@ const PAGES: Screen[] = [
   {
     name: "files-shared",
     path: "/w/acme/files/shared-with-me",
-    ready: "Shared with me",
+    ready: "Shared",
     at: NOW,
     overrides: SHARED_PAGE,
   },
@@ -227,7 +227,7 @@ const PAGES: Screen[] = [
         {
           name: "access-requests",
           path: "/w/acme/files/access-requests",
-          ready: "Access requests",
+          ready: "Shared",
           at: NOW,
           overrides: ACCESS_REQUESTS_PAGE,
         },
@@ -242,7 +242,7 @@ const PAGES: Screen[] = [
     overrides: DROPPED_PAGE,
   },
   ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
     name: "catalog-connect",
