@@ -94,7 +94,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("token", "token"),
     ],
     // Jobs.
-    &[("job", "job"), ("run", "run")],
+    &[("job", "job"), ("run", "run"), ("backfill", "backfill")],
     // Notebooks.
     &[("kernel", "kernel")],
     // Organization.
