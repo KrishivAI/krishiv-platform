@@ -84,6 +84,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         forwarded: None,
         console_url: console_url.clone(),
         programs_socket: None,
+        programs_tls: None,
         compute_internal: None,
         authority_dir: Some(base.path().join("authority")),
         computes: Some(Computes::Local(LocalComputes {
@@ -93,6 +94,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
                 member_id: false,
                 catalogs: false,
                 statements: false,
+                access_check: false,
             },
             local: LocalConfig {
                 root: members.clone(),
