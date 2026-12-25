@@ -14,7 +14,8 @@
 //! **Files.** Reading is apart from starting: every pass reads the events to their end (for at most `READ_FOR`),
 //! and the wanted files wait in the trigger's `feed_pending`. The trigger starts at most one run in its
 //! `min_interval_seconds`. The right to read the volume is asked at every start: when it is lost there is one
-//! `skipped` run, with no file, and the files are dropped until it is back. Files whose event was removed unread,
+//! `skipped` run, with no file, and the files are dropped until it is back. While only the principal of a run that
+//! has not started may not read, the files wait for that run to start, and then start their own. Files whose event was removed unread,
 //! after a stop of a day, leave one `skipped` run with the reason `events_removed` and the time.
 //!
 //! **How far back.** [`FeedHold`] keeps the events a trigger has still to read, up to the outbox's
@@ -560,19 +561,21 @@ async fn start_files(
         // The interval first, so an unreadable volume is not asked about, or written down, at every pass.
         if queued.is_some() || !too_soon(tx, key, watching.interval).await? {
             // Asked at every start, for the principal the run would act as: the right may be gone since the save. A
-            // run that waits keeps the principal it was made with, which the job may no longer have: both are asked.
-            let readable = match &watching.volume {
+            // run that waits keeps the principal it was made with, which the job may no longer have. When only that
+            // principal may not read, the files stay waiting until that run has started.
+            let (readable, held) = match &watching.volume {
                 Some(volume) => {
                     let run_as = job_of(tx, key).await?.run_as;
-                    may_read(volumes, key, volume, run_as).await?
-                        && match queued.filter(|q| *q != run_as) {
-                            Some(q) => may_read(volumes, key, volume, q).await?,
-                            None => true,
-                        }
+                    let readable = may_read(volumes, key, volume, run_as).await?;
+                    let held = match queued.filter(|q| readable && *q != run_as) {
+                        Some(q) => !may_read(volumes, key, volume, q).await?,
+                        None => false,
+                    };
+                    (readable, held)
                 }
-                None => true,
+                None => (true, false),
             };
-            if readable {
+            if readable && !held {
                 closed = false;
                 let volume = watching.volume.as_deref();
                 let add = |before: Option<&Value>| refer_files(before, &came, more, volume);
@@ -581,13 +584,15 @@ async fn start_files(
                 } else {
                     start(tx, key, kind, add(None), &mut done).await?;
                 }
-            } else if !closed {
+            } else if !readable && !closed {
                 // No file is named: the job's readers may not read them either.
                 insert_skipped(tx, key, kind, None, VOLUME_NOT_READABLE, &mut done).await?;
                 closed = true;
             }
-            pending = None;
-            changed = true;
+            if !held {
+                pending = None;
+                changed = true;
+            }
         }
     }
     if !changed {

@@ -2701,10 +2701,19 @@ async fn a_file_joins_no_queued_run_whose_principal_may_not_read_the_volume()
     assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
     let _ = volumes.barred.set(f.owner.principal_id);
     written(&f, &mut relay, volumes.id, "b.csv").await?;
-    file_pass(&f, &volumes).await?;
+    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
+    assert_eq!(texts(&f, FILE_RUNS).await?, [r#"queued ["a.csv"]"#]);
+
+    // The file is not lost: once that run has started, a run of the job's principal takes it.
+    exec(
+        &f,
+        "UPDATE runs SET state = 'running', queued_at = queued_at - interval '61 seconds'",
+    )
+    .await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
     assert_eq!(
         texts(&f, FILE_RUNS).await?,
-        [r#"queued ["a.csv"]"#, "skipped volume_not_readable"]
+        [r#"running ["a.csv"]"#, r#"queued ["b.csv"]"#]
     );
     Ok(())
 }
