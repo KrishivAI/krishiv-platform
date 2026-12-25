@@ -891,9 +891,12 @@ test.describe("the reports of a registered compute", () => {
 
     await panel.getByRole("button", { name: "New report token" }).click();
     await expect(panel.getByLabel("The new report token")).toHaveValue("krpt_test_only");
+    await expect(panel.getByLabel("The new report token")).toBeFocused();
     await expect(rows).toHaveCount(3);
+    await fitsEverywhere(page, panel);
     await panel.getByRole("button", { name: "Done" }).click();
     await expect(panel.getByLabel("The new report token")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "New report token" })).toBeFocused();
 
     await panel.getByRole("button", { name: /^Revoke the token created .*(Nov 20|20 Nov)/ }).click();
     const dialog = page.getByRole("dialog", { name: "Revoke this report token?" });

@@ -6,6 +6,7 @@
 <script lang="ts">
   import "#lib/tokens/tokens.css";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { tick } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import { SECRET } from "#lib/api/secret.ts";
@@ -34,6 +35,8 @@
 
   let created = $state<Created | undefined>();
   let copied = $state(false);
+  let newButton = $state<HTMLButtonElement | undefined>();
+  let secretInput = $state<HTMLInputElement | undefined>();
   let revoking = $state<Token | undefined>();
   let revokeOpen = $state(false);
 
@@ -52,6 +55,8 @@
       // The secret is now only in `created`, which Done empties.
       create.reset();
       copied = false;
+      // New is disabled now, so the focus goes to the text to copy.
+      void tick().then(() => secretInput?.focus());
     },
     onSettled: settled,
   }));
@@ -71,6 +76,13 @@
       return settled();
     },
   }));
+
+  /** Hides the secret for good, and gives the focus back to New. */
+  async function done() {
+    created = undefined;
+    await tick();
+    newButton?.focus();
+  }
 
   async function copy() {
     if (!created) return;
@@ -108,7 +120,12 @@
 
       <div class="t-head">
         <h3>{m.reportTokens()}</h3>
-        <button class="k-btn" disabled={create.isPending || created !== undefined} onclick={() => create.mutate()}>
+        <button
+          bind:this={newButton}
+          class="k-btn"
+          disabled={create.isPending || created !== undefined}
+          onclick={() => create.mutate()}
+        >
           {create.isPending ? m.reportTokenCreating() : m.reportTokenNew()}
         </button>
       </div>
@@ -124,6 +141,7 @@
             <p>{m.reportTokenCreated()}</p>
             <div class="t-secret-row">
               <input
+                bind:this={secretInput}
                 class="k-input mono"
                 readonly
                 value={created.secret}
@@ -133,7 +151,7 @@
               <button class="k-btn" onclick={copy}>
                 <Icon name={copied ? "check" : "copy"} />{copied ? m.copied() : m.copy()}
               </button>
-              <button class="k-btn k-btn--ghost" onclick={() => (created = undefined)}>{m.reportTokenDone()}</button>
+              <button class="k-btn k-btn--ghost" onclick={done}>{m.reportTokenDone()}</button>
             </div>
           </div>
         </div>
