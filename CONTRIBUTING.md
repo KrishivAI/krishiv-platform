@@ -39,6 +39,9 @@ cargo build --workspace
 cargo xtask doctor                           # what is missing on this machine, with the fix for each
 ```
 
+The commit hook runs fmt, and clippy for the crates the commit changes only; CI runs the workspace on every pull request.
+`KRISHIV_HOOKS_FULL=1` runs clippy on the workspace at commit too.
+
 Maintainers also name their private-terms list, a file outside the repository, once per clone:
 `git config krishiv.privateTermsFile <path>`. The push hook then refuses a push whose commits hold a term of it.
 
