@@ -310,7 +310,8 @@ enum Folder {
 }
 
 /// `path` as the folder of object `id`: `o/<org>/w/<workspace>/…/<kind>/<id>`, with or without the last `/`,
-/// put below `root` (a prefix ending in `/`, or empty). `None` for anything else, so a wrong row never makes the purge delete another object's files.
+/// put below `root` (a prefix ending in `/`, or empty). `None` for anything else, so a wrong row never makes the purge
+/// delete another object's files.
 fn own_folder(
     root: &str,
     path: &str,
@@ -522,11 +523,13 @@ mod tests {
             format!("o/{org}/w/{ws}/v/{id}/"),
         ];
         for path in &good {
-            let folder = own_folder(path, org, ws, 'v', id).map(|p| p.as_str().to_owned());
-            assert_eq!(
-                folder.as_deref(),
-                Some(format!("{}/", path.trim_end_matches('/')).as_str())
-            );
+            for root in ["", "lake/"] {
+                let folder = own_folder(root, path, org, ws, 'v', id);
+                assert_eq!(
+                    folder.as_ref().map(Prefix::as_str),
+                    Some(format!("{root}{}/", path.trim_end_matches('/')).as_str())
+                );
+            }
         }
         let bad = [
             String::new(),
@@ -542,7 +545,13 @@ mod tests {
             format!("o/{org}/w/{ws}/v/{id}//"),
         ];
         for path in &bad {
-            assert_eq!(own_folder(path, org, ws, 'v', id), None, "{path}");
+            for root in ["", "lake/"] {
+                assert_eq!(
+                    own_folder(root, path, org, ws, 'v', id),
+                    None,
+                    "{root} {path}"
+                );
+            }
         }
     }
 }
