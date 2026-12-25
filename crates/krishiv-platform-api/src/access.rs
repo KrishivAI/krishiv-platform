@@ -32,7 +32,7 @@ use crate::audited::Recorder;
 use crate::caller::{Caller, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 use crate::denials::Denials;
 use crate::respond::{HttpError, answered_error};
-use crate::route::{Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
+use crate::route::{Audit, Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
 
 /// The future an [`AccessCheck`] answers with.
 pub type CheckFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
@@ -233,7 +233,12 @@ pub fn capped(
     let reads = entry.method == Method::Get;
     let in_scope = match cap.scope {
         CapScope::Write => true,
-        CapScope::Run => reads || (verb == "run" && resource_kind == "job"),
+        CapScope::Run => {
+            reads
+                || (verb == "run" && resource_kind == "job")
+                // The job routes ask the workspace, and RUN on the job in the handler, so they are named here.
+                || matches!(entry.audit, Audit::Action("job.run" | "run.cancel"))
+        }
         CapScope::Read => reads,
     };
     if !in_scope {
@@ -269,7 +274,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::route::Audit;
 
     const USE_WS: Credential = Credential::Needs {
         verb: "use",
@@ -287,6 +291,12 @@ mod tests {
         "/api/v1/w/{ws}/x",
         USE_WS,
         Audit::Action("x.make"),
+    );
+    static RUN_JOB: RouteEntry = RouteEntry::new(
+        Method::Post,
+        "/api/v1/w/{ws}/x:run",
+        USE_WS,
+        Audit::Action("job.run"),
     );
     static ORG: RouteEntry = RouteEntry::new(
         Method::Get,
@@ -328,6 +338,26 @@ mod tests {
                 &here
             )
             .is_none()
+        );
+        assert!(
+            capped(
+                &cap(CapScope::Run, &[]),
+                &RUN_JOB,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_none()
+        );
+        assert!(
+            capped(
+                &cap(CapScope::Read, &[]),
+                &RUN_JOB,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_some()
         );
         assert!(capped(&cap(CapScope::Run, &[]), &POST_WS, "run", "job", &here).is_none());
         assert!(capped(&cap(CapScope::Read, &[]), &POST_WS, "run", "job", &here).is_some());
