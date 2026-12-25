@@ -87,7 +87,7 @@
     help={m.rules()}
     actions={canCreate ? create : undefined}
   />
-  <NotScheduled />
+  <div class="notice"><NotScheduled /></div>
   <LazyTable
     label={m.listLabel()}
     id="activity-alerts"
@@ -112,3 +112,9 @@
     {#snippet empty()}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="bell" />{/snippet}
   </LazyTable>
 </div>
+
+<style>
+  .notice {
+    margin-bottom: var(--space-3);
+  }
+</style>
