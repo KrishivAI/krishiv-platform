@@ -9,10 +9,12 @@
 
 use std::time::Duration;
 
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
-use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
+use krishiv_platform_api::{ApiJson, ApiQuery, CapScope, HttpError, TOKEN_SCOPE, TokenCap};
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
@@ -614,16 +616,22 @@ const fn cancelled<'a>(id: &'a str, compute: &'a str) -> Changed<'a> {
 /// otherwise the engine's cancel, answered once the engine has it. A cancel that took effect leaves its audit record
 /// in the transaction that ends the row; one that found the statement ended changed nothing and leaves none. One of an
 /// expired statement (`410`) or that the compute did not answer (`503`) leaves a `failed` record; another person's
-/// statement answers as one that is not there, and the access check records the refusal.
+/// statement answers as one that is not there, and the access check records the refusal. With a token, only the scope
+/// `write` cancels an open statement that may write (`403`, class [`TOKEN_SCOPE`]).
 pub(super) async fn cancel(
     State(api): State<StatementApi>,
     caught: Caught,
     recorder: Recorder,
+    cap: Option<Extension<TokenCap>>,
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
+    let of = match cap {
+        Some(Extension(cap)) if cap.scope != CapScope::Write => Cancels::OnlyReads,
+        _ => Cancels::Any,
+    };
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder).await })
+    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder, of).await })
         .await
         .map_err(|e| {
             internal(if e.is_panic() {
@@ -635,12 +643,39 @@ pub(super) async fn cancel(
         .map(ApiJson)
 }
 
+/// Which of the owner's open statements a cancel may end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cancels {
+    /// Each.
+    Any,
+    /// Those of a session that only reads.
+    OnlyReads,
+}
+
+impl Cancels {
+    /// Refuses `row` when it is open and may write, and this cancel may not end such a one.
+    fn check(self, row: &Statement) -> Result<(), HttpError> {
+        if self == Self::Any || row.state.is_final() || row.mode == SessionMode::Read {
+            return Ok(());
+        }
+        Err(HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "This token's scope does not cover cancelling a statement that may write.",
+            )
+            .with_class(TOKEN_SCOPE, None)
+            .with_hint("Use a token with the scope write, or the console."),
+        ))
+    }
+}
+
 /// Cancels one statement as [`cancel`] says (its audit record included) and answers it as it then is.
 pub(super) async fn cancel_one(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
     recorder: &Recorder,
+    of: Cancels,
 ) -> Result<StatementBody, HttpError> {
     let Some(row) = own_row(api, owner, id).await? else {
         let theirs = statements::belongs_to_another(&api.store, owner, id)
@@ -656,6 +691,7 @@ pub(super) async fn cancel_one(
         return Err(record_failed_cancel(api, owner, recorder, &row, expired()).await);
     }
     let (mut row, mut live) = follow(api, owner, row, Duration::ZERO).await?;
+    of.check(&row)?;
     if (row.state, row.member_id) == (StatementState::Pending, None) {
         // Never submitted: cancelled at once, but only while it still names no member. A submit task that
         // recorded one meanwhile may be submitting, so that row goes to the engine's cancel below.
@@ -676,6 +712,8 @@ pub(super) async fn cancel_one(
         tx.commit().await.map_err(store_internal)?;
         if !unsubmitted {
             row = console_row(api, owner, id).await?;
+            // A repeat with a wider token may have submitted it as one that writes.
+            of.check(&row)?;
         }
     }
     if let (StatementState::Pending | StatementState::Running, Some(member_id)) =

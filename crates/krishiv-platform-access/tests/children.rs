@@ -153,6 +153,7 @@ fn arb_subject() -> impl Strategy<Value = Subject> {
                 teams,
                 org_admin,
                 member,
+                own_member: member,
                 agent: kind == 0,
                 person: kind == 1,
             }
@@ -244,6 +245,7 @@ fn member(roles: Vec<(Role, Uuid)>) -> Subject {
         teams: vec![T1],
         org_admin: false,
         member: true,
+        own_member: true,
         roles,
         agent: false,
         person: true,
