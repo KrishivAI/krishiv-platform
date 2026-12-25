@@ -48,10 +48,15 @@ use krishiv_platform_api::{
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
+use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::storage::Storage;
+use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
+use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
@@ -73,6 +78,10 @@ use krishiv_platform_types::{
     OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use platformd::catalog_objects::with_catalog_objects;
+use platformd::connection_access::{ConnectionGrants, ConnectionResolver, with_connections};
+use platformd::storage_access::{
+    CredentialResolver, LocationResolver, StorageGrants, with_storage,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -185,6 +194,8 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
+    entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
     entries
@@ -222,6 +233,11 @@ struct Side {
     /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
     /// the days its workspace keeps snapshots. The table keeps them one day more.
     figure: i64,
+    /// A connection of the workspace.
+    connection: Uuid,
+    /// A storage credential of the workspace, and the external location on it.
+    storage_credential: Uuid,
+    location: Uuid,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -258,6 +274,9 @@ impl Side {
             self.schema,
             self.table,
             self.branch,
+            self.connection,
+            self.storage_credential,
+            self.location,
         ] {
             out.push(id.hyphenated().to_string());
             out.push(id.simple().to_string());
@@ -395,7 +414,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin],
     )
     .await?;
-    let [catalog, schema, table, branch] = std::array::from_fn(|_| Uuid::new_v4());
+    let [
+        catalog,
+        schema,
+        table,
+        branch,
+        connection,
+        storage_credential,
+        location,
+    ] = std::array::from_fn(|_| Uuid::new_v4());
     for (sql, ids) in [
         (
             "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -444,6 +471,27 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
+        ),
+        (
+            "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
+                                      database_identity, created_by) \
+             VALUES ($1, $2, $4, 'shop', 'shop', 'postgres', \
+                     jsonb_build_object('host', $4::text, 'database', 'shop', 'user', 'reader'), $3, \
+                     'address:' || $4::text, $3)",
+            vec![connection],
+        ),
+        (
+            "INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                              created_by) \
+             VALUES ($1, $2, $4, 'lake', 'lake', 'aws', \
+                     jsonb_build_object('role_arn', 'arn:aws:iam::123456789012:role/' || $4::text), $3, $3)",
+            vec![storage_credential],
+        ),
+        (
+            "INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, \
+                                             created_by) \
+             VALUES ($1, $2, $4, 'landing', 'landing', 's3://acme-data/' || $4::text, $5, $3, $3)",
+            vec![location, storage_credential],
         ),
         (
             "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
@@ -567,6 +615,9 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         table,
         branch,
         figure,
+        connection,
+        storage_credential,
+        location,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
@@ -604,7 +655,10 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
         .with_workspace_admin(Arc::new(LockedManage));
     let table = RouteTable::new(served()).map_err(|p| format!("the table is valid: {p:?}"))?;
-    let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()));
+    let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()))
+        .with("connection", Arc::new(ConnectionResolver))
+        .with("storage_credential", Arc::new(CredentialResolver))
+        .with("external_location", Arc::new(LocationResolver));
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
         .access(Arc::new(check))
         .authenticate(axum::middleware::from_fn_with_state(
@@ -622,7 +676,9 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
     let router = workspace_member_routes::mount(router)?;
-    let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
+    let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
+        db.store.clone(),
+    ))));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
@@ -667,6 +723,11 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
     let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
+    let connections = Connections::new(db.store.clone(), Arc::new(ConnectionGrants));
+    let router = mount_connections(router, &connections)?;
+    let storage = Storage::new(db.store.clone(), Arc::new(StorageGrants), None);
+    let router = mount_storage_credentials(router, &storage)?;
+    let router = mount_external_locations(router, &storage)?;
     let jobs = Jobs::new(
         db.store.clone(),
         Arc::new(RoleCheck::new(db.store.clone())),
@@ -791,6 +852,14 @@ impl World {
             .uri(uri)
             .header(header::AUTHORIZATION, format!("Bearer {}", who.token))
             .header("Idempotency-Key", Uuid::new_v4().to_string());
+        let versioned = [
+            "/connections/",
+            "/storage-credentials/",
+            "/external-locations/",
+        ];
+        if versioned.iter().any(|p| uri.contains(p)) && method != "GET" {
+            request = request.header(header::IF_MATCH, "\"1\"");
+        }
         let body = match body {
             Some(b) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
@@ -1003,7 +1072,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 18, "the workspace GETs served");
+    assert_eq!(tested, 22, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

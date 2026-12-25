@@ -129,6 +129,15 @@ pub async fn lock(conn: &mut PgConnection, id: Uuid) -> Result<Option<ItemRow>, 
     row.as_ref().map(item).transpose()
 }
 
+/// The workspace that a query reads or writes. Every query names it, on top of the row-level security of the tables.
+#[derive(Debug, Clone, Copy)]
+pub struct Tenant {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+}
+
 /// Who makes an item, and where.
 #[derive(Debug, Clone, Copy)]
 pub struct Author {
