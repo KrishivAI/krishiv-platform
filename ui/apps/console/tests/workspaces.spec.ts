@@ -87,7 +87,7 @@ test("a name taken is said in the page's words, a reserved one in the server's",
   const overrides: Overrides = { [key]: { status: 409, json: ERROR("conflict") } };
   await open(page, PAGE, overrides);
   await rename(page, "beta");
-  await expect(page.getByRole("alert")).toHaveText("Another workspace is called beta.");
+  await expect(page.getByRole("alert")).toHaveText("Another workspace is called beta. Choose another name.");
   overrides[key] = { status: 400, json: { error: { code: "KRISHIV_NAME_RESERVED", message: "`admin` is reserved" } } };
   await page.getByRole("textbox", { name: "Name" }).fill("admin");
   await page.getByRole("button", { name: "Save name" }).click();

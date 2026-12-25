@@ -2,4 +2,3 @@
   it has read when the statement is cancelled or the compute no longer holds the next ones.
 - Changed: a statement that waits for a compute that failed says so, with the reason, in place of "Waiting" or "Starting".
 - Fixed: a part of the catalog pane that cannot be read shows its whole message and support id.
-- Removed: the SQL editor's result download, which was refused for every result.

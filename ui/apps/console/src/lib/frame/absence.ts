@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // When a workspace is "not found" and when a 404 only means the server does not serve that read yet. The workspace
-// list (`/org/workspaces`, 200) decides absence; a 404 from any other read inside a listed workspace is "coming in a
-// later release", never "Not found" (X8 still holds: an unlisted workspace is hidden).
+// list (`/org/workspaces`, 200) decides absence; a 404 from any other read inside a listed workspace is "Not available
+// yet", never "Not found" (X8 still holds: an unlisted workspace is hidden).
 import { ApiError } from "#lib/api/client.ts";
 
 /** A read the server answered 404. */

@@ -68,6 +68,7 @@ migration `jobs_core`.
 - `src/fires.rs`: `GET /jobs/fires` (the coming fires of saved triggers, merged by time) and `GET /jobs/fires/preview`
   (an unsaved expression), both from `cron.rs`; `fire_entries()`, `mount_fires`. No job may be named `fires`.
 - `src/api.rs`: the bodies `CreateJob`, `PatchJob`, `Job`, `JobPrincipal`, `JobVersion`, `RunBrief`, `RunJob`, `Run`, `Attempt`.
+- `src/errors.rs`: the errors and small request checks every job route shares; `jobs.rs` re-exports them.
 - `src/jobs.rs`: the job routes (`job_entries()`, `Jobs`, `mount_jobs`): create, list, read, `PATCH` (a new
   definition makes the next version and replaces the cron triggers), hard `DELETE` (`409` while a run is
   active, unless `cancel_runs=true`), versions; owner or

@@ -28,6 +28,7 @@ use serde::Deserialize;
 use crate::conn::ConnConfig;
 use crate::hold::Waker;
 use crate::proxy;
+use crate::source::Hellos;
 use crate::stream::StreamConfig;
 
 /// Why the configuration is not used: the router does not start.
@@ -151,6 +152,7 @@ impl RouterConfig {
             trusted_balancers: self.trusted_balancers.clone(),
             path: proxy::Path::Public,
             wake: Some(Arc::new(waker)),
+            hellos: Hellos::default(),
         }
     }
 

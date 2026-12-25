@@ -17,6 +17,7 @@ use krishiv_platform_computes::reconcile::{self, Action, Policy};
 use krishiv_platform_computes::refusal::StartRefusal;
 use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::AdminTrust;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -217,6 +218,7 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
             size: "small".to_owned(),
             start_cause: StartCause::Start,
             accepts_new: true,
+            admin_trust: None,
             created_at: Timestamp::now(),
         },
         snap.asked,
@@ -349,6 +351,75 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
 }
 
 #[tokio::test]
+async fn a_members_trust_is_written_with_its_row_and_never_changes() -> TestResult {
+    let db = TestDb::new().await?;
+    let _key = compute(&db, "c5t").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let mut wrote = Vec::new();
+    for admin_trust in [None, Some(AdminTrust::Both), Some(AdminTrust::Manager)] {
+        let id = Uuid::now_v7();
+        f.insert_member(
+            &NewMember {
+                id,
+                size: "small".to_owned(),
+                start_cause: StartCause::Start,
+                accepts_new: false,
+                admin_trust,
+                created_at: Timestamp::now(),
+            },
+            None,
+        )
+        .await?;
+        wrote.push((id, admin_trust));
+    }
+    let mut members = f.snapshot(now).await?.ok_or("compute")?.members;
+    members.sort_by_key(|m| m.id);
+    wrote.sort_by_key(|(id, _)| *id);
+    let read: Vec<_> = members.iter().map(|m| (m.id, m.admin_trust)).collect();
+    assert_eq!(read, wrote);
+    f.commit().await?;
+
+    // The role the loop writes with may not change it, and the column takes the two words only.
+    let mut tx = db.store.cross_organization().await?;
+    let denied = sqlx::query("UPDATE compute_members SET admin_trust = 'both'")
+        .execute(&mut *tx)
+        .await
+        .err()
+        .ok_or("the loop's role changed a member's trust")?;
+    assert_eq!(sql_state(&denied).as_deref(), Some("42501"), "{denied}");
+    drop(tx);
+    let mut tx = db.store.cross_organization().await?;
+    // The member's own tenant, so that the row is refused for its word and not by the tenant policy.
+    sqlx::query(
+        "SELECT set_config('krishiv.org_id', org_id::text, true), \
+                set_config('krishiv.workspace_id', workspace_id::text, true) FROM compute_members LIMIT 1",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let refused = sqlx::query(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new, \
+                                      created_at, updated_at, admin_trust) \
+         SELECT org_id, workspace_id, gen_random_uuid(), compute_id, size, 'pending', start_cause, false, created_at, \
+                updated_at, 'statements' FROM compute_members LIMIT 1",
+    )
+    .execute(&mut *tx)
+    .await
+    .err()
+    .ok_or("an unknown word was stored")?;
+    assert_eq!(sql_state(&refused).as_deref(), Some("23514"), "{refused}");
+    Ok(())
+}
+
+/// The SQLSTATE of a refused statement.
+fn sql_state(e: &sqlx::Error) -> Option<String> {
+    e.as_database_error()?.code().map(|c| c.into_owned())
+}
+
+#[tokio::test]
 async fn the_snapshot_keeps_ended_members_for_the_crash_window_only() -> TestResult {
     let db = TestDb::new().await?;
     let _key = compute(&db, "c5").await?;
@@ -365,6 +436,7 @@ async fn the_snapshot_keeps_ended_members_for_the_crash_window_only() -> TestRes
                 size: "small".to_owned(),
                 start_cause: StartCause::CrashRestart,
                 accepts_new: true,
+                admin_trust: None,
                 created_at: Timestamp::now(),
             },
             None,
@@ -471,6 +543,7 @@ async fn a_start_asked_during_a_pass_keeps_its_wake_and_its_cause() -> TestResul
             size: "small".to_owned(),
             start_cause: StartCause::CrashRestart,
             accepts_new: true,
+            admin_trust: None,
             created_at: Timestamp::now(),
         },
         snap.asked,
@@ -551,6 +624,7 @@ async fn a_final_member_with_an_object_stays_until_it_is_forgotten() -> TestResu
                 size: "small".to_owned(),
                 start_cause: StartCause::Start,
                 accepts_new: true,
+                admin_trust: None,
                 created_at: Timestamp::now(),
             },
             None,
@@ -668,6 +742,7 @@ async fn a_switch_swaps_who_takes_sessions_and_cuts_the_bill_in_one_commit() -> 
                 size: "small".to_owned(),
                 start_cause: StartCause::Start,
                 accepts_new,
+                admin_trust: None,
                 created_at: now,
             },
             None,
@@ -796,6 +871,7 @@ async fn a_switch_whose_old_member_no_longer_serves_is_refused_and_leaves_the_ne
                 size: "small".to_owned(),
                 start_cause: StartCause::Start,
                 accepts_new: false,
+                admin_trust: None,
                 created_at: now,
             },
             None,

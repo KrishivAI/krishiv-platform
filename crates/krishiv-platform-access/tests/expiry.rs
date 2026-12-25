@@ -86,6 +86,7 @@ fn call<'a>(
     removes: &'a [Entry],
 ) -> GrantWrite<'a> {
     GrantWrite {
+        org: w.org,
         workspace: w.ws,
         kind: Kind::Table,
         object_id,

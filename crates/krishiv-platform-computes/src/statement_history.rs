@@ -4,10 +4,11 @@
 //! `console_statements` row final also writes the query's platform end, so the Queries page lists it before the
 //! engine's own events reach the platform.
 //!
-//! The query is the engine's: its key is (`compute_id`, `session_id`, `query_id` = the statement's operation id), the
-//! ids `platformd` chose and sent with the submit. The write is the spec's **platform end**: a `query_live` row `ended`
+//! The row's key is (`compute_id`, `session_id`, `query_id` = the statement's operation id), the ids `platformd` chose
+//! and sent with the submit. The engine keeps the operation id, but its events name its own session: records ingest
+//! finds the statement by the operation id and writes them under this key. The write is the spec's **platform end**: a `query_live` row `ended`
 //! with `ended_by = platform` and `seq` 0, and a `query_history` row with `ended_by = platform`, `seq` null and the
-//! usage columns null. An engine end of the same key that the collector ingests later has a higher `seq`, so it
+//! usage columns null. An engine end of the same query that the collector ingests later has a higher `seq`, so it
 //! replaces the platform's history row by's rule (one row per query, the engine's numbers win). This rests on an engine
 //! end never carrying `seq` 0: the engine's counter starts at 0 per event bus and a query's first event is its
 //! `Submitted`, so its end has `seq` 1 or more. The engine's events after the platform's row are its `Submitted` (which
@@ -27,7 +28,8 @@
 //! What the platform knows of the query: the owner (its principal, kind and name), the compute and its name, the
 //! state and error class, the submit and end times (`wall_ns` between them). `console_statements` holds no statement
 //! text (metadata only), so `statement_text` stays null until the engine's `Submitted` fills it. `tags.source` says
-//! where it came from: `sql_editor` for the console's routes, `agent` for the platform MCP's.
+//! where it came from: `sql_editor` for the console's routes, `agent` for the platform MCP's. `tags.query_tag` is the
+//! tag the request named, when it named one.
 //!
 //! The housekeeping's ends run as the cross-organization role under the row's holder: it inserts `query_live` and
 //! `query_history` content columns by its column grants (migration `records_statement_history`), and reads back only
@@ -49,6 +51,7 @@ struct Ended {
     member_id: Uuid,
     owner_principal: Uuid,
     origin: String,
+    query_tag: Option<String>,
     state: String,
     error_class: Option<String>,
     submitted_us: i64,
@@ -98,7 +101,7 @@ macro_rules! select_ended {
     ($class:literal) => {
         concat!(
             "SELECT s.id, s.compute_id, s.session_id, s.operation_id, s.member_id AS member_id, \
-                    s.owner_principal, s.origin, s.state, ",
+                    s.owner_principal, s.origin, s.query_tag, s.state, ",
             $class,
             ", (extract(epoch FROM coalesce(s.submitted_at, s.created_at)) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS started_us, \
@@ -178,7 +181,10 @@ pub(crate) async fn record_ends(
             .saturating_sub(e.submitted_us)
             .max(0)
             .saturating_mul(1000);
-        let tags = json!({ "source": source(&e.origin) });
+        let mut tags = json!({ "source": source(&e.origin) });
+        if let Some(tag) = e.query_tag {
+            tags["query_tag"] = tag.into();
+        }
         // The diagnosis queue's part takes the key from the live part and the state from the bind value: the
         // cross-organization role may not read the history row's `state`. Due 2 minutes after the end, or now.
         let written_now: i64 = sqlx::query_scalar(

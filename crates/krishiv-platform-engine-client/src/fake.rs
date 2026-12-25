@@ -3,7 +3,8 @@
 //! An in-process Spark Connect server over the same messages, for tests (feature `fake`; never in a product
 //! build). The SQL text picks the behaviour: `SELEX 1` (and schema `refused`) is refused (`PARSE_SYNTAX_ERROR`,
 //! position 0..4 by `FetchErrorDetails`, after one in a view's text), `NO INFO` answers a status without `ErrorInfo`, `RUNNING` stays running until
-//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CUT` cuts its first
+//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CANCELLED LATE` the same
+//! with `OPERATION_CANCELED` (a cancel that met the statement's end), `CUT` cuts its first
 //! stream after one response, `SLOW` answers its first response after [`SLOW`] (and is cancelled when the call is
 //! dropped before it), `READ PATH` (and the catalog or schema `readonly`) is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
 //! declared catalog (and ``USE SCHEMA `unsupported` `` the same), `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
@@ -546,6 +547,10 @@ impl Fake {
             "FAIL LATER" => (
                 OPERATION_STATE_FAILED,
                 Some(("DIVIDE_BY_ZERO".to_owned(), "22012".to_owned())),
+            ),
+            "CANCELLED LATE" => (
+                OPERATION_STATE_FAILED,
+                Some(("OPERATION_CANCELED".to_owned(), "HY008".to_owned())),
             ),
             _ => (OPERATION_STATE_SUCCEEDED, None),
         };

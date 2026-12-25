@@ -11,6 +11,7 @@
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import { normalizeUserCode } from "#lib/auth/device-code.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
@@ -21,11 +22,14 @@
   import { meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const fromLink = page.url.searchParams.get("user_code") || page.url.searchParams.get("code") || "";
   let code = $state(normalizeUserCode(fromLink));
   let typed = $state(fromLink);
+  // Whether the code was typed here: one nobody asked for is then most likely a slip of the keys.
+  let byHand = $state(false);
 
   const me = createQuery(meQuery);
   const request = createQuery(() => ({
@@ -35,8 +39,11 @@
     enabled: code !== "",
     staleTime: 0,
   }));
+  const failed = $derived(request.error instanceof ApiError ? request.error.status : undefined);
+  const unknown = $derived(byHand && failed === 404);
   const expired = $derived(
-    (request.error instanceof ApiError && [404, 410].includes(request.error.status)) ||
+    failed === 404 ||
+      failed === 410 ||
       (request.data !== undefined && Date.parse(request.data.expires_at) <= Date.now()),
   );
   const when = $derived(
@@ -61,7 +68,16 @@
 
   function lookUp(event: SubmitEvent) {
     event.preventDefault();
-    code = normalizeUserCode(typed);
+    byHand = true;
+    const next = normalizeUserCode(typed);
+    if (next === code) void request.refetch();
+    else code = next;
+  }
+
+  function another() {
+    decide.reset();
+    byHand = true;
+    code = typed = "";
   }
 </script>
 
@@ -77,24 +93,23 @@
     <h1>{m.deniedTitle()}</h1>
     <p role="status">{m.deniedBody()}</p>
   {:else}
-    <div>
-      <h1>{m.title()}</h1>
-      {#if me.data}<p class="muted">{m.signedInAs({ name: me.data.name })}</p>{/if}
-    </div>
-    {#if !code}
+    <AuthHead title={m.title()} lead={me.data && m.signedInAs({ name: me.data.name })} />
+    {#if !code || unknown}
       <form class="stack" onsubmit={lookUp}>
-        <div class="k-field">
-          <label for="code">{m.codeLabel()}</label>
-          <input
-            id="code"
-            class="k-input mono"
-            bind:value={typed}
-            autocomplete="off"
-            autocapitalize="characters"
-            spellcheck="false"
-            required
-          />
-        </div>
+        <Field label={m.codeLabel()} id="code" error={unknown ? m.unknownCode() : undefined}>
+          {#snippet control(at)}<input
+              {...at}
+              class="k-input mono"
+              bind:value={typed}
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              required
+              {@attach (node) => {
+                if (byHand) node.focus();
+              }}
+            />{/snippet}
+        </Field>
         <button class="k-btn k-btn--primary">{auth.next()}</button>
       </form>
     {:else if request.isPending}
@@ -107,8 +122,9 @@
           <p>{m.expiredBody()}</p>
         </div>
       </div>
+      <button class="k-btn" type="button" onclick={another}>{m.anotherCode()}</button>
     {:else if request.isError}
-      <ErrorState error={request.error} onRetry={() => request.refetch()} />
+      <ErrorState error={request.error} onRetry={failed === 429 ? undefined : () => request.refetch()} />
     {:else}
       {@const r = request.data}
       <div class="k-field">
@@ -116,11 +132,26 @@
         <code class="k-code auth-secret">{code}</code>
         <p class="help">{m.codeHelp()}</p>
       </div>
-      <p>
-        {r.place
-          ? m.fromPlace({ host: r.host, address: r.address, place: r.place, time: when })
-          : m.from({ host: r.host, address: r.address, time: when })}
-      </p>
+      <dl class="auth-asked">
+        <div>
+          <dt>{m.host()}</dt>
+          <dd><bdi>{r.host}</bdi></dd>
+        </div>
+        <div>
+          <dt>{m.address()}</dt>
+          <dd><bdi>{r.address}</bdi></dd>
+        </div>
+        {#if r.place}
+          <div>
+            <dt>{m.place()}</dt>
+            <dd><bdi>{r.place}</bdi></dd>
+          </div>
+        {/if}
+        <div>
+          <dt>{m.time()}</dt>
+          <dd>{when}</dd>
+        </div>
+      </dl>
       <button
         class="k-btn k-btn--primary k-btn--lg"
         type="button"

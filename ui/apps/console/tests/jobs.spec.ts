@@ -4,7 +4,7 @@
 // with the last 10 runs the console proposes: the task "find jobs failing twice this week" and the states (none yet,
 // none failing, paused).
 import { expect, test, type Page } from "@playwright/test";
-import { DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "../src/lib/jobs/served";
 import { fitsEverywhere } from "./widths";
 
@@ -16,6 +16,21 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.goto(path);
   await stubs.settled();
   return stubs;
+}
+
+for (const [who, verbs] of [
+  ["without the right", { job: [] }],
+  ["in a release without jobs", {}],
+] as const) {
+  test(`${who} the list has no "New job"`, async ({ page }) => {
+    await open(page, "/w/acme/jobs", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, ...verbs } },
+      },
+    });
+    await expect(page.getByRole("region", { name: "List of jobs" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "New job" })).toHaveCount(0);
+  });
 }
 
 test("jobs with their last runs; find the ones failing this week", async ({ page }) => {

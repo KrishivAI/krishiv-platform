@@ -40,7 +40,7 @@ use sha2::{Digest as _, Sha256};
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
     Prefix, StorageBackend, StorageError, StoredPart, TargetCondition, UploadedPart, check_caller,
-    check_put_new, check_upload, within_write_timeout,
+    check_put_new, check_put_new_data, check_staged_events, check_upload, within_write_timeout,
 };
 
 pub mod scratch;
@@ -919,33 +919,12 @@ async fn blocking<T: Send + 'static>(
         })?
 }
 
-/// The shape of a key [`FolderBackend::put_new_data`] writes: `o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>`,
-/// every segment non-empty, `name` one segment not starting with `.` (so no `.` or `..` and no temporary name).
-/// platformd's `managed::data_key` builds the same shape with UUID segments; change the two together.
-fn check_put_new_data(key: &Prefix) -> Result<(), StorageError> {
-    let parts: Vec<&str> = key.as_str().split('/').collect();
-    let fits = matches!(
-        parts.as_slice(),
-        ["o", org, "w", ws, "c", catalog, "t", table, "data", name]
-            if [org, ws, catalog, table, name].iter().all(|s| !s.is_empty())
-                && !name.starts_with('.')
-    );
-    if fits && !key.is_folder() {
-        Ok(())
-    } else {
-        Err(StorageError::WrongShape {
-            prefix: key.to_string(),
-            expected: "one data file of a catalog table, o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>",
-        })
-    }
-}
-
 impl FolderBackend {
     /// Writes `body` at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is there): the
     /// sample install's copy of one bundle file into a catalog table's `data/` (J6-E2), checked by
-    /// `check_put_new_data`. Folder-only and not on [`StorageBackend`], so no client or compute path reaches it and
-    /// an S3 root has no such write (the sample install on S3 needs its own key). Every component below the root is
-    /// opened with `O_NOFOLLOW`, as for [`StorageBackend::put_new`].
+    /// `check_put_new_data`. Not on [`StorageBackend`], so no client or compute path reaches it; on an S3 root it is
+    /// [`S3Store::put_new_data`](super::s3::S3Store::put_new_data). Every component below the root is opened with
+    /// `O_NOFOLLOW`, as for [`StorageBackend::put_new`].
     ///
     /// # Errors
     /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
@@ -955,19 +934,13 @@ impl FolderBackend {
     }
 
     /// Writes one batch of product-analytics events at the new key `key`, a file directly under
-    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only. Folder-only and not on
-    /// [`StorageBackend`], so no client or compute path reaches it.
+    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only. Not on [`StorageBackend`], so no client
+    /// or compute path reaches it.
     ///
     /// # Errors
     /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
     pub async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
-        let name = key.as_str().strip_prefix(crate::EVENT_STAGING_PREFIX);
-        if !name.is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.')) {
-            return Err(StorageError::WrongShape {
-                prefix: key.to_string(),
-                expected: "one file of staged events, system/product_events/_staging/<name>",
-            });
-        }
+        check_staged_events(key)?;
         self.write_once(key, body).await
     }
 

@@ -109,7 +109,7 @@ test("the form names what is wrong before it sends anything", async ({ page }) =
   await expect(form.getByLabel("Name", { exact: true })).toBeFocused();
   await form.getByLabel("Address").fill("http://hooks.acme.example");
   await form.getByRole("button", { name: "Make webhook" }).click();
-  await expect(form.getByText("Give the webhook a name.")).toBeVisible();
+  await expect(form.getByText("Enter a name for the webhook.")).toBeVisible();
   await expect(form.getByText("Enter a full address that starts with https://.")).toBeVisible();
   await expect(form.getByText("Choose at least one event.")).toBeVisible();
   await expect(form.getByLabel("Name", { exact: true })).toBeFocused();

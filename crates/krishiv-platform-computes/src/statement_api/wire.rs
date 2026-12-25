@@ -32,6 +32,11 @@ pub struct RunRequest {
     /// with `parameters`.
     #[serde(default)]
     pub positional_parameters: Option<Vec<Value>>,
+    /// The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
+    /// control characters.
+    #[serde(default)]
+    #[schema(min_length = 1, max_length = 128)]
+    pub query_tag: Option<String>,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -49,6 +54,7 @@ impl std::fmt::Debug for RunRequest {
                 "positional_parameters",
                 &self.positional_parameters.as_ref().map(Vec::len),
             )
+            .field("query_tag", &self.query_tag)
             .field("wait_timeout", &self.wait_timeout)
             .finish()
     }
@@ -233,4 +239,37 @@ pub struct ResultQuery {
     /// The page to read: a page's `next_page_token`; absent for the first page.
     #[serde(default)]
     pub page_token: Option<String>,
+    /// The whole result as one file of this format, instead of a page.
+    #[serde(default)]
+    pub download: Option<DownloadFormat>,
+}
+
+/// A download's file format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DownloadFormat {
+    /// RFC 4180 text with a header row.
+    Csv,
+    /// Apache Parquet, with the result's own types.
+    Parquet,
+}
+
+impl DownloadFormat {
+    /// The format's name in the query, the record and the metrics, also the file's extension.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Parquet => "parquet",
+        }
+    }
+
+    /// The answer's `Content-Type`.
+    #[must_use]
+    pub const fn media_type(self) -> &'static str {
+        match self {
+            Self::Csv => "text/csv; charset=utf-8",
+            Self::Parquet => "application/vnd.apache.parquet",
+        }
+    }
 }

@@ -11,18 +11,8 @@
   import * as m from "#lib/i18n/gen/compute-policies.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Icon from "#lib/ui/Icon.svelte";
-  import {
-    draftOf,
-    type Field,
-    limitsOf,
-    offered,
-    type Policy,
-    problems,
-    profilesOffered,
-    profileWord,
-    refusal,
-    rules,
-  } from "./model.ts";
+  import { draftOf, type Field, limitsOf, problems, refusal } from "./draft.ts";
+  import { offered, type Policy, profilesOffered, profileWord, rules } from "./model.ts";
   import { changePolicy, createPolicy, policiesKey } from "./queries.ts";
   import WhoPicker from "./WhoPicker.svelte";
 

@@ -138,9 +138,11 @@ pub async fn router_table(State(relay): State<Arc<Relay>>) -> Response {
         Ok(s) => s,
         Err(e) => {
             return HttpError(
-                ApiError::new(ErrorCode::Unavailable, "The service is unavailable.")
-                    .with_hint("Retry later.")
-                    .with_cause(krishiv_platform_api::store_cause(&e)),
+                ApiError::new(
+                    ErrorCode::Unavailable,
+                    "Krishiv is not available right now. Try again in a minute.",
+                )
+                .with_cause(krishiv_platform_api::store_cause(&e)),
             )
             .into_response();
         }

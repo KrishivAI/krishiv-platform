@@ -21,8 +21,13 @@ export function waitMinutes(error: ApiError): number | undefined {
   return seconds !== undefined && seconds > 0 ? Math.ceil(seconds / 60) : undefined;
 }
 
-/** The sentence for `error`; `credential` picks the `401` wording, `invalid` the page's sentence for a `400`. */
-export function signInError(error: unknown, credential: Credential = "password", invalid?: string): string {
+/** The sentence for `error`; `credential` picks the `401` wording, `invalid` the page's sentence for a `400`, `taken` for a `409`. */
+export function signInError(
+  error: unknown,
+  credential: Credential = "password",
+  invalid?: string,
+  taken?: string,
+): string {
   if (error instanceof PasskeyCancelled) return m.passkeyCancelled();
   if (!(error instanceof ApiError)) return m.failed();
   switch (error.status) {
@@ -40,8 +45,10 @@ export function signInError(error: unknown, credential: Credential = "password",
       if (credential === "code") return m.wrongCode();
       if (credential === "recovery") return m.wrongRecovery();
       return credential === "passkey" ? m.wrongPasskey() : m.failed();
+    case 409:
+      return taken ?? m.failed();
     default:
-      return m.failed();
+      return error.status >= 500 ? m.failedServer() : m.failed();
   }
 }
 

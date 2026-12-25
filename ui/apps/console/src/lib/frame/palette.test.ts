@@ -5,7 +5,16 @@ import { describe, expect, it } from "vitest";
 import { catalogKeys } from "#lib/catalog/keys.ts";
 import { frameKeys } from "#lib/frame-query.ts";
 import type { QueryRecord } from "#lib/queries/model.ts";
-import { entriesFor, type Item, loadedItems, OBJECTS_SHOWN, RECENT_SHOWN, recentItems } from "./palette.ts";
+import {
+  entriesFor,
+  type Found,
+  type Item,
+  loadedItems,
+  noteFor,
+  OBJECTS_SHOWN,
+  RECENT_SHOWN,
+  recentItems,
+} from "./palette.ts";
 
 const record = (id: string, statement_text: string | null, submitted_at: string) =>
   ({ id: `cmp/s/${id}`, query_id: id, statement_text, submitted_at }) as QueryRecord;
@@ -111,6 +120,29 @@ describe("the rows for what is typed", () => {
     ]);
     const many = Array.from({ length: OBJECTS_SHOWN + 5 }, (_, i) => item(`t${i}`));
     expect(shown("t", { ...from, commands: [], recent: [], objects: many })).toHaveLength(OBJECTS_SHOWN);
+  });
+  const answer = (q: string, labels: string[], rest: Partial<Found> = {}): Found => ({
+    q,
+    items: labels.map(item),
+    more: false,
+    state: "done",
+    ...rest,
+  });
+  it("shows the server's names for this very text as they are, beside what is loaded, each once", () => {
+    const found = answer("sales.ord", ["main.sales_eu.orders", "main.sales.orders"]);
+    const labels = shown("sales.ord", { ...from, found }).map(([, l]) => l);
+    expect(labels.sort()).toEqual(["main.sales.orders", "main.sales_eu.orders"]);
+  });
+  it("narrows the names of an earlier text until the next answer", () => {
+    const found = answer("ord", ["a.b.orders", "a.b.ordinal"]);
+    expect(shown("order", { ...from, objects: [], found })).toEqual([["objects", "a.b.orders"]]);
+    expect(noteFor("order", { ...from, found })).toBe("Searching…");
+  });
+  it("says that more match or that the search failed, and nothing otherwise", () => {
+    expect(noteFor("ord", { ...from, found: answer("ord", ["a.orders"]) })).toBeUndefined();
+    expect(noteFor("ord", { ...from, found: answer("ord", ["a.orders"], { more: true }) })).toMatch(/^More names/);
+    expect(noteFor("ord", { ...from, found: answer("ord", [], { state: "failed" }) })).toMatch(/could not/);
+    expect(noteFor(" ", { ...from, found: answer("ord", [], { more: true }) })).toBeUndefined();
   });
   it("running an item opens its path", () => {
     const opened: string[] = [];

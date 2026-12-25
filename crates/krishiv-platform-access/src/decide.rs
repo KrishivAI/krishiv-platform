@@ -429,11 +429,13 @@ pub(crate) fn failure(error: &StoreError) -> ApiError {
         )
     );
     if unreachable {
-        ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
-            .with_hint("Retry later.")
-            .with_cause(krishiv_platform_api::store_cause(error))
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "Krishiv is not available right now. Try again in a minute.",
+        )
+        .with_cause(krishiv_platform_api::store_cause(error))
     } else {
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(krishiv_platform_api::store_cause(error))
     }
 }
@@ -704,5 +706,22 @@ mod tests {
         assert!(!is_workspace_admin(&facts(false, true, &[])));
         // The organization admin holds no data right in a workspace.
         assert!(!is_workspace_admin(&facts(true, false, &[])));
+    }
+
+    #[test]
+    fn a_database_that_cannot_be_reached_is_unavailable() {
+        for error in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        ] {
+            let error = failure(&StoreError::Database(error));
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "Krishiv is not available right now. Try again in a minute."
+            );
+            assert!(error.cause().is_some());
+        }
     }
 }

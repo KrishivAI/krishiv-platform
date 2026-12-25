@@ -6,6 +6,8 @@
 # tests/screens/ (commit the pictures with the change that moved them); other arguments go to `playwright test`.
 # `--stop` (the workflow's always() step) kills any container this job (and shard) of the CI run left behind,
 # never another shard's.
+# With KRISHIV_E2E_SETUP_LINK (crates/platformd/tests/console_on_engine.rs sets it) it runs playwright.engine.config.ts
+# instead, against the platformd that link names on this machine's loopback: that run alone gets the host's network.
 set -euo pipefail
 IMAGE="mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
 console="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,6 +41,11 @@ if ! options="$(docker info --format '{{.SecurityOptions}}' 2>&1)"; then
   exit 1
 fi
 if grep -q rootless <<<"$options"; then user="0:0"; fi
+network=(--network none)
+if [[ -n "${KRISHIV_E2E_SETUP_LINK:-}" ]]; then
+  network=(--network host -e KRISHIV_E2E_SETUP_LINK)
+  args+=(--config playwright.engine.config.ts)
+fi
 name="${run_prefix}${GITHUB_RUN_ATTEMPT:-1}-$$"
 trap 'docker kill "$name" >/dev/null 2>&1 || true' EXIT
 trap 'exit 130' INT
@@ -47,6 +54,6 @@ trap 'exit 143' TERM
 # the whole suite; `wait` returns at once and the EXIT trap stops the container. This serves local `timeout` and
 # Ctrl-C runs: on a cancelled CI job the runner signals only the step's outer shell, which waits for this script,
 # so there the workflow's always() step (`--stop`) is what stops the container.
-docker run --rm --name "$name" --network none --cap-drop ALL --security-opt no-new-privileges --shm-size=1g --user "$user" -e HOME=/tmp -e CI=1 -e KRISHIV_SCREENSHOTS=1 \
+docker run --rm --name "$name" "${network[@]}" --cap-drop ALL --security-opt no-new-privileges --shm-size=1g --user "$user" -e HOME=/tmp -e CI=1 -e KRISHIV_SCREENSHOTS=1 \
   -v "$ui:$ui" -w "$console" "$IMAGE" node_modules/.bin/playwright test "${args[@]}" &
 wait "$!"

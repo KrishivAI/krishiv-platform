@@ -6,7 +6,7 @@
 // again.
 import { expect, test, type Page } from "@playwright/test";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
-import { CAPABILITIES, onboarding, stubApi, WORKSPACE } from "./stubs";
+import { CAPABILITIES, followLink, onboarding, stubApi, WORKSPACE } from "./stubs";
 
 const READ_BETA = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding";
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding";
@@ -64,18 +64,24 @@ pageTest("a first run opens the setup page from Home, once per sign-in", async (
   await expect(steps(page).nth(2)).toHaveAttribute("aria-current", "step");
   await expect(steps(page).nth(0)).toContainText("Done");
   await expect(steps(page).nth(3)).toContainText("Not done yet");
+  // A long line scrolls inside its box, so the keyboard must reach each box.
+  for (const box of await steps(page).nth(2).locator("pre").all()) {
+    await expect(box).toHaveRole("region");
+    await box.focus();
+    await expect(box).toBeFocused();
+  }
 
   await page.getByRole("link", { name: "Go to Home" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
 
   // A new tab of the same sign-in stays on Home too.
   const tab = await page.context().newPage();
   const tabStubs = await stubApi(tab, { [READ]: { json: onboarding(2) } });
   await tab.goto("/w/acme");
-  await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(tab.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   await tabStubs.idle();
   await expect(tab).toHaveURL(/\/w\/acme$/);
 });
@@ -325,6 +331,21 @@ pageTest("without the right to create a connection, own data says who can", asyn
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
+pageTest(
+  "without the right to create a catalog, the sample's button gives way to who can load it",
+  async ({ page }) => {
+    await stubApi(page, {
+      [READ]: { json: onboarding(2) },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: [] } },
+      },
+    });
+    await page.goto("/w/acme/onboarding");
+    await expect(page.getByText("Loading the sample data needs the right to create a catalog.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
+  },
+);
+
 pageTest("in a release without connections, own data shows neither the link nor who can", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme/onboarding");
@@ -418,7 +439,9 @@ pageTest("Hide holds on Home even when the re-read after it fails", async ({ pag
   // Opened directly, so Home's one redirect is still unused.
   await page.goto("/w/acme/onboarding");
   await page.getByRole("button", { name: "Hide this page" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home", { timeout: 20_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/, {
+    timeout: 20_000,
+  });
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
@@ -427,18 +450,14 @@ pageTest("each workspace opens its own setup page once, also after a switch of w
     [READ]: { json: onboarding(2) },
     [READ_BETA]: { json: { ...onboarding(2), workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37c" } },
   });
-  const switchTo = async (from: string, to: string) => {
-    await page.getByRole("button", { name: `${from}. Change workspace or organization` }).click();
-    await page.getByRole("menuitemradio", { name: to, exact: true }).click();
-  };
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
   await page.getByRole("link", { name: "Go to Home" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   // acme's opening is spent, beta's is not.
-  await switchTo("acme", "beta");
+  await followLink(page, "/w/beta");
   await expect(page).toHaveURL(/\/w\/beta\/onboarding$/);
-  await switchTo("beta", "acme");
+  await followLink(page, "/w/acme");
   await expect(page).toHaveURL(/\/w\/acme$/);
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);

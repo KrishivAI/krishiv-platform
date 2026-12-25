@@ -36,7 +36,7 @@ export const newTitle = (): string => msg("webhooks", "newTitle", "New webhook")
 export const editTitle = (values: { name: string | number }): string => msg("webhooks", "editTitle", "Edit {name}", values);
 export const nameLabel = (): string => msg("webhooks", "nameLabel", "Name");
 export const nameHelp = (): string => msg("webhooks", "nameHelp", "Letters, digits, - and _, starting with a letter. At most 63.");
-export const nameRequired = (): string => msg("webhooks", "nameRequired", "Give the webhook a name.");
+export const nameRequired = (): string => msg("webhooks", "nameRequired", "Enter a name for the webhook.");
 export const nameShape = (): string => msg("webhooks", "nameShape", "Use letters, digits, - and _, starting with a letter, at most 63.");
 export const urlLabel = (): string => msg("webhooks", "urlLabel", "Address");
 export const urlHelp = (): string => msg("webhooks", "urlHelp", "An https address the server can reach. Private network addresses are refused.");
@@ -102,8 +102,8 @@ export const mayNot = (): string => msg("webhooks", "mayNot", "Only an admin of 
 export const changedMeanwhile = (values: { name: string | number }): string => msg("webhooks", "changedMeanwhile", "Someone changed {name} after you opened it. Nothing was saved.", values);
 export const changedTryAgain = (values: { name: string | number }): string => msg("webhooks", "changedTryAgain", "{name} changed in the meantime, so nothing was done. Look at it and try again.", values);
 export const gone = (values: { name: string | number }): string => msg("webhooks", "gone", "{name} is no longer there.", values);
-export const notSaved = (values: { reason: string | number }): string => msg("webhooks", "notSaved", "Not saved: {reason}", values);
-export const notDone = (values: { name: string | number; reason: string | number }): string => msg("webhooks", "notDone", "{name} was not changed: {reason}", values);
+export const notSaved = (values: { reason: string | number }): string => msg("webhooks", "notSaved", "The webhook was not saved. {reason}", values);
+export const notDone = (values: { name: string | number; reason: string | number }): string => msg("webhooks", "notDone", "{name} was not changed. {reason}", values);
 export const deliveriesTitle = (values: { name: string | number }): string => msg("webhooks", "deliveriesTitle", "Deliveries to {name}", values);
 export const deliveriesIntro = (): string => msg("webhooks", "deliveriesIntro", "Each attempt to send an event, newest first, kept for 7 days.");
 export const deliveriesEmptyTitle = (): string => msg("webhooks", "deliveriesEmptyTitle", "Nothing sent in the last 7 days");

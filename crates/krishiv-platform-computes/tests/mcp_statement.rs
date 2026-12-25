@@ -397,6 +397,7 @@ fn page(from: usize, to: usize, next: Option<&str>) -> Page {
         next_cursor: next.map(str::to_owned),
         oversized_row: false,
         types: None,
+        arrow: Vec::new(),
     }
 }
 
@@ -459,15 +460,41 @@ async fn the_row_cap_cuts_the_result_and_stops_the_statement() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_cut_result_of_a_statement_that_had_ended_is_recorded_as_succeeded() -> TestResult {
-    let w = World::serving("mcp3", vec![PageRead::Page(page(0, 2, None))]).await?;
-    w.engine.script().cancel = Some(CancelAnswer::AlreadyEnded);
-    let rows = w
-        .run(w.statement(1, 1_000, AMPLE))
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    assert!(rows.more);
-    assert_eq!(w.closed().await?.0, "succeeded");
+async fn a_cut_result_of_a_statement_that_had_ended_is_recorded_as_the_engine_says() -> TestResult {
+    for (label, progress, state, class) in [
+        (
+            "mcp3a",
+            Some(Progress::Succeeded { row_count: None }),
+            "succeeded",
+            None,
+        ),
+        (
+            "mcp3b",
+            Some(Progress::Failed(failure("DIVIDE_BY_ZERO"))),
+            "failed",
+            Some("DIVIDE_BY_ZERO"),
+        ),
+        ("mcp3c", Some(Progress::Cancelled), "cancelled", None),
+        // Neither an answer that says no end nor a missing one is a success.
+        (
+            "mcp3d",
+            Some(Progress::Running),
+            "failed",
+            Some(OUTCOME_UNKNOWN),
+        ),
+        ("mcp3e", None, "failed", Some(OUTCOME_UNKNOWN)),
+    ] {
+        let w = World::serving(label, vec![PageRead::Page(page(0, 2, None))]).await?;
+        w.engine.script().cancel = Some(CancelAnswer::AlreadyEnded);
+        w.engine.script().progress = progress;
+        let rows = w
+            .run(w.statement(1, 1_000, AMPLE))
+            .await
+            .map_err(|e| format!("{label}: {e:?}"))?;
+        assert!(rows.more, "{label}");
+        let (was, said, _) = w.closed().await?;
+        assert_eq!((was.as_str(), said.as_deref()), (state, class), "{label}");
+    }
     Ok(())
 }
 
@@ -525,6 +552,8 @@ async fn each_refusal_of_the_engine_is_told_apart_and_closes_the_row() -> TestRe
         ("mcp6a", ENGINE_NOT_READ_ONLY),
         ("mcp6b", READ_ONLY),
         ("mcp6c", "UNRESOLVED_COLUMN"),
+        // An administrator's kill is not the person's cancel.
+        ("mcp6d", "KRISHIV_QUERY_KILLED"),
     ] {
         let w = World::serving(label, Vec::new()).await?;
         w.engine.script().submit = Some(Submitted::Refused(failure(class)));
@@ -571,6 +600,41 @@ async fn a_statement_that_fails_while_it_is_read_answers_its_own_failure() -> Te
         (state.as_str(), class.as_deref()),
         ("failed", Some("DIVIDE_BY_ZERO"))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_cancelled_while_it_is_read_is_recorded_as_cancelled() -> TestResult {
+    let w = World::serving(
+        "mcp7c",
+        vec![
+            PageRead::Page(page(0, 2, Some("c1"))),
+            PageRead::Ended("OPERATION_CANCELED".to_owned()),
+        ],
+    )
+    .await?;
+    w.engine.script().progress = Some(Progress::Cancelled);
+    let refused = w.run(w.statement(10, 1_000, AMPLE)).await;
+    assert!(
+        matches!(&refused, Err(McpRefused::Engine(f)) if f.class == "OPERATION_CANCELED"),
+        "{refused:?}"
+    );
+    let (state, class, _) = w.closed().await?;
+    assert_eq!((state.as_str(), class.as_deref()), ("cancelled", None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_cancelled_while_it_is_submitted_is_recorded_as_cancelled() -> TestResult {
+    let w = World::serving("mcp7d", Vec::new()).await?;
+    w.engine.script().submit = Some(Submitted::Refused(failure("OPERATION_CANCELED")));
+    let refused = w.run(w.statement(10, 1_000, AMPLE)).await;
+    assert!(
+        matches!(&refused, Err(McpRefused::Engine(f)) if f.class == "OPERATION_CANCELED"),
+        "{refused:?}"
+    );
+    let (state, class, _) = w.closed().await?;
+    assert_eq!((state.as_str(), class.as_deref()), ("cancelled", None));
     Ok(())
 }
 

@@ -6,7 +6,7 @@
 //! refused). The sample is installed into that folder from a TPC-H bundle;
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
-//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with the engine `engine-version.toml`
+//! runs. Ignored by default; nightly's `real-engine` job runs it. By hand, run it with the engine `engine-version.toml`
 //! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
@@ -16,7 +16,7 @@
 //! ```
 //!
 //! The engine's ports are picked by binding and dropping `127.0.0.1:0`; another process can take one in between.
-//! Fine for an ignored local test; let the engine pick its ports before this runs in CI.
+//! Nightly runs these tests one at a time, which keeps that rare; the engine cannot pick its own ports yet.
 
 use std::error::Error;
 use std::io::Write as _;
@@ -286,7 +286,11 @@ async fn start(
 ) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let now = SystemTime::now();
-    let server = authority.issue_member_server(MEMBER, now)?;
+    let server = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings: trust,
@@ -512,7 +516,7 @@ impl Lab {
         // The managed folder, the samples installed into it as asha, and the listener over the same state.
         let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
         root.prepare()?;
-        let commits = ManagedCommits::new(&root);
+        let commits = ManagedCommits::in_folder(&root)?;
         let writes = Arc::new(commits.writes());
         let knobs = writes::Knobs::default();
         let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
@@ -541,7 +545,12 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
-        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
+        let access = SessionAccess::new(
+            db.store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::default(),
+        );
         let ingest = IngestService::new(db.store.clone(), Arc::default());
         let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
@@ -549,6 +558,7 @@ impl Lab {
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let mut folder = root
             .folder()
+            .ok_or("a folder root")?
             .join("o")
             .join(org.to_string())
             .join("w")

@@ -36,7 +36,7 @@ export const computeHelp = (): string => msg("budgets", "computeHelp", "Computes
 export const tagKey = (): string => msg("budgets", "tagKey", "Tag");
 export const tagValue = (): string => msg("budgets", "tagValue", "Value");
 export const choose = (): string => msg("budgets", "choose", "Choose one");
-export const listFailed = (values: { reason: string | number }): string => msg("budgets", "listFailed", "The list could not be read: {reason}", values);
+export const listFailed = (values: { reason: string | number }): string => msg("budgets", "listFailed", "The list could not be read. {reason}", values);
 export const teamMissing = (): string => msg("budgets", "teamMissing", "Choose a team.");
 export const computeMissing = (): string => msg("budgets", "computeMissing", "Choose a compute.");
 export const tagMissing = (): string => msg("budgets", "tagMissing", "Choose a tag and type its value.");
@@ -60,7 +60,7 @@ export const editTitle = (values: { name: string | number }): string => msg("bud
 export const saveFailed = (): string => msg("budgets", "saveFailed", "The budget was not saved");
 export const changedMeanwhile = (): string => msg("budgets", "changedMeanwhile", "Someone else changed this budget after you opened it.");
 export const loadCurrent = (): string => msg("budgets", "loadCurrent", "Load the current values");
-export const loadFailed = (values: { reason: string | number }): string => msg("budgets", "loadFailed", "The current values could not be read: {reason}", values);
+export const loadFailed = (values: { reason: string | number }): string => msg("budgets", "loadFailed", "The current values could not be read. {reason}", values);
 export const fieldProblem = (values: { field: string | number; problem: string | number }): string => msg("budgets", "fieldProblem", "{field}: {problem}", values);
 export const mayNot = (): string => msg("budgets", "mayNot", "Only an admin of this workspace can do this.");
 export const edit = (): string => msg("budgets", "edit", "Edit");

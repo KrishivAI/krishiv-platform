@@ -45,10 +45,10 @@ async fn readyz(State(ops): State<Ops>) -> Response {
     if *ops.ready.borrow() && !*ops.stopping.borrow() {
         return "ready\n".into_response();
     }
-    HttpError(
-        ApiError::new(ErrorCode::Unavailable, "The process is not ready.")
-            .with_hint("Retry later."),
-    )
+    HttpError(ApiError::new(
+        ErrorCode::Unavailable,
+        "Krishiv is not available right now. Try again in a minute.",
+    ))
     .into_response()
 }
 

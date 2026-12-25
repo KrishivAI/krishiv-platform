@@ -1,0 +1,32 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH sent AS (\n               SELECT sha256(convert_to(s.material, 'UTF8')) AS key_hash, to_timestamp(s.sent) AS sent_minute,\n                      to_timestamp(s.minute) AS minute, s.key_level, s.address::inet AS address, s.name, s.n, s.ord\n               FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::text[], $5::text[], $6::text[], $7::bigint[])\n                    WITH ORDINALITY AS s (material, sent, minute, key_level, address, name, n, ord)\n           ), summed AS (\n               SELECT key_hash, sent_minute, minute, key_level, address, name, sum(n) AS n, min(ord) AS ord\n               FROM sent GROUP BY key_hash, sent_minute, minute, key_level, address, name\n           ), fresh AS (\n               INSERT INTO router_count_receipts (org_id, workspace_id, router_id, incarnation, minute, key_hash)\n               SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid,\n                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid,\n                      $8, $9, sent_minute, key_hash\n               FROM summed ORDER BY ord\n               ON CONFLICT DO NOTHING\n               RETURNING minute, key_hash\n           ), counted AS (\n               INSERT INTO audit_denial_counts AS c (org_id, workspace_id, key_hash, minute, key_level, action,\n                                                     source_address, name, count)\n               SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid,\n                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid,\n                      s.key_hash, s.minute, s.key_level, $10, s.address, s.name, sum(s.n)::bigint\n               FROM summed s JOIN fresh f ON f.key_hash = s.key_hash AND f.minute = s.sent_minute\n               GROUP BY s.key_hash, s.minute, s.key_level, s.address, s.name\n               ORDER BY min(s.ord)\n               ON CONFLICT (org_id, workspace_id, key_hash, minute)\n               DO UPDATE SET count = c.count + EXCLUDED.count\n           )\n           SELECT count(*) AS \"taken!\" FROM fresh",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "taken!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "Int8Array",
+        "Int8Array",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Int8Array",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ab769c320b95277d1051134bdff8cc40d18974306b46b0fe193c6eb875304212"
+}

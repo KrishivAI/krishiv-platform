@@ -46,8 +46,10 @@ macro_rules! tables {
     };
 }
 
-/// The tables that locate no file, each before the tables it refers to.
-const ROWS: [(&str, &str); 75] = tables![
+/// The tables that locate no file, each before the tables it refers to. A pipeline takes its versions and its claim
+/// on its folder with it, so it goes before them. A managed folder lies under the workspace's own prefix, where a
+/// folder purge finds it without these rows; a folder the project file named elsewhere is the customer's and stays.
+const ROWS: [(&str, &str); 84] = tables![
     "notebook_presence",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
@@ -92,6 +94,9 @@ const ROWS: [(&str, &str); 75] = tables![
     "project_storage",
     "project_blobs",
     "projects",
+    "pipelines",
+    "pipeline_versions",
+    "pipeline_files",
     "query_diagnoses" whole,
     "query_diagnoses_due" whole,
     "query_diagnoses_first_pass" whole,
@@ -110,6 +115,9 @@ const ROWS: [(&str, &str); 75] = tables![
     "lineage_events" whole,
     "router_changes",
     "router_rows",
+    "router_count_receipts",
+    "network_allowlist_entries",
+    "network_allowlists",
     "mcp_token_ids",
     "oauth_consents" whole,
     "member_preferences",
@@ -119,6 +127,9 @@ const ROWS: [(&str, &str); 75] = tables![
     "tag_assignments",
     "tag_policies",
     "tags",
+    "external_locations",
+    "storage_credentials",
+    "connections",
     "role_bindings",
     "workspace_members",
     "workspace_settings",
@@ -126,12 +137,13 @@ const ROWS: [(&str, &str); 75] = tables![
 ];
 
 /// The catalog tree and what hangs on it, each before the tables it refers to: emptied when no object has files.
-const TREE: [(&str, &str); 21] = tables![
+const TREE: [(&str, &str); 22] = tables![
     "branch_tables",
     "branches",
     "commit_log",
     "refused_commits",
     "table_commit_stats",
+    "table_scan_stats",
     "table_quality_state",
     "schema_byte_deltas",
     "object_versions",
@@ -151,13 +163,14 @@ const TREE: [(&str, &str); 21] = tables![
 ];
 
 /// The workspace tables the purge leaves: records kept for their retention period, and the cursors of those.
-pub const KEPT: [&str; 9] = [
+pub const KEPT: [&str; 10] = [
     "audit_records",
     "audit_denial_counts",
     "usage_day_sums",
     "usage_hour_state",
     "usage_hours",
     "usage_late_records",
+    "router_bytes",
     "cost_tag_values",
     "retention_settings",
     "system_exports",

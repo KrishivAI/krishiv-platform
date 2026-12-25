@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { isHttps, losesAdmins, methodWord, parse, textOf } from "./model.ts";
+import { idleChoices, idleWord, isHttps, losesAdmins, methodWord, parse, textOf } from "./model.ts";
 
 describe("sign-in settings", () => {
   it("reads a number inside its range, and nothing else", () => {
@@ -15,6 +15,12 @@ describe("sign-in settings", () => {
     expect(textOf(720)).toBe("720");
     expect(textOf(null)).toBe("");
     expect(methodWord("ldap_only")).toBe("ldap_only");
+  });
+  it("offers the idle times in words, with the one set among them", () => {
+    expect(idleChoices("720")).toEqual([60, 480, 720, 1440, 10_080]);
+    expect(idleChoices("45")).toEqual([45, 60, 480, 720, 1440, 10_080]);
+    expect(idleChoices("")).toHaveLength(5);
+    expect([45, 60, 720, 1440, 2160].map(idleWord)).toEqual(["45 minutes", "1 hour", "12 hours", "1 day", "36 hours"]);
   });
   it("takes only an https issuer", () => {
     expect(isHttps("https://acme.okta.com")).toBe(true);

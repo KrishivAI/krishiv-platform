@@ -1,5 +1,9 @@
 {
   "statePending": "Invited",
   "stateActive": "Active",
-  "stateDeactivated": "Suspended"
+  "stateDeactivated": "Suspended",
+  "roleMember": "Member, no role",
+  "roleViewer": "Viewer",
+  "roleOperator": "Operator",
+  "roleAdmin": "Admin"
 }

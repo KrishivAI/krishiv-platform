@@ -311,7 +311,7 @@ impl TagAssignmentRoutes {
         }
         // The object was resolved before this transaction: a drop or a purge may have committed since.
         let node = path.last().map_or("", |n| n.node.id.as_str());
-        match lock_securable(&mut tx, target.kind, node)
+        match lock_securable(&mut tx, (caller.org_id, workspace), target.kind, node)
             .await
             .map_err(|e| failure(&e))?
         {

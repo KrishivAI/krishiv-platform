@@ -10,7 +10,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick, untrack } from "svelte";
-  import EndField from "#lib/access/EndField.svelte";
+  import type EndField from "#lib/access/EndField.svelte";
   import { ended, endText } from "#lib/access/ends.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
@@ -227,6 +227,7 @@
   // The flag as it was when the question was asked: a change made while it is open is refused, not written over.
   let asked = $state<Flag | undefined>();
   const confirm = () => import("#lib/computes/Confirm.svelte");
+  const endPart = () => import("#lib/access/EndField.svelte");
 
   function act(flag: Flag | undefined, change: Change, said: string) {
     archiving = removing = clearing = false;
@@ -429,11 +430,11 @@
               </div>
             {/if}
             {@render valueField(f, false)}
-            {#key opened}<EndField
-                bind:this={endField}
-                initial={rule?.expires_at ?? undefined}
-                help={m.endHelp}
-              />{/key}
+            <Lazy load={endPart}>
+              {#snippet children(End)}
+                {#key opened}<End bind:this={endField} initial={rule?.expires_at ?? undefined} help={m.endHelp} />{/key}
+              {/snippet}
+            </Lazy>
             {@render buttons()}
           </form>
         {/if}

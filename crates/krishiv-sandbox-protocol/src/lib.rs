@@ -13,13 +13,15 @@
 //! The two sets of frames share no kind byte, so a content operation sent on the control channel (or the reverse)
 //! does not decode: it is [`FrameError::WrongChannel`], whatever the credential was.
 //!
-//! [`AgentConfig`] is what the agent is started with.
+//! [`AgentConfig`] is what the agent is started with, and [`Endpoints`] the one file of the identity directory whose
+//! content the agent reads.
 //!
 //! This crate does no I/O: [`encode`] makes the bytes, [`decode`] reads the first frame of a buffer. Who is on the
 //! other side (certificates, the credential of [`Open`]) is checked by the callers.
 
 mod config;
 mod end_record;
+mod endpoints;
 mod frame;
 mod message;
 
@@ -31,6 +33,7 @@ pub use config::{
     check_argv, check_env,
 };
 pub use end_record::EndRecord;
+pub use endpoints::{Endpoints, EndpointsError, ServiceEndpoint, ServiceKind};
 pub use frame::{ChannelFrame, FrameError, HEADER_LEN, decode, encode};
 pub use message::{
     Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, End, Entry, EntryKind,

@@ -5,6 +5,10 @@
 //! `/livez` (always 200) and `/readyz` (200 once a table is loaded, from the stream or the file; 503 before;
 //! the body is the freshness detail, `stale` included) on the health address.
 //!
+//! **The health address is bounded too**: one request per connection, [`HEALTH_TIMEOUT`] from the accept to the end
+//! of the answer, and [`HEALTH_CONNECTIONS`] at a time; one more is closed at once. A probe opens a connection of
+//! its own each time, so it loses nothing by that.
+//!
 //! **No `accept` error ends a loop.** Linux hands a new socket's pending network error to `accept` itself
 //! (accept(2): `ENETDOWN`, `EPROTO`, `ENOPROTOOPT`, `EHOSTDOWN`, `ENONET`, `EHOSTUNREACH`, `EOPNOTSUPP`,
 //! `ENETUNREACH`: "treat them like EAGAIN"), and `EMFILE`, `ENFILE`, `ENOBUFS` and `ENOMEM` come and go with
@@ -23,6 +27,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use crate::config::RouterConfig;
@@ -35,6 +40,11 @@ use crate::stream::{self, StreamConfig, StreamCounters};
 pub const ACCEPT_PAUSE_MIN: Duration = Duration::from_millis(50);
 /// The longest wait after such errors in a row.
 pub const ACCEPT_PAUSE_MAX: Duration = Duration::from_secs(1);
+
+/// How long one health connection may take, from its accept to the end of its answer.
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Health connections served at a time.
+pub const HEALTH_CONNECTIONS: usize = 64;
 
 /// A router whose sockets are bound, ready to [`Router::run`].
 #[derive(Debug)]
@@ -119,7 +129,12 @@ impl Router {
             Arc::clone(&self.shared),
             self.counters,
         ));
-        tasks.spawn(health(self.health, Arc::clone(&self.shared)));
+        tasks.spawn(health(
+            self.health,
+            Arc::clone(&self.shared),
+            HEALTH_TIMEOUT,
+            HEALTH_CONNECTIONS,
+        ));
         for listener in self.listeners {
             tasks.spawn(accept(
                 listener,
@@ -253,8 +268,12 @@ fn answer(method: &Method, path: &str, shared: &Shared) -> (StatusCode, &'static
     }
 }
 
-async fn health(listener: TcpListener, shared: Arc<Shared>) {
+async fn health(listener: TcpListener, shared: Arc<Shared>, timeout: Duration, at_once: usize) {
+    let places = Arc::new(Semaphore::new(at_once));
     accept_each(listener, |socket, _| {
+        let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+            return;
+        };
         let shared = Arc::clone(&shared);
         tokio::spawn(async move {
             let service = hyper::service::service_fn(move |request: Request<Incoming>| {
@@ -263,9 +282,11 @@ async fn health(listener: TcpListener, shared: Arc<Shared>) {
                 *response.status_mut() = code;
                 async move { Ok::<_, Infallible>(response) }
             });
-            let _served = hyper::server::conn::http1::Builder::new()
-                .serve_connection(TokioIo::new(socket), service)
-                .await;
+            let served = hyper::server::conn::http1::Builder::new()
+                .keep_alive(false)
+                .serve_connection(TokioIo::new(socket), service);
+            let _served = tokio::time::timeout(timeout, served).await;
+            drop(place);
         });
     })
     .await;
@@ -343,6 +364,60 @@ mod tests {
         let mut answer = String::new();
         socket.read_to_string(&mut answer).await.unwrap();
         assert!(answer.starts_with("HTTP/1.1 405"), "{answer}");
+        task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whether the peer closed `socket` within a second.
+    async fn closed(socket: &mut TcpStream) -> bool {
+        let mut byte = [0_u8; 1];
+        // A reset is a close too.
+        matches!(
+            tokio::time::timeout(Duration::from_secs(1), socket.read(&mut byte)).await,
+            Ok(Ok(0) | Err(_))
+        )
+    }
+
+    #[tokio::test]
+    async fn a_silent_health_connection_is_closed_and_the_places_are_bounded() {
+        let dir = dir("health");
+        let router = Router::bind(&config(&dir)).await.unwrap();
+        let addr = router.health_addr().unwrap();
+        let task = tokio::spawn(health(
+            router.health,
+            Arc::clone(&router.shared),
+            Duration::from_millis(400),
+            2,
+        ));
+        // Two that send half a request hold both places: the third is closed at once, without an answer.
+        let mut slow = Vec::new();
+        for _ in 0..2 {
+            let mut socket = TcpStream::connect(addr).await.unwrap();
+            socket.write_all(b"GET /livez HT").await.unwrap();
+            slow.push(socket);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let started = std::time::Instant::now();
+        let mut third = TcpStream::connect(addr).await.unwrap();
+        assert!(closed(&mut third).await);
+        assert!(started.elapsed() < Duration::from_millis(250), "at once");
+        // The timeout ends both, and a probe is answered again.
+        for socket in &mut slow {
+            assert!(closed(socket).await);
+        }
+        let live = get(addr, "/livez").await;
+        assert!(live.starts_with("HTTP/1.1 200"), "{live}");
+        // One request per connection, also when the client asks to keep it.
+        let mut kept = TcpStream::connect(addr).await.unwrap();
+        kept.write_all(b"GET /livez HTTP/1.1\r\nhost: r\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_millis(300), kept.read_to_string(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
         task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

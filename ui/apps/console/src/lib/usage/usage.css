@@ -79,6 +79,9 @@
     justify-content: space-between;
     text-align: right;
   }
+  .us-wide td:empty {
+    display: none;
+  }
   .us-wide td::before {
     content: attr(data-label);
     color: var(--muted);

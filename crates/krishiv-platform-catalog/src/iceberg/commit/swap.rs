@@ -152,6 +152,20 @@ pub struct TableSwap {
     pub reshaped: bool,
 }
 
+/// A table a commit of several names without changing it: its requirements held on `base`, and the commit happens only
+/// if they still do.
+#[derive(Debug, Clone)]
+pub struct Unchanged {
+    /// The table.
+    pub table_id: Uuid,
+    /// Its schema, as step 1 resolved it.
+    pub schema_id: Uuid,
+    /// Its full name, as step 1 resolved it, for the message of a refusal.
+    pub full_name: String,
+    /// The metadata file its requirements were checked against.
+    pub base: String,
+}
+
 /// A commit of one table, or of several in one transaction.
 #[derive(Debug, Clone)]
 pub struct Commit {
@@ -172,8 +186,18 @@ pub struct Commit {
     pub support_id: String,
     /// When step 6a began to write the first metadata file, on the monotonic clock.
     pub write_started: Instant,
-    /// The tables.
+    /// The tables it changes.
     pub tables: Vec<TableSwap>,
+    /// The tables it only has requirements on: nothing is written or logged for them.
+    pub unchanged: Vec<Unchanged>,
+}
+
+impl Commit {
+    /// Whether it names more than one table, so that a refusal has to say which one it is about.
+    #[must_use]
+    pub fn several(&self) -> bool {
+        self.tables.len() + self.unchanged.len() > 1
+    }
 }
 
 /// A commit that did not happen, or whose outcome is unknown.
@@ -195,6 +219,52 @@ enum Stop {
     Refuse(IcebergError),
     /// The store failed, or the answer to `COMMIT` is unknown; not recorded.
     Fail(IcebergError),
+}
+
+impl Stop {
+    /// With the table it is about, when the commit has more than one.
+    fn in_table(self, commit: &Commit, table: &Member<'_>) -> Self {
+        match self {
+            Self::Refuse(e) if commit.several() => Self::Refuse(e.in_table(table.full_name())),
+            stop => stop,
+        }
+    }
+}
+
+/// A table of a commit.
+enum Member<'a> {
+    /// One that gets a new metadata file.
+    Swap(&'a TableSwap),
+    /// One whose requirements must still hold.
+    Same(&'a Unchanged),
+}
+
+impl Member<'_> {
+    fn table_id(&self) -> Uuid {
+        match self {
+            Self::Swap(t) => t.table_id,
+            Self::Same(t) => t.table_id,
+        }
+    }
+
+    fn schema_id(&self) -> Uuid {
+        match self {
+            Self::Swap(t) => t.schema_id,
+            Self::Same(t) => t.schema_id,
+        }
+    }
+
+    fn full_name(&self) -> &str {
+        match self {
+            Self::Swap(t) => &t.full_name,
+            Self::Same(t) => &t.full_name,
+        }
+    }
+
+    /// Whether this commit makes it live.
+    fn staged(&self) -> bool {
+        matches!(self, Self::Swap(t) if t.staged)
+    }
 }
 
 impl From<sqlx::Error> for Stop {
@@ -269,11 +339,17 @@ pub async fn refuse(store: &Store, commit: &Commit, error: IcebergError) -> Refu
 }
 
 async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Result<(), Stop> {
-    let mut tables: Vec<&TableSwap> = commit.tables.iter().collect();
-    tables.sort_by_key(|t| t.table_id);
+    // One order for every commit, so that two that share tables wait for each other and do not deadlock.
+    let mut tables: Vec<Member<'_>> = commit
+        .tables
+        .iter()
+        .map(Member::Swap)
+        .chain(commit.unchanged.iter().map(Member::Same))
+        .collect();
+    tables.sort_by_key(Member::table_id);
     if tables
         .windows(2)
-        .any(|w| matches!(w, [a, b] if a.table_id == b.table_id))
+        .any(|w| matches!(w, [a, b] if a.table_id() == b.table_id()))
     {
         return Err(IcebergError::BadRequest("a table is named twice".to_owned()).into());
     }
@@ -284,8 +360,19 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
     set_timeouts(&mut tx).await?;
     lock(&mut tx, recheck, commit, &tables).await?;
     let mut added: BTreeMap<Uuid, i64> = BTreeMap::new();
-    for table in &tables {
-        let swapped = swap_one(&mut tx, table).await?;
+    for member in &tables {
+        let table = match member {
+            Member::Swap(table) => table,
+            Member::Same(table) => {
+                still(&mut tx, table)
+                    .await
+                    .map_err(|stop| stop.in_table(commit, member))?;
+                continue;
+            }
+        };
+        let swapped = swap_one(&mut tx, table)
+            .await
+            .map_err(|stop| stop.in_table(commit, member))?;
         log(&mut tx, commit, table, swapped.seq).await?;
         audit(&mut tx, commit, table, &swapped).await?;
         if let Some(stats) = &table.stats {
@@ -338,10 +425,10 @@ async fn lock(
     tx: &mut TenantTx,
     recheck: &dyn Recheck,
     commit: &Commit,
-    tables: &[&TableSwap],
+    tables: &[Member<'_>],
 ) -> Result<(), Stop> {
     let gone = |id: Uuid| Stop::from(IcebergError::NoSuchTable(id.to_string()));
-    let first = tables.first().map_or(Uuid::nil(), |t| t.table_id);
+    let first = tables.first().map_or(Uuid::nil(), Member::table_id);
     let workspace: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM workspaces WHERE id = $1 AND deleted_at IS NULL AND state = 'active' FOR SHARE",
     )
@@ -370,7 +457,7 @@ async fn lock(
     }
     let schemas: Vec<Uuid> = tables
         .iter()
-        .map(|t| t.schema_id)
+        .map(Member::schema_id)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -382,30 +469,35 @@ async fn lock(
         .fetch_optional(&mut **tx)
         .await?;
         if live.is_none() {
-            let table = tables.iter().find(|t| t.schema_id == schema);
-            return Err(gone(table.map_or(first, |t| t.table_id)));
+            let Some(table) = tables.iter().find(|t| t.schema_id() == schema) else {
+                return Err(gone(first));
+            };
+            return Err(gone(table.table_id()).in_table(commit, table));
         }
     }
     let flags = recheck.flags(tx, &schemas).await?;
     admit(&flags).map_err(IcebergError::from)?;
-    for table in tables {
+    for table in &commit.tables {
         if let Some(epoch) = table.tracking_epoch
             && !recheck.tracking_lease(tx, epoch).await?
         {
             return Err(IcebergError::from(HookRefusal::TrackingLeaseLost).into());
         }
     }
-    for table in tables.iter().filter(|t| !t.staged) {
+    for table in tables.iter().filter(|t| !t.staged()) {
         let schema: Option<Uuid> = sqlx::query_scalar(
             "SELECT schema_id FROM objects WHERE id = $1 AND state = 'live' AND deleted_at IS NULL FOR SHARE",
         )
-        .bind(table.table_id)
+        .bind(table.table_id())
         .fetch_optional(&mut **tx)
-        .await?;
+        .await
+        .map_err(|e| Stop::from(e).in_table(commit, table))?;
         match schema {
-            None => return Err(gone(table.table_id)),
-            Some(schema) if schema != table.schema_id => {
-                return Err(conflict("the table was moved to another schema"));
+            None => return Err(gone(table.table_id()).in_table(commit, table)),
+            Some(schema) if schema != table.schema_id() => {
+                return Err(
+                    conflict("the table was moved to another schema").in_table(commit, table)
+                );
             }
             Some(_) => {}
         }
@@ -415,6 +507,22 @@ async fn lock(
 
 fn conflict(what: &str) -> Stop {
     IcebergError::from(CommitFailed(what.to_owned())).into()
+}
+
+/// Whether a table the commit does not change still has the metadata its requirements were checked against. Its row
+/// stays locked, so no commit to it lands before this one.
+async fn still(tx: &mut TenantTx, table: &Unchanged) -> Result<(), Stop> {
+    let row: Option<(Option<String>, bool)> = sqlx::query_as(
+        "SELECT metadata_location, reconciling FROM tables WHERE object_id = $1 FOR SHARE",
+    )
+    .bind(table.table_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    match row {
+        Some((_, true)) => Err(IcebergError::from(AdmissionRefusal::TableReconciling).into()),
+        Some((base, false)) if base.as_deref() == Some(table.base.as_str()) => Ok(()),
+        _ => Err(conflict("the table was committed to meanwhile")),
+    }
 }
 
 /// A table after its swap.

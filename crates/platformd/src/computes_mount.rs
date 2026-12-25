@@ -30,6 +30,7 @@ use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
+use krishiv_platform_computes::engine::EngineCatalog;
 use krishiv_platform_computes::settings::{IdleMaxTooShort, IdleRange, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
@@ -79,21 +80,22 @@ impl SetupCompute for SetupComputes {
 }
 
 /// The install's rules for a create and an edit: the shipped size list, idle up to [`IDLE_MAX_SECONDS`]
-/// with the shipped per-profile defaults, any engine setting of the right grammar, the one `backend` this install
-/// runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
+/// with the shipped per-profile defaults, the engine settings `engines` resolves (`None`, with no backend configured: any
+/// of the right grammar), the one `backend` this install runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
 ///
 /// # Errors
 /// [`IdleMaxTooShort`] were [`IDLE_MAX_SECONDS`] below the one-minute floor (it is not; the config reader that
 /// replaces the constant refuses such a maximum the same way).
 pub(crate) fn install_rules(
     backend: &str,
+    engines: Option<EngineCatalog>,
     admission: Admission,
 ) -> Result<ComputeRules, IdleMaxTooShort> {
     Ok(ComputeRules {
         sizes: SizeList::open_default(),
         idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
         idle_defaults: WorkspaceDefaults::default(),
-        engines: None,
+        engines,
         backends: vec![backend.to_owned()],
         spark_version: SPARK_VERSION.to_owned(),
         label: krishiv_platform_tenancy::label::new_label,
@@ -193,8 +195,11 @@ impl RoleComputes {
 }
 
 fn failure(e: &StoreError) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-        .with_cause(krishiv_platform_api::store_cause(e))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(krishiv_platform_api::store_cause(e))
 }
 
 impl ComputeAccess for RoleComputes {
@@ -361,4 +366,24 @@ async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError
         .map_err(StoreError::Database)?;
     tx.commit().await?;
     Ok(kind.as_deref() == Some("operations"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_types::log::Cause;
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = failure(&StoreError::Database(sqlx::Error::RowNotFound));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("database: no row where one was expected")
+        );
+    }
 }

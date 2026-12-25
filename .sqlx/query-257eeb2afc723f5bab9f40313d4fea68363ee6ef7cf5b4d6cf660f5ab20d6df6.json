@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM network_allowlist_entries WHERE org_id = $1 AND workspace_id = $2 AND allowlist_id = $3 AND cidr <> ALL ($4::text[]::cidr[])",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "257eeb2afc723f5bab9f40313d4fea68363ee6ef7cf5b4d6cf660f5ab20d6df6"
+}

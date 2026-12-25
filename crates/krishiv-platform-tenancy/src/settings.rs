@@ -6,21 +6,28 @@
 //!
 //! **The keys** are a closed list ([`KEYS`]); any other is `404`. A value is stored as JSON text in
 //! `workspace_settings` (the workspace's own transaction); a `PUT` of another shape is `400` with the field
-//! `value`. They are:
+//! `value`. A key is on the list only when something reads it, so a setting that is stored is one that holds
+//! (`package_hosts` alone is stored ahead of its reader):
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
 //! | `run_code` | boolean | `false` (`notebooks.md` section 5.2) |
 //! | `kernel_secrets` | boolean | `false` (the same section) |
 //! | `kernel_internet` | boolean | `true` (`sandboxes.md` TM7) |
+//! | `kernel_internet.hosts` | a list of at most 200 hosts, `name` or `name:port` | empty (`sandboxes.md` TM7) |
+//! | `sandbox.min_isolation` | `none`, `process`, `gvisor`, `microvm`, `vm`, or `null` | `null` (`sandboxes.md` 4.3) |
+//! | `sandbox.idle_limits` | `{"session": seconds}`, 60 to 86,400 | 3,600 (`sandboxes.md` section 2) |
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
-//! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
 //! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
 //!
 //! `compute.default` is checked for an id's form only; that the compute exists is the reader's to check (a
 //! compute removed later leaves the setting as it was).
+//!
+//! What the sandbox keys mean for a sandbox is [`crate::sandbox_settings`]'s. `kernel_internet.hosts` counts only
+//! while `kernel_internet` is `false`. `sandbox.min_isolation` can raise the install's own least class; a lower one
+//! is stored and changes nothing.
 //!
 //! `package_hosts` are the hosts a task that installs packages may reach. [`AllowedHost::list`] checks the list here
 //! and is what its reader uses (no sandbox reads it yet): an exact lower-case host name each, with one port over
@@ -49,13 +56,17 @@ use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
-use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
+use krishiv_platform_store::settings::{
+    DEFAULT_DOWNLOAD_MAX_ROWS, DEFAULT_PERSONAL_QUOTA_BYTES, DOWNLOAD_MAX_ROWS_KEY,
+    PERSONAL_QUOTA_KEY,
+};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::common::{caller, not_found, not_json, out_of_range, sql_error, store_error, time_text};
+use crate::sandbox_settings::{hosts_of, isolation_of, session_idle_of};
 use crate::workspaces::{Row, standing};
 
 /// What a key's value is (module doc).
@@ -67,10 +78,14 @@ pub enum Shape {
     ComputeOrNull,
     /// A byte count `>= 0`, or `null`.
     BytesOrNull,
-    /// A byte count `>= 0`.
-    Bytes,
     /// A count `>= 1`.
     Count,
+    /// Host names a sandbox may reach.
+    KernelHosts,
+    /// An isolation class, or `null`.
+    IsolationOrNull,
+    /// How long each profile may idle.
+    IdleLimits,
     /// A list of [`AllowedHost`].
     Hosts,
 }
@@ -84,18 +99,32 @@ pub enum Initial {
     Int(i64),
     /// `null`.
     Null,
-    /// A list of nothing.
+    /// A list with nothing in it.
     EmptyList,
+    /// The idle limit of a session, in seconds.
+    SessionIdle(i64),
 }
-
-/// 10^9 bytes: the spec's GB.
-const GB: i64 = 1_000_000_000;
 
 /// The settings a workspace has: key, shape and default (module doc).
 pub const KEYS: &[(&str, Shape, Initial)] = &[
     ("run_code", Shape::Bool, Initial::Bool(false)),
     ("kernel_secrets", Shape::Bool, Initial::Bool(false)),
     ("kernel_internet", Shape::Bool, Initial::Bool(true)),
+    (
+        "kernel_internet.hosts",
+        Shape::KernelHosts,
+        Initial::EmptyList,
+    ),
+    (
+        "sandbox.min_isolation",
+        Shape::IsolationOrNull,
+        Initial::Null,
+    ),
+    (
+        "sandbox.idle_limits",
+        Shape::IdleLimits,
+        Initial::SessionIdle(3_600),
+    ),
     ("compute.default", Shape::ComputeOrNull, Initial::Null),
     (
         PERSONAL_QUOTA_KEY,
@@ -103,14 +132,9 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Initial::Int(DEFAULT_PERSONAL_QUOTA_BYTES),
     ),
     (
-        "results.download_max_rows",
+        DOWNLOAD_MAX_ROWS_KEY,
         Shape::Count,
-        Initial::Int(1_000_000),
-    ),
-    (
-        "statement.read_threshold_bytes",
-        Shape::Bytes,
-        Initial::Int(10 * GB),
+        Initial::Int(DEFAULT_DOWNLOAD_MAX_ROWS),
     ),
     ("package_hosts", Shape::Hosts, Initial::EmptyList),
 ];
@@ -142,7 +166,8 @@ pub fn default_of(key: &str) -> Option<Value> {
         Initial::Bool(b) => Value::Bool(b),
         Initial::Int(n) => Value::from(n),
         Initial::Null => Value::Null,
-        Initial::EmptyList => Value::Array(Vec::new()),
+        Initial::EmptyList => json!([]),
+        Initial::SessionIdle(seconds) => json!({ "session": seconds }),
     })
 }
 
@@ -160,8 +185,19 @@ fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
             value.is_null() || count_from(0),
             "a whole number of bytes, 0 or more, or null",
         ),
-        Shape::Bytes => (count_from(0), "a whole number of bytes, 0 or more"),
         Shape::Count => (count_from(1), "a whole number, 1 or more"),
+        Shape::KernelHosts => (
+            hosts_of(value).is_some(),
+            "a list of at most 200 host names in lower case, each with an optional :port",
+        ),
+        Shape::IsolationOrNull => (
+            value.is_null() || isolation_of(value).is_some(),
+            "none, process, gvisor, microvm, vm or null",
+        ),
+        Shape::IdleLimits => (
+            session_idle_of(value).is_some(),
+            "an object with \"session\", a whole number of seconds from 60 to 86400",
+        ),
         Shape::Hosts => {
             hosts = AllowedHost::list(value).err().map(|p| p.to_string());
             (hosts.is_none(), hosts.as_deref().unwrap_or_default())
@@ -450,10 +486,14 @@ mod tests {
         assert_eq!(default_of("kernel_internet"), Some(Value::Bool(true)));
         assert_eq!(default_of("compute.default"), Some(Value::Null));
         assert_eq!(
-            default_of("statement.read_threshold_bytes"),
-            Some(json!(10_000_000_000_i64))
+            default_of(PERSONAL_QUOTA_KEY),
+            Some(json!(100_000_000_000_i64))
         );
-        assert_eq!(default_of("RUN_CODE"), None);
+        assert_eq!(
+            default_of(DOWNLOAD_MAX_ROWS_KEY),
+            Some(json!(DEFAULT_DOWNLOAD_MAX_ROWS))
+        );
+        assert_eq!(default_of("COMPUTE.DEFAULT"), None);
         for (key, shape, _) in KEYS {
             let default = default_of(key).unwrap_or_default();
             assert!(check_value(*shape, &default).is_ok(), "{key}");
@@ -475,11 +515,19 @@ mod tests {
         assert!(check_value(Shape::ComputeOrNull, &json!(7)).is_err());
         assert!(check_value(Shape::BytesOrNull, &Value::Null).is_ok());
         assert!(check_value(Shape::BytesOrNull, &json!(-1)).is_err());
-        assert!(check_value(Shape::Bytes, &json!(0)).is_ok());
-        assert!(check_value(Shape::Bytes, &Value::Null).is_err());
-        assert!(check_value(Shape::Bytes, &json!(1.5)).is_err());
+        assert!(check_value(Shape::BytesOrNull, &json!(0)).is_ok());
+        assert!(check_value(Shape::BytesOrNull, &json!(1.5)).is_err());
+        assert!(check_value(Shape::BytesOrNull, &json!(true)).is_err());
         assert!(check_value(Shape::Count, &json!(0)).is_err());
         assert!(check_value(Shape::Count, &json!(1)).is_ok());
+        assert!(check_value(Shape::KernelHosts, &json!(["pypi.org", "db.example:5432"])).is_ok());
+        assert!(check_value(Shape::KernelHosts, &json!(["*.pypi.org"])).is_err());
+        assert!(check_value(Shape::KernelHosts, &Value::Null).is_err());
+        assert!(check_value(Shape::IsolationOrNull, &Value::Null).is_ok());
+        assert!(check_value(Shape::IsolationOrNull, &json!("microvm")).is_ok());
+        assert!(check_value(Shape::IsolationOrNull, &json!("docker")).is_err());
+        assert!(check_value(Shape::IdleLimits, &json!({"session": 600})).is_ok());
+        assert!(check_value(Shape::IdleLimits, &json!({"session": 59})).is_err());
         assert!(check_value(Shape::Hosts, &json!([{"name": "pypi.org"}])).is_ok());
         assert!(check_value(Shape::Hosts, &json!(["pypi.org"])).is_err());
         assert!(check_value(Shape::Hosts, &Value::Null).is_err());
@@ -515,7 +563,7 @@ mod tests {
         .await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(caller.org_id, ws).await?;
-        let written = upsert(&mut tx, caller, ws, "run_code", "true", 0)
+        let written = upsert(&mut tx, caller, ws, PERSONAL_QUOTA_KEY, "1000", 0)
             .await
             .map_err(|e| format!("{e:?}"))?;
         assert!(written.is_none());

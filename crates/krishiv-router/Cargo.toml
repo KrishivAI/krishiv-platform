@@ -15,15 +15,19 @@ http-body-util = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 libc = { workspace = true }
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 socket2 = { workspace = true, features = ["all"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { workspace = true }
 toml = { workspace = true }
+x509-cert = { workspace = true }
 
 [dev-dependencies]
 divan = { workspace = true }
+krishiv-platform-identity = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 
 [[bench]]

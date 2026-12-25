@@ -55,7 +55,7 @@ fn target(s: &HeldOperation) -> Option<Target> {
 }
 
 /// The end an answer says, `None` while running. The engine's message is never stored.
-fn end(progress: Progress) -> Option<End> {
+pub(super) fn end_of(progress: Progress) -> Option<End> {
     Some(match progress {
         Progress::Running => return None,
         Progress::Succeeded { .. } => End::Succeeded,
@@ -77,7 +77,7 @@ impl Reattach for EngineReattach {
             let (Some(member_id), Some(progress)) = (s.member_id, self.progress(s).await) else {
                 return Reattached::Unknown;
             };
-            match end(progress) {
+            match end_of(progress) {
                 None => Reattached::Running {
                     member_id,
                     engine_handle: s.engine_handle.clone(),
@@ -88,7 +88,7 @@ impl Reattach for EngineReattach {
     }
 
     fn follow<'a>(&'a self, s: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
-        Box::pin(async move { end(self.progress(s).await?) })
+        Box::pin(async move { end_of(self.progress(s).await?) })
     }
 
     fn release(&self, removed: Vec<HeldOperation>) {

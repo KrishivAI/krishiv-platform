@@ -55,6 +55,36 @@ fn the_command_starts_with_the_first_identity() {
 }
 
 #[test]
+fn the_endpoints_and_the_trust_file_win_over_the_environment() {
+    let script =
+        r#"printf '%s|' "${SPARK_REMOTE-none}" "${KRISHIV_APPS_URL-none}" "$SSL_CERT_FILE" > seen"#;
+    let sandbox = Sandbox::start(|c| {
+        for name in ["SPARK_REMOTE", "KRISHIV_APPS_URL", "SSL_CERT_FILE"] {
+            c.env.insert(name.to_owned(), "its-own".to_owned());
+        }
+    });
+    sandbox.first_control().give_identity();
+    let mut control = sandbox.control();
+    let seen = || {
+        sandbox.sh(script).ok();
+        std::fs::read_to_string(sandbox.path("home/seen")).unwrap()
+    };
+    let trust = sandbox.path("identity/trust.pem");
+    let trust = trust.to_str().unwrap();
+    // Without the file, the sandbox's own endpoints stay. The trust file is always the platform's.
+    assert_eq!(seen(), format!("its-own|its-own|{trust}|"));
+
+    let file = r#"{"version":1,"endpoints":[{"kind":"connect","url":"sc://router:8443"}]}"#;
+    let put = identity(&[("endpoints.json", file)], &[]);
+    assert_eq!(control.ask(&put), ControlReply::Done);
+    assert_eq!(seen(), format!("sc://router:8443|none|{trust}|"));
+
+    let put = identity(&[("endpoints.json", "{}")], &[]);
+    refused_control(&control.ask(&put), RefusalCode::Invalid);
+    assert_eq!(seen(), format!("sc://router:8443|none|{trust}|"));
+}
+
+#[test]
 fn busy_is_work_or_an_operation() {
     let (_sandbox, mut control) = Sandbox::with_command("sleep 60");
     assert!(control.status().busy);

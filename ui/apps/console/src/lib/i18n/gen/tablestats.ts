@@ -11,7 +11,6 @@ export const lastData = (): string => msg("tablestats", "lastData", "Last data c
 export const lastDataNone = (): string => msg("tablestats", "lastDataNone", "None in the recorded statistics");
 export const lastDataOlder = (): string => msg("tablestats", "lastDataOlder", "None in the statistics read so far");
 export const rows = (): string => msg("tablestats", "rows", "Rows");
-export const size = (): string => msg("tablestats", "size", "Data files");
 export const sizeUnknown = (): string => msg("tablestats", "sizeUnknown", "Unknown: the last commit did not record it");
 export const rowsMissing = (): string => msg("tablestats", "rowsMissing", "Unknown: the last commit did not record it");
 export const rowsDeletes = (): string => msg("tablestats", "rowsDeletes", "Unknown: the table has delete files, and rows they remove are still in the recorded total");

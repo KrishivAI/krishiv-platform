@@ -40,7 +40,7 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError,
     RouteEntry, TextParam, not_a_workspace_id, store_error, time_text,
 };
-use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_store::{Store, TenantTx, cost_tags};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
@@ -326,6 +326,10 @@ pub struct QueryRecord {
     /// a BI tool's) and once the statement has expired.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub statement_id: Option<String>,
+    /// The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has
+    /// ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_tag: Option<String>,
 }
 
 /// The query resource: the store and the `MANAGE` answer.
@@ -404,7 +408,7 @@ struct Seen {
 
 pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
-        "The request has a bad field.",
+        "A field of the request is not accepted; `details` says which.",
         vec![FieldProblem {
             field: field.to_owned(),
             problem: problem.to_owned(),
@@ -583,6 +587,7 @@ fn columns(history: bool) -> String {
         "space_id".to_owned(),
         source_sql(history),
         statement_sql(history),
+        query_tag_sql(history),
     ]
     .join(", ")
 }
@@ -642,6 +647,18 @@ fn source_sql(history: bool) -> String {
              ELSE coalesce((SELECT {STATEMENT_SOURCE} {}), 'other') END",
             statement_of(false)
         )
+    }
+}
+
+/// The `query_tag` a row has, as SQL over its columns: a history row's tag, which a Spark Connect client's
+/// `addTag("query_tag=...")` stores as one key with no value; a live row has no tags, so its statement's.
+fn query_tag_sql(history: bool) -> String {
+    if history {
+        "coalesce(tags->>'query_tag', (SELECT substr(t.key, 11) FROM jsonb_each_text(tags) t \
+         WHERE t.value = '' AND starts_with(t.key, 'query_tag=') ORDER BY t.key LIMIT 1))"
+            .to_owned()
+    } else {
+        format!("(SELECT s.query_tag {})", statement_of(false))
     }
 }
 
@@ -711,6 +728,7 @@ fn decode_row(row: &sqlx::postgres::PgRow, phase: QueryPhase) -> Result<QueryRec
         statement_id: row
             .try_get::<Option<Uuid>, _>(34)?
             .map(|id| StatementId::from_uuid(id).to_string()),
+        query_tag: text(35)?.filter(|tag| cost_tags::is_value(tag)),
     })
 }
 
@@ -735,7 +753,7 @@ fn after_of(record: &QueryRecord) -> After {
 fn record_of(mut record: QueryRecord) -> Result<QueryRecord, ApiError> {
     let parse = |t: Option<String>| -> Result<Option<String>, ApiError> {
         opt_time(t.map(|m| m.parse::<i64>()).transpose().map_err(|_| {
-            ApiError::new(ErrorCode::Internal, "The server failed to answer.")
+            ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
                 .with_cause("a stored time is not a number")
         })?)
     };
@@ -1090,7 +1108,7 @@ pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts [`query_entries`] on `router`, answered from `queries`. The router needs the access check

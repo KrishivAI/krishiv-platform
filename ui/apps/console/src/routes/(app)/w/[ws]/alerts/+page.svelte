@@ -13,6 +13,7 @@
   import { alertsQuery } from "#lib/alerts/queries.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { badgeClass } from "#lib/computes/model.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import * as m from "#lib/i18n/gen/alerts.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -40,19 +41,20 @@
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro({ ws })}</p>
-    </div>
-    {#if canCreate}
-      <div class="actions">
-        <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/alerts/new", { ws })}>
-          <Icon name="plus" small />{m.newAlert()}
-        </a>
-      </div>
-    {/if}
-  </div>
+  {#snippet create()}
+    <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/alerts/new", { ws })}>
+      <Icon name="plus" small />{m.newAlert()}
+    </a>
+  {/snippet}
+  <AreaHead
+    {ws}
+    entry="activity"
+    current="alerts"
+    title={m.title()}
+    lead={m.intro({ ws })}
+    help={m.rules()}
+    actions={canCreate ? create : undefined}
+  />
   <NotScheduled />
   <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
     <label class="c-filter db-mine">

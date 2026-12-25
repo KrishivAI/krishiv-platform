@@ -56,9 +56,11 @@ mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -88,9 +90,11 @@ const AREAS: &[Area] = &[
     jobs::AREA,
     notebooks::AREA,
     organization::AREA,
+    pipelines::AREA,
     platform::AREA,
     projects::AREA,
     records::AREA,
+    sandboxes::AREA,
 ];
 
 /// One record: its action, outcome, support id and the operation its details name.
@@ -115,7 +119,7 @@ enum As<'a> {
 fn operations() -> BTreeMap<&'static str, &'static RouteEntry> {
     public_entries()
         .into_iter()
-        .filter(|e| !matches!(e.audit, Audit::ReadNotRecorded))
+        .filter(|e| !matches!(e.makes(), Audit::ReadNotRecorded))
         .filter(|e| !matches!(e.credential, Credential::Public))
         .filter_map(|e| Some((e.doc?.operation_id, e)))
         .collect()
@@ -133,6 +137,17 @@ struct World {
     folder: PathBuf,
     seen: BTreeSet<Uuid>,
     calls: u32,
+}
+
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
 }
 
 impl World {
@@ -176,6 +191,8 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
@@ -183,6 +200,10 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         };
@@ -436,7 +457,7 @@ impl World {
 
 /// The action of `entry`.
 fn action(entry: &RouteEntry) -> &'static str {
-    match entry.audit {
+    match entry.makes() {
         Audit::ReadNotRecorded => "",
         Audit::Action(action) | Audit::AuditedRead(action) => action,
     }
@@ -454,9 +475,12 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
         if operation == "read_file" {
             continue;
         }
-        let path = w.path(entry, "any");
+        let mut path = w.path(entry, "any");
+        if let Some(asked) = entry.audited_query {
+            path = format!("{path}?{}={}", asked.name, asked.values[0]);
+        }
         // A workspace's trail is hidden from him with its workspace; the organization's is only refused.
-        let (who, refused) = match entry.audit {
+        let (who, refused) = match entry.makes() {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
             _ => (&readers[n % readers.len()], 403),

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The words of the Share dialog and of the lists of shares: a level's name and what it allows, and a kind's name.
-import { addressOf, nameParts } from "#lib/catalog/objects.ts";
+import { addressOf } from "#lib/catalog/address.ts";
+import { nameParts } from "#lib/catalog/objects.ts";
 import * as m from "#lib/i18n/gen/share.ts";
 import type { Level } from "./levels.ts";
 

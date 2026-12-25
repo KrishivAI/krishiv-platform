@@ -18,6 +18,7 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 </picture>
 
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
+  While the list of computes is still loading, the statement waits and runs once it is there.
 - The text is saved to **My files** two seconds after your last keystroke. A new query becomes `Untitled.sql`, or
   `Untitled 2.sql` and on while the name is taken.
 - Each open file has a tab. `Alt Shift T` opens the tab you closed last.
@@ -47,6 +48,9 @@ A statement sent to a stopped compute starts it and waits. While it waits, the r
 Rows show while the statement still runs, and more are read as you scroll. **Cancel** stops the statement and keeps
 the rows already read.
 
+Above the rows are their number and the statement's time. While the end of the result is not read yet, it gives
+the rows read so far, for example **First 10,000 rows**, and says that there may be more: scroll down to read on.
+
 | Limit | Value |
 |---|---|
 | Rows the console holds | The first 100,000 |
@@ -55,9 +59,36 @@ the rows already read.
 
 A single row larger than 16 MiB is shown alone. When a result has expired, run the statement again.
 
+### Download the result
+
+Once a statement has succeeded, **Download** writes its whole result to one file, not only the rows the console holds.
+The file is named after the query. If the server refuses the download, the browser shows it as failed, and the console
+does not say why. Beside **Download all as CSV** it says what to do: run the statement again, and download the result
+before you scroll.
+
+| Format | What the file holds |
+|---|---|
+| CSV | UTF-8 text with a header row. `NULL` is an empty field, an empty string is `""` |
+| Parquet | The columns with the engine's own types |
+
+Download within an hour of reading the last page; a download reads the result too, so the hour starts again. The compute
+keeps a large result (more than about 10 MiB) only from the last page read. After you scroll past its first page, or
+download it once, a download is refused: run the statement again and download before you scroll. A download of such a
+result also ends scrolling through it.
+
+A result of more than 1,000,000 rows is refused unless a workspace
+admin has raised `results.download_max_rows`. If the size becomes known only while the file is being written, the
+transfer fails before the end: discard that partial file. A CSV value that starts with `=`, `+`, `-` or `@` is written
+as it is, and a spreadsheet can run it as a formula: import such a column as text. Each download is recorded in the
+audit log.
+
 **Results** holds the rows, **Plan** the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. A failed statement shows its error and, when the engine gives one, the
 line and column to go to.
+
+A query goes on when you leave the page. When you come back, the results area offers your last query of the past 24
+hours: **Show its result** while the result is kept, or **Open its text**, which opens it as a new file. The text has
+its values masked, so put the values back before you run it.
 
 ## Queries
 
@@ -66,6 +97,8 @@ tools and agents. You see your own. With **Monitor** on a compute you also see e
 
 - Filter by person, status, compute, source and time: the last hour, 24 hours, 7 days or 30 days.
 - **Cancel** ends a running or queued query.
-- **Run again** opens the query's text in the SQL editor. The record keeps the text with its values masked, so put
-  the values back before you run it.
+- The text of a query is kept with its values masked: `WHERE region = 'EMEA'` shows as `WHERE region = ?`. This holds
+  for your own queries too. Comments are left out.
+- **Run again** opens that text in the SQL editor. Put the values back before you run it.
+- A query whose text was not recorded shows its id instead.
 - Open a query for its time, memory, spill and data read, its profile and plan, and its error if it failed.

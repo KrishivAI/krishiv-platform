@@ -25,7 +25,7 @@ export type ResultPage = components["schemas"]["ResultPage"];
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
- * stops reading and says the result is truncated. 100,000 rows of a dozen short
+ * stops reading and says the result is truncated, with "download all". 100,000 rows of a dozen short
  * columns stay well under the tab's memory; a wide result reaches the page byte limit first.
  */
 export const HOLD_ROWS = 100_000;
@@ -41,6 +41,31 @@ export function runText(doc: string, selection: string): { text: string; selecti
 /** Whether a run can start: a compute to run on, some text, and no run of this tab still going. */
 export function canRun(text: string, compute: string | null, busy: boolean): boolean {
   return compute !== null && !busy && text.trim() !== "";
+}
+
+/** The files a whole result downloads as. */
+export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
+export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
+
+/**
+ * The whole result as one file: the rows path with `download`. A plain same-origin link while the rows go
+ * through `platformd` (BP4, the cookie's `/api/` path), so the browser writes the file to disk as it arrives and the
+ * tab never holds the result; `platformd` audits `result.download`. The server answers it for a succeeded statement
+ * only. `workspace` is the id (`workspaceIdQuery`); no link until it is known.
+ */
+export function downloadHref(
+  workspace: string | undefined,
+  statement: string,
+  format: DownloadFormat,
+): string | undefined {
+  if (workspace === undefined) return undefined;
+  return `/api/v1/w/${encodeURIComponent(workspace)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
+}
+
+/** The download's file name: the query file's name with the format's extension, or "result" for a new query. */
+export function downloadName(file: string | undefined, format: DownloadFormat): string {
+  const name = file ? file.slice(file.lastIndexOf("/") + 1).replace(/\.sql$/i, "") : "";
+  return `${name.trim() === "" ? "result" : name}.${format}`;
 }
 
 /** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
@@ -165,6 +190,23 @@ export function heldRows(pages: readonly Pick<ResultPage, "rows" | "next_page_to
   }
   const last = pages.at(-1);
   return { rows, truncated: rows.length >= HOLD_ROWS && !!last?.next_page_token };
+}
+
+/**
+ * How many rows a finished statement gave, with its time. The engine may not count them (`row_count` null): then the
+ * rows read are the whole result only once no page is left, and before the first rows there is no count to say. A
+ * page that is offered can turn out empty, so more rows are possible, not certain.
+ */
+export function rowsLine(o: {
+  rowCount: number | null | undefined;
+  held: number;
+  ended: boolean;
+  time: string;
+}): string {
+  if (o.rowCount != null) return m.rowsIn({ count: o.rowCount, time: o.time });
+  if (o.ended) return m.rowsIn({ count: o.held, time: o.time });
+  if (o.held === 0) return m.commandDone({ time: o.time });
+  return m.firstRowsIn({ count: o.held, time: o.time });
 }
 
 /**

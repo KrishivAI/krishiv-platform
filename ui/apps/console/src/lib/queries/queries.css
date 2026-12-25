@@ -51,6 +51,10 @@
 .qy-cell-text .qy-text {
   display: block;
 }
+/* A tag is up to 128 characters and may have no place to break at. */
+.qy-tag {
+  overflow-wrap: anywhere;
+}
 .qy-meta,
 .qy-quiet,
 .qy-zone {

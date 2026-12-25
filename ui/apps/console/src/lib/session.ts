@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The reads every signed-in page shares: `me` in the frame's layout, the workspaces for the switcher, and
+// The reads every signed-in page shares: `me` in the frame's layout, the workspaces a person can open, and
 // `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
 import { api, body, workspaceIds } from "./api/client";
 import type { components } from "./api/schema.gen";
@@ -13,7 +13,7 @@ export const meQuery = () => ({
 
 export const workspacesQuery = () => ({
   queryKey: keys.workspaces(),
-  // The switcher shows the first page (100); a person in more uses search (TODO(UI-F): "All workspaces" page).
+  // The first page (100); a person in more uses search (TODO(UI-F): "All workspaces" page).
   queryFn: () => {
     // The names may have moved between workspaces since the client's own list: both are read anew together.
     workspaceIds.forget();
@@ -43,6 +43,9 @@ export const capabilitiesOf = ({ verbs, pages, monitor }: components["schemas"][
   refused: Object.keys(verbs).filter((kind) => !verbs[kind]?.includes("CREATE")),
   ...(monitor && { monitor }),
 });
+
+/** Whether the caller may load the sample data, which makes a catalog. Only a report that says no hides the button. */
+export const sampleRefused = (caps: Capabilities | undefined): boolean => caps?.refused.includes("catalog") ?? false;
 
 export const capabilitiesQuery = (ws: string) => ({
   queryKey: keys.capabilities(ws),

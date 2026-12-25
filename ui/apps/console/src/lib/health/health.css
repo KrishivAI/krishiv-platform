@@ -74,3 +74,81 @@
 .hl-part .k-btn {
   align-self: flex-start;
 }
+/* Failures by cause: under the parts, across the page. */
+.hl-causes {
+  margin-top: var(--space-4);
+}
+.hl-causes .k-grid td {
+  height: auto;
+  padding-block: 8px;
+}
+.hl-week {
+  display: block;
+  white-space: nowrap;
+}
+.hl-note {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.hl-cause-list {
+  display: flex;
+  flex-direction: column;
+}
+/* Seven columns do not fit beside the navigation. From 768 to 1279 px each week is a block: the week, its five figures
+   side by side, then its causes. Below that `.k-grid--cards` makes it a card (ui.css); above it the headers wrap. */
+@media (min-width: 1280px) {
+  .hl-causes .k-grid th,
+  .hl-causes .k-grid td {
+    white-space: normal;
+  }
+}
+@media (min-width: 768px) and (max-width: 1279px) {
+  .hl-causes thead,
+  .hl-causes .k-grid thead th {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .hl-causes .k-grid,
+  .hl-causes tbody {
+    display: block;
+    width: 100%;
+  }
+  .hl-causes tr {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .hl-causes tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .hl-causes .k-grid td {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .hl-causes td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font: 500 13px/20px var(--font-text);
+  }
+  .hl-causes td.lead::before {
+    content: none;
+  }
+  .hl-causes td.lead,
+  .hl-causes td:last-child {
+    grid-column: 1 / -1;
+  }
+}

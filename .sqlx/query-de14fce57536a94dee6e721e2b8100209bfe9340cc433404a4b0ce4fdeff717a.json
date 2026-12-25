@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, message, actor, at) SELECT $1, $2, $3, $4, $5, $6, coalesce(max(seq), 0) + 1, $7, $8, 'platform', to_timestamp($9::bigint / 1000000.0) FROM compute_events WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $4 HAVING NOT coalesce(bool_or(member_id = $6 AND reason = $7), false)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de14fce57536a94dee6e721e2b8100209bfe9340cc433404a4b0ce4fdeff717a"
+}

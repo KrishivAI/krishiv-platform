@@ -3,8 +3,10 @@
 //! The workspace lifecycle through the frame on a real Postgres (`tenancy.md` section 9: names, delete and
 //! restore, visibility). The caller is inserted as the authentication layer would insert it.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -19,6 +21,8 @@ use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
     WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
+use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
+use krishiv_platform_tenancy::sandbox_settings::{SandboxSettings, sandbox_settings};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
@@ -709,6 +713,71 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let unset = sandbox_settings(&f.db.store, f.org, ws).await?;
+    assert_eq!(
+        unset,
+        SandboxSettings {
+            internet: true,
+            hosts: BTreeSet::new(),
+            min_isolation: None,
+            session_idle: Duration::from_secs(3_600),
+        }
+    );
+    for (key, value) in [
+        ("kernel_internet", json!(false)),
+        (
+            "kernel_internet.hosts",
+            json!(["pypi.org", "db.example:5432"]),
+        ),
+        ("sandbox.min_isolation", json!("microvm")),
+        ("sandbox.idle_limits", json!({"session": 600})),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(ws, key),
+                Some(json!({ "value": value })),
+                None,
+            )
+            .await?;
+        assert_eq!(put.status, StatusCode::OK, "{key}");
+    }
+    let refused = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "kernel_internet.hosts"),
+            Some(json!({"value": ["10.0.0.1"]})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        sandbox_settings(&f.db.store, f.org, ws).await?,
+        SandboxSettings {
+            internet: false,
+            hosts: BTreeSet::from([
+                AllowedHost::web("pypi.org"),
+                AllowedHost {
+                    name: "db.example".to_owned(),
+                    port: Some(5432),
+                },
+            ]),
+            min_isolation: Some(Isolation::Microvm),
+            session_idle: Duration::from_secs(600),
+        }
+    );
+    // Another workspace has its own.
+    let other = f.create_active("other").await?;
+    assert_eq!(sandbox_settings(&f.db.store, f.org, other).await?, unset);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestResult {
     let f = fixture().await?;
     let ws = f.create_active("sales").await?;
@@ -852,7 +921,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ("compute.default", Value::Null),
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
         ("results.download_max_rows", json!(1_000_000)),
-        ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
     ] {
         let read = f
             .call(f.admin, "GET", &setting(ws, key), None, None)
@@ -880,12 +948,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             StatusCode::BAD_REQUEST,
         ),
         ("results.download_max_rows", json!(5000), StatusCode::OK),
-        ("statement.read_threshold_bytes", json!(0), StatusCode::OK),
-        (
-            "statement.read_threshold_bytes",
-            json!("10 GB"),
-            StatusCode::BAD_REQUEST,
-        ),
     ] {
         let put = f
             .call(
@@ -986,12 +1048,15 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .await?;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.body["error"]["details"][0]["field"], "value");
-    for method in ["GET", "PUT"] {
-        let body = (method == "PUT").then(|| json!({"value": true}));
-        let unknown = f
-            .call(f.admin, method, &setting(ws, "colour"), body, None)
-            .await?;
-        assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method}");
+    // `statement.read_threshold_bytes` was on the list while nothing read it.
+    for key in ["colour", "statement.read_threshold_bytes"] {
+        for method in ["GET", "PUT"] {
+            let body = (method == "PUT").then(|| json!({"value": true}));
+            let unknown = f
+                .call(f.admin, method, &setting(ws, key), body, None)
+                .await?;
+            assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method} {key}");
+        }
     }
     let new = f.create("fresh").await?;
     let creating = f

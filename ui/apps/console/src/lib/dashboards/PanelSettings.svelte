@@ -241,7 +241,7 @@
         </span>
         {#if queries?.length === 0}<span class="help">{e.queriesNone()}</span>{/if}
       </div>
-      {#if queriesError}<ErrorState error={queriesError} plain />{/if}
+      {#if queriesError}<ErrorState error={queriesError} />{/if}
     {/if}
 
     <div class="k-field" role="group" aria-labelledby="{uid}-form">

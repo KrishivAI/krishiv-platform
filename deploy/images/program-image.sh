@@ -8,6 +8,7 @@
 # sandbox-probe /opt/krishiv/{krishiv-sandboxd,krishiv-sandbox-files} (KRISHIV_SANDBOXES_DOCKER_PROBE_IMAGE; the two
 #               paths are KRISHIV_SANDBOXES_DOCKER_AGENT and _HELPER)
 # dataplane     /usr/local/bin/krishiv-dataplane (run it with --config <file>)
+# collector     /usr/local/bin/krishiv-collector (a member pod's collector sidecar; configured by KRISHIV_COLLECTOR_*)
 # operator      /usr/local/bin/krishiv-operator (the Helm chart runs it)
 # router        /usr/local/bin/krishiv-router
 # layer 0 the Debian security updates the base does not have yet (base-fixes.sh)
@@ -39,13 +40,16 @@ case "$name" in
   dataplane)
     folder=/usr/local/bin programs=(krishiv-dataplane) docs=(LICENSE LICENSE-APACHE NOTICE)
     license=AGPL-3.0-only description="Krishiv data plane" ;;
+  collector)
+    folder=/usr/local/bin programs=(krishiv-collector) docs=(LICENSE LICENSE-APACHE NOTICE)
+    license=AGPL-3.0-only description="Krishiv compute records collector" ;;
   operator)
     folder=/usr/local/bin programs=(krishiv-operator) docs=(LICENSE LICENSE-APACHE NOTICE)
     license=AGPL-3.0-only description="Krishiv Kubernetes operator" ;;
   router)
     folder=/usr/local/bin programs=(krishiv-router) docs=(LICENSE LICENSE-APACHE NOTICE)
     license=AGPL-3.0-only description="Krishiv compute router" ;;
-  *) echo "program-image.sh: no image '$name' (egress-proxy, sandbox-probe, dataplane, operator or router)" >&2; exit 2 ;;
+  *) echo "program-image.sh: no image '$name' (egress-proxy, sandbox-probe, dataplane, collector, operator or router)" >&2; exit 2 ;;
 esac
 program="$folder/${programs[0]}"
 

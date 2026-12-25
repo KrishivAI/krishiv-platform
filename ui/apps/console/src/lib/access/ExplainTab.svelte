@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Explain (X8): may this principal do this verb on this object, with the chain of grants that allows it or the link
+<!-- Check access (X8): may this principal do this verb on this object, with the chain of grants that allows it or the link
      that is missing; a denial offers the grant of the first missing link. `CREATE` is not asked: the API's question
      has no kind to create. Asking about someone else is recorded. -->
 <script lang="ts">
@@ -10,7 +10,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { chainText, membersQuery, objectRef, VERBS } from "./model.ts";
+  import { chainText, membersQuery, objectRef, objectWord, VERBS } from "./model.ts";
 
   let { ws, ongrant }: { ws: string; ongrant: (g: { object: string; grantee: string; verb: string }) => void } =
     $props();
@@ -120,13 +120,13 @@
         <div>
           <strong>
             {#if answer.allowed}
-              {m.explainYes({ name: asked.name, verb: asked.verb, object: asked.object })}
+              {m.explainYes({ name: asked.name, verb: asked.verb, object: objectWord(asked.object) })}
             {:else if answer.state}
               {m.explainState({ name: asked.name, state: answer.state })}
             {:else if missing}
-              {m.explainLacks({ name: asked.name, verb: missing.verb, object: missing.object })}
+              {m.explainLacks({ name: asked.name, verb: missing.verb, object: objectWord(missing.object) })}
             {:else}
-              {m.explainNo({ name: asked.name, verb: asked.verb, object: asked.object })}
+              {m.explainNo({ name: asked.name, verb: asked.verb, object: objectWord(asked.object) })}
             {/if}
           </strong>
           {#if answer.chain.length > 0}
@@ -145,7 +145,7 @@
             class="k-btn k-btn--sm"
             onclick={() => ongrant({ object: on, grantee: asked.principal, verb: toGrant })}
           >
-            <Icon name="plus" />{m.grantThis({ verb: toGrant, object: on })}
+            <Icon name="plus" />{m.grantThis({ verb: toGrant, object: objectWord(on) })}
           </button>
         </div>
       {/if}

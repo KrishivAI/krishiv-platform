@@ -33,7 +33,7 @@ pub(crate) const PAGES: &[Page] = &[
     // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
     // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
     ("jobs", None),
-    // Neither routes nor a page yet.
+    // `serve` mounts the routes; there is no page yet.
     ("pipelines", None),
     (
         "computes",
@@ -73,6 +73,12 @@ pub(crate) const CREATES: &[Create] = &[
     (
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
+    ),
+    // The sample install's route and not `POST .../catalogs`: both need `CREATE CATALOG` on the workspace, but the
+    // latter asks for it in its handler, so its gate admits a caller who may not.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
     ),
 ];
 

@@ -9,7 +9,7 @@
   import Frame from "./Frame.svelte";
   import { type Area, keyRootOf } from "./menu";
 
-  let { area, head, children }: { area: Area; head?: Snippet; children: Snippet } = $props();
+  let { area, head, back, children }: { area: Area; head?: Snippet; back?: Snippet; children: Snippet } = $props();
   // The frame is remounted for another area, so the first value of `area` is the one this is for.
   // svelte-ignore state_referenced_locally
   const live = new Live(useQueryClient(), keyRootOf(area));
@@ -17,4 +17,4 @@
   onDestroy(() => live.destroy());
 </script>
 
-<Frame {area} {head}>{@render children()}</Frame>
+<Frame {area} {head} {back}>{@render children()}</Frame>

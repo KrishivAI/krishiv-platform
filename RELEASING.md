@@ -59,7 +59,7 @@ and `changelog-fold` alike): fold them into the section and delete them. A relea
 | `compat` | `compat.json` differs from what the code generates |
 | `previous-minor` | 0.1 sets one; a later minor has none, names a minor that is not lower, a pre-release, or one without its tag; it is not the newest released minor below VERSION (read from the local `v*` tags: fetch them first, `git fetch --tags`; the release workflow checks out with `fetch-depth: 0`) |
 | `changelog` | No `[VERSION]` section in `CHANGELOG.md` and no fragment; both a section and fragments; a fragment it cannot read; migrations changed since `previous_minor` without upgrade notes (an `Upgrade` fragment, or text under the section's `### Upgrade notes`) |
-| `workflow` | `release-bundle.yml` breaks the structural rule: another trigger than `workflow_dispatch`, no top-level `permissions: {}`, a permission other than `read`/`none`, a runner other than the release runner `vps2-release` (`${{ matrix.runner }}` only with listed `runner:` values), an action outside the list or not pinned by a full commit SHA, a secret, the job token anywhere but `GH_TOKEN: ${{ github.token }}`, the whole `github` context in an expression, or a YAML form the rule does not read (a tab, a flow `{...}`/`[...]` other than `{}` and `on: [...]`, an anchor, alias, tag or merge key, a line that is not `key: value` or a list item); or it or the bundle script has a publishing, tagging or signing command on a line that is not a comment |
+| `workflow` | `release-bundle.yml` breaks the structural rule: another trigger than `workflow_dispatch`, no top-level `permissions: {}`, a permission other than `read`/`none`, a runner other than the release runner `ubuntu-latest` (`${{ matrix.runner }}` only with listed `runner:` values), an action outside the list or not pinned by a full commit SHA, a secret, the job token anywhere but `GH_TOKEN: ${{ github.token }}`, the whole `github` context in an expression, or a YAML form the rule does not read (a tab, a flow `{...}`/`[...]` other than `{}` and `on: [...]`, an anchor, alias, tag or merge key, a line that is not `key: value` or a list item); or it or the bundle script has a publishing, tagging or signing command on a line that is not a comment |
 | `uat` | A journey of `release/uat.toml` has no result (`pass`, or a dated exception of the owner); the file names another release, misses a journey or cannot be read. A pre-release VERSION needs no results: the journeys are walked on it |
 | `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a push's run has the light checks only; its check run, a `pull_request` run's and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
 | `tag` | `v<VERSION>` exists already |
@@ -69,7 +69,7 @@ and `changelog-fold` alike): fold them into the section and delete them. A relea
 1. On the commit to release, the release gates have passed on that commit: `release-check`'s
    `gates` line checks it, so a local run needs `gh` signed in.
 2. Start the workflow by hand on `main` (it runs on `main` only; the tag comes after it, as the owner's action):
-   `gh workflow run release-bundle.yml --ref main`. It runs on the release runner `vps2-release` only
+   `gh workflow run release-bundle.yml --ref main`. It runs on a GitHub-hosted runner
    (decision B): every job empties its workspace before and after.
 3. `preflight` runs `release-check`; `build` builds `platformd` for Linux x86_64 and aarch64 (cross-built) in a
    pinned Rust container; `bundle` runs
@@ -94,35 +94,25 @@ RELEASE_ARCHES=x86_64 .github/scripts/release-bundle.sh 0.1.0-dev /tmp/rel
 
 ## The release runner
 
-`release.yml` and `release-bundle.yml` run only on the runner label `vps2-release` (decision B), and `workflow-lint` refuses that label in any other workflow, a matrix value or a default
-included. The runner that carries it takes **no other job**: it has the `vps2-release` label and not `vps2`, so no `[self-hosted, vps2]` job of `ci.yml`, `ui.yml`, `security.yml` or
-`security-scans.yml` (pull-request builds with third-party build scripts) can land where `sign` holds the OIDC token or `draft` holds `contents: write`. Row 1 of "Before a tag" checks it
-(the label was taken off the pull-request runner on 2026-12-07; a label put back later is caught there, not by CI). Each job empties `$GITHUB_WORKSPACE` and `$RUNNER_TEMP` before and after, and
-`platformd` is built in a pinned Rust container with its cargo home and target folder in `$RUNNER_TEMP`; so is the image's sample bundle (`tpchgen-cli` at `ci-tool.sh`'s pin,
-`.github/scripts/sample-bundle.sh`), which the dry run builds too.
+`release.yml` and `release-bundle.yml` run on GitHub-hosted runners (`ubuntu-latest`), like every other job of this
+public repository: the self-hosted `vps2` and `vps2-release` runners were shut down on 2026-12-15. A hosted runner is a
+fresh VM per job, so no other job shares it with `sign` (OIDC token) or `draft` (`contents: write`). Each job still
+empties `$GITHUB_WORKSPACE` and `$RUNNER_TEMP` before and after, and `platformd` is built in a pinned Rust container with
+its cargo home and target folder in `$RUNNER_TEMP`; so is the image's sample bundle (`tpchgen-cli` at `ci-tool.sh`'s
+pin, `.github/scripts/sample-bundle.sh`), which the dry run builds too.
 
-Not yet isolated (finding 3 and the owner note):
-- **The OS user.** The runner runs as the same OS user as the other work on its machine, with that user's
-  `~/.cargo/bin` and `~/.rustup` (the cargo of `preflight`, `bundle` and the tag check; each job has its own
-  `CARGO_HOME` in `$RUNNER_TEMP`) and rootless Docker image store. Other work of that OS user (a hostile PR job, for
-  one) can change them for the next `sign`. A separate OS user with its own rustup and rootless Docker, registered with
-  only `vps2-release`, closes that; it needs root on the machine (owner item).
-- **Pushed branches.** `workflow-lint` refuses `vps2-release` outside the two release workflows in files that reach
-  `main`, not in what can run: a workflow file on any pushed branch runs on `push` from that branch's own copy, so
-  anyone with write access can run a job on `vps2-release` without a review (lint reports it afterwards). Runner
-  groups limited to the two release workflows close it without root, if the organization's plan has them.
-- Whether the first tag may be signed before both are closed is the owner's call (row 3 below).
+Not yet checked on hosted runners: the full release build (8 binaries, x86_64 and aarch64 in one container) against the
+runner's disk and time limits. Rehearse with a `release-bundle` dispatch and an rc tag before the first real tag.
 
 ## Before a tag (owner)
 
-1. The release runner takes no other job. Run
-   `gh api repos/KrishivAI/krishiv-platform/actions/runners --jq '.runners[]|[.name,([.labels[].name]|join(","))]|@tsv'`:
-   the runner with `vps2-release` has the labels `self-hosted,Linux,X64,vps2-release` and **not** `vps2`, and no
-   other runner has `vps2-release`. Anything else: stop, fix the labels, run it again.
+1. No self-hosted runner is registered. Run
+   `gh api repos/KrishivAI/krishiv-platform/actions/runners --jq '.total_count'`: it prints `0`. Anything else: stop,
+   remove the runner, run it again.
 2. The dry run (above) passed on the commit to tag, **with the version to tag** (`0.2.0`): only that run checks the
    results of the manual test journeys in `release/uat.toml`, walked on the release candidate. A dry run with a `-` in
    its version (`0.2.0-rc.1`, a `-dev` one) skips them, so it is a rehearsal and no go. The journeys are
-   J1 to J10, whose steps are in the maintainers' test plan, and those of
+   J1 to J10, whose steps the maintainers keep outside this repository, and those of
    `crates/platformd/tests/journeys/README.md`.
 3. One explicit line from the owner: the tag may be signed on the release runner as it is
    ("Not yet isolated" above), or it waits for the separate OS user.
@@ -142,21 +132,23 @@ Not yet isolated (finding 3 and the owner note):
 ## The release's images
 
 The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
-also builds six it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the operator and the
-router:
+also builds seven it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the collector, the
+operator and the router:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
   digest, no compiler, no Docker daemon; until distroless publishes a base with them, the Debian security updates in
-  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
+  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); a layer with `pg_dump` for the backup worker, from the
+  postgres image and the packages `deploy/images/pg-dump-packages.txt` names, of the major version our postgres image has
+  (`deploy/images/pg-dump-layer.sh`; move both when postgres moves); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
   container ships in it at `/usr/share/krishiv/samples`: `deploy/samples/check.sh` checks it and only its listed
   files are copied; the binary archives carry no samples yet), pushes `<version>-amd64`, `<version>-arm64` and the
   index `<version>`, and `sign` signs the index digest with cosign keyless and pushes a build-provenance
   attestation beside it. A new GHCR package is private: the owner makes it public after publishing the draft. The
   tags are pushed before the scans and `sign`, so a tag run that fails after `images` leaves unsigned images under
   the version tags (in the private package; compose.yml names digests, never tags): delete them, or let the rerun
-  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, operator
-  and router images below, each in its own package: delete their version tags too.
+  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, collector,
+  operator and router images below, each in its own package: delete their version tags too.
 - **the engine** `ghcr.io/krishivai/krishiv`, not named by compose.yml: the engine release in `engine-version.toml`,
   resolved to its digest and accepted only with the attestation the engine's `publish-docker.yml` pushed for that tag.
   The release does not change or retag it.
@@ -189,6 +181,10 @@ router:
   `krishiv-dataplane` on the same base (`deploy/images/program-image.sh dataplane`), at
   `/usr/local/bin/krishiv-dataplane`; it is run with `--config <file>`. Scanned, signed and attested as platformd's is
   (a new, private GHCR package, made public by the owner with platformd's).
+- **collector** `ghcr.io/krishivai/collector`, not named by compose.yml: the two release archives' `krishiv-collector`
+  on the same base (`deploy/images/program-image.sh collector`), at `/usr/local/bin/krishiv-collector`; it is the
+  records sidecar of a member pod. Scanned, signed and attested as platformd's is (a new, private GHCR package, made
+  public by the owner with platformd's).
 - **operator** `ghcr.io/krishivai/operator`, not named by compose.yml but by the Helm chart (`images.registry` and
   `images.tag`): the two release archives' `krishiv-operator` on the same base
   (`deploy/images/program-image.sh operator`), at `/usr/local/bin/krishiv-operator`. Scanned, signed and attested as
@@ -211,8 +207,8 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, dataplane, operator,
-router, postgres) strictly, for amd64 and arm64: any
+**Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, dataplane,
+collector, operator, router, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
 references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has

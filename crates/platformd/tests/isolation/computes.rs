@@ -19,6 +19,13 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/network/allowlist",
+        Class::NotInSuite(
+            "the network allowlist, RT-T3, one of computes' routes: this suite does not mount computes yet; its \
+             tables' row security is tested in the store's `tenancy`",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/computes",
         Class::NotServed(
             "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",

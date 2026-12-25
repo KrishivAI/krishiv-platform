@@ -35,10 +35,11 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, CredentialId, DashboardId, ErrorCode,
-    HiddenObject, JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, ProjectDeploymentId, ProposalId, RunId, SavedQueryId, ServicePrincipalId,
-    SessionId, StatementId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
+    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
+    OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId, ProjectDeploymentId,
+    ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
+    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -64,10 +65,13 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     &[
         ("branch", "branch"),
         ("cat", "catalog"),
+        ("con", "connection"),
         ("id", "object"),
         ("item", "context_item"),
         ("sch", "schema"),
+        ("scr", "storage_credential"),
         ("vol", "volume"),
+        ("xlc", "external_location"),
     ],
     // Computes.
     &[
@@ -102,6 +106,8 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("team", "team"),
         ("ws", "workspace"),
     ],
+    // Pipelines.
+    &[("pipeline", "pipeline")],
     // Platform.
     &[
         ("flag", "flag"),
@@ -118,6 +124,8 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     ],
     // Records.
     &[("record", "audit_record"), ("rule", "alert_rule")],
+    // Sandboxes.
+    &[("sandbox", "sandbox")],
 ];
 
 /// Writes the records of refused calls ([the module](self)). Cheap to clone.
@@ -163,19 +171,20 @@ impl Denials {
         self
     }
 
-    /// Commits the record of the refusal `refused` of a call of `entry` with the path's `params`, when it leaves one.
+    /// Commits the record of the refusal `refused` of a call of `entry` with the path's `params`, when it leaves one:
+    /// `audit` is what this call leaves ([`RouteEntry::audit_of`]).
     ///
     /// # Errors
     /// What to answer instead of `refused`: `503`, the record could not be written.
     pub(crate) async fn record(
         &self,
         recorder: &Recorder,
-        entry: &'static RouteEntry,
+        (entry, audit): (&'static RouteEntry, Audit),
         params: &[(String, String)],
         refused: &ApiError,
     ) -> Result<(), ApiError> {
         let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
-            (entry.audit, recorder.caller())
+            (audit, recorder.caller())
         else {
             return Ok(());
         };
@@ -391,6 +400,9 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "alert" => id::<AlertId>(text),
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
+        "con" => id::<ConnectionId>(text),
+        "scr" => id::<StorageCredentialId>(text),
+        "xlc" => id::<ExternalLocationId>(text),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
         // A key as the table takes it; a flag's scope is not named.
@@ -404,12 +416,14 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
+        "pipeline" => id::<PipelineId>(text),
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
         "run" => id::<RunId>(text),
+        "sandbox" => id::<SandboxId>(text),
         "saved_query" => id::<SavedQueryId>(text),
         // An alert rule's id: `alr_` and 26 lower case Crockford base32 characters.
         "rule" => text

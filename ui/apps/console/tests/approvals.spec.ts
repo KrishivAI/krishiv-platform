@@ -35,8 +35,11 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   await open(page, "/w/acme", {
     [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
   });
-  await page.getByRole("link", { name: "Approvals" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Approvals");
+  // The entry says how many wait; the requests are a tab of the Access page.
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Access" }).click();
+  await page.getByRole("navigation", { name: "Access" }).getByRole("link", { name: "Requests" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Access");
+  await expect(page).toHaveURL(/\/w\/acme\/approvals$/);
   await expect(rows(page, "Waiting")).toHaveCount(2);
   const first = rows(page, "Waiting").first();
   await expect(first).toContainText("update_context_item");
@@ -138,7 +141,7 @@ test("Reject sends one decision and says the change will not be made", async ({ 
   await expect(page.getByText("Rejected. The change will not be made.")).toBeVisible();
   await expect(button(page, "Reject")).toHaveCount(0);
   expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
-  await page.getByRole("main").getByRole("link", { name: "Approvals" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Requests" }).click();
   await expect(rows(page, "Waiting")).toHaveCount(1);
 });
 

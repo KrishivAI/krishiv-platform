@@ -568,47 +568,114 @@ async fn settle_last_key(
     Ok(raised)
 }
 
-/// Applies one router count message (section 5.4): one upsert adding `n` to the key's `count` of `minute` and
-/// nothing to `rows_written`, with no record. A message for a minute already swept makes a new row whose whole
-/// count becomes a second summary. Needs a workspace transaction.
+/// The router copy a count message came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CountSender<'a> {
+    /// The copy's id.
+    pub router_id: &'a str,
+    /// The copy's start, in milliseconds since the epoch: a restarted copy is another sender.
+    pub incarnation: i64,
+}
+
+/// One count of a router's message: `count` refusals of `key` it did not send as single records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefusalCount<'a> {
+    /// What was refused.
+    pub key: RefusalKey<'a>,
+    /// The minute the copy names: with the sender and the key, what makes a repeated send the same count.
+    pub sent_minute: Timestamp,
+    /// The minute it is counted in: `sent_minute`, unless the caller's clock is not there yet (the sweep would
+    /// leave the row until it is).
+    pub minute: Timestamp,
+    /// How many, at least 1.
+    pub count: i64,
+}
+
+/// Applies a router copy's counts (section 5.4) in one statement: each adds its `count` to its key's row of its
+/// minute and nothing to `rows_written`, with no record. A count this sender already had taken for the same minute
+/// and key changes nothing (`router_count_receipts`, in the same transaction), so a message whose answer was lost
+/// is sent again without counting twice. A count for a minute already swept makes a new row whose whole count
+/// becomes a second summary. Needs a workspace transaction. Answers how many were new.
+///
+/// The rows are locked in the order of `counts`. Order them by minute, then name, the (workspace, name) key before
+/// the name's addresses: [`count_denial`] locks a refusal's keys in that order too, so neither waits on the other
+/// in a circle.
 ///
 /// # Errors
-/// [`StoreError::Refused`] when `n` is not positive or `minute` is not the start of a minute;
-/// [`StoreError::Database`] when the statement fails.
-pub async fn add_refusal_count(
+/// [`StoreError::Refused`] when a count is not positive or a minute is not the start of a minute (nothing is
+/// applied); [`StoreError::Database`] when the statement fails.
+pub async fn add_refusal_counts(
     tx: &mut TenantTx,
-    key: RefusalKey<'_>,
-    minute: Timestamp,
-    n: i64,
-) -> Result<(), StoreError> {
-    if n < 1 {
-        return Err(StoreError::Refused(format!(
-            "a refusal count is at least 1, not {n}"
-        )));
+    sender: CountSender<'_>,
+    counts: &[RefusalCount<'_>],
+) -> Result<i64, StoreError> {
+    let mut materials = Vec::with_capacity(counts.len());
+    let mut sent = Vec::with_capacity(counts.len());
+    let mut minutes = Vec::with_capacity(counts.len());
+    let mut levels = Vec::with_capacity(counts.len());
+    let mut addresses: Vec<Option<String>> = Vec::with_capacity(counts.len());
+    let mut names: Vec<Option<String>> = Vec::with_capacity(counts.len());
+    let mut adds = Vec::with_capacity(counts.len());
+    for c in counts {
+        if c.count < 1 {
+            return Err(StoreError::Refused(format!(
+                "a refusal count is at least 1, not {}",
+                c.count
+            )));
+        }
+        let key = refusal_key(c.key);
+        materials.push(key.material());
+        sent.push(minute_start(c.sent_minute, "a refusal count's sent")?);
+        minutes.push(minute_start(c.minute, "a refusal count's")?);
+        levels.push(key.level.to_owned());
+        addresses.push(key.source_address.map(|a| a.to_string()));
+        names.push(key.name.map(str::to_owned));
+        adds.push(c.count);
     }
-    let minute = minute_start(minute, "a refusal count's")?;
-    let key = refusal_key(key);
-    let material = key.material();
-    let address = key.source_address.map(|a| a.to_string());
-    sqlx::query!(
-        "INSERT INTO audit_denial_counts (org_id, workspace_id, key_hash, minute, key_level, action, \
-             source_address, name, count) \
-         VALUES (nullif(current_setting('krishiv.org_id', true), '')::uuid, \
-                 nullif(current_setting('krishiv.workspace_id', true), '')::uuid, \
-                 sha256(convert_to($1, 'UTF8')), to_timestamp($2::bigint), $3, $4, $5::text::inet, $6, $7) \
-         ON CONFLICT (org_id, workspace_id, key_hash, minute) \
-         DO UPDATE SET count = audit_denial_counts.count + EXCLUDED.count",
-        material,
-        minute,
-        key.level,
-        key.action,
-        address,
-        key.name,
-        n,
+    let taken = sqlx::query_scalar!(
+        r#"WITH sent AS (
+               SELECT sha256(convert_to(s.material, 'UTF8')) AS key_hash, to_timestamp(s.sent) AS sent_minute,
+                      to_timestamp(s.minute) AS minute, s.key_level, s.address::inet AS address, s.name, s.n, s.ord
+               FROM unnest($1::text[], $2::bigint[], $3::bigint[], $4::text[], $5::text[], $6::text[], $7::bigint[])
+                    WITH ORDINALITY AS s (material, sent, minute, key_level, address, name, n, ord)
+           ), summed AS (
+               SELECT key_hash, sent_minute, minute, key_level, address, name, sum(n) AS n, min(ord) AS ord
+               FROM sent GROUP BY key_hash, sent_minute, minute, key_level, address, name
+           ), fresh AS (
+               INSERT INTO router_count_receipts (org_id, workspace_id, router_id, incarnation, minute, key_hash)
+               SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid,
+                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid,
+                      $8, $9, sent_minute, key_hash
+               FROM summed ORDER BY ord
+               ON CONFLICT DO NOTHING
+               RETURNING minute, key_hash
+           ), counted AS (
+               INSERT INTO audit_denial_counts AS c (org_id, workspace_id, key_hash, minute, key_level, action,
+                                                     source_address, name, count)
+               SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid,
+                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid,
+                      s.key_hash, s.minute, s.key_level, $10, s.address, s.name, sum(s.n)::bigint
+               FROM summed s JOIN fresh f ON f.key_hash = s.key_hash AND f.minute = s.sent_minute
+               GROUP BY s.key_hash, s.minute, s.key_level, s.address, s.name
+               ORDER BY min(s.ord)
+               ON CONFLICT (org_id, workspace_id, key_hash, minute)
+               DO UPDATE SET count = c.count + EXCLUDED.count
+           )
+           SELECT count(*) AS "taken!" FROM fresh"#,
+        &materials,
+        &sent,
+        &minutes,
+        &levels,
+        &addresses as &[Option<String>],
+        &names as &[Option<String>],
+        &adds,
+        sender.router_id,
+        sender.incarnation,
+        REFUSAL_ACTION,
     )
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
-    Ok(())
+    Ok(taken)
 }
 
 /// Sweeps up to `batch` counter rows of one holder whose minute ended at least two minutes ago, in the

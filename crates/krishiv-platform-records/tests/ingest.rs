@@ -75,7 +75,7 @@ fn a_first_batch_is_taken_whole_and_moves_the_position() -> Result<(), Refusal> 
         pos(1, 3),
         true,
     );
-    let p = prepare(b, None, "c1", window())?;
+    let p = prepare(b, None, &["c1"], window())?;
     assert_eq!(
         p.records.iter().map(|r| r.at).collect::<Vec<_>>(),
         [pos(1, 1), pos(1, 2)]
@@ -98,7 +98,7 @@ fn records_at_or_below_the_stored_position_are_dropped_and_counted() -> Result<(
         pos(2, 1),
         false,
     );
-    let p = prepare(b, Some(pos(1, 5)), "c1", window())?;
+    let p = prepare(b, Some(pos(1, 5)), &["c1"], window())?;
     assert_eq!(
         p.records.iter().map(|r| r.at).collect::<Vec<_>>(),
         [pos(2, 1)]
@@ -112,7 +112,7 @@ fn records_at_or_below_the_stored_position_are_dropped_and_counted() -> Result<(
 #[test]
 fn a_replayed_batch_moves_the_position_nowhere() -> Result<(), Refusal> {
     let b = batch(&[(1, 1, submitted("c1", MS))], pos(1, 1), false);
-    let p = prepare(b, Some(pos(3, 7)), "c1", window())?;
+    let p = prepare(b, Some(pos(3, 7)), &["c1"], window())?;
     assert!(p.records.is_empty());
     assert_eq!(p.counts.duplicates, 1);
     assert_eq!(p.position, pos(3, 7));
@@ -122,7 +122,7 @@ fn a_replayed_batch_moves_the_position_nowhere() -> Result<(), Refusal> {
 #[test]
 fn a_record_after_a_gap_is_taken() -> Result<(), Refusal> {
     let b = batch(&[(5, 9, submitted("c1", MS))], pos(5, 9), false);
-    let p = prepare(b, Some(pos(2, 3)), "c1", window())?;
+    let p = prepare(b, Some(pos(2, 3)), &["c1"], window())?;
     assert_eq!(p.records.len(), 1);
     assert_eq!(p.position, pos(5, 9));
     Ok(())
@@ -136,7 +136,7 @@ fn another_compute_refuses_the_batch_whole() {
         false,
     );
     assert_eq!(
-        prepare(b, None, "c1", window()),
+        prepare(b, None, &["c1"], window()),
         Err(Refusal::OtherMember {
             at: pos(1, 2),
             named: "c2".to_owned()
@@ -145,10 +145,38 @@ fn another_compute_refuses_the_batch_whole() {
 }
 
 #[test]
+fn each_of_the_computes_names_is_its_own() -> Result<(), Refusal> {
+    let b = batch(
+        &[
+            (1, 1, submitted("ws/c1", MS)),
+            (1, 2, progress("ws/c1", "ws/c1")),
+            (1, 3, submitted("c1", MS)),
+        ],
+        pos(1, 3),
+        false,
+    );
+    let p = prepare(b, None, &["c1", "ws/c1"], window())?;
+    assert_eq!(p.records.len(), 3);
+    // The query's name is the caller's, its usage record's is not.
+    let b = batch(&[(1, 1, progress("ws/c1", "other/c1"))], pos(1, 1), false);
+    assert!(matches!(
+        prepare(b, None, &["c1", "ws/c1"], window()),
+        Err(Refusal::OtherMember { named, .. }) if named == "other/c1"
+    ));
+    // The same compute id under another workspace is another compute.
+    let b = batch(&[(1, 1, submitted("other/c1", MS))], pos(1, 1), false);
+    assert!(matches!(
+        prepare(b, None, &["c1", "ws/c1"], window()),
+        Err(Refusal::OtherMember { named, .. }) if named == "other/c1"
+    ));
+    Ok(())
+}
+
+#[test]
 fn another_compute_in_the_usage_record_refuses_too() {
     let b = batch(&[(1, 1, progress("c1", "c9"))], pos(1, 1), false);
     assert!(matches!(
-        prepare(b, None, "c1", window()),
+        prepare(b, None, &["c1"], window()),
         Err(Refusal::OtherMember { named, .. }) if named == "c9"
     ));
 }
@@ -157,7 +185,7 @@ fn another_compute_in_the_usage_record_refuses_too() {
 fn another_compute_in_a_duplicate_still_refuses() {
     let b = batch(&[(1, 1, submitted("c2", MS))], pos(1, 1), false);
     assert!(matches!(
-        prepare(b, Some(pos(4, 0)), "c1", window()),
+        prepare(b, Some(pos(4, 0)), &["c1"], window()),
         Err(Refusal::OtherMember { .. })
     ));
 }
@@ -170,12 +198,12 @@ fn records_out_of_order_or_past_through_are_refused() {
         false,
     );
     assert_eq!(
-        prepare(b, None, "c1", window()),
+        prepare(b, None, &["c1"], window()),
         Err(Refusal::OutOfOrder { at: pos(1, 2) })
     );
     let b = batch(&[(2, 1, submitted("c1", MS))], pos(1, 9), false);
     assert_eq!(
-        prepare(b, None, "c1", window()),
+        prepare(b, None, &["c1"], window()),
         Err(Refusal::OutOfOrder { at: pos(2, 1) })
     );
 }
@@ -195,7 +223,7 @@ fn unread_lines_are_counted_and_passed() -> Result<(), Refusal> {
         pos(1, 3),
         false,
     );
-    let p = prepare(b, None, "c1", window())?;
+    let p = prepare(b, None, &["c1"], window())?;
     assert!(p.records.is_empty());
     assert_eq!(p.counts.partial, 1);
     assert_eq!(p.counts.invalid, 2);
@@ -220,7 +248,7 @@ fn the_window_leaves_out_old_and_far_ahead_records() -> Result<(), Refusal> {
         pos(1, 5),
         false,
     );
-    let p = prepare(b, None, "c1", w)?;
+    let p = prepare(b, None, &["c1"], w)?;
     assert_eq!(
         p.records.iter().map(|r| r.at).collect::<Vec<_>>(),
         [pos(1, 2), pos(1, 3)]
@@ -234,7 +262,7 @@ fn the_window_leaves_out_old_and_far_ahead_records() -> Result<(), Refusal> {
 #[test]
 fn an_empty_final_batch_sets_final_and_the_position() -> Result<(), Refusal> {
     let b = batch(&[], pos(4, 2), true);
-    let p = prepare(b, Some(pos(4, 2)), "c1", window())?;
+    let p = prepare(b, Some(pos(4, 2)), &["c1"], window())?;
     assert!(p.records.is_empty() && p.final_batch);
     assert_eq!(p.position, pos(4, 2));
     Ok(())

@@ -90,8 +90,8 @@ export const mayNot = (): string => msg("compute-policies", "mayNot", "Only an a
 export const changedMeanwhile = (values: { name: string | number }): string => msg("compute-policies", "changedMeanwhile", "Someone changed the policy of {name} after you opened it. Nothing was saved.", values);
 export const changedTryAgain = (values: { name: string | number }): string => msg("compute-policies", "changedTryAgain", "The policy of {name} changed in the meantime, so nothing was done. Look at it and try again.", values);
 export const gone = (values: { name: string | number }): string => msg("compute-policies", "gone", "The policy of {name} is no longer there.", values);
-export const notSaved = (values: { reason: string | number }): string => msg("compute-policies", "notSaved", "Not saved: {reason}", values);
-export const notDone = (values: { name: string | number; reason: string | number }): string => msg("compute-policies", "notDone", "The policy of {name} was not changed: {reason}", values);
+export const notSaved = (values: { reason: string | number }): string => msg("compute-policies", "notSaved", "The policy was not saved. {reason}", values);
+export const notDone = (values: { name: string | number; reason: string | number }): string => msg("compute-policies", "notDone", "The policy of {name} was not changed. {reason}", values);
 export const lostCreate = (): string => msg("compute-policies", "lostCreate", "The server's answer did not arrive, so the policy may have been made. Look at the list before you try again.");
 export const lostChange = (values: { name: string | number }): string => msg("compute-policies", "lostChange", "The server's answer did not arrive, so the policy of {name} may have changed. Look at it before you try again.", values);
 export const breaksTitle = (): string => msg("compute-policies", "breaksTitle", "Computes outside their policy");

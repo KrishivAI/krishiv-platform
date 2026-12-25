@@ -33,16 +33,17 @@ CATALOG_URI=http://127.0.0.1:8181/catalog CATALOG_WAREHOUSE=<warehouse> S3_ENDPO
 
 ## Status
 
-This is catalog row **CT-T10a**: the suite and its runner, with PyIceberg and raw REST as clients. Row
-**CT-T10b** follows after CT-T4 and CT-T3b part 2. It adds the CI job (a Postgres service, plus MinIO for the
-PyIceberg write and the vended keys) and Spark (Iceberg runtime) and our engine as clients.
+This is catalog row **CT-T10a**: the suite and its runner, with PyIceberg and raw REST as clients.
+Nightly's `catalog-conformance` job runs it. That job already starts MinIO, but does not pass it to the
+suite. Row **CT-T10b** comes after CT-T3b part 2: it sets `S3_ENDPOINT` to that MinIO, for the PyIceberg write and the
+vended keys, and adds Spark (Iceberg runtime) and our engine as clients.
 
 A call to an operation the server does not advertise skips its test (`rest.py` checks every request method, setup
 calls included). A skipped test counts as neither passing nor failing in the coverage section. **So that a skip
 cannot hide a regression**, `run.sh` passes `expected/krishiv.txt` (`CONFORMANCE_EXPECTED`). The run fails when an
-operation listed there is not exercised by passing tests only. The list holds what main serves (14 operations
-today). The PR that serves an operation adds it. The file is read before any test runs, so an unknown operation
-name stops the run at once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty value:
+operation listed there is not exercised by passing tests only. The list holds what main serves. The PR
+that serves an operation adds it. The file is read before any test runs, so an unknown operation name stops the run at
+once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty value:
 `CONFORMANCE_EXPECTED= ./run.sh -k test_x` (unset takes `expected/krishiv.txt`).
 
 Against main, every operation in `expected/krishiv.txt` passes and no test fails. A test of an operation that main does
@@ -58,5 +59,5 @@ Scope items still waiting on a row ("Conformance"):
 | Item | Test | Waits on |
 |---|---|---|
 | Vended keys on load | `test_vended_credentials_on_load`, `test_load_credentials` | CT-T3b part 2 |
-| A write through vended keys | `test_append_and_read_back` (asserts the keys come from the load) | CT-T3b part 2 and MinIO (CT-T10b) |
+| A write through vended keys | `test_append_and_read_back` (asserts the keys come from the load) | CT-T3b part 2 and `S3_ENDPOINT` in the nightly job (CT-T10b) |
 | Spark and engine clients | none yet | CT-T10b |

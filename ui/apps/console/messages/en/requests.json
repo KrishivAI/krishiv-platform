@@ -12,7 +12,7 @@
   "sentTitle": "Access requested",
   "sentBody": "You asked for “{level}” on {name}. The answer shows under Access requests.",
   "home": "Go to Home",
-  "listIntro": "Who asked for access in {ws}: to what you manage, and what you asked for yourself.",
+  "listHelp": "Requests for access to what you manage in this workspace, for you to answer, and the requests you sent yourself. When you approve one, you choose the level of access to give.",
   "toAnswer": "To answer",
   "toAnswerNone": "No request waits for your answer",
   "toAnswerNoneBody": "Requests for access to what you manage come here.",

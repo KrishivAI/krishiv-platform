@@ -7,6 +7,7 @@
 // for the engine's GetQuery route (the page says profiles are not shown yet).
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const MONITOR = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
@@ -61,7 +62,9 @@ test("my queries first: the live block on top, a failure names its error class",
 
 test("with Monitor: everyone's, the running one with its time; Cancel only on my own statement's", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", MONITOR);
-  await expect(page.getByText(/with Monitor on a compute you also see everyone's there/)).toBeVisible();
+  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await expect(page.getByText("You see your own queries, and everyone's on computes you can monitor.")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByLabel("Person").selectOption("everyone");
   await expect(page).toHaveURL(/\/w\/acme\/queries\?person=everyone$/);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("2");
@@ -111,7 +114,7 @@ test("a refused cancel names why", async ({ page }) => {
     },
   });
   await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
-  await expect(page.getByText("Could not cancel the query: The compute is not reachable.")).toBeVisible();
+  await expect(page.getByText("Could not cancel the query. The compute is not reachable.")).toBeVisible();
 });
 
 /** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */
@@ -148,6 +151,41 @@ async function myFiles(page: Page, taken: readonly string[] = []) {
   );
   return puts;
 }
+
+test("a query's page shows its tag, and a query without one shows none", async ({ page }) => {
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const at = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1";
+  await stubApi(page, { [at]: { json: { ...cx, query_tag: "nightly" } } });
+  await page.goto("/w/acme/queries/q_cx1");
+  await expect(page.getByText("Tag: nightly")).toBeVisible();
+  await stubApi(page, { [at]: { json: cx } });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByText(/^Tag:/)).toHaveCount(0);
+});
+
+test("a query's tag shows in the list and on its page, and the longest one fits every screen", async ({ page }) => {
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  // The longest a tag can be, with no place to break at.
+  const tag = "nightly_".repeat(16);
+  const tagged = { ...cx, query_tag: tag };
+  const running = { ...QUERIES.find((r) => r.query_id === "q_run1"), query_tag: tag };
+  await page.clock.setFixedTime(new Date(NOW));
+  await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries": {
+      json: { items: [running, tagged], next_page_token: null },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: tagged },
+  });
+  await page.goto("/w/acme/queries");
+  // The running one in the live list, the finished one in the table.
+  await expect(page.getByText(`Tag: ${tag}`)).toHaveCount(2);
+  await fitsEverywhere(page, page.locator(".k-page"));
+  await page.goto("/w/acme/queries/q_cx1");
+  await expect(page.getByText(`Tag: ${tag}`)).toBeVisible();
+  await fitsEverywhere(page, page.locator(".k-page"));
+});
 
 test("run again opens a cancelled query's text in the SQL editor, never runs the masked text", async ({ page }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
@@ -208,7 +246,7 @@ test("a record with no text cannot run again, and says so in words", async ({ pa
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: null } },
   });
   await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
-  await expect(page.getByText("Could not open the query in the SQL editor: its record holds no text.")).toBeVisible();
+  await expect(page.getByText("Could not open the query in the SQL editor. Its record holds no text.")).toBeVisible();
 });
 
 test("a failed capabilities read is a failed page with a retry, not a skeleton for ever", async ({ page }) => {

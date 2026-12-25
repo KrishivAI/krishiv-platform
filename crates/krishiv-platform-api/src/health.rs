@@ -138,6 +138,10 @@ pub enum PartReason {
     Low,
     /// System health, `disk`: less free space than the failing limits.
     VeryLow,
+    /// System health, `backup`: two scheduled backups were missed since the newest good one.
+    Overdue,
+    /// System health, `backup`: the install authority has changed since the backup kit was made.
+    KitOutdated,
 }
 
 /// An error class and how many failed queries had it.
@@ -451,7 +455,7 @@ fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts [`GET_HEALTH`] on `router`, answered from `health`. The router needs the access check

@@ -681,7 +681,7 @@ async fn every_answer_has_a_fresh_support_id_and_never_the_callers() {
     assert_eq!(first.status, StatusCode::NOT_FOUND);
     assert_eq!(
         first.body["error"]["message"],
-        "The resource does not exist."
+        "This does not exist, or you cannot see it."
     );
     assert_frame(&first, "404");
     assert_frame(&second, "version");

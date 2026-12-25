@@ -16,6 +16,7 @@ mod lints;
 mod logging;
 mod metrics_reference;
 mod openapi_compat;
+mod outbound_calls;
 mod policy;
 mod policy_cmd;
 mod release;
@@ -30,8 +31,8 @@ mod source_hash;
 mod test_scope;
 
 const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size | licence-headers | closed-guard | \
-                     log-calls | metrics-reference [--check] | sdks [--check] | idempotency [--check] | \
-                     precheck | doctor | generated | compat [--check] | \
+                     log-calls | outbound-calls | metrics-reference [--check] | sdks [--check] | \
+                     idempotency [--check] | precheck | doctor | generated | compat [--check] | \
                      release-check [VERSION] | \
                      changelog-fold --version V --date YYYY-MM-DD --out FILE | workflow-lint | deny-ignores | \
                      pr-size --base REF | changes --base REF | changelog --base REF | \
@@ -73,6 +74,7 @@ fn main() -> ExitCode {
         "licence-headers" => licensing::Licensing::load(&root).and_then(|l| l.check_headers(&root)),
         "closed-guard" => licensing::Licensing::load(&root).and_then(|l| l.closed_guard(&root)),
         "log-calls" => logging::log_calls(&root),
+        "outbound-calls" => outbound_calls::outbound_calls(&root),
         "metrics-reference" => metrics_reference::command(&root, rest),
         "sdks" => sdks::command(&root, rest),
         "idempotency" => idempotency::command(&root, rest),
@@ -81,6 +83,7 @@ fn main() -> ExitCode {
             .and_then(|()| policy_cmd::deny_ignores(&root))
             .and_then(|()| files::file_size(&root))
             .and_then(|()| logging::log_calls(&root))
+            .and_then(|()| outbound_calls::outbound_calls(&root))
             .and_then(|()| licensing::Licensing::load(&root))
             .and_then(|l| l.check_headers(&root).and_then(|()| l.closed_guard(&root)))
             .and_then(|()| generated::generated(&root, &[])),

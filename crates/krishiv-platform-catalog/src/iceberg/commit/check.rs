@@ -106,23 +106,23 @@ impl From<ManifestError> for Entry {
 /// itself left out (the caller writes it and knows its size). `old` is the stored metadata, `None` for a create or a
 /// register: then every snapshot is new. `head` is the stored snapshot the commit writes on, `main`'s or the branch's: only
 /// what it removes from there counts as removed. `limit` bounds the bytes of all lists and manifests it reads
-/// ([`MAX_COMMIT_READ`] by default).
+/// ([`MAX_COMMIT_READ`] by default). A request has one bound for all its tables: `left` is what the tables before this
+/// one left of `limit`, and holds what this one leaves when it passes.
 ///
 /// # Errors
 /// [`CheckError`], the first one met.
-pub async fn check(
+pub(crate) async fn check_with(
     files: &dyn Files,
     location: &TableLocation,
-    old: Option<&TableMetadata>,
-    new: &TableMetadata,
+    (old, new): (Option<&TableMetadata>, &TableMetadata),
     head: Option<i64>,
-    limit: u64,
+    (limit, left): (u64, &mut u64),
 ) -> Result<CommitBytes, CheckError> {
     let mut reads = Reads {
         files,
         location,
         limit,
-        left: limit,
+        left: *left,
     };
     location.check_location(
         new.location()
@@ -167,6 +167,7 @@ pub async fn check(
             known.insert(file_url(&row).into_owned());
         }
     }
+    *left = reads.left;
     Ok(sizes.total())
 }
 
@@ -402,6 +403,19 @@ mod tests {
 
     use super::*;
     use crate::iceberg::commit::tests as avro;
+
+    /// [`check_with`] for a request of one table.
+    async fn check(
+        files: &dyn Files,
+        location: &TableLocation,
+        old: Option<&TableMetadata>,
+        new: &TableMetadata,
+        head: Option<i64>,
+        limit: u64,
+    ) -> Result<CommitBytes, CheckError> {
+        let mut left = limit;
+        check_with(files, location, (old, new), head, (limit, &mut left)).await
+    }
 
     const ROOT: &str = "s3://b/t/";
 

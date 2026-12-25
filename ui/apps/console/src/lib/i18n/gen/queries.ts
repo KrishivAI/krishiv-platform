@@ -7,7 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("queries", { "en-XA": () => import("./queries.en-XA.json") });
 
 export const title = (): string => msg("queries", "title", "Queries");
-export const introMonitor = (values: { ws: string | number }): string => msg("queries", "introMonitor", "Every query in {ws}, across all computes. You see your own; with Monitor on a compute you also see everyone's there.", values);
+export const introMonitor = (values: { ws: string | number }): string => msg("queries", "introMonitor", "Queries in {ws}, across all computes.", values);
+export const rules = (): string => msg("queries", "rules", "You see your own queries, and everyone's on computes you can monitor.");
 export const introOwn = (values: { ws: string | number }): string => msg("queries", "introOwn", "Your queries in {ws}, across all computes.", values);
 export const filtersLabel = (): string => msg("queries", "filtersLabel", "Filter queries");
 export const filterPerson = (): string => msg("queries", "filterPerson", "Person");
@@ -33,6 +34,7 @@ export const sourceJobRun = (): string => msg("queries", "sourceJobRun", "Job ru
 export const sourceBiTool = (): string => msg("queries", "sourceBiTool", "BI tool");
 export const sourceAgent = (): string => msg("queries", "sourceAgent", "Agent");
 export const sourceOther = (): string => msg("queries", "sourceOther", "Other");
+export const taggedAs = (values: { tag: string | number }): string => msg("queries", "taggedAs", "Tag: {tag}", values);
 export const sourceNamed = (values: { source: string | number; name: string | number }): string => msg("queries", "sourceNamed", "{source} {name}", values);
 export const liveTitle = (): string => msg("queries", "liveTitle", "Running and queued");
 export const liveEmpty = (): string => msg("queries", "liveEmpty", "Nothing is running or queued.");
@@ -41,12 +43,12 @@ export const elapsedLine = (values: { elapsed: string | number }): string => msg
 export const queuedLine = (): string => msg("queries", "queuedLine", "Waiting to start");
 export const cancel = (): string => msg("queries", "cancel", "Cancel");
 export const cancelName = (values: { query: string | number }): string => msg("queries", "cancelName", "Cancel the query {query}", values);
-export const cancelFailed = (values: { reason: string | number }): string => msg("queries", "cancelFailed", "Could not cancel the query: {reason}", values);
+export const cancelFailed = (values: { reason: string | number }): string => msg("queries", "cancelFailed", "Could not cancel the query. {reason}", values);
 export const cancelFinished = (): string => msg("queries", "cancelFinished", "The query had already finished.");
 export const runAgain = (): string => msg("queries", "runAgain", "Run again");
 export const runAgainName = (values: { query: string | number }): string => msg("queries", "runAgainName", "Run again: open the query {query} in the SQL editor", values);
-export const runAgainFailed = (values: { reason: string | number }): string => msg("queries", "runAgainFailed", "Could not open the query in the SQL editor: {reason}", values);
-export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "its record holds no text.");
+export const runAgainFailed = (values: { reason: string | number }): string => msg("queries", "runAgainFailed", "Could not open the query in the SQL editor. {reason}", values);
+export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "Its record holds no text.");
 export const againMasked = (): string => msg("queries", "againMasked", "The text as the query's record keeps it: its values are masked. Check them before you run it.");
 export const finishedTitle = (): string => msg("queries", "finishedTitle", "Finished queries");
 export const listLabel = (): string => msg("queries", "listLabel", "List of finished queries");

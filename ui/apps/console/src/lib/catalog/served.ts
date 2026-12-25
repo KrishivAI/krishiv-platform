@@ -14,6 +14,6 @@ export const CONNECTION_SESSIONS_SERVED: boolean = false;
 export const FOREIGN_CATALOGS_SERVED: boolean = false;
 /**
  * `POST /api/v1/w/{ws}/table-loads` and `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: a file loaded into a
- * table. While false, "+ New" and a volume's file rows do not lead to Table from a file, and its address is not found.
+ * table. While false, "+ New" and a volume's file rows do not lead to Load data, and its address is not found.
  */
 export const TABLE_LOADS_SERVED: boolean = false;

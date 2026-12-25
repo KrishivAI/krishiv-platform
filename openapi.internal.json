@@ -92,7 +92,7 @@
             "type": "string"
           },
           "sha256": {
-            "description": "The certificate's SHA-256 fingerprint.",
+            "description": "The certificate's SHA-256 fingerprint: 64 hexadecimal digits.",
             "type": "string"
           }
         },
@@ -144,7 +144,7 @@
             ]
           },
           "jti": {
-            "description": "The id of the token the program verified.",
+            "description": "The id of the token the program verified: 1 to 256 characters, no control character.",
             "type": [
               "string",
               "null"
@@ -166,7 +166,7 @@
             ]
           },
           "session_id": {
-            "description": "The session about to open.",
+            "description": "The session about to open: 1 to 256 characters, no control character.",
             "type": "string"
           },
           "subject": {

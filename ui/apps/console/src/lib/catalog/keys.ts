@@ -14,6 +14,8 @@ export const catalogKeys = {
   // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
   // `object.undropped`).
   lookup: (ws: string, name: string, kind?: string) => ["w", ws, "object", "lookup", name, kind ?? ""] as const,
+  /** The names that hold a text. Under `object` as the lookup is: a rename or a drop reads it again. */
+  search: (ws: string, q: string) => ["w", ws, "object", "search", q] as const,
   catalog: (ws: string, cat: string) => ["w", ws, "catalog", "one", cat] as const,
   schema: (ws: string, sch: string) => ["w", ws, "schema", "one", sch] as const,
   // External databases: `connection` is the subject type of `connection.*`; a registered database's live lists sit

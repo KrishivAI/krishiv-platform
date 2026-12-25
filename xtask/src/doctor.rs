@@ -84,13 +84,28 @@ fn read_pins(root: &Path) -> Result<Pins, Vec<String>> {
         "node",
         "pnpm",
     ] {
-        if !pins.contains_key(tool) {
+        let Some(pin) = pins.get(tool) else {
             return Err(vec![format!(
                 "doctor: found no pinned version of {tool}: its pin moved, update `read_pins` (xtask/src/doctor.rs)"
+            )]);
+        };
+        if !is_exact(pin) {
+            return Err(vec![format!(
+                "doctor: the pin of {tool} is `{pin}`, not one exact version: no installed version can match it"
             )]);
         }
     }
     Ok(pins)
+}
+
+/// Whether a pin is one `X.Y.Z` version: a range (`>=26`) or a channel (`stable`) never equals what a tool prints.
+fn is_exact(pin: &str) -> bool {
+    let core = pin.split(['-', '+']).next().unwrap_or_default();
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The first `X.Y.Z` in a version line (`rustc 1.99.1 (...)`, `v26.15.0`, `sqlx-cli-sqlx 0.9.1`).
@@ -117,12 +132,17 @@ fn tool(
     }
 }
 
-/// The host and port of a PostgreSQL URL. The rest, a password among it, is never returned.
+/// The host and port of a PostgreSQL URL. The rest, a password among it, is never returned: a URL with an `@` after
+/// its authority is refused, because an unescaped `/`, `?` or `#` in the password ends the authority early and
+/// what is left of it would read as the host and port.
 fn host_port(url: &str) -> Option<(String, u16)> {
     let rest = url
         .strip_prefix("postgres://")
         .or_else(|| url.strip_prefix("postgresql://"))?;
     let authority = rest.split(['/', '?', '#']).next()?;
+    if rest[authority.len()..].contains('@') {
+        return None;
+    }
     let address = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
     let (host, port) = if let Some(v6) = address.strip_prefix('[') {
         let (host, after) = v6.split_once(']')?;
@@ -156,7 +176,9 @@ fn database(m: &impl Machine) -> Finding {
     };
     let Some((host, port)) = host_port(&url) else {
         return Finding::Fail(
-            format!("{DATABASE_URL} is not a postgres:// URL with a host"),
+            format!(
+                "{DATABASE_URL} is not a postgres:// URL with a host (percent-encode `/`, `?`, `#` and `@` in its password and parameters)"
+            ),
             fix(),
         );
     };

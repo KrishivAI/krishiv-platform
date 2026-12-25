@@ -2,15 +2,17 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Monitoring, `/w/{ws}/monitoring` (served `GET …/health`): whether the workspace is healthy, one panel per part the
      server reports. Read every 30 s while the page is visible. A check that fails later keeps the last figures and
-     says they may be old. -->
+     says they may be old. Under them, the last weeks' failures by cause, with a read of their own. -->
 <script lang="ts">
   import "#lib/health/health.css";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { badgeClass } from "#lib/computes/model.ts";
+  import Coverage from "#lib/health/Coverage.svelte";
   import PartPanel from "#lib/health/Part.svelte";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { healthQuery } from "#lib/health/queries.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -29,12 +31,7 @@
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro({ ws })}</p>
-    </div>
-  </div>
+  <AreaHead {ws} entry="activity" current="monitoring" title={m.title()} lead={m.intro({ ws })} help={m.rules()} />
 
   {#if data}
     <div class="hl-overall" role="status">
@@ -59,4 +56,5 @@
   {:else}
     <Loading stage={m.stage()} lines={4} />
   {/if}
+  {#if data || health.error}<Coverage {ws} />{/if}
 </div>

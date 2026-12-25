@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
 use krishiv_platform_store::TenantTx;
@@ -21,7 +22,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::engine::{
-    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, NoAnswer, PAGE_CALL, PageRead, Progress,
+    ActAs, CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, NoAnswer, PAGE_CALL, Page, PageRead, Progress,
     RELEASE_CALL, Target,
 };
 use super::rows::ResultTypes;
@@ -51,8 +52,11 @@ pub const PAGE_GONE: &str = "KRISHIV_STATEMENT_PAGE_GONE";
 /// show (a union, an encoded column, a date outside the years -9999 to 9999): the message names the type.
 pub const TYPE_NOT_SHOWN: &str = "KRISHIV_STATEMENT_TYPE_NOT_SHOWN";
 
-fn expired() -> HttpError {
-    HttpError(ApiError::gone("The statement's result is no longer kept.").with_class(EXPIRED, None))
+pub(super) fn expired() -> HttpError {
+    HttpError(
+        ApiError::gone("This query's result is no longer kept. Run it again.")
+            .with_class(EXPIRED, None),
+    )
 }
 
 /// The caller's own console row `id`, as the routes may read it.
@@ -71,7 +75,7 @@ pub(super) async fn console_row(
 }
 
 /// The caller's own console row `id`, also an expired one.
-async fn own_row(
+pub(super) async fn own_row(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
@@ -82,7 +86,7 @@ async fn own_row(
         .filter(|s| s.origin == Origin::Console))
 }
 
-fn is_expired(api: &StatementApi, row: &Statement) -> bool {
+pub(super) fn is_expired(api: &StatementApi, row: &Statement) -> bool {
     row.finished_at.is_some() && row.expires_at <= api.clock.now()
 }
 
@@ -359,15 +363,12 @@ pub(super) fn not_succeeded(s: &Statement) -> HttpError {
     let error = match s.state {
         StatementState::Pending | StatementState::Running => ApiError::new(
             ErrorCode::NotReady,
-            format!(
-                "The statement is {}: its result is not ready.",
-                s.state.as_str()
-            ),
+            "This query has not finished. Its result is not ready yet.",
         )
         .with_class(NOT_FINISHED, None),
         StatementState::Cancelled => ApiError::new(
             ErrorCode::Conflict,
-            "The statement was cancelled: it has no result.",
+            "This query was cancelled, so it has no result.",
         )
         .with_class(CANCELLED, None),
         StatementState::Failed | StatementState::NotStarted | StatementState::Succeeded => {
@@ -380,7 +381,7 @@ pub(super) fn not_succeeded(s: &Statement) -> HttpError {
                 .map(str::to_owned);
             ApiError::new(
                 ErrorCode::Conflict,
-                "The statement failed: it has no result.",
+                "This query did not finish, so it has no result.",
             )
             .with_class(class, sqlstate)
         }
@@ -401,23 +402,31 @@ fn log_unavailable(statement: Uuid, target: &Target, cause: &Cause) {
     tracing::warn!(cause = %cause, "a statement's result page is unavailable");
 }
 
-/// `GET /api/v1/w/{ws}/statements/{statement}/result`.
+/// `GET /api/v1/w/{ws}/statements/{statement}/result`: a page, or the file ([`super::download`]).
 pub(super) async fn result(
     State(api): State<StatementApi>,
     caught: Caught,
+    recorder: Recorder,
     path: Result<Path<(String, String)>, PathRejection>,
     ApiQuery(query): ApiQuery<ResultQuery>,
-) -> Result<ApiJson<ResultPage>, HttpError> {
+) -> Result<Response, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
     // The client's token is the member's cursor as the last page answered it; the member checks it. Pages are read
     // forward: the last one may be read again, an earlier one the member dropped is `PAGE_GONE`. The row keeps the
-    // newest cursor (`page_read`) as the resume point of a whole-result read (the download, a later slice), not as
-    // a check of this token.
+    // newest cursor (`page_read`), not as a check of this token.
     let token = query.page_token.filter(|t| !t.is_empty());
     if token.as_ref().is_some_and(|t| t.len() > MAX_PAGE_TOKEN) {
         return Err(invalid("The page token is not one this route gave."));
     }
-    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+    if let Some(format) = query.download {
+        if token.is_some() {
+            return Err(invalid(
+                "`page_token` and `download` cannot be given together.",
+            ));
+        }
+        return super::download::download(&api, &owner, id, format, recorder).await;
+    }
+    Ok(ApiJson(page_of(&api, &owner, id, token).await?).into_response())
 }
 
 /// One page of a statement's result, at `token` (none: the first).
@@ -427,6 +436,35 @@ pub(super) async fn page_of(
     id: Uuid,
     token: Option<String>,
 ) -> Result<ResultPage, HttpError> {
+    let page = read_page(api, owner, id, token).await?;
+    Ok(ResultPage {
+        columns: page
+            .columns
+            .into_iter()
+            .map(|c| ResultColumn {
+                name: c.name,
+                type_name: c.type_name,
+                nullable: c.nullable,
+            })
+            .collect(),
+        rows: page.rows,
+        next_page_token: page.next_cursor,
+        oversized_row: page.oversized_row,
+        limits: ResultLimits {
+            rows: CONSOLE_PAGE.rows,
+            bytes: CONSOLE_PAGE.bytes,
+        },
+    })
+}
+
+/// One page of a statement's result as the engine gave it, at `token` (none: the first). A read is a use: the
+/// result's life counts from it.
+pub(super) async fn read_page(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<Page, HttpError> {
     let row = console_row(api, owner, id).await?;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
@@ -452,7 +490,7 @@ pub(super) async fn page_of(
     let unavailable = || {
         HttpError(ApiError::new(
             ErrorCode::Unavailable,
-            "The compute did not answer; try again.",
+            "The compute did not answer. Try again.",
         ))
     };
     let page = match read {
@@ -529,27 +567,10 @@ pub(super) async fn page_of(
     )
     .await
     .map_err(store_internal)?;
-    Ok(ResultPage {
-        columns: page
-            .columns
-            .into_iter()
-            .map(|c| ResultColumn {
-                name: c.name,
-                type_name: c.type_name,
-                nullable: c.nullable,
-            })
-            .collect(),
-        rows: page.rows,
-        next_page_token: page.next_cursor,
-        oversized_row: page.oversized_row,
-        limits: ResultLimits {
-            rows: CONSOLE_PAGE.rows,
-            bytes: CONSOLE_PAGE.bytes,
-        },
-    })
+    Ok(page)
 }
 
-async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
+pub(super) async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
     api.store
         .workspace(owner.org_id, owner.workspace_id)
         .await

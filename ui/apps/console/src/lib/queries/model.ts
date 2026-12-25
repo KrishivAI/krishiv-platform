@@ -34,6 +34,7 @@ export type QuerySummary = {
   rows: number | null;
   bytes_read: number | null;
   error_class: string | null;
+  query_tag: string | null;
   /**
    * The statement to cancel it by (`POST …/statements/{statement}:cancel`): set only for a live query the caller's
    * own statement runs, and not an agent's: the route answers the statement's owner alone and only a console
@@ -75,6 +76,7 @@ export function summaryOf(
     rows: r.rows_read ?? null,
     bytes_read: r.bytes_scanned ?? null,
     error_class: r.error_class ?? null,
+    query_tag: r.query_tag ?? null,
     cancel_by:
       r.phase === "live" && r.source !== "agent" && me !== undefined && r.principal_id === me && r.statement_id
         ? r.statement_id
@@ -286,3 +288,6 @@ export function startedText(iso: string, now: number, locale?: string): string {
     : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
   return new Intl.DateTimeFormat(locale, opts).format(t);
 }
+
+/** What a list's action could not do. */
+export type Notice = { title: string; error?: unknown };

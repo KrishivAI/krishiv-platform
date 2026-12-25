@@ -4,7 +4,7 @@
 // server (the address being opened, for a navigation), and if that fails too the error page shows with the release
 // name.
 import type { HandleClientError } from "@sveltejs/kit/hooks";
-import { openingOr, partLoading } from "#lib/nav.ts";
+import { neededFor, openingOr, partLoading } from "#lib/nav.ts";
 import { takeChunkReload } from "#lib/prefs.ts";
 
 const CHUNK_FAILED = /dynamically imported module|Importing a module script failed|Failed to fetch module/i;
@@ -20,14 +20,17 @@ if (typeof window !== "undefined") {
   window.addEventListener("vite:preloadError", (event) => {
     // A part of the open page: its place in the page says so. A navigation is loaded, whatever else is loading.
     if (partLoading() && openingOr("") === "") return;
-    if (loadOnce(openingOr(location.href))) event.preventDefault();
+    const target = neededFor(location.href);
+    if (target !== undefined && loadOnce(target)) event.preventDefault();
   });
 }
 
 export const handleError: HandleClientError = ({ error, event }) => {
   const text = error instanceof Error ? error.message : String(error);
-  // `event.url` is the page being opened: a failed navigation loads that page, not the one it left.
-  if (CHUNK_FAILED.test(text)) loadOnce(event.url.href);
+  // A failed navigation loads the page being opened, not the one it left. A link's page read ahead (the pointer rests
+  // on the link) also ends here, with the link's address: the open page stays.
+  const target = neededFor(event.url.href);
+  if (target !== undefined && CHUNK_FAILED.test(text)) loadOnce(target);
   // Never the error's own text: it may hold a path or a stack.
   return { message: "error" };
 };

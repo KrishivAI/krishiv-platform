@@ -105,6 +105,9 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
+.sqlx-bar .sqlx-tag {
+  width: 140px;
+}
 .sqlx-bar .cost {
   color: var(--muted);
   font-size: 13px;
@@ -131,6 +134,32 @@
 .sqlx-failed {
   margin: 16px;
 }
+.sqlx-last {
+  display: grid;
+  gap: 8px;
+  margin: 0 16px 16px;
+  padding: 0 28px;
+  max-width: 72ch;
+  min-width: 0;
+}
+.sqlx-last h3,
+.sqlx-last p {
+  margin: 0;
+  font-size: 13px;
+}
+.sqlx-last p {
+  color: var(--text-2);
+}
+.sqlx-last .sqlx-last-s,
+.sqlx-last .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sqlx-last code {
+  overflow-wrap: anywhere;
+}
 .sqlx-ok,
 .sqlx-note,
 .sqlx-progress p {
@@ -146,6 +175,13 @@
 .sqlx-ok .k-badge,
 .sqlx-progress .k-badge {
   flex: none;
+}
+.sqlx-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
 }
 .sqlx-progress .sqlx-why {
   display: block;

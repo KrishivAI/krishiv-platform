@@ -212,7 +212,7 @@ async fn rename(
                 ));
             }
             Err(RenameRefused::Name(why)) => {
-                return Err(field("name", why, "The name is refused."));
+                return Err(field("name", why, "The name is not accepted."));
             }
         };
         let kind = kind_text(renamed.kind);
@@ -250,7 +250,7 @@ fn change_refusal(error: ChangeError) -> HttpError {
         ChangeError::PasswordSignInOff => HttpError(
             ApiError::new(
                 ErrorCode::PermissionDenied,
-                "This organization signs in without a password.",
+                "Your organization does not sign in with a password. Use the other way to sign in.",
             )
             .with_class(PASSWORD_SIGN_IN_OFF, None),
         ),
@@ -265,7 +265,7 @@ fn change_refusal(error: ChangeError) -> HttpError {
                 "is shorter than {} characters",
                 credential::password::MIN_PASSWORD_CHARS
             ),
-            "The new password is refused.",
+            "The new password is not accepted.",
         ),
         ChangeError::Credential(CredentialError::PasswordTooLong) => field(
             "new",
@@ -273,7 +273,7 @@ fn change_refusal(error: ChangeError) -> HttpError {
                 "is longer than {} bytes",
                 credential::password::MAX_PASSWORD_BYTES
             ),
-            "The new password is refused.",
+            "The new password is not accepted.",
         ),
         ChangeError::Credential(e) => credential_failure(e),
         ChangeError::Store(e) => store_failure(&e),
@@ -348,4 +348,38 @@ async fn change_password(
     // A password that changes forgets the person's failed tries.
     limits.succeeded(path, &principal);
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_password_change_says_what_to_do() {
+        for (error, code, message) in [
+            (
+                ChangeError::PasswordSignInOff,
+                ErrorCode::PermissionDenied,
+                "Your organization does not sign in with a password. Use the other way to sign in.",
+            ),
+            (
+                ChangeError::WrongPassword,
+                ErrorCode::InvalidRequest,
+                "The current password is wrong.",
+            ),
+            (
+                ChangeError::Credential(CredentialError::PasswordTooShort),
+                ErrorCode::InvalidRequest,
+                "The new password is not accepted.",
+            ),
+            (
+                ChangeError::Credential(CredentialError::PasswordTooLong),
+                ErrorCode::InvalidRequest,
+                "The new password is not accepted.",
+            ),
+        ] {
+            let HttpError(refused) = change_refusal(error);
+            assert_eq!((refused.code(), refused.message()), (code, message));
+        }
+    }
 }

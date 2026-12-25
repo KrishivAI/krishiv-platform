@@ -1,6 +1,7 @@
 {
-  "title": "Approvals",
-  "intro": "Changes that agents asked for and may not make on their own. Nothing runs until a person approves it.",
+  "title": "Requests",
+  "intro": "Changes that agents asked for and may not make on their own.",
+  "rules": "Nothing runs until a person approves it.",
   "filterLabel": "Which proposals",
   "listWaiting": "Waiting",
   "listDecided": "Decided",

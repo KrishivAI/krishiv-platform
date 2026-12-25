@@ -51,8 +51,8 @@ pub enum Children {
         kinds: Vec<&'static str>,
         /// The ids.
         ids: Vec<Uuid>,
-        /// The caller.
-        owner: Uuid,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
     },
     /// No row.
     None,

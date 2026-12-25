@@ -26,6 +26,10 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_compute_workload", [409, 409, 404, 409]),
     // The served install has no install authority here.
     ("get_trust_roots", [503, 503, 404, 503]),
+    ("get_network_allowlist", [403, 403, 404, 200]),
+    // The walk's `If-Match` is no version of the list.
+    ("put_network_allowlist", [403, 403, 404, 412]),
+    ("test_network_allowlist", [403, 403, 404, 200]),
     ("list_compute_policies", [403, 403, 404, 200]),
     ("list_compute_policy_compliance", [403, 403, 404, 200]),
     ("update_compute_policy", [403, 403, 404, 404]),
@@ -89,6 +93,8 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         "run_statement" => json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
         "create_compute_policy" => json!({"subject": w.named["person"], "max_size": "S"}),
         "update_compute_policy" => json!({"max_size": "XS"}),
+        "put_network_allowlist" => json!({"mode": "off", "entries": []}),
+        "test_network_allowlist" => json!({"address": "203.0.113.7"}),
         _ => return None,
     })
 }

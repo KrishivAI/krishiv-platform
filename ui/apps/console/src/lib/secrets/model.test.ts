@@ -104,7 +104,7 @@ describe("a refusal", () => {
   it("says who can help when the person may not, and the server's words for a quota", () => {
     expect(text(api(403), "create")).toMatch(/may not make secrets/);
     expect(text(api(403), "replace")).toMatch(/Only the owner of pg/);
-    expect(text(api(403, "KRISHIV_QUOTA_EXCEEDED"), "create")).toBe("Nothing was saved: no room");
+    expect(text(api(403, "KRISHIV_QUOTA_EXCEEDED"), "create")).toBe("Nothing was saved. no room");
   });
 
   it("does not claim that nothing was saved when the answer to a value is lost", () => {
@@ -125,7 +125,7 @@ describe("a refusal", () => {
   it("of a delete says why", () => {
     expect(notDeleted(api(412), "pg")).toMatch(/not deleted/);
     expect(notDeleted(api(403), "pg")).toMatch(/Only the owner/);
-    expect(notDeleted(api(400), "pg")).toBe("pg was not deleted: no room");
+    expect(notDeleted(api(400), "pg")).toBe("pg was not deleted. no room");
     for (const e of [new TypeError("Failed to fetch"), api(502)])
       expect(notDeleted(e, "pg")).toMatch(/pg may or may not be deleted/);
   });

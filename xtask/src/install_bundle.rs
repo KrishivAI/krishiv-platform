@@ -21,7 +21,7 @@ pub(crate) const COMPOSE_TEMPLATE: &str = "deploy/compose/compose.yml";
 pub(crate) const INSTALL_TEMPLATE: &str = "deploy/install/install.sh";
 /// The compose form's host CLI, carried inside `install.sh`.
 pub(crate) const HOST_CLI: &str = "deploy/install/krishiv";
-/// The SQL that makes the five database roles, carried inside `install.sh` (`krishiv-platform-store`'s `BOOTSTRAP_SQL`).
+/// The SQL that makes the database roles, carried inside `install.sh` (`krishiv-platform-store`'s `BOOTSTRAP_SQL`).
 pub(crate) const ROLES_SQL: &str = "crates/krishiv-platform-store/src/bootstrap_roles.sql";
 /// The here-document delimiter that carries [`ROLES_SQL`] inside `install.sh`.
 const ROLES_SQL_EOF: &str = "KRISHIV_ROLES_SQL_EOF";
