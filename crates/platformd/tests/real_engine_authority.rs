@@ -80,7 +80,11 @@ async fn start_with(
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-authority-{}", Uuid::new_v4()));
     std::fs::create_dir(&dir)?;
-    let server = authority.issue_member_server(name, now)?;
+    let server = authority.issue_member_server(
+        name,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings,
@@ -275,7 +279,14 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
     assert!(failed, "assert_true passed for another user");
 
     // A member's server leaf (another issuer, serverAuth only) is refused as a client.
-    let member = engine(&authority, &authority.issue_member_server(MEMBER, now)?);
+    let member = engine(
+        &authority,
+        &authority.issue_member_server(
+            MEMBER,
+            &krishiv_platform_identity::authority::ListenerNames::default(),
+            now,
+        )?,
+    );
     let s = submission(&server, "SELECT 1");
     let seen = member.submit(&s).await;
     assert!(
@@ -285,7 +296,11 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
     // The cause is the server's refusal of the certificate (a TLS alert), not any other failure; the program
     // certificate, on the same raw connection, gets the server's first bytes.
     let program = authority.issue_program(ROLE_STATEMENTS, now)?;
-    let member = authority.issue_member_server(MEMBER, now)?;
+    let member = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     assert_eq!(handshake(&authority, &program, server.address)?.0, None);
     let (alert, _) = handshake(&authority, &member, server.address)?;
     // A certificate refusal (the engine answers `unsupported_certificate`: serverAuth only, not under its anchor).
@@ -358,7 +373,11 @@ async fn the_manager_certificate_manages_the_member_and_acts_for_nobody() -> Tes
         client.version().await?;
         client.resource_groups().await?;
     }
-    let leaf = authority.issue_member_server(MEMBER, now)?;
+    let leaf = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     assert!(admin(&leaf)?.version().await.is_err());
 
     // The manager acts for nobody: the engine's own refusal, where the statements certificate is accepted.
@@ -500,7 +519,11 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     let (refused, before) = handshake(&old, &new_leaf, server.address)?;
     assert_eq!(refused, None, "the old anchor takes the new leaf");
 
-    let member = renewed.issue_member_server(MEMBER, now)?;
+    let member = renewed.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let replace = |name: &str, text: &str| -> std::io::Result<()> {
         // A rename, as the backend does it; the mode is set before the key is in the file.
         let temp = server.dir.join(format!("{name}.new"));

@@ -58,6 +58,7 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
 use crate::decision::{Kind, Verb, never_an_agents};
+use crate::foreign::ForeignObject;
 
 /// One grant row of an object: a verb (with its kind for `CREATE`) held by a grantee.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -663,7 +664,8 @@ pub(crate) enum Securable {
 /// drop and the purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its
 /// grants, so it is locked as the others are; so are those of a connection, a storage credential and an external
 /// location, whose deletes are as final. A tag has no trash either; its row is locked against its `DELETE` and against
-/// a `PATCH` that takes the named value away.
+/// a `PATCH` that takes the named value away. A schema or table of a foreign catalog
+/// has no row, so its catalog's row is locked: no grant lands under a catalog that has been dropped.
 pub(crate) async fn lock_securable(
     tx: &mut TenantTx,
     (org, workspace): (Uuid, Uuid),
@@ -707,8 +709,22 @@ pub(crate) async fn lock_securable(
         | Kind::Project
         | Kind::Branch => return Ok(Securable::NoTrash),
     };
-    let Ok(id) = Uuid::parse_str(object_id) else {
-        return Ok(Securable::NoTrash);
+    let (sql, id) = match Uuid::parse_str(object_id) {
+        Ok(id) => (sql, id),
+        // A volume's paths are under a row that no drop of a foreign catalog touches.
+        Err(_) if kind == Kind::Volume || !object_id.contains('/') => {
+            return Ok(Securable::NoTrash);
+        }
+        Err(_) => match (kind, ForeignObject::parse(object_id)) {
+            (Kind::Schema, Some(object)) if object.table.is_none() => {
+                (LOCK_FOREIGN_CATALOG, object.catalog)
+            }
+            (Kind::Table, Some(object)) if object.table.is_some() => {
+                (LOCK_FOREIGN_CATALOG, object.catalog)
+            }
+            // Any other path names no object, and its grant would be written without a lock.
+            _ => return Ok(Securable::Gone),
+        },
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)
         .bind(id)
@@ -722,6 +738,10 @@ pub(crate) async fn lock_securable(
         Some(false) => Securable::Live,
     })
 }
+
+/// The catalog's lock for a path ([`ForeignObject`]): a managed catalog has none.
+const LOCK_FOREIGN_CATALOG: &str = "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND org_id = $2 AND workspace_id = $3 \
+     AND kind = 'foreign' FOR SHARE";
 
 /// [`lock_securable`] of a tag (`<uuid>`) or of one of its values (`<uuid>=<value>`).
 async fn lock_tag(
