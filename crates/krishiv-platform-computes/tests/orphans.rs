@@ -27,6 +27,10 @@ struct State {
     list_fails: bool,
     /// The member whose deletes fail.
     stuck: Option<Uuid>,
+    /// The member whose deletes never answer.
+    hangs: Option<Uuid>,
+    /// Whether the list never answers.
+    list_hangs: bool,
     /// The members `delete_member` was asked for.
     member_deletes: Vec<Uuid>,
 }
@@ -108,6 +112,9 @@ impl ComputeBackend for Fake {
             .ok_or_else(|| BackendError::ForeignRef {
                 reason: "no member".into(),
             })?;
+        if self.state(|s| s.hangs == Some(id)) {
+            std::future::pending::<()>().await;
+        }
         self.remove(id)
     }
 
@@ -121,6 +128,9 @@ impl ComputeBackend for Fake {
     }
 
     async fn list(&self, _owner: &InstallId) -> Result<Vec<(MemberId, BackendRef)>, BackendError> {
+        if self.state(|s| s.list_hangs) {
+            std::future::pending::<()>().await;
+        }
         self.state(|s| {
             if s.list_fails {
                 return Err(down());
@@ -497,5 +507,59 @@ async fn a_list_that_fails_removes_nothing_and_leaves_the_metric() -> TestResult
     fake.state(|s| s.list_fails = true);
     assert!(sweep(&db, &fake, &metrics, now).await.is_err());
     assert_eq!(gauge(&metrics).as_deref(), Some("1"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backend_that_never_answers_fails_its_step_and_not_the_others() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "or9").await?;
+    let now = Timestamp::now();
+    let ended = Row {
+        state: "stopped",
+        has_ref: false,
+        updated_at: now - GRACE,
+    };
+    let (hung, other) = (
+        member(&db, key, ended).await?,
+        member(&db, key, ended).await?,
+    );
+    let fake = Fake::holding(&[hung, other]);
+    fake.state(|s| s.hangs = Some(hung));
+    let metrics = Metrics::new();
+    // Long enough for the database's part on a busy machine.
+    let bound = Duration::from_secs(5);
+    let mut sweeper = Sweeper::new(
+        &db.store,
+        &fake,
+        InstallId(Uuid::nil()),
+        move || now,
+        &metrics,
+    )
+    .with_bound(bound);
+
+    let swept = sweeper.sweep().await?;
+    assert_eq!(swept.removed, [MemberId(other)]);
+    assert!(
+        matches!(&swept.failed[..], [(m, SweepError::TimedOut(b))] if *m == MemberId(hung) && *b == bound),
+        "{:?}",
+        swept.failed
+    );
+    assert_eq!(fake.objects(), [hung]);
+    assert_eq!(gauge(&metrics).as_deref(), Some("1"));
+
+    fake.state(|s| s.list_hangs = true);
+    assert!(matches!(
+        sweeper.sweep().await,
+        Err(SweepError::TimedOut(_))
+    ));
+
+    // It answers again: the same sweeper goes on.
+    fake.state(|s| {
+        s.list_hangs = false;
+        s.hangs = None;
+    });
+    assert_eq!(sweeper.sweep().await?.removed, [MemberId(hung)]);
+    assert_eq!(gauge(&metrics).as_deref(), Some("0"));
     Ok(())
 }

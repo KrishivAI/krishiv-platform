@@ -16,7 +16,9 @@
 //!   it: the user is free again once [`ComputeBackend::delete_member`] says nothing of the member is left.
 //!
 //! Every copy of the platform sweeps on its own: the deletes are idempotent, and the claim row's lock makes the event
-//! and the freed user one copy's. A sweep may be dropped at any await; the next one starts over.
+//! and the freed user one copy's. A sweep may be dropped at any await; the next one starts over. So the list with the
+//! read of the rows, and each removal, are dropped after [`BOUND`]: a backend that never answers fails that step, not
+//! every later sweep.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -35,6 +37,9 @@ pub const EVERY: Duration = Duration::from_mins(5);
 /// How long an orphan is left before the sweep removes it: longer than a pass.
 pub const GRACE: SignedDuration = SignedDuration::from_mins(10);
 
+/// How long the list with the read of the rows, and each orphan's removal, may take.
+pub const BOUND: Duration = Duration::from_mins(2);
+
 /// The reason of the compute event that says the sweep removed an orphan.
 pub const REMOVED: &str = "MemberOrphanRemoved";
 
@@ -47,6 +52,9 @@ pub enum SweepError {
     /// The database.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The step did not end within its bound ([`BOUND`]) and was dropped.
+    #[error("no answer within {} seconds", .0.as_secs_f64())]
+    TimedOut(Duration),
 }
 
 impl From<sqlx::Error> for SweepError {
@@ -119,6 +127,7 @@ pub struct Sweeper<'a, B, C> {
     install: InstallId,
     clock: C,
     metrics: &'a Metrics,
+    bound: Duration,
     /// When this process first saw each object that has no row.
     seen: HashMap<Uuid, Timestamp>,
 }
@@ -142,8 +151,16 @@ where
             install,
             clock,
             metrics,
+            bound: BOUND,
             seen: HashMap::new(),
         }
+    }
+
+    /// The same sweep with another bound than [`BOUND`].
+    #[must_use]
+    pub fn with_bound(mut self, bound: Duration) -> Self {
+        self.bound = bound;
+        self
     }
 
     /// Sweeps now and then every [`EVERY`], until dropped. `on_sweep` sees every sweep's outcome (the caller logs).
@@ -160,17 +177,10 @@ where
     /// One sweep. One orphan that cannot be removed does not stop the others.
     ///
     /// # Errors
-    /// The backend's list or the read of the member rows: nothing was removed, and the metric keeps its value.
+    /// The backend's list or the read of the member rows failed or took too long: nothing was removed, and the metric
+    /// keeps its value.
     pub async fn sweep(&mut self) -> Result<Swept, SweepError> {
-        // The list first, then the rows (see the module doc).
-        let listed: HashMap<Uuid, BackendRef> = self
-            .backend
-            .list(&self.install)
-            .await?
-            .into_iter()
-            .map(|(m, r)| (m.0, r))
-            .collect();
-        let rows = self.rows(&listed).await?;
+        let (listed, rows) = within(self.bound, self.look()).await?;
         let now = (self.clock)();
         self.seen
             .retain(|id, _| listed.contains_key(id) && !rows.contains_key(id));
@@ -186,15 +196,30 @@ where
             match verdict(row, first_seen, now) {
                 Verdict::Leave => {}
                 Verdict::Wait => swept.waiting += 1,
-                Verdict::Remove => match self.remove(id, listed.get(&id), row).await {
-                    Ok(()) => swept.removed.push(MemberId(id)),
-                    Err(e) => swept.failed.push((MemberId(id), e)),
-                },
+                Verdict::Remove => {
+                    match within(self.bound, self.remove(id, listed.get(&id), row)).await {
+                        Ok(()) => swept.removed.push(MemberId(id)),
+                        Err(e) => swept.failed.push((MemberId(id), e)),
+                    }
+                }
             }
         }
         self.metrics
             .compute_orphans(u64::try_from(swept.left()).unwrap_or(u64::MAX));
         Ok(swept)
+    }
+
+    /// The backend's objects by member, then the member rows: in that order (see the module doc).
+    async fn look(&self) -> Result<(HashMap<Uuid, BackendRef>, HashMap<Uuid, Row>), SweepError> {
+        let listed: HashMap<Uuid, BackendRef> = self
+            .backend
+            .list(&self.install)
+            .await?
+            .into_iter()
+            .map(|(m, r)| (m.0, r))
+            .collect();
+        let rows = self.rows(&listed).await?;
+        Ok((listed, rows))
     }
 
     /// The rows of the listed members, and those of this backend's members whose user is held back, across
@@ -335,6 +360,16 @@ where
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// `step`, dropped as [`SweepError::TimedOut`] when it takes longer than `bound`.
+async fn within<T>(
+    bound: Duration,
+    step: impl Future<Output = Result<T, SweepError>>,
+) -> Result<T, SweepError> {
+    tokio::time::timeout(bound, step)
+        .await
+        .unwrap_or(Err(SweepError::TimedOut(bound)))
 }
 
 /// A delete's answer, where nothing to delete is a success.
