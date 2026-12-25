@@ -37,7 +37,8 @@
 
   let who = $state(untrack(() => person?.id ?? ""));
   let verb = $state<string>(untrack(() => asks));
-  let typed = $state(untrack(() => object));
+  // Another object in the address (a link, Back) replaces what was typed.
+  let typed = $derived(object);
   let objectError = $state("");
   let objectInput: HTMLInputElement | undefined = $state();
 
@@ -66,6 +67,8 @@
     const ref = objectRef(object);
     if (person && ref !== undefined) ask.mutate({ principal: person.id, name: person.name, verb, object: ref });
   });
+  // An answer is for the object of the address: after a link or Back to another one, the earlier answer is not shown.
+  const current = $derived(ask.variables !== undefined && ask.variables.object === objectRef(object));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
   // What a denial offers to give, one dialog for each opening. Once given, the same question is asked again.
@@ -130,12 +133,12 @@
         </div>
       </form>
       <div class="stack">
-        {#if done}
+        {#if done && current}
           <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
         {/if}
-        {#if ask.isError}
+        {#if ask.isError && current}
           <ErrorState error={ask.error} title={m.explainFailed({ reason: reason(ask.error) })} />
-        {:else if ask.isSuccess && ask.variables}
+        {:else if ask.isSuccess && ask.variables && current}
           {@const asked = ask.variables}
           {@const answer = ask.data}
           {@const what = { name: asked.name, verb: asked.verb.toLowerCase(), object: objectWord(asked.object) }}

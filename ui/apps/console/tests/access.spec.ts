@@ -617,7 +617,7 @@ test("a check says yes with the chain, and a deactivated principal's state witho
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Meera Kapoor"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
   await page.getByRole("button", { name: "Check" }).click();
-  await expect(page.getByText(`Meera Kapoor can read ${OBJECT}.`)).toBeVisible();
+  await expect(page.getByText(`Meera Kapoor can read ${NAMED}.`)).toBeVisible();
   await page.unrouteAll();
   await open(page, "?tab=reach", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": {
