@@ -38,6 +38,26 @@ pub enum Need {
     Manage,
 }
 
+/// Which rows a list below one securable reads ([`TrashRights::children`]). It may be too wide, never too narrow: the
+/// list puts it in its statement, and [`TrashRights::may`] still decides each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every row.
+    All,
+    /// Only the rows of these kinds, those with one of these ids, and those `owner` owns.
+    Only {
+        /// The kinds the caller sees every row of, as [`SecurableKind::word`] writes them; a foreign catalog's is
+        /// `foreign`.
+        kinds: Vec<&'static str>,
+        /// The ids.
+        ids: Vec<Uuid>,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
+    },
+    /// No row.
+    None,
+}
+
 /// The caller's rights in one workspace, as read once in the route's transaction.
 pub trait TrashRights: Send + Sync {
     /// The caller is an admin of the workspace. The organization admin role alone is not (it gives no data right).
@@ -56,6 +76,10 @@ pub trait TrashRights: Send + Sync {
     /// The caller has `need` on the last step of `path`; `foreign` says the path's catalog is a foreign one. A
     /// securable of a kind no grant can name is there for who has `MANAGE` on what it lies in.
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool;
+
+    /// The rows of the kinds `kinds` the caller may see in the last step of `parent` (in the workspace when it is
+    /// empty); `foreign` is as in [`TrashRights::may`].
+    fn children(&self, parent: &[Step], foreign: bool, kinds: &[SecurableKind]) -> Children;
 
     /// The caller's wire id and kind, for the audit record.
     fn party(&self) -> (&str, PrincipalKind);

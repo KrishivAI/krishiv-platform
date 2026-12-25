@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The client against a scripted server on 127.0.0.1. For each sign-in that is not SCRAM the server reports what it
 //! got after the startup message, which must be nothing; the SCRAM server checks the proof and the channel binding
 //! as Postgres does.

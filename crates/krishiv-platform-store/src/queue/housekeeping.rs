@@ -22,6 +22,7 @@ use uuid::Uuid;
 use super::{CHANNEL, Claim, Fenced};
 use crate::clock::Clock;
 use crate::listen::Wakes;
+use crate::outbox::Hold;
 use crate::{CrossOrgTx, Store, StoreError};
 
 /// A boxed future, so [`Work`] can be held as a trait object.
@@ -74,15 +75,25 @@ pub struct PassReport {
 /// [`EndpointHold`](crate::webhooks::EndpointHold)).
 #[must_use]
 pub fn store_work() -> Vec<Arc<dyn Work>> {
+    store_work_holding(Vec::new())
+}
+
+/// [`store_work`], with the outbox's rows also kept for what `holds` still need: the subscribers this crate does
+/// not know.
+#[must_use]
+pub fn store_work_holding(holds: Vec<Arc<dyn Hold>>) -> Vec<Arc<dyn Work>> {
+    let removal =
+        crate::outbox::OutboxRemoval::default().holding(Arc::new(crate::webhooks::EndpointHold));
+    let removal = holds
+        .into_iter()
+        .fold(removal, crate::outbox::OutboxRemoval::holding);
     vec![
         Arc::new(ExpiredSetupLinks),
         Arc::new(ExpiredSignIns::default()),
-        Arc::new(
-            crate::outbox::OutboxRemoval::default()
-                .holding(Arc::new(crate::webhooks::EndpointHold)),
-        ),
+        Arc::new(removal),
         Arc::new(crate::webhooks::DeliveriesRemoval),
         Arc::new(crate::table_stats::StatsRetention::default()),
+        Arc::new(crate::table_stats::ScanStatsRetention::default()),
     ]
 }
 

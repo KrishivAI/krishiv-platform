@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reason a check or a listing gives for not reaching a database: a word from a fixed set, never the server's.
 
 use std::fmt;

@@ -562,8 +562,9 @@ fn a_kind_is_created_in_one_container_and_a_branch_in_the_workspace() {
             .filter(|kind| created_in(created, *kind))
             .collect();
         let expected: &[Kind] = match created {
-            Kind::Workspace | Kind::ExternalLocation => &[],
+            Kind::Workspace => &[],
             Kind::ForeignCatalog => &[Kind::Connection],
+            Kind::ExternalLocation => &[Kind::StorageCredential],
             Kind::Schema => &[Kind::Catalog],
             Kind::Table
             | Kind::View

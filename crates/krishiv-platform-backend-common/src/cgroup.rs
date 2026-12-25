@@ -162,24 +162,46 @@ fn not_found(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound
 }
 
+/// The subtree at `root` is of no use.
+fn bad(root: &Path, what: &str) -> Error {
+    unusable(format!("cgroup {}: {what}", root.display()))
+}
+
+/// [`inspect_subtree`], its fault as a configuration error.
+fn required(root: &Path) -> Result<bool, Error> {
+    inspect_subtree(root).map_err(|fault| match fault {
+        SubtreeFault::NotCgroup2(e) => bad(root, &format!("not a cgroup v2 directory ({e})")),
+        SubtreeFault::NoKill => bad(root, "no cgroup.kill (Linux 5.14 or later is needed)"),
+        SubtreeFault::Missing {
+            controller,
+            controllers,
+        } => bad(
+            root,
+            &format!(
+                "the {controller} controller is not delegated (cgroup.controllers: {controllers:?})"
+            ),
+        ),
+    })
+}
+
 impl Cgroups {
-    /// The subtree at `root`, checked: a cgroup v2 directory (`cgroup.controllers`, `cgroup.kill`: Linux 5.14),
-    /// with the `memory` and `pids` controllers, which are enabled for its children (and `cpu` when it is there).
+    /// Whether `root` can be the subtree: a cgroup v2 directory (`cgroup.controllers`, `cgroup.kill`: Linux 5.14) with
+    /// the `memory` and `pids` controllers. It only reads, so [`Self::open`] can still fail at a step that writes.
+    ///
+    /// # Errors
+    /// What is missing.
+    pub fn check(root: &Path) -> Result<(), Error> {
+        required(root).map(drop)
+    }
+
+    /// The subtree at `root`, checked as by [`Self::check`], with its controllers enabled for its children (and `cpu`
+    /// when it is there).
     /// A subtree that is not usable is a configuration error, never a silent fall back to the form without one.
     /// Then makes this install's level `i-<install>` (an existing one is kept) and enables the same controllers
     /// for its children.
     pub fn open(root: &Path, install: Uuid, names: Names) -> Result<Self, Error> {
-        let bad = |what: String| unusable(format!("cgroup {}: {what}", root.display()));
-        let cpu = inspect_subtree(root).map_err(|fault| match fault {
-            SubtreeFault::NotCgroup2(e) => bad(format!("not a cgroup v2 directory ({e})")),
-            SubtreeFault::NoKill => bad("no cgroup.kill (Linux 5.14 or later is needed)".into()),
-            SubtreeFault::Missing {
-                controller,
-                controllers,
-            } => bad(format!(
-                "the {controller} controller is not delegated (cgroup.controllers: {controllers:?})"
-            )),
-        })?;
+        let bad = |what: String| bad(root, &what);
+        let cpu = required(root)?;
         let enable = if cpu {
             "+memory +pids +cpu"
         } else {

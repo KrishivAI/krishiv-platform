@@ -119,6 +119,8 @@ impl From<Entry> for Add {
 /// One call of [`grant_write`].
 #[derive(Debug, Clone, Copy)]
 pub struct GrantWrite<'a> {
+    /// The organization, the caller's transaction's.
+    pub org: Uuid,
     /// The workspace, the caller's transaction's.
     pub workspace: Uuid,
     /// The object's kind.
@@ -243,7 +245,7 @@ pub async fn grant_write(
     let (adds, removes) = rows_asked(call)?;
     refuse_agents(tx, call.kind, &adds, &removes).await?;
     refuse_past_ends(tx, &adds).await?;
-    match lock_securable(tx, call.kind, call.object_id).await? {
+    match lock_securable(tx, (call.org, call.workspace), call.kind, call.object_id).await? {
         Securable::Gone => {
             return Err(WriteError::Gone {
                 kind: call.kind,
@@ -629,20 +631,26 @@ pub(crate) enum Securable {
     Gone,
 }
 
-/// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
-/// purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its grants, so it is
-/// locked as the others are. A tag has no trash either; its row is locked against its `DELETE` and against a `PATCH`
-/// that takes the named value away. A schema or table of a foreign catalog has no row, so its catalog's row is locked:
-/// no grant lands under a catalog that has been dropped.
+/// Step 2: the catalog securable `object_id` of the workspace, its row share-locked to the caller's commit against a
+/// drop and the purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its
+/// grants, so it is locked as the others are; so are those of a connection, a storage credential and an external
+/// location, whose deletes are as final. A tag has no trash either; its row is locked against its `DELETE` and against
+/// a `PATCH` that takes the named value away. A schema or table of a foreign catalog
+/// has no row, so its catalog's row is locked: no grant lands under a catalog that has been dropped.
 pub(crate) async fn lock_securable(
     tx: &mut TenantTx,
+    (org, workspace): (Uuid, Uuid),
     kind: Kind,
     object_id: &str,
 ) -> Result<Securable, StoreError> {
     let sql = match kind {
-        Kind::Tag => return lock_tag(tx, object_id).await,
-        Kind::Catalog | Kind::ForeignCatalog => LOCK_CATALOG,
-        Kind::Schema => "SELECT deleted_at IS NOT NULL FROM schemas WHERE id = $1 FOR SHARE",
+        Kind::Tag => return lock_tag(tx, (org, workspace), object_id).await,
+        Kind::Catalog | Kind::ForeignCatalog => {
+            "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::Schema => {
+            "SELECT deleted_at IS NOT NULL FROM schemas WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
         Kind::Table
         | Kind::View
         | Kind::MetricView
@@ -650,11 +658,19 @@ pub(crate) async fn lock_securable(
         | Kind::StreamingTable
         | Kind::Volume
         | Kind::Function
-        | Kind::Secret => "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 FOR SHARE",
+        | Kind::Secret => {
+            "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::Connection => {
+            "SELECT false FROM connections WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::StorageCredential => {
+            "SELECT false FROM storage_credentials WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::ExternalLocation => {
+            "SELECT false FROM external_locations WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
         Kind::Workspace
-        | Kind::Connection
-        | Kind::StorageCredential
-        | Kind::ExternalLocation
         | Kind::Compute
         | Kind::Job
         | Kind::Pipeline
@@ -683,6 +699,8 @@ pub(crate) async fn lock_securable(
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)
         .bind(id)
+        .bind(org)
+        .bind(workspace)
         .fetch_optional(&mut **tx)
         .await?;
     Ok(match dropped {
@@ -692,14 +710,16 @@ pub(crate) async fn lock_securable(
     })
 }
 
-const LOCK_CATALOG: &str = "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE";
-
-/// [`LOCK_CATALOG`] for a path ([`ForeignObject`]): a managed catalog has none.
-const LOCK_FOREIGN_CATALOG: &str =
-    "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND kind = 'foreign' FOR SHARE";
+/// The catalog's lock for a path ([`ForeignObject`]): a managed catalog has none.
+const LOCK_FOREIGN_CATALOG: &str = "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND org_id = $2 AND workspace_id = $3 \
+     AND kind = 'foreign' FOR SHARE";
 
 /// [`lock_securable`] of a tag (`<uuid>`) or of one of its values (`<uuid>=<value>`).
-async fn lock_tag(tx: &mut TenantTx, object_id: &str) -> Result<Securable, StoreError> {
+async fn lock_tag(
+    tx: &mut TenantTx,
+    (org, workspace): (Uuid, Uuid),
+    object_id: &str,
+) -> Result<Securable, StoreError> {
     let (tag, value) = match object_id.split_once('=') {
         Some((tag, value)) => (tag, Some(value)),
         None => (object_id, None),
@@ -708,8 +728,10 @@ async fn lock_tag(tx: &mut TenantTx, object_id: &str) -> Result<Securable, Store
         return Ok(Securable::NoTrash);
     };
     let values: Option<Vec<String>> =
-        sqlx::query_scalar("SELECT allowed_values FROM tags WHERE id = $1 FOR SHARE")
+        sqlx::query_scalar("SELECT allowed_values FROM tags WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE")
             .bind(id)
+            .bind(org)
+            .bind(workspace)
             .fetch_optional(&mut **tx)
             .await?;
     Ok(match (values, value) {
