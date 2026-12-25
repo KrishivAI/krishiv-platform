@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use krishiv_platform_api::internal::Program;
 use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
@@ -241,7 +242,9 @@ impl ProgramEngine {
         Ok(self
             .engine
             .get_or_init(|| async {
-                let actor = certificate.authority().program_uri(ROLE_STATEMENTS);
+                let actor = certificate
+                    .authority()
+                    .program_uri(Program::Platformd, ROLE_STATEMENTS);
                 let tls = tls_source(certificate);
                 match &self.assertions {
                     Some(assertions) => {

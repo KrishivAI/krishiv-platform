@@ -2673,14 +2673,17 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-telemetry",
  "krishiv-platform-types",
+ "p256",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "utoipa",
  "uuid",
+ "x509-cert",
 ]
 
 [[package]]
@@ -2697,6 +2700,7 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-agent",
  "krishiv-platform-api",
+ "krishiv-platform-http",
  "krishiv-platform-outbound",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
@@ -3093,13 +3097,17 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "krishiv-platform-identity",
  "libc",
+ "rustls",
  "serde",
  "serde_json",
  "socket2",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "toml",
+ "x509-cert",
 ]
 
 [[package]]
