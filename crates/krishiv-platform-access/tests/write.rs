@@ -84,6 +84,7 @@ fn call<'a>(
     removes: &'a [Entry],
 ) -> GrantWrite<'a> {
     GrantWrite {
+        org: w.org,
         workspace: w.ws,
         kind,
         object_id,
@@ -867,6 +868,7 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
         }]);
         let mut tx = store.workspace(org, ws).await?;
         let call = GrantWrite {
+            org,
             workspace: ws,
             kind: Kind::Table,
             object_id: "t5",
