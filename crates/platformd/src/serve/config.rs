@@ -17,6 +17,7 @@ use sqlx::postgres::PgConnectOptions;
 
 use super::ServeError;
 use super::listeners::{check_plain_listener, forwarded, listen_loopback, published_on_loopback};
+use crate::backup::targets::BackupSettings;
 use crate::compute_loop::Computes;
 use crate::config::console_url;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
@@ -161,6 +162,8 @@ pub struct ServeConfig {
     pub samples_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
+    /// `[backup]` of the settings file: where backups may go.
+    pub backup: BackupSettings,
     /// `[limits]` of the settings file: the request points.
     pub limits: RequestLimits,
     /// `[jobs]` of the same file.
@@ -190,6 +193,7 @@ impl fmt::Debug for ServeConfig {
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
             .field("admission", &self.admission)
+            .field("backup", &self.backup)
             .field("limits", &self.limits)
             .field("jobs", &self.jobs)
             .finish_non_exhaustive()
@@ -278,6 +282,7 @@ impl ServeConfig {
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
             admission: settings.admission,
+            backup: settings.backup,
             limits: settings.limits,
             jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,

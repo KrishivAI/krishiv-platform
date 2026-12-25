@@ -14,6 +14,7 @@ use krishiv_platform_records::rule_coverage::rule_coverage_entries;
 use krishiv_platform_store::Store;
 
 use super::ServeError;
+use crate::backup::routes as backup_routes;
 use crate::ext::Extensions;
 use crate::{flag_routes, mounts, webhook_routes};
 
@@ -111,6 +112,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
+    entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
     entries

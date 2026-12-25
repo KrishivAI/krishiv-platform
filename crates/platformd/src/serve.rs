@@ -183,7 +183,7 @@ const APP_CONNECTIONS: u32 = 16;
 /// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
 /// hang the start without a message).
 pub const START_STEP_TIMEOUT: Duration = Duration::from_secs(30);

@@ -78,6 +78,8 @@ krishiv-platform-records = 3
 krishiv-platform-dashboards = 3
 # Cost attribution and budgets: the declared cost tag keys; no edge to computes, jobs or records (the rules are the store's).
 krishiv-platform-cost = 3
+# A backup's keys, kit, signed manifest and encrypted parts; no store (the worker in `platformd` has the database).
+krishiv-platform-backup = 3
 # The sandbox manager: rows, leases, the loop, the orphan sweep.
 krishiv-platform-sandboxes = 3
 # The `local-process` sandbox backend: an agent process per sandbox on this machine; no store.
