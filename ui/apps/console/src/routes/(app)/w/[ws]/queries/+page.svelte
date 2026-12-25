@@ -49,6 +49,7 @@
   import { encodePath } from "#lib/sql/saved.ts";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -184,12 +185,14 @@
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{canEveryone ? m.introMonitor({ ws }) : m.introOwn({ ws })}</p>
-    </div>
-  </div>
+  <AreaHead
+    {ws}
+    entry="activity"
+    current="queries"
+    title={m.title()}
+    lead={canEveryone ? m.introMonitor({ ws }) : m.introOwn({ ws })}
+    help={canEveryone ? m.rules() : undefined}
+  />
 
   <FilterRow label={m.filtersLabel()} set={filtersSet}>
     {#if canEveryone}

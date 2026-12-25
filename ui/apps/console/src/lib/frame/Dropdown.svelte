@@ -39,7 +39,7 @@
     if (focus) trigger?.focus();
   }
 
-  async function show(first = true) {
+  export async function show(first = true) {
     open = true;
     await Promise.resolve();
     put();

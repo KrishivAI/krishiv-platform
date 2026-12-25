@@ -1,7 +1,7 @@
 {
   "title": "Access",
-  "intro": "Who is in {ws} and what they may do. Only workspace admins see this page. Nothing is denied by a rule: access is what is granted.",
-  "tabsLabel": "Access views",
+  "intro": "Who is in {ws} and what they may do.",
+  "rules": "Access is what is granted: no rule takes it away. Only workspace admins see the members, grants and explain views.",
   "tabMembers": "Members",
   "tabGrants": "Grants",
   "tabExplain": "Explain",

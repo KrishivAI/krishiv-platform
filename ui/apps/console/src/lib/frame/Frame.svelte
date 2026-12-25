@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The frame of every signed-in page (UI6): top bar with the workspace's name,
-     search, + New, help and the user menu (own pages, Admin, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px. In a
+     search, + New, help and the user menu (own pages, Admin, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px, with the
+     workspace at its top, where a person in several changes it. In a
      workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
      `/me` the menu is the person's own, there is no "+ New" and `back` is the way back to the workspace. The palette goes to pages and runs commands. The Admin area (`/org`, organization administrators
      only: its layout answers anyone else) gives its own `head` (`AdminHead.svelte`) instead: "Admin · {organization}" and the way back to
@@ -15,30 +16,38 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
+  import { getLive } from "#lib/api/live.svelte.ts";
+  import { PROPOSAL_EVENTS, waitingQuery } from "#lib/approvals/queries.ts";
+  import { addressName, addressParts } from "#lib/catalog/objects.ts";
   import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
-  import { capabilitiesQuery, meQuery, versionQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { place } from "#lib/ui/place.ts";
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, openPath } from "#lib/nav.ts";
-  import { menuLabel, newLabel } from "./labels";
+  import { groupLabel, menuLabel, newLabel } from "./labels";
   import {
     allowed,
     type Area,
     currentEntry,
+    flatPages,
     ME_MENU,
     type MenuEntry,
+    NEW_GROUPS,
     NEW_MENU,
     NEW_PAGES,
-    WORKSPACE_MENU,
-    WORKSPACE_PAGES,
+    newPath,
+    type Origin,
+    shownMenu,
+    takenBy,
     withPages,
     workspaceBase,
   } from "./menu";
@@ -77,11 +86,7 @@
     if (ws !== undefined)
       return {
         root: workspaceBase(ws),
-        entries: withPages(
-          capsUnknown ? WORKSPACE_MENU : allowed(WORKSPACE_MENU, caps.data?.menu, (e) => e.id),
-          WORKSPACE_PAGES,
-          (e) => e.id,
-        ),
+        entries: shownMenu(capsUnknown ? undefined : (caps.data?.menu ?? [])),
       };
     if (area.kind === "org") return { root: "/org", entries: area.menu };
     return { root: "/me", entries: ME_MENU };
@@ -96,6 +101,24 @@
           (e) => e.create,
         ),
   );
+  // The schema of the catalog page a person is on: "+ New" hands it to the pages that take one.
+  const origin = $derived.by((): Origin => {
+    const [cat, sch] = addressParts(page.url.pathname);
+    const into = cat && sch ? addressName([cat, sch]) : undefined;
+    return into === undefined ? {} : { into };
+  });
+  const startsFrom = $derived(creatable.map((e) => takenBy(e, origin)).find((name) => name !== undefined));
+  let newMenu: ReturnType<typeof Dropdown> | undefined = $state();
+
+  const workspaces = createQuery(() => ({ ...workspacesQuery(), enabled: ws !== undefined }));
+  const others = $derived((workspaces.data?.items ?? []).some((w) => w.name !== ws));
+
+  // How many requests wait for an answer, on the entry whose page lists them.
+  const asksWait = $derived(nav.entries.some((e) => e.pages?.some((p) => p.id === "approvals")) && !capsUnknown);
+  const waiting = createQuery(() => ({ ...waitingQuery(ws ?? ""), enabled: ws !== undefined && asksWait }));
+  const live = getLive();
+  $effect(() => (asksWait ? live?.watch([...PROPOSAL_EVENTS]) : undefined));
+
   const label = $derived(area.kind === "org" ? area.label : menuLabel);
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
   const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
@@ -175,6 +198,12 @@
       e.preventDefault();
       paletteOpen = true;
     }
+    if (e.key === "n" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && newMenu) {
+      // Not over an open dialog or menu: the key is theirs.
+      if (document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return;
+      e.preventDefault();
+      void newMenu.show();
+    }
   }
 </script>
 
@@ -202,7 +231,7 @@
       {#if head}
         {@render head()}
       {:else}
-        <span class="k-ws" class:k-ws--area={ws === undefined} title={areaName}>{areaName}</span>
+        <span class={["k-ws", ws === undefined ? "k-ws--area" : "k-ws--menu"]} title={areaName}>{areaName}</span>
         {@render back?.()}
       {/if}
     </div>
@@ -214,11 +243,22 @@
     <span class="spacer"></span>
     {#if ws !== undefined}<ComputePicker {ws} />{/if}
     {#if creatable.length}
-      <Dropdown label={m.newMenu()} buttonClass="k-btn k-new">
+      <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" bind:this={newMenu}>
         {#snippet button()}<Icon name="plus" /><span class="t">{m.newMenu()}</span>{/snippet}
         {#snippet items(close)}
-          {#each creatable as e (e.create)}
-            <a role="menuitem" href={base + e.path} onclick={close}>{newLabel(e.create)}</a>
+          {#if startsFrom}<div class="lbl k-new-from">{m.startsFrom({ object: startsFrom })}</div>{/if}
+          {#each NEW_GROUPS as g (g)}
+            {@const entries = creatable.filter((e) => e.group === g)}
+            {#if entries.length}
+              <div role="group" aria-label={groupLabel(g)}>
+                <div class="lbl" aria-hidden="true">{groupLabel(g)}</div>
+                {#each entries as e (e.create)}
+                  <a role="menuitem" href={base + newPath(e, origin)} onclick={close}>
+                    {newLabel(e.create)}{#if takenBy(e, origin)}<Icon name="table" small />{/if}
+                  </a>
+                {/each}
+              </div>
+            {/if}
           {/each}
         {/snippet}
       </Dropdown>
@@ -277,12 +317,48 @@
     </Dropdown>
   </header>
   <nav class="k-nav" id="k-nav" aria-label={ws === undefined ? areaName : m.navLabel()}>
+    {#if ws !== undefined}
+      <div class="k-nav-ws" class:k-nav-ws--one={!others}>
+        {#if others}
+          <Dropdown
+            label={m.workspaceChoose({ ws })}
+            buttonClass="k-btn k-nav-ws-btn"
+            place={(button, menu) => place(button, menu)}
+          >
+            {#snippet button()}
+              <Icon name="layers" /><span class="t">{ws}</span><Icon name="cd" small />
+            {/snippet}
+            {#snippet items(close)}
+              {#each workspaces.data?.items ?? [] as w (w.id)}
+                <a
+                  role="menuitemradio"
+                  aria-checked={w.name === ws}
+                  href={consolePath(workspaceBase(w.name))}
+                  onclick={close}
+                >
+                  {w.name}
+                </a>
+              {/each}
+            {/snippet}
+          </Dropdown>
+        {:else}
+          <Icon name="layers" /><span class="t" title={ws}>{ws}</span>
+        {/if}
+      </div>
+    {/if}
     <ul>
       {#each nav.entries as e, i (e.id)}
-        {#if i > 0 && e.group !== nav.entries[i - 1]?.group}<li class="sep" aria-hidden="true"></li>{/if}
+        {@const heading = e.group === nav.entries[i - 1]?.group ? undefined : groupLabel(e.group)}
+        {@const count = e.id === "access" ? (waiting.data ?? 0) : 0}
+        {#if heading}<li class="grp"><span>{heading}</span></li>{/if}
         <li>
-          <a href={base + e.path} aria-current={current === e.id ? "page" : undefined} aria-label={label(e.id)}>
+          <a
+            href={base + e.path}
+            aria-current={current === e.id ? "page" : undefined}
+            aria-label={count ? `${label(e.id)}, ${m.waiting({ count })}` : label(e.id)}
+          >
             <Icon name={e.icon} /><span class="t">{label(e.id)}</span>
+            {#if count}<span class="count" aria-hidden="true">{count}</span>{/if}
           </a>
         </li>
       {/each}
@@ -306,7 +382,7 @@
         <Lazy load={palette}>
           {#snippet children(Palette)}
             <Palette
-              menu={nav.entries}
+              menu={flatPages(nav.entries)}
               {creatable}
               {label}
               {newLabel}

@@ -61,6 +61,8 @@
 
   // Step 1: the file, from the address.
   const opened = { volume: page.url.searchParams.get("volume") ?? "", path: page.url.searchParams.get("path") ?? "" };
+  /** Where the table goes, when the page was opened from a schema. */
+  const into = nameParts(page.url.searchParams.get("into") ?? "");
   let volume = $state(opened.volume);
   let path = $state(opened.path);
   const volumeParts = $derived(nameParts(volume));
@@ -318,8 +320,9 @@
   let mode = $state<WriteMode>("create");
   function toTarget() {
     if (targetTable === "") {
-      targetCatalog = volumeParts[0] ?? "";
-      targetSchema = volumeParts[1] ?? "";
+      const [catalog, schema] = into[0] ? into : volumeParts;
+      targetCatalog = catalog ?? "";
+      targetSchema = schema ?? "";
       targetTable = tableNameFor(path);
     }
     step = 3;
