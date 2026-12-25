@@ -25,15 +25,12 @@ use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
-use krishiv_platform_catalog::iceberg::commit::route::Commits;
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState,
     ROOT as ICEBERG_ROOT, frame_error,
 };
 use krishiv_platform_catalog::location::Location;
 use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
-use krishiv_platform_catalog::samples::bundle::DirBundle;
-use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::storage::Storage;
 use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
@@ -55,22 +52,21 @@ use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
 use super::routes::{frame_routes, identity_routes};
+use super::storage::StorageHealth;
 use super::{
-    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, SAMPLES_DIR, ServeConfig, ServeError, log, rp_id,
-    sign_in_host, size_rates,
+    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
+    size_rates,
 };
 use crate::access_mount::access_routes;
 use crate::computes_mount::SetupComputes;
 use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
-use crate::managed::{ManagedCommits, STORAGE_ROOT};
+use crate::managed::STORAGE_ROOT;
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
 use crate::storage_access::StorageGrants;
-use crate::system_health::{
-    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
-};
+use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
 use crate::volume_access::PublicCheck;
 use crate::{flag_routes, webhook_routes};
 
@@ -192,75 +188,27 @@ pub(super) fn job_routes(
     Ok((mount_projects(router, &projects)?, run_logs))
 }
 
-/// What [`managed_storage`] prepares: the kept storage root, if there is one, the committer and the
-/// sample data.
-type ManagedStorage = (Option<KeptRoot>, Arc<dyn Commits>, Arc<dyn SampleData>);
-
-/// The managed storage root as this start found it, the commits it takes and the samples' files.
-pub(super) fn managed_storage(config: &ServeConfig) -> Result<ManagedStorage, ServeError> {
-    let mut kept_root = None;
-    let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
-        match (&config.storage_root, &config.samples_dir) {
-            (Some(root), samples_dir) => {
-                root.prepare()
-                    .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
-                log("storage", &format!("managed root {root:?}"));
-                // The system health's storage part checks later that the root is still this folder.
-                kept_root = Some(
-                    KeptRoot::at_start(root.folder())
-                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
-                );
-                let commits = ManagedCommits::new(root);
-                let bundle: Arc<dyn SampleData> = match samples_dir {
-                    Some(dir) => {
-                        let bundle = DirBundle::open(dir, Arc::new(commits.writes()))
-                            .map_err(|e| ServeError::Config(format!("{SAMPLES_DIR}: {e}")))?;
-                        log("samples", &format!("bundle {}", dir.display()));
-                        Arc::new(bundle)
-                    }
-                    None => {
-                        log("samples", &format!("no bundle ({SAMPLES_DIR} unset)"));
-                        Arc::new(mounts::NoBundle)
-                    }
-                };
-                (Arc::new(commits), bundle)
-            }
-            (None, Some(_)) => {
-                return Err(ServeError::Config(format!(
-                    "{SAMPLES_DIR} is set without {STORAGE_ROOT}: the samples need managed storage"
-                )));
-            }
-            (None, None) => {
-                log(
-                    "storage",
-                    &format!("no managed root ({STORAGE_ROOT} unset): Iceberg commits are refused"),
-                );
-                (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
-            }
-        };
-    Ok((kept_root, commits, bundle))
-}
-
 /// Mounts the samples, the install's health, the trash and the catalog's browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
     store: &Store,
-    kept_root: Option<KeptRoot>,
+    storage: StorageHealth,
     authority: Option<&Arc<InstallAuthority>>,
     samples: &Samples,
     browse: &BrowseRoutes,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
     let router = mount_samples(router, samples)?;
     // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
-    let disk_folders = kept_root
+    let disk_folders = storage
+        .kept_root
         .as_ref()
         .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
         .into_iter()
         .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
     let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
         .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
-        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(storage.part))
         .part(Arc::new(SigningKeyPart::new(authority.cloned())))
         .part(Arc::new(CollectorPart))
         .part(Arc::new(DiskPart::new(disk_folders)));

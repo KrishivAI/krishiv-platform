@@ -63,3 +63,7 @@ export const menuApprovals = (): string => msg("frame", "menuApprovals", "Approv
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");
 export const menuSettings = (): string => msg("frame", "menuSettings", "Settings");
+export const homeMorning = (values: { name: string | number }): string => msg("frame", "homeMorning", "Good morning, {name}", values);
+export const homeAfternoon = (values: { name: string | number }): string => msg("frame", "homeAfternoon", "Good afternoon, {name}", values);
+export const homeEvening = (values: { name: string | number }): string => msg("frame", "homeEvening", "Good evening, {name}", values);
+export const homeNewQuery = (): string => msg("frame", "homeNewQuery", "New query");

@@ -3,13 +3,15 @@
 //! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
 //! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
-//! wrapper, what an event takes away ([`Revocation`]), and the closed registry of product-analytics [`events`].
+//! wrapper, what an event takes away ([`Revocation`]), the program certificates a compute member's engine takes
+//! ([`AdminTrust`]), and the closed registry of product-analytics [`events`].
 //!
 //! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
 //! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
 
 #![deny(clippy::float_arithmetic)]
 
+mod admin_trust;
 mod audit;
 pub mod clock;
 mod error;
@@ -28,6 +30,7 @@ mod secret;
 pub mod secret_match;
 mod support;
 
+pub use admin_trust::AdminTrust;
 pub use audit::{
     AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, AuditRecordId, AuditRecords,
     NotAnAuditRecordId, audit_action,
