@@ -1326,8 +1326,22 @@ async fn the_workspace_admin_renames_it_but_does_not_delete_it() -> TestResult {
 #[tokio::test]
 async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestResult {
     let f = fixture().await?;
-    // A principal bound to the role without a `workspace_members` row (as the runner leaves a service creator).
-    let bound = f.member().await?;
+    // A service principal bound to the role has no `workspace_members` row (as the runner leaves a service creator).
+    // A person's role counts only with one: the next test.
+    let bound = Caller {
+        principal_id: Uuid::new_v4(),
+        ..f.admin
+    };
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         VALUES ($1, $2, 'service', 'runner', 'runner')",
+    )
+    .bind(f.org)
+    .bind(bound.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let ws = f.create_active("ops").await?;
     f.bind_admin(bound, ws).await?;
     let read = f.call(bound, "GET", &path(ws), None, None).await?;
