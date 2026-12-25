@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the role of a connection can do, read from the database's catalogs. No statement here reads a row of the
 //! customer's tables, nor a column of the statistics that holds values of them.
 //!

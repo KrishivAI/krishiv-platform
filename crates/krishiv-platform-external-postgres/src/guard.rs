@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The stream between the socket (or TLS) and the driver.
 //!
 //! **Until the sign-in is over** it holds the server's bytes back and gives the driver whole messages only, each one

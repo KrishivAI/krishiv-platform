@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The schemas, tables and columns the role of a connection may read, from the database's catalogs. No statement here
 //! reads a row of the customer's tables, the text of a default or of a check clause, or a statistic that holds values.
 //!

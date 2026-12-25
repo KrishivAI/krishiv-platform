@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The client against a real Postgres over TLS, and through PgBouncer when one is named. Ignored by default, because
 //! it needs servers with a certificate for `db.test` from `KRISHIV_TEST_EXTERNAL_PG_CA` and a role `reader` that
 //! signs in with SCRAM; `KRISHIV_TEST_EXTERNAL_PG_PORTS` lists their ports on 127.0.0.1.

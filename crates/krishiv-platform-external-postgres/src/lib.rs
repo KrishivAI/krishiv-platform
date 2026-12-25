@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform's one client for a customer's Postgres. Our own database is the store's, through `sqlx`;
 //! nothing here reaches it.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One connection to a customer's Postgres, over a socket the caller opened to an address it has checked.
 
 use std::fmt;

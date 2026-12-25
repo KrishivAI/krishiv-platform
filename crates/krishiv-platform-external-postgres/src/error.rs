@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Why a connection was not made. A value is our own words or a checked SQLSTATE; the one text of the server's that is
 //! kept, [`Refusal::server_message`], is in no `Display` and no `Debug`.
 
