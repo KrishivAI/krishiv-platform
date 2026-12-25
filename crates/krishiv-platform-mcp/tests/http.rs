@@ -112,7 +112,7 @@ impl StatementRoute for FakeRoute {
         let result = json!({
             "proposal": "prp_1",
             "state": "open",
-            "url": "/workspaces/w/proposals/prp_1",
+            "url": "/w/ws_1/approvals/prp_1",
             "expires_at": "2027-01-01T00:00:00Z",
         });
         if let Ok(mut proposed) = self.proposed.lock() {
