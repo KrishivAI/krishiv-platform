@@ -12,7 +12,10 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
+use krishiv_platform_records::audit::{
+    AuditTrail, audit_entries, install_audit_entries, mount_audit, mount_install_audit,
+};
+use krishiv_platform_store::install::init_identity;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Change, Object, Outcome, Party, PrincipalKind, RecordTable,
     write_record,
@@ -170,15 +173,23 @@ impl World {
     }
 
     fn app(&self, who: Uuid, admin: bool) -> Result<Router, Box<dyn Error>> {
-        let table = RouteTable::new(audit_entries()).map_err(|p| format!("{p:?}"))?;
+        self.app_of(self.org, who, admin)
+    }
+
+    /// The routes for a caller of `org`.
+    fn app_of(&self, org: Uuid, who: Uuid, admin: bool) -> Result<Router, Box<dyn Error>> {
+        let mut entries = audit_entries();
+        entries.extend(install_audit_entries());
+        let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
         let router = ApiRouter::new(table, Listener::Public)
             .access(Arc::new(Allow))
             .authenticate(Extension(Caller {
-                org_id: self.org,
+                org_id: org,
                 principal_id: who,
             }));
         let trail = AuditTrail::new(self.db.store.clone(), Arc::new(Admin(admin)));
-        Ok(mount_audit(router, &trail)?.finish((), FrameConfig::default())?)
+        let router = mount_install_audit(mount_audit(router, &trail)?, &trail)?;
+        Ok(router.finish((), FrameConfig::default())?)
     }
 
     fn home(&self) -> String {
@@ -477,5 +488,82 @@ async fn the_organizations_trail_holds_its_own_records_only() -> TestResult {
     assert_eq!((status, &one), (StatusCode::OK, &body["items"][0]));
     assert_eq!(w.searches("org_audit_records").await?.len(), 2);
     assert!(w.searches("audit_records").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_installations_trail_is_read_by_page_and_recorded_in_the_organizations() -> TestResult {
+    let w = World::new().await?;
+    w.wrote(
+        RecordTable::Organization,
+        w.bob,
+        false,
+        "organization.update",
+        Outcome::Allowed,
+    )
+    .await?;
+    for action in ["install_authority.create", "session.sign_in"] {
+        let mut record = AuditRecord::new(
+            Uuid::new_v4(),
+            RecordTable::Organization,
+            action,
+            Outcome::Allowed,
+        );
+        record.object = Some(Object {
+            kind: "install_authority",
+            id: Some("root"),
+            name: None,
+        });
+        w.db.store.record_install_event(&record).await?;
+    }
+    let app = w.app(w.ann, false)?;
+    let home = "/api/v1/org/system/audit";
+    // Not before the installation has its organization.
+    let (status, _) = get(&app, home).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut tx = w.db.store.cross_organization().await?;
+    init_identity(&mut tx, w.org, None, None).await?;
+    tx.commit().await?;
+    let (status, first) = get(&app, &format!("{home}?page_size=1")).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(actions(&first), ["session.sign_in"]);
+    let token = first["next_page_token"].as_str().ok_or("no next page")?;
+    let (_, second) = get(&app, &format!("{home}?page_size=1&page_token={token}")).await?;
+    assert_eq!(actions(&second), ["install_authority.create"]);
+    assert_eq!(second["next_page_token"], Value::Null);
+
+    let (_, narrowed) = get(&app, &format!("{home}?action=install_authority.create")).await?;
+    assert_eq!(actions(&narrowed), ["install_authority.create"]);
+
+    // Three pages read: three records, in the organization's trail and with the installation as their object.
+    let (_, org) = get(&app, "/api/v1/org/audit?action=audit.search").await?;
+    assert_eq!(actions(&org), ["audit.search"; 3], "{org}");
+    assert_eq!(org["items"][0]["object"]["kind"], "installation", "{org}");
+    assert_eq!(org["items"][0]["principal"]["name"], "Ann", "{org}");
+
+    let id = first["items"][0]["id"].as_str().ok_or("no id")?;
+    let (status, one) = get(&app, &format!("{home}/{id}")).await?;
+    assert_eq!((status, &one), (StatusCode::OK, &first["items"][0]));
+    // The two trails do not answer for each other.
+    let (status, _) = get(&app, &format!("/api/v1/org/audit/{id}")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let org_id = org["items"][0]["id"].as_str().ok_or("no id")?;
+    let (status, _) = get(&app, &format!("{home}/{org_id}")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A search for one's own events is recorded as well.
+    let me = person(w.ann);
+    let (status, mine) = get(&app, &format!("{home}?principal={me}")).await?;
+    assert_eq!((status, actions(&mine)), (StatusCode::OK, vec![]));
+    let (_, org) = get(&app, "/api/v1/org/audit?action=audit.search").await?;
+    assert_eq!(org["items"][0]["object"]["kind"], "installation", "{org}");
+    assert_eq!(org["items"][0]["details"]["principal"], json!(me), "{org}");
+
+    // Another organization's admins read neither the list nor a record.
+    let other = w.app_of(Uuid::new_v4(), w.ann, true)?;
+    for uri in [home.to_owned(), format!("{home}/{id}")] {
+        let (status, body) = get(&other, &uri).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
     Ok(())
 }

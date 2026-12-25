@@ -56,11 +56,12 @@ use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, routes, token, workspace_member_routes,
+    overview, own, routes, token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
@@ -178,6 +179,7 @@ fn served() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(routes::entries());
     entries.extend(own::entries());
+    entries.extend(overview::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(agent_routes::entries());
     entries.extend(agent_limits::entries());
@@ -598,6 +600,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
+    let router = overview::mount(
+        router,
+        overview::Install {
+            edition: Edition::Open,
+            version: "0.2.0".to_owned(),
+            health: None,
+        },
+    )?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
@@ -1120,7 +1130,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 10, "the organization and own GETs served");
+    assert_eq!(tested, 11, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

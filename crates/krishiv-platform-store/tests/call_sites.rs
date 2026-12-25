@@ -114,6 +114,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The installation's audit records: of no organization, and readable by the cross-organization role alone.
+    // One `SELECT` of `install_audit_records`, after one of the install's organization id: only that organization's
+    // admins get an answer. Only a self-hosted `serve` mounts the route.
+    (
+        "crates/krishiv-platform-records/src/audit.rs",
+        ".cross_organization()",
+    ),
     // The view lineage loop's list of the due views of every organization (LI-1e): ids only, limited; each claim and
     // write opens the view's own workspace. Its start registers the loop as a writer of lineage, an install-wide row.
     (

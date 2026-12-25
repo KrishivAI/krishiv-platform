@@ -13,6 +13,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
 - [Access](concepts/access.md): who can hold access, grants and roles, and how each request is decided.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
+- [The console](console/index.md): Home, the menu, search and shortcuts, your profile and personal access tokens.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Governed tags](console/governance.md): labels with fixed values, putting them on data, and access through a tag.
@@ -21,6 +22,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
 - [Computes and cost](console/computes-and-cost.md): create, start and stop a compute, limit sizes, see who used what, and set a budget.
 - [Approvals and feature flags](console/approvals-and-flags.md): deciding on what an agent asks to change, and turning features on or off.
+- [Administration](console/admin.md): people, teams, service principals, sign-in rules and workspaces for organization admins.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.
 - [Connect an agent](agents/connect-an-agent.md): the platform MCP's address, signing in and the setup for each client.
 - [Tools](agents/tools.md): the MCP tool vocabulary, tool classes and the caps of `run_query`.
@@ -29,6 +31,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Run jobs from an orchestrator](developers/orchestrators.md): start, follow and cancel a job from Airflow, Dagster or Prefect.
 - [Projects as code](developers/projects.md): krishiv.yaml, targets, plans and deployments, and exporting from the console.
 - [Grafana](operations/grafana.md): what works today over Flight SQL; not a supported client.
+- [Monitoring](operations/monitoring.md): one id from a request to the platform's log and the engine's query.
 - [API overview](reference/api/index.md): the API's roots, errors, paging, idempotency, operations and versions.
 - [Deprecations and compatibility](reference/api/compatibility.md): what a client can rely on between releases.
 - [Iceberg REST catalog](reference/iceberg-rest/index.md): the Iceberg REST routes and what they answer.

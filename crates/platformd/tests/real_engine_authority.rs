@@ -234,6 +234,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     }
 }
 
@@ -459,6 +460,7 @@ async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult 
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     let answer = engine.submit(&submission).await?;
     if !matches!(answer, Submitted::Accepted { .. }) {

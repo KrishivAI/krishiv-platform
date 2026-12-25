@@ -64,6 +64,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_api::trace;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
@@ -308,6 +309,8 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    /// The trace of the request that makes the call; none for a call no request waits for.
+    traceparent: Option<String>,
     assertion: Option<String>,
 }
 
@@ -332,6 +335,7 @@ impl ConnectEngine {
             user: target.principal.to_string(),
             mode,
             assertion,
+            traceparent: trace::current().map(|t| t.traceparent_text()),
         }
     }
 }
@@ -343,6 +347,7 @@ impl OwnedIds {
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            traceparent: self.traceparent.clone(),
             assertion: self.assertion.clone(),
         }
     }
@@ -356,6 +361,7 @@ impl OwnedIds {
             mode: self.mode,
             assertion: self.assertion.as_deref(),
             observed: None,
+            traceparent: self.traceparent.as_deref(),
         }
     }
 }
@@ -499,7 +505,10 @@ impl ConnectEngine {
     async fn submit_inner(&self, submission: &Submission) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
-        let owned = self.owned(target);
+        let owned = OwnedIds {
+            traceparent: submission.trace.map(|t| t.traceparent_text()),
+            ..self.owned(target)
+        };
         if let Some(position) =
             position(submission.catalog.as_deref(), submission.schema.as_deref())
         {
@@ -1060,6 +1069,7 @@ mod tests {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            trace: None,
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))

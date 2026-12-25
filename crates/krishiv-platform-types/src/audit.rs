@@ -383,8 +383,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "audit.search",
             &[
                 "get_audit_record",
+                "get_install_audit_record",
                 "get_org_audit_record",
                 "search_audit",
+                "search_install_audit",
                 "search_org_audit",
             ],
         )

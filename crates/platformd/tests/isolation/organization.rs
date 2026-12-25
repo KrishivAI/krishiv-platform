@@ -58,6 +58,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/org/service-principals/{service_principal}/trust-rules",
         Class::NotServed("service principals, ID1-5"),
     ),
+    ("/api/v1/org/overview", Class::Org),
     ("/api/v1/org/oidc-providers", Class::Org),
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (

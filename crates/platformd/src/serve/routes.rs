@@ -61,6 +61,7 @@ pub(super) fn identity_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
+    entries.extend(krishiv_platform_identity::overview::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_identity::compute_token::entries());
     entries.extend(krishiv_platform_identity::statement_token::entries());

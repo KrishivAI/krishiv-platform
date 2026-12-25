@@ -38,6 +38,8 @@ use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::exchange_keys::OutboundExchangeKeys;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
+use krishiv_platform_identity::org::Edition;
+use krishiv_platform_identity::overview::Install;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
@@ -231,7 +233,7 @@ pub(super) fn managed_storage(config: &ServeConfig) -> Result<ManagedStorage, Se
     Ok((kept_root, commits, bundle))
 }
 
-/// Mounts the samples, the install's health, the trash and the catalog's browse routes.
+/// Mounts the samples, the install's health, the organization's overview, the trash and the catalog's browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
@@ -255,6 +257,14 @@ pub(super) fn catalog_routes(
         .part(Arc::new(CollectorPart))
         .part(Arc::new(DiskPart::new(disk_folders)));
     let router = mount_system_health(router, &system_health)?;
+    let router = krishiv_platform_identity::overview::mount(
+        router,
+        Install {
+            edition: Edition::Open,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            health: Some(system_health),
+        },
+    )?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     Ok(mount_browse(router, browse)?)
 }

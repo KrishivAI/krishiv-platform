@@ -33,6 +33,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("get_oidc_provider", [403, 403, 403, 200]),
+    ("get_org_overview", [403, 403, 403, 200]),
     ("get_org_setting", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_organization_quotas", [200, 200, 200, 200]),

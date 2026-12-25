@@ -3,7 +3,7 @@
 
 //! The audit trail and the alert rules.
 
-use krishiv_platform_store::records::audit::RecordTable;
+use krishiv_platform_store::records::audit::{AuditRecord, Outcome, RecordTable};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -27,23 +27,27 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 7] = [
+const OPERATIONS: [&str; 9] = [
     "create_alert_rule",
     "delete_alert_rule",
     "get_audit_record",
+    "get_install_audit_record",
     "get_org_audit_record",
     "search_audit",
+    "search_install_audit",
     "search_org_audit",
     "update_alert_rule",
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 4] = [
+const WITHOUT_FAILED: [&str; 6] = [
     // A read that fails answered nothing and leaves no record.
     "get_audit_record",
+    "get_install_audit_record",
     "get_org_audit_record",
     // As `get_audit_record`.
     "search_audit",
+    "search_install_audit",
     "search_org_audit",
 ];
 
@@ -70,6 +74,25 @@ async fn trail(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
         assert_eq!(found["principal"]["name"], "Ravi");
         run.made(get, to(&text(found, "id")?)).await?;
     }
+    // The installation's trail, whose records no person of the organization makes.
+    let event = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        "install_authority.create",
+        Outcome::Allowed,
+    );
+    run.w.db.store.record_install_event(&event).await?;
+    let listed = run.made("search_install_audit", to("")).await?;
+    let id = event.id.to_string();
+    let found = listed["items"]
+        .as_array()
+        .and_then(|all| {
+            all.iter()
+                .find(|r| r["id"].as_str().is_some_and(|i| i.ends_with(&id)))
+        })
+        .ok_or_else(|| format!("no record of the installation's: {listed}"))?;
+    run.made("get_install_audit_record", to(&text(found, "id")?))
+        .await?;
     Ok(())
 }
 

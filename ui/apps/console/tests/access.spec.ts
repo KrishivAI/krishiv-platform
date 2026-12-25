@@ -554,6 +554,8 @@ test("people added to acme from People show here when the page is next open, wit
   const before = reads();
   await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
   await page.getByRole("menuitem", { name: "Admin" }).click();
+  await expect(page).toHaveURL(/\/org$/);
+  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Add people" }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com");
@@ -565,6 +567,8 @@ test("people added to acme from People show here when the page is next open, wit
   overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members"] = {
     json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] },
   };
+  await page.goBack();
+  await expect(page).toHaveURL(/\/org$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/w\/acme\/access$/);
   await expect.poll(reads).toBeGreaterThan(before);
