@@ -2,15 +2,40 @@
 // Copyright 2026 Krishiv AI
 //! J21 Operate: an administrator watches and diagnoses the install: health page, log levels, alerts, diagnostic bundle, freshness and volume of tables. No automatic maintenance in 0.2. Checkpoint: Sat 01-23.
 
-use super::common::{Step, pending};
+use axum::http::{Method, StatusCode};
 
-#[test]
-#[ignore = "OP-1"]
-fn s01_the_health_page_lists_components() -> Step {
-    pending(
-        "OP-1",
-        "the health page lists each component with its state",
-    )
+use super::common::{Install, Step, pending};
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s01_the_health_page_lists_components() -> Step {
+    let install = Install::start().await?;
+    let health = install
+        .console(Method::GET, "/api/v1/org/system/health", None, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    let parts = health["parts"].as_array().ok_or("the health has parts")?;
+    for name in ["database", "storage"] {
+        let part = parts
+            .iter()
+            .find(|p| p["part"] == name)
+            .ok_or_else(|| format!("no part {name}: {health}"))?;
+        assert_eq!(part["state"], "ok", "{health}");
+    }
+    for part in parts {
+        assert!(
+            part["state"].is_string(),
+            "a part without a state: {health}"
+        );
+    }
+    assert!(health["version"]["platform"].is_string(), "{health}");
+
+    // Someone who does not run the organization does not get the list.
+    let (_, token) = install.service_principal("nightly-loader").await?;
+    let refused = install
+        .call(&token, Method::GET, "/api/v1/org/system/health", None, None)
+        .await?;
+    assert!(refused.status.is_client_error(), "{}", refused.status);
+    install.stop().await
 }
 
 #[test]
@@ -86,7 +111,7 @@ fn s09_counters_stay_local() -> Step {
 }
 
 #[test]
-#[ignore = "FA-1"]
+#[ignore = "the product declares no feature flag yet; the routes are tested in tests/flag_routes.rs"]
 fn s10_a_flag_is_per_workspace() -> Step {
     pending(
         "FA-1",

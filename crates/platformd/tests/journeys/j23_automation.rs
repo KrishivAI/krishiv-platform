@@ -163,13 +163,32 @@ fn sql_task(key: &str, statement: &str, after: &[&str]) -> Value {
     json!({ "key": key, "kind": "sql", "statements": [statement], "after": after })
 }
 
-#[test]
-#[ignore = "ID-1: service identities and their tokens (T3)"]
-fn s01_a_service_identity_gets_a_token_the_api_accepts() -> Step {
-    pending(
-        "ID-1",
-        "create a service identity, mint a token, call GET /api/v1/me with it",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s01_a_service_identity_gets_a_token_the_api_accepts() -> Step {
+    let install = Install::start().await?;
+    let (id, token) = install.service_principal("nightly-loader").await?;
+    let me = install
+        .call(&token, Method::GET, "/api/v1/me", None, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(me["id"], id.as_str(), "{me}");
+    assert_eq!(me["name"], "nightly-loader", "{me}");
+    assert!(me.get("email").is_none(), "a service has no email: {me}");
+
+    // One changed character, and the token is nobody's.
+    let middle = token.len() / 2;
+    let other = if token[middle..].starts_with('a') {
+        "b"
+    } else {
+        "a"
+    };
+    let mut wrong = token.clone();
+    wrong.replace_range(middle..=middle, other);
+    install
+        .call(&wrong, Method::GET, "/api/v1/me", None, None)
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    install.stop().await
 }
 
 #[test]
@@ -410,7 +429,7 @@ fn s09_terraform_creates_the_job_and_a_second_plan_is_empty() -> Step {
 }
 
 #[test]
-#[ignore = "SD-1: one deprecation end to end (AO1-8)"]
+#[ignore = "no public route is deprecated yet; the headers are tested in krishiv-platform-api/tests/deprecation.rs"]
 fn s10_a_deprecated_route_answers_with_its_deprecation_and_sunset_headers() -> Step {
     pending(
         "SD-1",
