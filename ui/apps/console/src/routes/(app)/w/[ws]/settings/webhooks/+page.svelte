@@ -201,32 +201,32 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards wh-table">
+        <table class="k-grid k-grid--rows wh-table">
           <thead>
             <tr>
               <th>{m.colName()}</th>
               <th>{m.colEvents()}</th>
               <th>{m.colState()}</th>
-              <th>{m.colActions()}</th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each webhooks as w (w.id)}
               {@const state = stateOf(w)}
               <tr>
-                <td class="lead" data-label={m.colName()}>{w.name}<span class="wh-type mono">{w.url}</span></td>
-                <td data-label={m.colEvents()}>
+                <td class="lead">{w.name}<span class="wh-type mono">{w.url}</span></td>
+                <td class="wide">
                   <div>
                     {#each w.events as type (type)}<span class="wh-type mono">{type}</span>{/each}
                   </div>
                 </td>
-                <td data-label={m.colState()}>
+                <td class="state">
                   <div>
                     <span class="k-badge {state.badge}">{state.text}</span>
                     {#if state.why}<span class="wh-why">{state.why}</span>{/if}
                   </div>
                 </td>
-                <td data-label={m.colActions()}>
+                <td class="acts">
                   <MoreMenu name={w.name}>
                     {#snippet items(close)}
                       <button

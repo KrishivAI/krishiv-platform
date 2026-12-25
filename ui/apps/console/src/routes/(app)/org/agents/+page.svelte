@@ -162,7 +162,7 @@
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-          <table class="k-grid k-grid--cards">
+          <table class="k-grid k-grid--rows">
             <thead>
               <tr>
                 <th>{m.colName()}</th>
@@ -175,12 +175,12 @@
             <tbody>
               {#each shown as a (a.id)}
                 <tr>
-                  <td class="lead" data-label={m.colName()}>
+                  <td class="lead">
                     <a href={resolve("/(app)/org/agents/[agent]", { agent: a.id })}>{a.name}</a>
                   </td>
                   <td data-label={m.colOwner()}>{ownerName(a)}</td>
-                  <td class="a-purpose" data-label={m.colPurpose()}>{a.purpose}</td>
-                  <td data-label={m.colState()}>
+                  <td class="a-purpose wide">{a.purpose}</td>
+                  <td class="state">
                     <span class="k-badge k-badge--{stateTone(a.state)}">{stateWord(a.state)}</span>
                   </td>
                   <td data-label={m.colMade()}>{date.format(Date.parse(a.created_at))}</td>

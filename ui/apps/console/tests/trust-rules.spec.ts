@@ -16,7 +16,7 @@ const NAME = "GitHub Actions, refs/heads/main";
 async function open(page: Page, overrides: Overrides = {}, id = CI) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
-  await page.goto(`/org/service-principals/${id}`);
+  await page.goto(`/org/service-principals/${id}?tab=trust-rules`);
   await stubs.settled();
   return stubs;
 }

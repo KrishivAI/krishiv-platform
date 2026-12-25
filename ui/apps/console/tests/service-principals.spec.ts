@@ -14,6 +14,12 @@ const CI = SERVICE_PRINCIPALS.items[0]!.id;
 const PAGE = `/org/service-principals/${CI}`;
 const SUPERSET = SERVICE_PRINCIPALS.items[2]!.id;
 
+/** Delete, in the page's menu. */
+async function chooseDelete(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: `More actions: ${name}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+}
+
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
@@ -28,7 +34,9 @@ const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: s
 test("the list shows each one's state and when it was made, by name", async ({ page }) => {
   await open(page, "/org/service-principals");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service principals");
-  await expect(page.getByText("3 service principals in the organization.")).toBeVisible();
+  await expect(
+    page.getByText("3 service principals, for programs, jobs and tools that act on their own."),
+  ).toBeVisible();
   const rows = page.getByRole("region", { name: "Service principals" }).getByRole("row");
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["ci-deploy", "Active", "Sep 15, 2026"]);
@@ -129,7 +137,7 @@ test("a rename or a delete of one changed since it was read says so", async ({ p
   await expect(page.getByRole("alert")).toContainText("Someone else changed ci-deploy while you were renaming it.");
   await expect(page.getByRole("textbox", { name: "New name" })).toHaveValue("ci-release");
   await page.getByRole("button", { name: "Cancel" }).click();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await chooseDelete(page, "ci-deploy");
   await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed ci-deploy since you opened it.");
@@ -185,7 +193,7 @@ test("a delete that ends after its page was left removes that one and stays on t
   await page.getByRole("link", { name: "Service principals" }).first().click();
   await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-deploy");
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await chooseDelete(page, "ci-deploy");
   const deleting = page.waitForRequest((r) => r.method() === "DELETE");
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await deleting;
@@ -207,7 +215,7 @@ test("a delete that ends after its page was left removes that one and stays on t
 
 test("Delete asks once, naming it and what goes with it, then returns to the list", async ({ page }) => {
   const stubs = await open(page, PAGE);
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await chooseDelete(page, "ci-deploy");
   const dialog = page.getByRole("dialog", { name: "Delete the service principal ci-deploy?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Its tokens stop working at once, and its roles and grants go with it.");
@@ -237,12 +245,12 @@ test("New token is made for this one with an Idempotency-Key; its secret is show
 }) => {
   const stubs = await open(page, PAGE);
   await page.getByRole("button", { name: "New token" }).click();
-  await expect(page.getByLabel("Name")).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
   await expect(page.getByText("Never more than the service principal may do itself.")).toBeVisible();
   await expect(page.getByLabel("Workspace", { exact: true }).getByRole("option").first()).toHaveText(
     "Every workspace it can use",
   );
-  await page.getByLabel("Name").fill("release");
+  await page.getByRole("textbox", { name: "Name" }).fill("release");
   await page.getByRole("button", { name: "Create token" }).click();
   const secret = page.getByLabel("The token's secret");
   await expect(secret).toHaveValue("ksat_example_example_example");
@@ -269,7 +277,7 @@ test("a secret on the page outlives a later read of the service principal that f
   const overrides: Overrides = {};
   const stubs = await open(page, PAGE, overrides);
   await page.getByRole("button", { name: "New token" }).click();
-  await page.getByLabel("Name").fill("release");
+  await page.getByRole("textbox", { name: "Name" }).fill("release");
   await page.getByRole("button", { name: "Create token" }).click();
   const secret = page.getByLabel("The token's secret");
   await expect(secret).toHaveValue("ksat_example_example_example");
@@ -277,7 +285,7 @@ test("a secret on the page outlives a later read of the service principal that f
   const reads = () => sentTo(stubs, "GET", `${LIST}/${CI}`).length;
   const before = reads();
   await page.getByRole("button", { name: "Rename" }).click();
-  await page.getByLabel("New name").fill("ci-deploy-2");
+  await page.getByRole("textbox", { name: "New name" }).fill("ci-deploy-2");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: 10_000 });
   expect(reads()).toBeGreaterThan(before);
@@ -285,6 +293,27 @@ test("a secret on the page outlives a later read of the service principal that f
   delete overrides[`GET ${LIST}/${CI}`];
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(secret).toHaveValue("ksat_example_example_example");
+});
+
+test("Tokens and Trust rules are tabs with their own address; a new secret is still there on the way back", async ({
+  page,
+}) => {
+  await open(page, PAGE);
+  const tabs = page.getByRole("navigation", { name: "Views of the service principal" });
+  await expect(tabs.getByRole("link", { name: "Tokens" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("button", { name: "New trust rule" })).toHaveCount(0);
+  await page.getByRole("button", { name: "New token" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("release");
+  await page.getByRole("button", { name: "Create token" }).click();
+  const secret = page.getByLabel("The token's secret");
+  await expect(secret).toBeVisible();
+  await tabs.getByRole("link", { name: "Trust rules" }).click();
+  await expect(page).toHaveURL(`${PAGE}?tab=trust-rules`);
+  await expect(page.getByRole("button", { name: "New trust rule" })).toBeVisible();
+  await expect(secret).toBeHidden();
+  await tabs.getByRole("link", { name: "Tokens" }).click();
+  await expect(page).toHaveURL(PAGE);
   await expect(secret).toHaveValue("ksat_example_example_example");
 });
 
@@ -300,7 +329,8 @@ test("a page that goes to another service principal shows nothing a rename or a 
   await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Renamed to ci-release.")).toBeVisible();
-  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("button", { name: /^More actions: ci-/ }).click();
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("since you opened it");
   // Straight to the other's page, which is cached: the same page instance, without the list between.
@@ -316,7 +346,7 @@ test("a page that goes from one service principal to another shows no secret of 
   await page.getByRole("link", { name: "Service principals" }).first().click();
   await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
   await page.getByRole("button", { name: "New token" }).click();
-  await page.getByLabel("Name").fill("release");
+  await page.getByRole("textbox", { name: "Name" }).fill("release");
   await page.getByRole("button", { name: "Create token" }).click();
   const secret = page.getByLabel("The token's secret");
   await expect(secret).toHaveValue("ksat_example_example_example");

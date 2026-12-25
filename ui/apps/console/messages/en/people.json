@@ -65,7 +65,6 @@
     "other": "Invite {count} people"
   },
   "adding": "Inviting {done} of {count}…",
-  "cancel": "Cancel",
   "added": {
     "one": "{count} person added. Send each their link now: we cannot show it again.",
     "other": "{count} people added. Send each their link now: we cannot show it again."

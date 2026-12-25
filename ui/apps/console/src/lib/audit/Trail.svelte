@@ -109,7 +109,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel()}>
-    <table class="k-grid k-grid--cards au-grid">
+    <table class="k-grid k-grid--rows au-grid">
       <thead>
         <tr>
           <th scope="col">{m.colAction()}</th>
@@ -123,7 +123,7 @@
         {#each rows as e (e.id)}
           {@const at = timeText(e.at, locale())}
           <tr>
-            <td class="lead" data-label={m.colAction()}>
+            <td class="lead">
               <button
                 type="button"
                 class="au-open"
@@ -133,14 +133,14 @@
                 {#each e.action.split(/(?<=\.)/) as part, i (i)}{#if i > 0}<wbr />{/if}{part}{/each}
               </button>
             </td>
-            <td data-label={m.colTime()}><time datetime={e.at}>{at}</time></td>
-            <td data-label={m.colPerson()}>
+            <td><time datetime={e.at}>{at}</time></td>
+            <td>
               <span class="au-wrap">
                 {whoText(e)}
                 {#if e.actor}<span class="au-quiet">{m.through({ name: partyName(e.actor) })}</span>{/if}
               </span>
             </td>
-            <td data-label={m.colObject()}>
+            <td>
               {#if e.object}
                 <span class="au-wrap">
                   <span class="au-quiet">{e.object.kind}</span>
@@ -148,7 +148,7 @@
                 </span>
               {/if}
             </td>
-            <td data-label={m.colOutcome()}>
+            <td class="state">
               <span class="au-wrap">
                 <span class="k-badge {outcomeTone(e.outcome)}">{outcomeText(e.outcome)}</span>
                 {#if (e.repeat_count ?? 1) > 1}

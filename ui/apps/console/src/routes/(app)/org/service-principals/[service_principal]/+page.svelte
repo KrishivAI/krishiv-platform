@@ -9,7 +9,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
@@ -33,9 +33,15 @@
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
   import Tokens from "#lib/tokens/Tokens.svelte";
+  import TextField from "#lib/agents/TextField.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const spId = $derived(page.params.service_principal ?? "");
+  const tab = $derived(page.url.searchParams.get("tab") === "trust-rules" ? "trust-rules" : "tokens");
+  const back = { href: resolve("/(app)/org/service-principals"), label: m.title() };
   const one = createQuery(() => servicePrincipalQuery(spId));
   const client = useQueryClient();
   const id = $props.id();
@@ -57,7 +63,6 @@
   let newName = $state("");
   let nameError = $state("");
   let stale = $state(false);
-  let nameInput: HTMLInputElement | undefined = $state();
   // Each opening of the form has its own number; a save carries the one it was sent from.
   let opened = 0;
   type Rename = { one: ServicePrincipal; name: string; form: number };
@@ -96,7 +101,7 @@
 
   const renameRefused = $derived(rename.isError ? nameRefusal(rename.error, rename.variables?.name ?? "") : undefined);
 
-  async function openRename() {
+  function openRename() {
     if (!s) return;
     base = s;
     newName = s.name;
@@ -105,20 +110,14 @@
     rename.reset();
     opened += 1;
     renaming = true;
-    await tick();
-    nameInput?.select();
   }
 
-  function submitRename(e: SubmitEvent) {
-    e.preventDefault();
+  function submitRename() {
     const from = base;
     if (!from) return;
     const problem = nameProblem(newName);
     nameError = problem ?? "";
-    if (problem) {
-      nameInput?.focus();
-      return;
-    }
+    if (problem) return;
     if (newName.trim() === from.name) {
       renaming = false;
       return;
@@ -177,44 +176,65 @@
 <svelte:head>
   <title>{s?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
+{#snippet tabs()}
+  {@const here = resolve("/(app)/org/service-principals/[service_principal]", { service_principal: spId })}
+  <a class="k-tab" href={here} aria-current={tab === "tokens" ? "page" : undefined}>{m.tokens()}</a>
+  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
+  <a class="k-tab" href="{here}?tab=trust-rules" aria-current={tab === "trust-rules" ? "page" : undefined}>
+    {m.trustRules()}
+  </a>
+{/snippet}
+
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
-    <a href={resolve("/(app)/org/service-principals")}>{m.title()}</a><span>{s?.name ?? ""}</span>
-  </nav>
   {#if missing}
-    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="key">
+    <PageHead title={m.notFoundTitle()} {back} />
+    <Empty heading={2} title={m.notFoundTitle()} body={m.notFoundBody()} icon="key">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/service-principals")}>
           {m.backToList()}
         </a>{/snippet}
     </Empty>
   {:else if forbidden}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <PageHead title={m.title()} {back} />
+    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if one.isError && !s}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <PageHead title={m.title()} {back} />
     <ErrorState error={one.error} onRetry={() => one.refetch()} />
   {:else if !s}
+    <PageHead title={m.title()} {back} />
     <Loading lines={5} />
   {:else}
-    <div class="obj-head">
-      <span class="ic" aria-hidden="true"><Icon name="key" /></span>
-      <div>
-        <h1>{s.name}</h1>
-        <div class="meta" role="group" aria-label={m.meta()}>
-          <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
-            {s.deactivated ? m.stateDeactivated() : m.stateActive()}
-          </span>
-          <span>{m.madeOn({ date: date.format(Date.parse(s.created_at)) })}</span>
-        </div>
-      </div>
-      <div class="actions">
-        {#if !renaming}<button class="k-btn" onclick={openRename}>{m.rename()}</button>{/if}
-        <button class="k-btn" disabled={remove.isPending} onclick={() => (deleteOpen = true)}>
-          {m.deleteOne()}
-        </button>
-      </div>
-    </div>
+    <PageHead
+      title={s.name}
+      {back}
+      lead={m.madeOn({ date: date.format(Date.parse(s.created_at)) })}
+      {tabs}
+      tabsLabel={m.views()}
+    >
+      {#snippet badge()}
+        <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
+          {s.deactivated ? m.stateDeactivated() : m.stateActive()}
+        </span>
+      {/snippet}
+      {#snippet actions()}
+        <button class="k-btn" onclick={openRename}>{m.rename()}</button>
+        <MoreMenu name={s.name}>
+          {#snippet items(close)}
+            <button
+              type="button"
+              role="menuitem"
+              class="danger"
+              disabled={remove.isPending}
+              onclick={() => {
+                close();
+                deleteOpen = true;
+              }}
+            >
+              {m.deleteOne()}
+            </button>
+          {/snippet}
+        </MoreMenu>
+      {/snippet}
+    </PageHead>
 
     <!-- A later read that fails leaves the page as it is: a secret in Tokens is shown only once. -->
     {#if one.isError}
@@ -229,45 +249,8 @@
       <!-- By the id it was sent for: the reset on a change of holder is not the only guard. -->
       <ErrorState error={remove.error} title={m.deleteFailed({ name: s.name, reason: reason(remove.error) })} />
     {/if}
-    {#if renaming}
-      <form class="k-card p-form stack" onsubmit={submitRename} aria-labelledby="{id}-r" novalidate>
-        <h2 id="{id}-r">{m.rename()}</h2>
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: s.name })}
-          </div>
-        {:else if renameRefused}
-          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-        <div class="k-field" class:k-field--error={nameError}>
-          <label for="{id}-name">{m.renameLabel()}</label>
-          <input
-            id="{id}-name"
-            class="k-input"
-            bind:this={nameInput}
-            bind:value={newName}
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid={nameError ? "true" : undefined}
-            aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-          />
-          <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-          {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
-        </div>
-        <div class="p-form-actions">
-          <button class="k-btn k-btn--primary" disabled={rename.isPending}>
-            {rename.isPending ? m.saving() : m.save()}
-          </button>
-          <button type="button" class="k-btn" disabled={rename.isPending} onclick={() => (renaming = false)}>
-            {m.cancel()}
-          </button>
-        </div>
-      </form>
-    {/if}
 
-    <section class="p-section" aria-labelledby="{id}-t">
+    <section class="p-section" aria-labelledby="{id}-t" hidden={tab !== "tokens"}>
       {#key s.id}
         <Tokens
           source={serviceTokens(s.id)}
@@ -294,13 +277,37 @@
       {/key}
     </section>
 
-    {#await import("#lib/trustrules/TrustRules.svelte")}
-      <Loading lines={3} />
-    {:then { default: TrustRules }}
-      {#key s.id}<TrustRules servicePrincipal={s} />{/key}
-    {:catch error}
-      <ErrorState {error} />
-    {/await}
+    <!-- Both tabs stay on the page: a secret or a rule's setup that was just made is still there on the way back. -->
+    <div hidden={tab !== "trust-rules"}>
+      {#await import("#lib/trustrules/TrustRules.svelte")}
+        <Loading lines={3} />
+      {:then { default: TrustRules }}
+        {#key s.id}<TrustRules servicePrincipal={s} />{/key}
+      {:catch error}
+        <ErrorState {error} />
+      {/await}
+    </div>
+
+    <FormDialog
+      bind:open={renaming}
+      title={m.rename()}
+      action={rename.isPending ? m.saving() : m.save()}
+      busy={rename.isPending}
+      onsubmit={submitRename}
+    >
+      {#snippet notice()}
+        {#if stale}
+          <div class="k-callout k-callout--warn" role="alert">
+            <Icon name="warn" />{m.renameStale({ name: s.name })}
+          </div>
+        {:else if renameRefused}
+          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
+        {:else if rename.isError}
+          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+        {/if}
+      {/snippet}
+      <TextField bind:value={newName} label={m.renameLabel()} help={m.nameHelp()} error={nameError} />
+    </FormDialog>
 
     <Confirm
       bind:open={deleteOpen}

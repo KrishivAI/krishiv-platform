@@ -101,56 +101,15 @@
     min-inline-size: 44px;
   }
 }
-/* Six columns do not fit a tablet: from 768 to 1023 px the list is cards too, as `.k-grid--cards` makes it below
-   768 px (the same rules, ui.css). */
+/* Six columns do not fit a tablet: from 768 to 1023 px the workspaces are left out, as on a phone (they are on the
+   person's page), and a long name or address wraps. */
 @media (min-width: 768px) and (max-width: 1023px) {
-  .p-list thead,
-  .p-list thead th {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-  }
-  .p-list,
-  .p-list tbody,
-  .p-list tr,
-  .p-list td {
-    display: block;
-    width: 100%;
-  }
-  .p-list tr {
-    padding: 12px 14px;
-    border-bottom: 1px solid var(--border);
-  }
-  .p-list tbody tr:last-child {
-    border-bottom: 0;
-  }
-  .p-list td {
-    height: auto;
-    border: 0;
-    padding: 2px 0;
-    white-space: normal;
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    text-align: right;
-  }
-  .p-list td::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font: 500 13px/20px var(--font-text);
-    text-align: left;
-  }
-  .p-list td.lead {
-    display: block;
-    text-align: left;
-    padding-bottom: 6px;
-  }
-  .p-list td.lead::before {
+  .p-list .wide {
     display: none;
+  }
+  .p-list td {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 .p-actions {

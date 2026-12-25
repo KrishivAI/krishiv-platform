@@ -190,27 +190,27 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards cp-table cp-table--policies">
+        <table class="k-grid k-grid--rows cp-table cp-table--policies">
           <thead>
             <tr>
               <th>{m.colSubject()}</th>
               <th>{m.colAllows()}</th>
-              <th>{m.colActions()}</th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each policies as p (p.id)}
               {@const kind = memberOf(p.subject)?.principal.kind}
               <tr>
-                <td class="lead" data-label={m.colSubject()}>
+                <td class="lead">
                   {nameOf(p)}{#if kind}<span class="cp-kind">{kindWord(kind)}</span>{/if}
                 </td>
-                <td data-label={m.colAllows()}>
+                <td>
                   <ul class="cp-rules">
                     {#each rules(p, order, locale()) as line (line)}<li>{line}</li>{/each}
                   </ul>
                 </td>
-                <td data-label={m.colActions()}>
+                <td class="acts">
                   <MoreMenu name={nameOf(p)}>
                     {#snippet items(close)}
                       <button

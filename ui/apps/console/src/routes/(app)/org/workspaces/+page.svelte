@@ -38,7 +38,7 @@
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-      <table class="k-grid k-grid--cards">
+      <table class="k-grid k-grid--rows">
         <thead>
           <tr>
             <th scope="col">{m.colName()}</th>
@@ -49,10 +49,10 @@
         <tbody>
           {#each list.data as w (w.id)}
             <tr>
-              <td class="lead" data-label={m.colName()}>
+              <td class="lead">
                 <a href={resolve("/(app)/org/workspaces/[ws]", { ws: w.id })}>{w.name}</a>
               </td>
-              <td data-label={m.colState()}><span class="k-badge {stateTone(w.state)}">{stateWord(w.state)}</span></td>
+              <td class="state"><span class="k-badge {stateTone(w.state)}">{stateWord(w.state)}</span></td>
               <td data-label={m.colCreated()}>{date.format(Date.parse(w.created_at))}</td>
             </tr>
           {/each}

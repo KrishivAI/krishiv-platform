@@ -66,7 +66,6 @@ export const lineError = (values: { line: string | number; text: string | number
 export const linesInvalid = (): string => msg("people", "linesInvalid", "Fix these lines first:");
 export const add = (values: { count: number }): string => plural("people", "add", {"one":"Invite {count} person","other":"Invite {count} people"} as { other: string }, values);
 export const adding = (values: { done: string | number; count: number }): string => msg("people", "adding", "Inviting {done} of {count}…", values);
-export const cancel = (): string => msg("people", "cancel", "Cancel");
 export const added = (values: { count: number }): string => plural("people", "added", {"one":"{count} person added. Send each their link now: we cannot show it again.","other":"{count} people added. Send each their link now: we cannot show it again."} as { other: string }, values);
 export const linkExpires = (values: { date: string | number }): string => msg("people", "linkExpires", "The links work once, until {date}.", values);
 export const linkLabel = (values: { name: string | number }): string => msg("people", "linkLabel", "Invitation link for {name}", values);

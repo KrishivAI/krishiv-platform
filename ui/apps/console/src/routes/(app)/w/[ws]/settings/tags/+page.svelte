@@ -153,24 +153,24 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards tg-table">
+        <table class="k-grid k-grid--rows tg-table">
           <thead>
             <tr>
               <th>{m.colKey()}</th>
               <th>{m.colValues()}</th>
               <th>{m.colOwner()}</th>
               <th>{m.colChanged()}</th>
-              <th>{m.colActions()}</th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each shown as t (t.id)}
               <tr>
-                <td class="lead" data-label={m.colKey()}>
+                <td class="lead">
                   <a href={resolve("/(app)/w/[ws]/settings/tags/[tag]", { ws, tag: t.id })}>{t.key}</a>
                   {#if t.description}<span class="tg-about">{t.description}</span>{/if}
                 </td>
-                <td data-label={m.colValues()}>
+                <td>
                   {#if t.allowed_values.length === 0}{m.noValues()}{:else}
                     <ul class="tg-values">
                       {#each t.allowed_values as v (v)}<li class="k-chip">{v}</li>{/each}
@@ -178,8 +178,8 @@
                   {/if}
                 </td>
                 <td data-label={m.colOwner()}>{ownerText(t)}</td>
-                <td data-label={m.colChanged()}>{date.format(Date.parse(t.updated_at))}</td>
-                <td data-label={m.colActions()}>
+                <td class="wide">{date.format(Date.parse(t.updated_at))}</td>
+                <td class="acts">
                   <MoreMenu name={t.key}>
                     {#snippet items(close)}
                       <button

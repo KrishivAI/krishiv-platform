@@ -413,15 +413,15 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards p-list">
+        <table class="k-grid k-grid--rows p-list">
           <thead>
             <tr>
               <th>{m.colName()}</th>
               <th>{m.colState()}</th>
               <th>{m.colTeams()}</th>
-              <th>{m.colWorkspaces()}</th>
+              <th class="wide">{m.colWorkspaces()}</th>
               <th>{m.colSignIn()}</th>
-              <th><span class="sr-only">{m.colActions()}</span></th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -429,7 +429,7 @@
               {@const tone = stateTone(p.state)}
               {@const self = p.id === me.data?.id}
               <tr>
-                <td class="lead" data-label={m.colName()}>
+                <td class="lead">
                   <span class="p-who">
                     <span>
                       <a href={resolve("/(app)/org/people/[person]", { person: p.id })}>{p.name}</a>{#if self}<span
@@ -441,7 +441,7 @@
                     <span class="p-email">{p.email}</span>
                   </span>
                 </td>
-                <td data-label={m.colState()}>
+                <td class="state">
                   <span class="p-badges">
                     <span class="k-badge {tone === 'plain' ? 'k-badge--nodot' : `k-badge--${tone}`}">
                       {stateWord(p.state)}
@@ -450,7 +450,7 @@
                   </span>
                 </td>
                 <td data-label={m.colTeams()}>{teamsText(p)}</td>
-                <td data-label={m.colWorkspaces()}>
+                <td class="wide" data-label={m.colWorkspaces()}>
                   {#if p.workspaces.length > 0}
                     <ul class="p-roles">
                       {#each workspaceRoles(p) as w (w)}<li>{w}</li>{/each}
@@ -458,7 +458,7 @@
                   {/if}
                 </td>
                 <td data-label={m.colSignIn()}>{lastSignIn(p, now, date)}</td>
-                <td data-label={m.colActions()}>
+                <td class="acts">
                   {#if hasActions(p)}
                     <MoreMenu name={p.name}>
                       {#snippet items(close)}

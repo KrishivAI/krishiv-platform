@@ -1,0 +1,3 @@
+- Changed: The organization and workspace settings pages share one layout: a line under the title says what the page is for, create forms open in a dialog, and Delete is in the "More actions" menu.
+- Changed: On a phone, the lists of people, teams, workspaces, service principals, agents, flags, tags, secrets and webhooks show each entry in two lines instead of a tall card.
+- Changed: Long settings pages are split into tabs: Backups, and the page of a service principal (Tokens, Trust rules).

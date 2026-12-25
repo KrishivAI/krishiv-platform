@@ -13,6 +13,7 @@
   import { peopleQuery } from "#lib/people/state.ts";
   import { servicePrincipalsQuery } from "#lib/serviceprincipals/model.ts";
   import { meQuery } from "#lib/session.ts";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const me = createQuery(() => meQuery());
   // Only for the names the Person field offers: the search works without them.
@@ -31,12 +32,7 @@
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.orgIntro()}</p>
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={m.orgIntro()} help={m.orgHelp()} />
   <Trail
     scope="/org"
     read={orgPage}

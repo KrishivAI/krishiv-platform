@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("serviceprincipals", { "en-XA": () => import("./serviceprincipals.en-XA.json") });
 
 export const title = (): string => msg("serviceprincipals", "title", "Service principals");
-export const intro = (values: { count: number }): string => plural("serviceprincipals", "intro", {"one":"For programs, jobs and tools that act on their own. {count} service principal in the organization.","other":"For programs, jobs and tools that act on their own. {count} service principals in the organization."} as { other: string }, values);
+export const intro = (values: { count: number }): string => plural("serviceprincipals", "intro", {"one":"{count} service principal, for programs, jobs and tools that act on their own.","other":"{count} service principals, for programs, jobs and tools that act on their own."} as { other: string }, values);
 export const newOne = (): string => msg("serviceprincipals", "newOne", "New service principal");
 export const formTitle = (): string => msg("serviceprincipals", "formTitle", "New service principal");
 export const nameLabel = (): string => msg("serviceprincipals", "nameLabel", "Name");
@@ -17,7 +17,6 @@ export const nameTaken = (values: { name: string | number }): string => msg("ser
 export const create = (): string => msg("serviceprincipals", "create", "Make service principal");
 export const creating = (): string => msg("serviceprincipals", "creating", "Making…");
 export const createFailed = (values: { reason: string | number }): string => msg("serviceprincipals", "createFailed", "The service principal was not made: {reason}", values);
-export const cancel = (): string => msg("serviceprincipals", "cancel", "Cancel");
 export const search = (): string => msg("serviceprincipals", "search", "Find a service principal");
 export const searchPlaceholder = (): string => msg("serviceprincipals", "searchPlaceholder", "Service principal name");
 export const listLabel = (): string => msg("serviceprincipals", "listLabel", "Service principals");
@@ -32,8 +31,6 @@ export const noneMatchTitle = (): string => msg("serviceprincipals", "noneMatchT
 export const noneMatchBody = (): string => msg("serviceprincipals", "noneMatchBody", "Try another name, or clear the search.");
 export const forbiddenTitle = (): string => msg("serviceprincipals", "forbiddenTitle", "Only organization admins manage service principals");
 export const forbiddenBody = (): string => msg("serviceprincipals", "forbiddenBody", "Ask an organization admin to make or change one.");
-export const crumbs = (): string => msg("serviceprincipals", "crumbs", "Breadcrumbs");
-export const meta = (): string => msg("serviceprincipals", "meta", "About this service principal");
 export const madeOn = (values: { date: string | number }): string => msg("serviceprincipals", "madeOn", "Made {date}", values);
 export const rename = (): string => msg("serviceprincipals", "rename", "Rename");
 export const renameLabel = (): string => msg("serviceprincipals", "renameLabel", "New name");
@@ -56,3 +53,5 @@ export const tokensEmptyBody = (): string => msg("serviceprincipals", "tokensEmp
 export const notFoundTitle = (): string => msg("serviceprincipals", "notFoundTitle", "No such service principal");
 export const notFoundBody = (): string => msg("serviceprincipals", "notFoundBody", "It may have been deleted, or the link is wrong.");
 export const backToList = (): string => msg("serviceprincipals", "backToList", "All service principals");
+export const views = (): string => msg("serviceprincipals", "views", "Views of the service principal");
+export const trustRules = (): string => msg("serviceprincipals", "trustRules", "Trust rules");

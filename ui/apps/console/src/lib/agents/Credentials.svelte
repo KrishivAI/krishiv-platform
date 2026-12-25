@@ -126,7 +126,7 @@
 </script>
 
 <div class="t-head">
-  <h2 class="a-head">{m.credentials()}<HelpTip topic={m.credentials()} help={m.credentialsIntro()} /></h2>
+  <h2 class="t-title">{m.credentials()}<HelpTip topic={m.credentials()} help={m.credentialsIntro()} /></h2>
   {#if !full}
     <button class="k-btn k-btn--sm" disabled={!list.data || !me.data} onclick={openForm}>
       <Icon name="plus" />{m.newCredential()}
@@ -271,11 +271,6 @@
 </Confirm>
 
 <style>
-  .a-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-  }
   /* Between the cards (under 768 px) and 1024 px the table must fit beside the menu: the id wraps. */
   @media (min-width: 768px) and (max-width: 1023px) {
     .c-id {

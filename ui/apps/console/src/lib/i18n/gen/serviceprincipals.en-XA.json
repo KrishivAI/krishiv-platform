@@ -1,8 +1,8 @@
 {
   "title": "[Šérvîçé prîñçîpálš ······]",
   "intro": {
-    "one": "[För prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. {count} šérvîçé prîñçîpál îñ thé örgáñîzátîöñ. ······································]",
-    "other": "[För prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. {count} šérvîçé prîñçîpálš îñ thé örgáñîzátîöñ. ······································]"
+    "one": "[{count} šérvîçé prîñçîpál, för prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. ······························]",
+    "other": "[{count} šérvîçé prîñçîpálš, för prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. ······························]"
   },
   "newOne": "[Ñéw šérvîçé prîñçîpál ·······]",
   "formTitle": "[Ñéw šérvîçé prîñçîpál ·······]",
@@ -13,7 +13,6 @@
   "create": "[Máké šérvîçé prîñçîpál ·······]",
   "creating": "[Mákîñg… ·]",
   "createFailed": "[Thé šérvîçé prîñçîpál wáš ñöt mádé: {reason} ················]",
-  "cancel": "[Çáñçél ·]",
   "search": "[Fîñd á šérvîçé prîñçîpál ········]",
   "searchPlaceholder": "[Šérvîçé prîñçîpál ñámé ·······]",
   "listLabel": "[Šérvîçé prîñçîpálš ······]",
@@ -28,8 +27,6 @@
   "noneMatchBody": "[Trý áñöthér ñámé, ör çléár thé šéárçh. ··············]",
   "forbiddenTitle": "[Öñlý örgáñîzátîöñ ádmîñš máñágé šérvîçé prîñçîpálš ··················]",
   "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö máké ör çháñgé öñé. ··················]",
-  "crumbs": "[Bréádçrümbš ···]",
-  "meta": "[Åböüt thîš šérvîçé prîñçîpál ··········]",
   "madeOn": "[Mádé {date} ···]",
   "rename": "[Réñámé ·]",
   "renameLabel": "[Ñéw ñámé ··]",
@@ -51,5 +48,7 @@
   "tokensEmptyBody": "[Máké öñé för thé prögrám thát šîgñš îñ áš thîš šérvîçé prîñçîpál. ························]",
   "notFoundTitle": "[Ñö šüçh šérvîçé prîñçîpál ········]",
   "notFoundBody": "[Ît máý hávé bééñ délétéd, ör thé lîñk îš wröñg. ·················]",
-  "backToList": "[Åll šérvîçé prîñçîpálš ·······]"
+  "backToList": "[Åll šérvîçé prîñçîpálš ·······]",
+  "views": "[Vîéwš öf thé šérvîçé prîñçîpál ··········]",
+  "trustRules": "[Trüšt rüléš ···]"
 }

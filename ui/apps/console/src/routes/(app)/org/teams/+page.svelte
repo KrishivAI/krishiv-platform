@@ -107,7 +107,7 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th>{m.colTeam()}</th>
@@ -119,7 +119,7 @@
           <tbody>
             {#each shown as t (t.id)}
               <tr>
-                <td class="lead" data-label={m.colTeam()}>
+                <td class="lead">
                   <a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a>
                 </td>
                 <td data-label={m.colPeople()}>{t.member_count}</td>
@@ -130,7 +130,7 @@
                     </ul>
                   {/if}
                 </td>
-                <td data-label={m.colCreated()}>{date.format(Date.parse(t.created_at))}</td>
+                <td class="wide">{date.format(Date.parse(t.created_at))}</td>
               </tr>
             {/each}
           </tbody>

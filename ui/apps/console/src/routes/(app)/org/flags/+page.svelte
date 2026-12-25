@@ -77,7 +77,7 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th>{m.colFlag()}</th>
@@ -92,17 +92,17 @@
               {@const state = stateOf(f)}
               {@const value = defaultOf(f)}
               <tr>
-                <td class="lead" data-label={m.colFlag()}>
+                <td class="lead">
                   <a href={resolve("/(app)/org/flags/[flag]", { flag: f.key })}>{f.key}</a>
                 </td>
-                <td data-label={m.description()}>{f.description ?? ""}</td>
-                <td data-label={m.colState()}>
+                <td class="wide">{f.description ?? ""}</td>
+                <td class="state">
                   <span class="k-badge {state === 'active' ? 'k-badge--ok' : 'k-badge--nodot'}">
                     {stateWord(state)}
                   </span>
                 </td>
                 <td data-label={m.colDefault()}>{value === null ? "" : valueWord(value)}</td>
-                <td data-label={m.colRules()}>{f.rules.length > 0 ? m.ruleCount({ count: f.rules.length }) : ""}</td>
+                <td>{f.rules.length > 0 ? m.ruleCount({ count: f.rules.length }) : ""}</td>
               </tr>
             {/each}
           </tbody>

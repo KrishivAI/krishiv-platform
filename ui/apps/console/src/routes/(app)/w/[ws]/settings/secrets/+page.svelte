@@ -170,29 +170,29 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards se-table">
+        <table class="k-grid k-grid--rows se-table">
           <thead>
             <tr>
               <th>{m.colName()}</th>
               <th>{m.colUse()}</th>
               <th>{m.colOwner()}</th>
               <th>{m.colReplaced()}</th>
-              <th>{m.colActions()}</th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each shown as s (s.id)}
               <tr>
-                <td class="lead" data-label={m.colName()}>
+                <td class="lead">
                   {s.full_name}
                   {#if s.comment}<span class="se-comment">{s.comment}</span>{/if}
                 </td>
-                <td data-label={m.colUse()}>{useText(s)}</td>
+                <td>{useText(s)}</td>
                 <td data-label={m.colOwner()}>{s.owner}</td>
                 <td data-label={m.colReplaced()}>
                   {s.rotated_at ? date.format(Date.parse(s.rotated_at)) : m.never()}
                 </td>
-                <td data-label={m.colActions()}>
+                <td class="acts">
                   <MoreMenu name={s.full_name}>
                     {#snippet items(close)}
                       <button
