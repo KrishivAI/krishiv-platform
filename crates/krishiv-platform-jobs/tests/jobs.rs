@@ -2681,7 +2681,7 @@ async fn the_right_to_read_the_volume_is_asked_at_the_save_and_at_every_fire()
 }
 
 #[tokio::test]
-async fn a_file_joins_no_queued_run_whose_principal_may_not_read_the_volume()
+async fn a_file_waits_for_a_queued_run_to_start_when_its_principal_may_not_read_the_volume()
 -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let volumes = OneVolume::new();

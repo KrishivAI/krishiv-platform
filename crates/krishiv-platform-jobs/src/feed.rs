@@ -15,8 +15,8 @@
 //! and the wanted files wait in the trigger's `feed_pending`. The trigger starts at most one run in its
 //! `min_interval_seconds`. The right to read the volume is asked at every start: when it is lost there is one
 //! `skipped` run, with no file, and the files are dropped until it is back. While only the principal of a run that
-//! has not started may not read, the files wait for that run to start, and then start their own. Files whose event was removed unread,
-//! after a stop of a day, leave one `skipped` run with the reason `events_removed` and the time.
+//! has not started may not read, the files wait for that run to start, and then start their own. Files whose event
+//! was removed unread, after a stop of a day, leave one `skipped` run with the reason `events_removed` and the time.
 //!
 //! **How far back.** [`FeedHold`] keeps the events a trigger has still to read, up to the outbox's
 //! [`KEEP_AT_MOST`]. Events older than that, after a stop as long, start
@@ -558,7 +558,8 @@ async fn start_files(
         changed |= pending.take().is_some();
     } else {
         let queued = queued_run(tx, key).await?.map(|q| q.run_as);
-        // The interval first, so an unreadable volume is not asked about, or written down, at every pass.
+        // The interval first, so an unreadable volume is not asked about, or written down, at every pass. A run that
+        // waits takes files at any time, so while one does the volume is asked about at every pass, held files included.
         if queued.is_some() || !too_soon(tx, key, watching.interval).await? {
             // Asked at every start, for the principal the run would act as: the right may be gone since the save. A
             // run that waits keeps the principal it was made with, which the job may no longer have. When only that
