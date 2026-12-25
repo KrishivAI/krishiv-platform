@@ -632,6 +632,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(system_health_entries());
     entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
     entries
 }
@@ -993,6 +994,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
+    let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
+    let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
         commits,
         bundle,
