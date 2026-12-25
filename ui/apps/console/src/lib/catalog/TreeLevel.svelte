@@ -9,13 +9,20 @@
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import SupportId from "#lib/states/SupportId.svelte";
+  import TreeNote from "./TreeNote.svelte";
 
   type Page = { items: T[]; next_page_token?: string | null };
   let {
+    level: depth,
+    parent = "",
     query,
     item,
     empty = m.treeEmpty(),
   }: {
+    /** The depth of this level's rows (1 = top). */
+    level: number;
+    /** The key of the row that opens this level; none for the top. */
+    parent?: string;
     /** The level's infinite-query options (queries.ts), read only once this level is shown. */
     query: Parameters<
       typeof createInfiniteQuery<Page, Error, InfiniteData<Page>, readonly unknown[], string | undefined>
@@ -35,11 +42,11 @@
 {#if level.isPending}
   <li class="k-tree-note" role="none">{m.treeLoading()}</li>
 {:else if level.isError && items.length === 0}
-  <li class="k-tree-note err" role="none">
+  <TreeNote key={`n:${parent}`} level={depth} error>
     {m.treeError()}
     <button type="button" class="k-btn k-btn--sm k-btn--ghost" onclick={() => level.refetch()}>{m.treeRetry()}</button>
     {#if supportId}<SupportId id={supportId} />{/if}
-  </li>
+  </TreeNote>
 {:else if items.length === 0 && !level.hasNextPage && !level.isFetchNextPageError}
   <!-- A page may hold no rows the caller can see while a later one does: Empty only once no page is left. -->
   <li class="k-tree-note" role="none">{empty}</li>
@@ -49,7 +56,7 @@
        its pages (keyset paging); Svelte checks duplicate keys only in development. -->
   {#each items as it (it.id)}{@render item(it)}{/each}
   {#if level.isFetchNextPageError}
-    <li class="k-tree-note err" role="none">
+    <TreeNote key={`n:${parent}`} level={depth} error>
       {m.treeError()}
       <button
         type="button"
@@ -60,9 +67,9 @@
         {m.treeRetry()}
       </button>
       {#if supportId}<SupportId id={supportId} />{/if}
-    </li>
+    </TreeNote>
   {:else if level.hasNextPage}
-    <li class="k-tree-note" role="none">
+    <TreeNote key={`n:${parent}`} level={depth}>
       <button
         type="button"
         class="k-btn k-btn--sm k-btn--ghost"
@@ -71,6 +78,6 @@
       >
         {m.treeShowMore()}
       </button>
-    </li>
+    </TreeNote>
   {/if}
 {/if}

@@ -39,7 +39,8 @@
   {:else if state === "installed" || state === "present"}
     <p role="status"><Icon name="check" small /> {state === "installed" ? m.sampleInstalled() : m.samplePresent()}</p>
     <p>{m.sampleQuery()}</p>
-    <pre class="k-code">{SAMPLE_QUERY}</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="k-code" tabindex="0" role="region" aria-label={m.sampleQuery()}>{SAMPLE_QUERY}</pre>
   {:else}
     {#if state === "failed"}<ErrorState error={failure} title={m.sampleFailed()} />{/if}
     {#if state === "unknown"}<ErrorState error={operation.error} title={m.sampleUnknown()} />{/if}

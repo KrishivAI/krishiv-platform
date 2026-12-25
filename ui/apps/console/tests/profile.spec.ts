@@ -39,7 +39,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
     "MacBook Touch ID",
     "Sep 1, 2026",
     /^Nov 28, 2026, /,
-    "Remove",
+    /^Rename\s*Remove$/,
   ]);
   await expect(passkeys.nth(2).getByRole("cell").nth(2)).toHaveText("Never");
   const sessions = page.getByRole("region", { name: "Your sessions" }).getByRole("row");
@@ -61,6 +61,42 @@ test("Remove asks once, naming the passkey, then deletes it and reads the list a
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("YubiKey 5C removed.");
   expect(sent(stubs, "DELETE", "/api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34c")).toHaveLength(1);
+  await expect.poll(() => sent(stubs, "GET", "/api/v1/me/credentials").length).toBeGreaterThan(reads);
+});
+
+test("Rename sends the passkey's new name, and the list shows it", async ({ page }) => {
+  const stubs = await open(page);
+  const path = "/api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34c:rename";
+  await answerWith(
+    page,
+    "POST",
+    path,
+    { status: 503, json: ERROR("unavailable") },
+    { json: { id: "cred_01jde6x3rgf8xsrbaebxn7q34c", kind: "passkey", name: "Desk key", created_at: NOW } },
+  );
+  const opener = page.getByRole("button", { name: "Rename YubiKey 5C" });
+  await opener.click();
+  const dialog = page.getByRole("dialog", { name: "Rename YubiKey 5C" });
+  const name = dialog.getByRole("textbox");
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(name).toHaveValue("YubiKey 5C");
+  await fitsEverywhere(page, dialog, { modal: true });
+  // An empty name cannot be saved, and saving the name it has closes the dialog without a call.
+  await name.fill("  ");
+  await expect(save).toBeDisabled();
+  await name.fill("YubiKey 5C");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent(stubs, "POST", path)).toEqual([]);
+  await opener.click();
+  await name.fill("  Desk key ");
+  // A refusal keeps the dialog and what was typed.
+  await save.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(name).toHaveValue("  Desk key ");
+  const reads = sent(stubs, "GET", "/api/v1/me/credentials").length;
+  expect(await bodyOf(page, path, () => save.click())).toEqual({ name: "Desk key" });
+  await expect(dialog).toHaveCount(0);
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me/credentials").length).toBeGreaterThan(reads);
 });
 

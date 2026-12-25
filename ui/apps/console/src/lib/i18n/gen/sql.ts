@@ -26,6 +26,15 @@ export const idleTitle = (): string => msg("sql", "idleTitle", "Run a query to s
 export const starterTouch = (): string => msg("sql", "starterTouch", "-- Write a query, then tap Run.\nSELECT current_date() AS today, current_user() AS me");
 export const idleBodyTouch = (): string => msg("sql", "idleBodyTouch", "Results show here. Tap a name in the catalog, then Insert, to put it in the query.");
 export const idleBody = (): string => msg("sql", "idleBody", "Results show here. Ctrl Enter runs the statement, or the selected text when there is one. Double-click a name in the catalog to put it in the query.");
+export const earlyBody = (): string => msg("sql", "earlyBody", "Reading the list of computes. The query runs as soon as it is there.");
+export const earlyCancel = (): string => msg("sql", "earlyCancel", "Do not run it");
+export const lastTitle = (): string => msg("sql", "lastTitle", "Your last query here");
+export const lastStarted = (values: { time: string | number }): string => msg("sql", "lastStarted", "Started {time}", values);
+export const lastShow = (): string => msg("sql", "lastShow", "Show its result");
+export const lastText = (): string => msg("sql", "lastText", "Open its text");
+export const lastGone = (): string => msg("sql", "lastGone", "Its result is no longer kept. Open its text to run it again.");
+export const lastShowFailed = (): string => msg("sql", "lastShowFailed", "The result could not be read. Try again.");
+export const lastTextFailed = (): string => msg("sql", "lastTextFailed", "The text could not be opened. Try again.");
 export const submitting = (): string => msg("sql", "submitting", "Sending the statement");
 export const startingCompute = (values: { compute: string | number; seconds: string | number }): string => msg("sql", "startingCompute", "Starting {compute}, about {seconds} s", values);
 export const startingComputeNoTime = (values: { compute: string | number }): string => msg("sql", "startingComputeNoTime", "Starting {compute}", values);
