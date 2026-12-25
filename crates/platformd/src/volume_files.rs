@@ -66,6 +66,7 @@ use crate::object_store::{
 };
 use crate::s3_transport::StoreTransport;
 use crate::serve::{ServeConfig, ServeError, log, step};
+use crate::volume_access::PublicCheck;
 use crate::volume_access::volume_check;
 
 /// The waits between two tries to make the bucket, or to probe the STS: the first, doubled up to the second.
@@ -263,7 +264,8 @@ where
     S: Clone + Send + Sync + 'static,
     B: StorageBackend + 'static,
 {
-    let mut files = Files::new(store.clone(), Arc::clone(&backend));
+    let holds = Arc::new(PublicCheck::new(store));
+    let mut files = Files::new(store.clone(), Arc::clone(&backend), holds);
     if let Some(client) = client {
         files = files.with_keys(client);
     }

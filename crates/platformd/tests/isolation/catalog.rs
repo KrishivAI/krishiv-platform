@@ -120,7 +120,11 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
         ));
     // Nothing here reaches the store: a folder gives no URL of a file that is there (`409`).
     let backend = Arc::new(FolderBackend::new("/nonexistent/krishiv-isolation"));
-    let files = Files::new(w.db.store.clone(), backend);
+    let files = Files::new(
+        w.db.store.clone(),
+        backend,
+        Arc::new(platformd::volume_access::PublicCheck::new(&w.db.store)),
+    );
     w.app = mount_files(router, &files)?.finish(api, FrameConfig::default())?;
 
     let volumes = [
