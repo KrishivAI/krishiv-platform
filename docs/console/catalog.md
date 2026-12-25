@@ -13,6 +13,12 @@ use. Something you have no access to is not shown, and opening its address says 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
 for example `main.sales.orders`.
 
+> **Draft.** A compute learns which catalogs there are when it starts. To use a new catalog in SQL on a compute that was
+> already running, [stop and start the compute](computes-and-cost.md#start-stop-and-delete). SQL can only use a catalog
+> whose name has the letters a to z (upper or lower case), digits and `_`, and does not start with a digit. The names
+> `spark_catalog`, `system`, `delegation` and `vended` do not work either. A catalog with another name, such as one with
+> a hyphen, is listed here, but no statement finds it.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/table-dark.png">
   <img src="../assets/console/catalog/table-light.png" alt="The page of the table samples.tpch.customer on its Columns tab, with the name and type of eight columns. The other tabs are Sample, Details, History, Branches and Grants.">

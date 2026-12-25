@@ -69,13 +69,17 @@ From the time you set, new requests are refused and the grant is no longer liste
 
 | What | When it stops |
 |---|---|
-| Decisions on API routes, statements and the Iceberg catalog | at `expires_at` |
+| Decisions on API routes and the Iceberg catalog | at `expires_at` |
+| A new statement on a compute that read the same table just before | up to about 30 seconds later: the compute keeps what it knows about a table for that long |
 | A compute that checked `RUN` for you just before | up to 30 seconds later |
 | Whatever reacts to a removed grant, and the `grant.expire` audit record | about a minute later |
 | A storage key that was already handed out | at its own end, at most 15 minutes later |
 | A statement that is running | when it finishes |
 | A notebook or Python session, when the grant gave the right to run it | when its sandbox is stopped, about a minute later |
 | A streaming query that is running | not by itself: stop it yourself |
+
+A grant that you remove stops in the same way: a new statement on a compute may still read the table for up to about
+30 seconds.
 
 What the grantee made in the meantime stays theirs. An edit that sends the `ETag` it read before the end can get one
 `412` after it: read the grants again.
@@ -107,6 +111,18 @@ A role is a named set of grants. A role has no end: it holds until someone chang
 |---|---|---|
 | `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. An agent's role is not set there: it is a `viewer` of each workspace it is admitted to, until it is removed. |
 | `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. An active person needs a credential that `sign_in.methods` accepts first; without one the call is `409 KRISHIV_ADMINS_WOULD_LOSE_ACCESS`. |
+
+What the roles of a workspace give:
+
+| Role | Gives |
+|---|---|
+| `viewer` | `USE` on the workspace and its catalogs, except foreign ones, and `RUN` on the computes |
+| `operator` | The same, `RUN` on jobs, and `CREATE CATALOG`, `CREATE COMPUTE` and `CREATE JOB` |
+| `admin` | `MANAGE` on the workspace, and so every verb except `RUN CODE`, and `WRITE` in a foreign catalog |
+
+> **Draft.** Making a saved query, a dashboard or an alert takes the role `admin` for now, and a grant does not change
+> that yet. A branch of the whole workspace needs `CREATE BRANCH` on the workspace, which can be granted: send
+> `"verbs": ["CREATE"]` and `"kind": "branch"`, with `object` and `grantee` as for any grant.
 
 ## Members of a workspace
 
