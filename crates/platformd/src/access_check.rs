@@ -24,8 +24,10 @@
 //! **With `grant: true`** an allowed session gets a grant (`crate::session_grants`), and the answer names the principal
 //! for both kinds and what the request sent of `actor`, `delegated_by` and `acting_app`, refused or not. A principal
 //! known here that is deactivated, deleted or gone from the workspace is then `deactivated`. The token of a `program`
-//! session whose grant is known was checked at its open and is not checked again. Without `grant: true` the answer is
-//! what it was before there were grants.
+//! session whose grant is known was checked at its open and is not checked again, nor named in a record: a client's
+//! token ends long before its session. What the token came from is checked instead, there and at every renewal: the
+//! person's sign-in to the client, with MCP on in the workspace ([`is_signed_in`]). Without `grant: true` the answer
+//! is what it was before there were grants.
 //!
 //! `groups` is empty: the store has no groups of a principal yet. The role is always `user`.
 
@@ -45,7 +47,9 @@ use krishiv_platform_mcp::internal::MCP_ROLE;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, OrgId, PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, McpClientId, OrgId, PlatformId as _, WorkspaceId,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -172,7 +176,8 @@ pub enum AccessReason {
     NoRun,
     /// No active principal, or not proven in a way `platformd` takes.
     UnknownSubject,
-    /// The token is unknown, revoked or expired, or MCP is off.
+    /// The token is unknown, revoked or expired, or MCP is off. Of a session whose grant is known: the person's
+    /// sign-in to the client has ended, or MCP is off.
     TokenNotLive,
     /// The token belongs to another client.
     ActorMismatch,
@@ -395,22 +400,28 @@ impl SessionAccess {
             Named::Ended(id) => return refused(AccessReason::Deactivated, Some(id)),
             Named::Unknown => return refused(AccessReason::UnknownSubject, None),
         };
-        let jti = program.map(|(_, jti, _)| jti);
         // Allowed for the grant the session has, not for its token.
         let mut known = false;
+        // The token a refusal's record names: only one that was checked.
+        let mut checked = None;
         if let Some((actor, jti, _)) = program {
             known = match &bound {
                 Some(bound) => bound.is_known(&mut tx, principal).await?,
                 None => false,
             };
-            if !known
-                && let Some(reason) = token_refusal(&mut tx, member, principal, actor, jti).await?
-            {
+            let refusal = if known {
+                (!is_signed_in(&mut tx, member, principal, actor).await?)
+                    .then_some(AccessReason::TokenNotLive)
+            } else {
+                checked = Some(jti);
+                token_refusal(&mut tx, member, principal, actor, jti).await?
+            };
+            if let Some(reason) = refusal {
                 return refused(reason, Some(principal));
             }
         }
         let decision = self
-            .decide(&mut tx, principal, recorder, jti, member, compute)
+            .decide(&mut tx, principal, recorder, checked, member, compute)
             .await?;
         if !matches!(decision, RunDecision::Allowed { .. }) {
             let left = match &bound {
@@ -602,6 +613,36 @@ async fn token_refusal(
         Some(client) if client != actor => Some(AccessReason::ActorMismatch),
         Some(_) => None,
     })
+}
+
+/// Whether `principal` is still signed in to the client `actor` in the member's workspace, with MCP on there: what a
+/// session of kind `program` rests on once it is open. Ending the sign-in deletes its consent.
+pub(crate) async fn is_signed_in(
+    tx: &mut TenantTx,
+    member: &TokenCaller,
+    principal: Uuid,
+    actor: &str,
+) -> Result<bool, ApiError> {
+    // A sign-in is always to a registered client.
+    let Ok(client) = actor.parse::<McpClientId>() else {
+        return Ok(false);
+    };
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM oauth_consents c \
+         JOIN workspaces w ON w.org_id = c.org_id AND w.id = c.workspace_id \
+         LEFT JOIN workspace_agent_settings s \
+           ON s.org_id = c.org_id AND s.workspace_id = c.workspace_id \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.principal_id = $3 AND c.client_id = $4 \
+           AND c.redeemed_at IS NOT NULL AND c.expires_at > now() \
+           AND w.deleted_at IS NULL AND coalesce(s.mcp_enabled, true))",
+    )
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(principal)
+    .bind(client.as_uuid())
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| failure(&StoreError::Database(e)))
 }
 
 fn not_this_compute() -> ApiError {

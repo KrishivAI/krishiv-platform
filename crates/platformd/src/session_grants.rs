@@ -12,9 +12,11 @@
 //! **Opening again** with the same binding replaces the grant at once. A session id bound to someone else is `409`,
 //! until [`SESSION_GRANT_KEPT`] has passed since its last renewal.
 //!
-//! **A renewal** decides again: the principal's state, then `RUN` (a refusal is counted and recorded as at an open),
-//! then the grant. It keeps the id, so it can be repeated. A refused renewal changes nothing: the compute closes the
-//! session. After [`SESSION_GRANT_KEPT`] without one the grant is unknown, whether or not its row is swept yet.
+//! **A renewal** decides again: the principal's state, then, for a session with an `actor`, that the person is still
+//! signed in to that client with MCP on ([`is_signed_in`]), then `RUN`, then the grant. A refusal for the state or for
+//! `RUN` is counted and recorded, as a refused `RUN` is at an open. It keeps the id, so it can be repeated. A refused
+//! renewal changes nothing: the compute closes the session. After [`SESSION_GRANT_KEPT`] without one the grant is
+//! unknown, whether or not its row is swept yet.
 //!
 //! **A close** ends the session's grant whichever id it names, and is `204` for a session nobody knows.
 //!
@@ -42,7 +44,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::access_check::{
-    AccessAnswer, AccessPrincipal, AccessReason, BODY_LIMIT, SessionAccess, member_of,
+    AccessAnswer, AccessPrincipal, AccessReason, BODY_LIMIT, SessionAccess, is_signed_in, member_of,
 };
 use crate::act_as::principal_uuid;
 use crate::statement_access::{commit, failure};
@@ -433,9 +435,21 @@ impl SessionAccess {
             |reason, principal| Ok(bound.answer(AccessAnswer::refused(reason), principal));
         let principal = match bound.named(&mut tx, &request.subject.name).await? {
             Named::Active(id) => id,
-            Named::Ended(id) => return refused(AccessReason::Deactivated, Some(id)),
+            Named::Ended(id) => {
+                // Nobody inactive holds `RUN`: this writes the refusal's record.
+                self.decide(&mut tx, id, recorder, None, member, compute)
+                    .await?;
+                commit(tx, true).await?;
+                return refused(AccessReason::Deactivated, Some(id));
+            }
             Named::Unknown => return refused(AccessReason::UnknownSubject, None),
         };
+        // Only a session of kind `program` has an actor.
+        if let Some(actor) = &request.actor
+            && !is_signed_in(&mut tx, member, principal, actor).await?
+        {
+            return refused(AccessReason::TokenNotLive, Some(principal));
+        }
         let decision = self
             .decide(&mut tx, principal, recorder, None, member, compute)
             .await?;
