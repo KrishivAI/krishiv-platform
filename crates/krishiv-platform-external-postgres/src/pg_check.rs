@@ -183,10 +183,7 @@ pub fn assess(facts: Facts) -> Check {
 /// # Errors
 /// The [`Reason`] of the statement that failed.
 pub async fn check(client: &Client, statement_timeout: Duration) -> Result<Check, Reason> {
-    // Zero would be no limit.
-    let millis = statement_timeout.as_millis().clamp(1, 2_147_483_647);
-    let begin = format!("BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = {millis}");
-    run(client, &begin).await?;
+    run(client, &begin(statement_timeout)).await?;
     let server = row(client, SERVER).await?;
     let role = row(client, ROLE).await?;
     let access = row(client, ACCESS).await?;
@@ -217,7 +214,18 @@ pub async fn check(client: &Client, statement_timeout: Duration) -> Result<Check
     }))
 }
 
-async fn run(client: &Client, sql: &str) -> Result<(), Reason> {
+/// Opens the transaction the statements run in. The search path is pinned, so that no function or operator of the
+/// customer's stands in for one the statements call.
+pub(crate) fn begin(statement_timeout: Duration) -> String {
+    // Zero would be no limit.
+    let millis = statement_timeout.as_millis().clamp(1, 2_147_483_647);
+    format!(
+        "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = {millis}; \
+         SET LOCAL search_path = pg_catalog"
+    )
+}
+
+pub(crate) async fn run(client: &Client, sql: &str) -> Result<(), Reason> {
     client
         .batch_execute(sql)
         .await
@@ -240,7 +248,7 @@ async fn row(client: &Client, sql: &str) -> Result<SimpleQueryRow, Reason> {
 }
 
 /// An answer that is not the one the statement has.
-fn broken() -> Reason {
+pub(crate) fn broken() -> Reason {
     Reason::ServerError("08P01".to_owned())
 }
 

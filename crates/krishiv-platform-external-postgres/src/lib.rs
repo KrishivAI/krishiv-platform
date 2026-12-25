@@ -16,6 +16,7 @@ pub mod connect;
 pub mod egress;
 pub mod error;
 pub mod guard;
+pub mod listing;
 pub mod pg_check;
 pub mod reason;
 pub mod tls;
