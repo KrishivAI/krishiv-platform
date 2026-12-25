@@ -9811,7 +9811,7 @@ export interface components {
         };
         /** @description What went wrong with a sandbox. */
         SandboxTrouble: {
-            /** @description The problem's stable class, `KRISHIV_SANDBOX_…`. */
+            /** @description The problem's stable class, `KRISHIV_…`. */
             class: string;
             /** @description The problem in words. */
             message: string;

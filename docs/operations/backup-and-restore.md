@@ -59,7 +59,9 @@ Both are destroyed after you end the hold. These things go on:
 - a job that somebody starts by hand runs, and writes what it writes. Its timeout holds, and a job that keeps failing is
   paused as always;
 - computes that were running are stopped, and one starts again when a statement needs it;
-- the engine sessions of suspended agents are ended.
+- the engine sessions of suspended agents are ended;
+- a request to stop a sandbox from before the restore is accepted, but its operation stays running until you end the
+  hold.
 
 **API tokens, agent credentials and OAuth consents are suspended**, because the backup cannot know which of them were
 revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`
