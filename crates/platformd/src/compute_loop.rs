@@ -49,8 +49,7 @@ use krishiv_platform_computes::pass::Executor;
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
-use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_identity::authority::{ListenerNames, StatementsCertificate};
+use krishiv_platform_identity::authority::ListenerNames;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -59,10 +58,11 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
+use crate::admin_trust::{RecordedTrust, warn_old_members};
 use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::event_collectors::EventCollectors;
-use crate::install_authority::InstallAuthority;
+use crate::install_authority::{InstallAuthority, ProgramCertificates};
 use crate::log_text::{error_text, log_error};
 use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
 use crate::signer_keys::{Missing, SignerKeys};
@@ -497,7 +497,7 @@ pub(crate) async fn run(
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
-    let (certificate, install, backend) = loop {
+    let (certificates, install, backend) = loop {
         let started = match start(
             &store,
             &authority,
@@ -528,6 +528,7 @@ pub(crate) async fn run(
             () = tokio::time::sleep(WAIT_INSTALL) => {}
         }
     };
+    warn_old_members(&store).await;
     let engine = computes.engine().clone();
     let engine_catalogs = engine.catalogs;
     let engine_access_check = engine.access_check;
@@ -535,7 +536,7 @@ pub(crate) async fn run(
     let specs = PlatformSpecs::new(
         engine,
         SizeList::open_default(),
-        certificate,
+        certificates,
         Arc::new(SignerCredentials(readers.slot.clone())),
         listener_names,
     )
@@ -720,8 +721,8 @@ enum Backend {
     Kubernetes(Box<KubernetesBackend<KubeApi, ServiceProbe>>),
 }
 
-/// What the executor needs: the program certificate, the install and the opened backend.
-type Started = (Arc<StatementsCertificate>, InstallId, Backend);
+/// What the executor needs: the program certificates, the install and the opened backend.
+type Started = (ProgramCertificates, InstallId, Backend);
 
 /// One try of everything before the executor serves; `None` before `init`, an error (the reason, logged) to try
 /// again.
@@ -732,24 +733,20 @@ async fn start(
     compute_internal: Option<&str>,
     readers: &SignerReaders,
 ) -> Result<Option<Started>, String> {
-    let Some(certificate) = prepare(store, authority, readers)
+    let Some(certificates) = prepare(store, authority, readers)
         .await
         .map_err(|e| error_text(&e))?
     else {
         return Ok(None);
     };
-    let install = Uuid::parse_str(certificate.authority().install())
+    let install = Uuid::parse_str(certificates.authority().install())
         .map(InstallId)
         .map_err(|_| "the install authority's install is not an id".to_owned())?;
-    let tls_certificate = Arc::clone(&certificate);
-    let probe = AdminProbe::new(Arc::new(move || {
-        let pair = tls_certificate.current(SystemTime::now()).ok()?;
-        Some(TlsMaterial {
-            ca_pem: tls_certificate.authority().root_pem().to_owned(),
-            cert_pem: pair.chain_pem,
-            key_pem: pair.key_pem,
-            domain: String::new(),
-        })
+    let trust = Arc::new(RecordedTrust::new(store.clone()));
+    let presented = certificates.clone();
+    let probe = AdminProbe::new(Arc::new(move |member| {
+        let (certificates, trust) = (presented.clone(), Arc::clone(&trust));
+        Box::pin(async move { trust.tls(&certificates, member).await })
     }));
     let backend = match computes {
         Computes::Local(computes) => {
@@ -777,23 +774,23 @@ async fn start(
             )))
         }
     };
-    Ok(Some((certificate, install, backend)))
+    Ok(Some((certificates, install, backend)))
 }
 
-/// The program certificate, once the signer is made or read, its keys are in the database and `readers` have it; `None`
+/// The program certificates, once the signer is made or read, its keys are in the database and `readers` have it; `None`
 /// before `init`.
 async fn prepare(
     store: &Store,
     authority: &InstallAuthority,
     readers: &SignerReaders,
-) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
-    let Some(certificate) = authority.statements_certificate().await? else {
+) -> Result<Option<ProgramCertificates>, ServeError> {
+    let Some(certificates) = authority.certificates().await? else {
         return Ok(None);
     };
     signer_keys(store, authority, readers)
         .pass(SystemTime::now(), Missing::Make)
         .await?;
-    Ok(Some(certificate))
+    Ok(Some(certificates))
 }
 
 #[cfg(test)]
