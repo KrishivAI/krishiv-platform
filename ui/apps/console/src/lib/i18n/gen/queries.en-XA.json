@@ -1,4 +1,8 @@
 {
+  "title": "[Qüérîéš ·]",
+  "introMonitor": "[Qüérîéš îñ {ws}, áçröšš áll çömpütéš. ·············]",
+  "rules": "[Yöü šéé ýöür öwñ qüérîéš, áñd évérýöñé'š öñ çömpütéš ýöü çáñ möñîtör. ··························]",
+  "introOwn": "[Yöür qüérîéš îñ {ws}, áçröšš áll çömpütéš. ···············]",
   "filtersLabel": "[Fîltér qüérîéš ····]",
   "filterPerson": "[Péršöñ ·]",
   "personMe": "[Mé ·]",

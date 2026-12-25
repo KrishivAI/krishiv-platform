@@ -1,4 +1,8 @@
 {
+  "title": "Queries",
+  "introMonitor": "Queries in {ws}, across all computes.",
+  "rules": "You see your own queries, and everyone's on computes you can monitor.",
+  "introOwn": "Your queries in {ws}, across all computes.",
   "filtersLabel": "Filter queries",
   "filterPerson": "Person",
   "personMe": "Me",

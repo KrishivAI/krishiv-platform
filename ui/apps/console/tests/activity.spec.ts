@@ -42,10 +42,11 @@ test("one heading and the tabs a person may see; the tab is the address and Back
   await expect(here(page)).toHaveText("Queries");
 });
 
-test("a tab without the right is absent, and Activity opens the first one there is", async ({ page }) => {
+test("with one page left there are no tabs: Activity opens it, under its own name", async ({ page }) => {
   await open(page, "/w/acme/activity", { ...alertPages(), ...may("alerts") });
   await expect(page).toHaveURL("/w/acme/alerts");
-  await expect(tabs(page).getByRole("link")).toHaveText(["Alerts"]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alerts");
+  await expect(tabs(page)).toHaveCount(0);
 });
 
 test("a person with none of the rights is told so", async ({ page }) => {

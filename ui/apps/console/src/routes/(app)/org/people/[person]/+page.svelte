@@ -62,7 +62,7 @@
     return () => clearInterval(tick);
   });
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
-  // An owned object's workspace by id, for its name and the link to it; one the switcher's page does not hold
+  // An owned object's workspace by id, for its name and the link to it; one the first page of workspaces does not hold
   // shows its id.
   const wsName = (wsId: string) => workspaces.data?.items.find((w) => w.id === wsId)?.name;
 

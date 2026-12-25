@@ -20,7 +20,6 @@ async function open(page: Page, overrides: Overrides = {}) {
   await health;
   await stubs.settled();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
-  await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Health");
   const reads = () => stubs.sent.filter((s) => s.path === `${WS}/health`).length;
   return { stubs, all, reads };
 }
@@ -169,8 +168,8 @@ test("a first read that fails shows the refusal and no state", async ({ page }) 
   await expect(part(page, "Computes")).toBeVisible();
 });
 
-test("the menu has the entry only when the capability report names it", async ({ page }) => {
-  const entry = page.getByRole("navigation").getByRole("link", { name: "Monitoring" });
+test("Activity has the tab only when the capability report names it", async ({ page }) => {
+  const entry = page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Health" });
   const { stubs, all } = await open(page);
   await expect(entry).toHaveAttribute("aria-current", "page");
   all[`GET ${WS}/me/capabilities`] = { json: CAPABILITIES };
@@ -180,8 +179,7 @@ test("the menu has the entry only when the capability report names it", async ({
   await page.reload();
   await report;
   await stubs.settled();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
-  await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Health");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Health");
   await expect(entry).toHaveCount(0);
 });
 

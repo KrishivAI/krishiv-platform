@@ -7,26 +7,21 @@ const ALL = new Set(["queries", "jobs", "alerts", "monitoring"]);
 
 describe("activityTabs", () => {
   it("shows the tabs whose area the report names, in the page's order", () => {
-    expect(activityTabs(["monitoring", "jobs", "queries", "alerts"], undefined, ALL)).toEqual([
+    expect(activityTabs(["monitoring", "jobs", "queries", "alerts"], ALL)).toEqual([
       "queries",
       "runs",
       "alerts",
       "health",
     ]);
-    expect(activityTabs(["alerts"], undefined, ALL)).toEqual(["alerts"]);
+    expect(activityTabs(["alerts"], ALL)).toEqual(["alerts"]);
   });
 
   it("leaves a tab out whose page this console build does not have", () => {
-    expect(activityTabs(["queries", "jobs"], undefined, new Set(["queries"]))).toEqual(["queries"]);
-  });
-
-  it("keeps the open page's tab, also before the report has arrived", () => {
-    expect(activityTabs(undefined, "health", ALL)).toEqual(["health"]);
-    expect(activityTabs(["queries"], "runs", new Set(["queries"]))).toEqual(["queries", "runs"]);
+    expect(activityTabs(["queries", "jobs"], new Set(["queries"]))).toEqual(["queries"]);
   });
 
   it("is empty without any right", () => {
-    expect(activityTabs([], undefined, ALL)).toEqual([]);
+    expect(activityTabs([], ALL)).toEqual([]);
   });
 });
 

@@ -7,11 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("activity", { "en-XA": () => import("./activity.en-XA.json") });
 
 export const title = (): string => msg("activity", "title", "Activity");
-export const tabsLabel = (): string => msg("activity", "tabsLabel", "Activity");
-export const tabQueries = (): string => msg("activity", "tabQueries", "Queries");
-export const tabRuns = (): string => msg("activity", "tabRuns", "Runs");
-export const tabAlerts = (): string => msg("activity", "tabAlerts", "Alerts");
-export const tabHealth = (): string => msg("activity", "tabHealth", "Health");
+export const runsTitle = (): string => msg("activity", "runsTitle", "Runs");
+export const runsIntro = (values: { ws: string | number }): string => msg("activity", "runsIntro", "Runs of the jobs in {ws} that you can see.", values);
 export const noneTitle = (): string => msg("activity", "noneTitle", "Nothing to show here");
 export const noneBody = (): string => msg("activity", "noneBody", "You have no right to see queries, runs, alerts or health in this workspace. An administrator can give it.");
 export const runsLabel = (): string => msg("activity", "runsLabel", "Runs of this workspace's jobs");

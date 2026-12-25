@@ -9,7 +9,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
-  import Decide from "#lib/approvals/Decide.svelte";
+  import type Decide from "#lib/approvals/Decide.svelte";
   import { getLive } from "#lib/api/live.svelte.ts";
   import {
     LISTS,
@@ -24,6 +24,7 @@
   } from "#lib/approvals/model.ts";
   import { PROPOSAL_EVENTS, proposalsQuery } from "#lib/approvals/queries.ts";
   import { badgeClass } from "#lib/computes/model.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import * as m from "#lib/i18n/gen/approvals.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -31,6 +32,7 @@
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
 
@@ -56,6 +58,8 @@
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
   }
+  // The dialog and its outcome, loaded beside the page. The buttons wait for it.
+  const dialog = () => import("#lib/approvals/Decide.svelte");
   let decide = $state<Decide>();
   let busy = $state(false);
   const all = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
@@ -82,12 +86,7 @@
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-  </div>
+  <AreaHead {ws} entry="access" current="approvals" title={m.title()} lead={m.intro()} help={m.rules()} />
 
   <div class="p-filters">
     <div class="p-chips" role="group" aria-label={m.filterLabel()}>
@@ -99,7 +98,11 @@
     </div>
   </div>
 
-  <div class="ap-outcome"><Decide bind:this={decide} bind:busy {ws} {now} /></div>
+  <div class="ap-outcome">
+    <Lazy load={dialog}>
+      {#snippet children(Dialog)}<Dialog bind:this={decide} bind:busy {ws} {now} />{/snippet}
+    </Lazy>
+  </div>
 
   {#if reading}
     <Loading lines={4} />
@@ -152,7 +155,7 @@
                     <button
                       class="k-btn"
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !decide}
                       aria-label={m.rejectOf({ target: p.target })}
                       onclick={() => decide?.ask("reject", p)}
                     >
@@ -161,7 +164,7 @@
                     <button
                       class="k-btn k-btn--primary"
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !decide}
                       aria-label={m.acceptOf({ target: p.target })}
                       onclick={() => decide?.ask("accept", p)}
                     >

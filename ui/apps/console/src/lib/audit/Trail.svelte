@@ -14,7 +14,7 @@
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import DataTable from "#lib/ui/DataTable.svelte";
+  import LazyTable from "#lib/ui/LazyTable.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
   import Filters from "./Filters.svelte";
   import Record from "./Record.svelte";
@@ -193,7 +193,7 @@
   <ErrorState read error={trail.error} title={m.badSearch()} onRetry={readAgain} />
 {:else}
   <div class="au-list">
-    <DataTable
+    <LazyTable
       label={m.tableLabel()}
       list={{
         rows,

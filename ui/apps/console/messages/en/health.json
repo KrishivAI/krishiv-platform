@@ -1,5 +1,7 @@
 {
-  "title": "Monitoring",
+  "title": "Health",
+  "intro": "Whether {ws} is healthy, part by part.",
+  "rules": "Every member of the workspace sees the same figures.",
   "overallOk": "Everything checked is working.",
   "overallAttention": "Something needs attention.",
   "overallFailing": "Something has failed.",

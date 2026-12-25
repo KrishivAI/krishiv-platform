@@ -7,12 +7,13 @@
   import "#lib/health/health.css";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import Activity from "#lib/activity/Activity.svelte";
   import { badgeClass } from "#lib/computes/model.ts";
   import Coverage from "#lib/health/Coverage.svelte";
   import PartPanel from "#lib/health/Part.svelte";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { healthQuery } from "#lib/health/queries.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
+  import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -27,7 +28,10 @@
   const view = $derived(stateView(data?.state ?? ""));
 </script>
 
-<Activity {ws} tab="health">
+<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+
+<div class="k-page">
+  <AreaHead {ws} entry="activity" current="monitoring" title={m.title()} lead={m.intro({ ws })} help={m.rules()} />
   {#if data}
     <p class="hl-line">
       <span class={badgeClass(view.tone)}>{view.word}</span>
@@ -56,4 +60,4 @@
     <Loading stage={m.stage()} lines={4} />
   {/if}
   {#if data || health.error}<Coverage {ws} />{/if}
-</Activity>
+</div>

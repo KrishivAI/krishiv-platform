@@ -8,19 +8,20 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
-  import Activity from "#lib/activity/Activity.svelte";
   import { readAlert, type AlertObject } from "#lib/alerts/document.ts";
   import NotScheduled from "#lib/alerts/NotScheduled.svelte";
   import { alertsQuery } from "#lib/alerts/queries.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { conditionText } from "#lib/alerts/text.ts";
   import { badgeClass } from "#lib/computes/model.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import * as m from "#lib/i18n/gen/alerts.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/model.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import DataTable from "#lib/ui/DataTable.svelte";
+  import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
 
@@ -70,15 +71,24 @@
   <span class={badgeClass(state.tone)}>{state.word}</span>
 {/snippet}
 
-{#snippet newAlert()}
-  <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/alerts/new", { ws })}>
-    <Icon name="plus" small />{m.newAlert()}
-  </a>
-{/snippet}
-
-<Activity {ws} tab="alerts" action={canCreate ? newAlert : undefined}>
+<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page">
+  {#snippet create()}
+    <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/alerts/new", { ws })}>
+      <Icon name="plus" small />{m.newAlert()}
+    </a>
+  {/snippet}
+  <AreaHead
+    {ws}
+    entry="activity"
+    current="alerts"
+    title={m.title()}
+    lead={m.intro({ ws })}
+    help={m.rules()}
+    actions={canCreate ? create : undefined}
+  />
   <NotScheduled />
-  <DataTable
+  <LazyTable
     label={m.listLabel()}
     id="activity-alerts"
     key={(a: AlertObject) => a.id}
@@ -100,5 +110,5 @@
       </label>
     {/snippet}
     {#snippet empty()}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="bell" />{/snippet}
-  </DataTable>
-</Activity>
+  </LazyTable>
+</div>

@@ -44,6 +44,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
   import {
     canRun,
@@ -64,7 +65,7 @@
     progressText,
     runText,
   } from "#lib/sql/model.ts";
-  import { drafts, onDraftAdded } from "#lib/sql/drafts.ts";
+  import { drafts, onDraftAdded, startDraft, starterOf, startText } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
@@ -72,9 +73,7 @@
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
-  import { openAgain } from "#lib/queries/again.ts";
   import type { QueryRecord } from "#lib/queries/model.ts";
-  import LastQuery from "#lib/sql/LastQuery.svelte";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
@@ -133,7 +132,8 @@
   const fileBlocked = $derived(opening || missing || openError !== undefined);
 
   // The file tabs: paths of My files in order, `DRAFT` for the new query. A workspace's first address
-  // without a file opens the tab that showed last time.
+  // without a file opens the tab that showed last time, unless it names a table to start from (`?from=`).
+  const given = $derived(file === DRAFT ? startText(page.url.searchParams.get("from") ?? "") : undefined);
   let tabs = $state<string[]>([]);
   let closed = $state<string[]>([]);
   let tabsWs: string | undefined;
@@ -167,7 +167,7 @@
         closed = [];
         const r = parseTabs(sqlTabs(w));
         tabs = r.tabs;
-        if (f === DRAFT && r.active !== undefined && r.active !== DRAFT) {
+        if (f === DRAFT && given === undefined && r.active !== undefined && r.active !== DRAFT) {
           void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(r.active) }), {
             replace: true,
           });
@@ -200,7 +200,7 @@
     let at = f;
     const a: Autosave = new Autosave({
       io: { write: (path, text, token) => writeFile(w, path, text, token) },
-      starter: starter(),
+      starter: starterOf(w, starter()),
       onState: (st) => {
         if (save !== a) return;
         saveState = st;
@@ -252,7 +252,10 @@
       await prior.flush();
       if (token !== openToken || gone) return;
       opening = false;
-      if (prior.path) {
+      if (prior.path && given !== undefined && w === ws) {
+        // The earlier new query is a file now, and the table asked for starts the next one.
+        setTabs(w, openTab(renameTab(tabs, DRAFT, prior.path), DRAFT), DRAFT);
+      } else if (prior.path) {
         if (w === ws) setTabs(w, renameTab(tabs, DRAFT, prior.path), prior.path);
         void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(prior.path) }), { replace: true });
         return;
@@ -260,6 +263,11 @@
       prior.dispose();
       if (draftSaves[w] === prior) delete draftSaves[w];
       return open(w, f, force);
+    }
+    if (f === DRAFT && given !== undefined) {
+      startDraft(w, given, starter());
+      // Said once: a reload or Back must not add it again.
+      void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: "" }), { replace: true, reset: false });
     }
     const again = prior && !prior.path ? prior : undefined;
     save = again ?? makeSave(w, f);
@@ -615,6 +623,7 @@
 
   async function openText(record: QueryRecord) {
     const w = ws;
+    const { openAgain } = await loadPart(() => import("#lib/queries/again.ts"));
     const path = await openAgain(w, { id: record.query_id });
     if (!gone && w === ws) await go(w, path);
   }
@@ -842,7 +851,10 @@
             </p>
           {:else if !runId && !submitting}
             <Empty icon="code" title={m.idleTitle()} body={touch() ? m.idleBodyTouch() : m.idleBody()} />
-            <LastQuery {ws} onShow={showLast} onText={openText} />
+            <!-- Loaded after the editor. It is an offer: when its code does not load, the panel stays as it is. -->
+            {#await loadPart(() => import("#lib/sql/LastQuery.svelte")) then { default: LastQuery }}
+              <LastQuery {ws} onShow={showLast} onText={openText} />
+            {:catch}{/await}
           {:else if busy && (submitting || held.rows.length === 0)}
             {@render progress()}
             {@render noRows()}

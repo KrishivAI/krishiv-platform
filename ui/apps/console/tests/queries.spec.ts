@@ -27,8 +27,7 @@ const listCalls = (stubs: Awaited<ReturnType<typeof stubApi>>) =>
 
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
-  await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Queries");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queries");
   // No Monitor: no Person filter, and every read asks for the caller's own id.
   await expect(page.getByLabel("Person")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("1");
@@ -61,6 +60,9 @@ test("my queries first: the live block on top, a failure names its error class",
 
 test("with Monitor: everyone's, the running one with its time; Cancel only on my own statement's", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", MONITOR);
+  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await expect(page.getByText("You see your own queries, and everyone's on computes you can monitor.")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByLabel("Person").selectOption("everyone");
   await expect(page).toHaveURL(/\/w\/acme\/queries\?person=everyone$/);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("2");

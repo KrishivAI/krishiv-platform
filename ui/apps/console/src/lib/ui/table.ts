@@ -49,6 +49,29 @@ export interface TableList<T> {
   readonly more?: () => void;
 }
 
+/** What `DataTable.svelte` is given. */
+export interface TableProps<T> {
+  /** What the table lists, for a screen reader. */
+  label: string;
+  list: TableList<T>;
+  key: (row: T) => string;
+  columns: readonly TableColumn<T>[];
+  /** The page's own empty state: one line and one button. */
+  empty: Snippet;
+  /** The search and the filters above the table. */
+  filters?: Snippet;
+  /** Given only while a search or a filter is on: a list without rows is then "No match", with this as its button. */
+  clearFilters?: () => void;
+  /** The row's menu or buttons. Left out for a person who may only read. */
+  acts?: Snippet<[T]>;
+  /** The order the rows come in; it is not written into the address. */
+  first?: Sort;
+  /** The name the person's choice of columns is kept under. Without it there is no "Columns" menu. */
+  id?: string;
+  /** The name of the sort in the address, for a page with two tables. */
+  param?: string;
+}
+
 export interface Sort {
   readonly id: string;
   readonly desc: boolean;

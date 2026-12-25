@@ -20,7 +20,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import DataTable from "#lib/ui/DataTable.svelte";
+  import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
   import DayChart from "#lib/usage/DayChart.svelte";
@@ -314,7 +314,7 @@
         <div class="us-day us-day-plot"><Loading lines={3} /></div>
       {/if}
       <div class="us-table" data-at={measures.indexOf(measure) + 2}>
-        <DataTable
+        <LazyTable
           label={m.tableLabel({ group: groupWord(view.by) })}
           list={{
             rows: shown,
@@ -327,7 +327,7 @@
           {first}
         >
           {#snippet empty()}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />{/snippet}
-        </DataTable>
+        </LazyTable>
       </div>
       {#if u.truncated}<p class="us-line">{m.truncated({ shown: nf.format(u.groups.length) })}</p>{/if}
     {/if}

@@ -279,7 +279,14 @@ export const BACKUPS = [
   backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
 ];
 
-/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+/** A person who may decide on requests: the Access page has them as its last tab. */
+export const APPROVALS_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] },
+  },
+};
+
+/** Activity has its Health tab in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
     json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },
@@ -894,7 +901,7 @@ export const PEOPLE = {
 };
 
 /** What Priya Shah owns (`GET /api/v1/org/people/{person}/owned`): a job and a compute in acme, a job in a
- * workspace the switcher does not hold; nobody else owns anything. */
+ * workspace the first page of workspaces does not hold; nobody else owns anything. */
 export const OWNED = {
   items: [
     {
@@ -1427,6 +1434,12 @@ export const OBJECT_ORDER = {
 /** The answers a catalog page needs beside the tree: the lookup of its name, and what the object itself reads. */
 export const lookedUp = (id: string, kind: string, full_name: string): Overrides => ({
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { items: [{ id, kind, full_name }] } },
+});
+/** What the search by part of a name answers: `[id, kind, full_name]` each. */
+export const searched = (more: boolean, ...names: [id: string, kind: string, full_name: string][]): Overrides => ({
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search": {
+    json: { items: names.map(([id, kind, full_name]) => ({ id, kind, full_name })), more },
+  },
 });
 /** A schema's page for a person with MANAGE on it: its grants and the grant form show. */
 export const SCHEMA_PAGE: Overrides = {
@@ -2189,6 +2202,18 @@ const WORKSPACE_READS = [
   "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?usable=1",
 ];
 const PICKER_READ = WORKSPACE_READS[1];
+
+/** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
+export async function followLink(page: Page, href: string): Promise<void> {
+  await page.evaluate((to) => {
+    const link = document.createElement("a");
+    link.href = to;
+    document.querySelector(".k-main")!.append(link);
+    link.click();
+    link.remove();
+  }, href);
+  await page.waitForURL((url) => url.pathname === href);
+}
 
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
 export async function stubApi(page: Page, overrides: Overrides = {}): Promise<Stubs> {

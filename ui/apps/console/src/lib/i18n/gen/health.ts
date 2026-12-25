@@ -6,7 +6,9 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("health", { "en-XA": () => import("./health.en-XA.json") });
 
-export const title = (): string => msg("health", "title", "Monitoring");
+export const title = (): string => msg("health", "title", "Health");
+export const intro = (values: { ws: string | number }): string => msg("health", "intro", "Whether {ws} is healthy, part by part.", values);
+export const rules = (): string => msg("health", "rules", "Every member of the workspace sees the same figures.");
 export const overallOk = (): string => msg("health", "overallOk", "Everything checked is working.");
 export const overallAttention = (): string => msg("health", "overallAttention", "Something needs attention.");
 export const overallFailing = (): string => msg("health", "overallFailing", "Something has failed.");

@@ -16,6 +16,7 @@ import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./da
 import { BUSY_HOME } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
+  APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
   CAPABILITIES_BUDGETS,
   CAPABILITIES_CREATE_COMPUTE,
@@ -133,7 +134,7 @@ const PAGES: Screen[] = [
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
   { name: "tag", path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", at: NOW },
-  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approvals", path: "/w/acme/approvals", ready: "Access", at: NOW, overrides: APPROVALS_OVERRIDES },
   { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
@@ -172,30 +173,30 @@ const PAGES: Screen[] = [
   {
     name: "catalog-schema",
     path: "/w/acme/catalog/main/sales",
-    ready: "main.sales",
+    ready: "sales",
     at: NOW,
-    part: "form h2",
+    part: "table",
     overrides: SCHEMA_PAGE,
   },
   {
     name: "catalog-table",
     path: "/w/acme/catalog/main/sales/order",
-    ready: "main.sales.order",
+    ready: "order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     name: "catalog-table-history",
     path: "/w/acme/catalog/main/sales/order?tab=history",
-    ready: "main.sales.order",
+    ready: "order",
     at: NOW,
     part: ".db-plot svg",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
     name: "catalog-metric-view",
-    path: "/w/acme/catalog/main/sales/sales_metrics",
-    ready: "main.sales.sales_metrics",
+    path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
+    ready: "sales_metrics",
     at: NOW,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
@@ -203,9 +204,9 @@ const PAGES: Screen[] = [
   {
     name: "catalog-files",
     path: "/w/acme/catalog/main/raw/landing",
-    ready: "main.raw.landing",
+    ready: "landing",
     at: NOW,
-    part: "[role=tabpanel] input[type=file]",
+    part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
   {
@@ -219,7 +220,7 @@ const PAGES: Screen[] = [
   {
     name: "files-shared",
     path: "/w/acme/files/shared-with-me",
-    ready: "Shared with me",
+    ready: "Shared",
     at: NOW,
     overrides: SHARED_PAGE,
   },
@@ -228,7 +229,7 @@ const PAGES: Screen[] = [
         {
           name: "access-requests",
           path: "/w/acme/files/access-requests",
-          ready: "Access requests",
+          ready: "Shared",
           at: NOW,
           overrides: ACCESS_REQUESTS_PAGE,
         },
@@ -243,7 +244,7 @@ const PAGES: Screen[] = [
     overrides: DROPPED_PAGE,
   },
   ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
     name: "catalog-connect",

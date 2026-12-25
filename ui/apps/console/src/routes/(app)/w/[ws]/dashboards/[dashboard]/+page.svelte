@@ -23,7 +23,6 @@
   import { meQuery } from "#lib/session.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ShareActions from "#lib/share/ShareActions.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -88,6 +87,8 @@
       reset: false,
     });
   }
+
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
 </script>
 
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
@@ -118,7 +119,11 @@
         </p>
       </div>
       <div class="actions">
-        <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
+          {/snippet}
+        </Lazy>
         {#if d.panels.some(hasRows)}
           <button class="k-btn" disabled={run.isFetching} onclick={() => run.refetch()}>
             <Icon name="refresh" small />{m.refresh()}

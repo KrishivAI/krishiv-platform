@@ -11,60 +11,49 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import {
-    createInfiniteQuery,
-    createMutation,
-    createQuery,
-    keepPreviousData,
-    useQueryClient,
-  } from "@tanstack/svelte-query";
-  import Activity from "#lib/activity/Activity.svelte";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { computesQuery } from "#lib/computes/queries.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
-  import { locale } from "#lib/i18n/runtime.svelte.ts";
   import {
     dedupe,
     ended,
     rowKey,
     DEFAULT_FILTERS,
     filterSearch,
-    firstLine,
-    listText,
     parseFilters,
     showsFinished,
     showsLive,
     SOURCES,
-    sourceText,
     sourceWord,
-    startedText,
     STATES,
     stateView,
     summaryOf,
     TIMES,
     timeWord,
-    zoneText,
     type FilterIds,
     type Filters,
     type QueryRecord,
-    type QuerySummary,
+    type Notice,
   } from "#lib/queries/model.ts";
-  import { cancelQuery, finishedQuery, liveQuery } from "#lib/queries/queries.ts";
-  import { ApiError } from "#lib/api/client.ts";
+  import { finishedQuery, liveQuery } from "#lib/queries/queries.ts";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
-  import { dataBytes, durationText } from "#lib/format.ts";
-  import Empty from "#lib/states/Empty.svelte";
+  import { loadPart } from "#lib/nav.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import DataTable from "#lib/ui/DataTable.svelte";
-  import type { TableColumn } from "#lib/ui/table.ts";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canEveryone = $derived((caps.data?.monitor?.length ?? 0) > 0);
   const filters = $derived(parseFilters(page.url.searchParams, canEveryone));
+  const filtersSet = $derived(
+    (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter((k) => filters[k] !== DEFAULT_FILTERS[k]).length,
+  );
   const computes = createQuery(() => computesQuery(ws));
   // The address's compute is an option from the first render, so the select shows it before the list loads.
   const computeNames = $derived(
@@ -119,9 +108,6 @@
     return () => clearInterval(timer);
   });
 
-  const nf = $derived(new Intl.NumberFormat(locale()));
-  const loc = $derived(locale());
-
   function setFilter<K extends keyof Filters>(key: K, value: Filters[K]) {
     const next = { ...filters, [key]: value };
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
@@ -132,108 +118,30 @@
     void goto(resolve("/(app)/w/[ws]/queries", { ws }), { replace: true, reset: false });
   }
 
-  const elapsed = (q: QuerySummary) => {
-    const since = Date.parse(q.started_at ?? q.submitted_at ?? "");
-    return Number.isFinite(since) ? durationText(Math.max(0, now - since), loc) : m.noValue();
-  };
-  const metaLine = (q: QuerySummary) =>
-    m.liveMeta({ person: q.person, source: sourceText(q.source, q.source_name), compute: q.compute });
-
-  let notice = $state<{ title: string; error?: unknown } | undefined>();
-  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-  // Cancel: only your own console statement's query (`cancel_by`), so at once, without a question.
-  const cancel = createMutation(() => ({
-    mutationFn: (q: QuerySummary) => cancelQuery(ws, q.cancel_by ?? ""),
-    onMutate: () => (notice = undefined),
-    onSuccess: (stopped: boolean) => {
-      if (!stopped) notice = { title: m.cancelFinished() };
-    },
-    onError: (error: unknown) =>
-      (notice =
-        error instanceof ApiError && error.status === 409
-          ? { title: m.cancelFinished() }
-          : { title: m.cancelFailed({ reason: reason(error) }), error }),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.queryAll(ws) }),
-  }));
-
-  const again = createMutation(() => ({
-    // Never a run from here: the record's text is masked, so the SQL editor opens it for the person to check.
-    // Loaded on the click: it brings the editor's files and drafts along, which this list does not need (U5).
-    mutationFn: async (q: QuerySummary) => {
-      const { openAgain, encodePath } = await import("#lib/queries/again.ts");
-      return encodePath(await openAgain(ws, q));
-    },
-    onMutate: () => (notice = undefined),
-    onSuccess: (file: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file })),
-    onError: (error: unknown) => (notice = { title: m.runAgainFailed({ reason: reason(error) }), error }),
-  }));
+  let notice = $state<Notice | undefined>();
+  // The lists' code is asked for with the page, beside the reads, so the first paint does not wait for it.
+  const lists = () => import("#lib/queries/Lists.svelte");
+  void loadPart(lists).catch(() => undefined);
 
   // The lists wait on the capabilities and on `/me`: a failed read of either is the page's failed read.
   // An unserved capability report (404) is not a failure: the lists are read without it.
   const failedRead = $derived(caps.isError && !isNotServed(caps.error) ? caps : me.isError ? me : undefined);
-
-  const columns: TableColumn<QuerySummary>[] = $derived([
-    { id: "status", name: m.colStatus(), kind: "state", show: "always", cell: statusCell },
-    { id: "query", name: m.colQuery(), kind: "lead", show: "always", cell: queryCell },
-    { id: "source", name: m.colSource(), wide: true, text: (q) => sourceText(q.source, q.source_name) },
-    { id: "compute", name: m.colCompute(), wide: true, text: (q) => q.compute },
-    { id: "started", name: m.colStarted(), text: (q) => startedText(q.started_at ?? q.submitted_at ?? "", now, loc) },
-    {
-      id: "duration",
-      name: m.colDuration(),
-      kind: "num",
-      text: (q) => (q.wall_ms == null ? undefined : durationText(q.wall_ms, loc)),
-    },
-    {
-      id: "rows",
-      name: m.colRows(),
-      kind: "num",
-      wide: true,
-      text: (q) => (q.rows == null ? undefined : nf.format(q.rows)),
-    },
-    {
-      id: "read",
-      name: m.colRead(),
-      kind: "num",
-      wide: true,
-      text: (q) => (q.bytes_read == null ? undefined : dataBytes(q.bytes_read, loc)),
-    },
-    ...(filters.person === "everyone"
-      ? [{ id: "person", name: m.filterPerson(), text: (q: QuerySummary) => q.person }]
-      : []),
-  ]);
 </script>
 
-{#snippet statusCell(q: QuerySummary)}
-  {@const view = stateView(q.state)}
-  <span class={badgeClass(view.tone)}>{view.word}</span>
-{/snippet}
+<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page">
+  <AreaHead
+    {ws}
+    entry="activity"
+    current="queries"
+    title={m.title()}
+    lead={canEveryone ? m.introMonitor({ ws }) : m.introOwn({ ws })}
+    help={canEveryone ? m.rules() : undefined}
+  />
 
-{#snippet queryCell(q: QuerySummary)}
-  <a class="k-row-link qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
-    {listText(q.text) || q.id}
-  </a>
-  {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
-{/snippet}
-
-{#snippet rowActs(q: QuerySummary)}
-  {#if q.state === "cancelled" && q.mine}
-    <button
-      class="k-btn k-btn--sm"
-      aria-label={m.runAgainName({ query: firstLine(q.text) })}
-      disabled={again.isPending}
-      onclick={() => again.mutate(q)}
-    >
-      {m.runAgain()}
-    </button>
-  {/if}
-{/snippet}
-
-<Activity {ws} tab="queries">
-  <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
+  <FilterRow label={m.filtersLabel()} set={filtersSet}>
     {#if canEveryone}
-      <label class="c-filter">
+      <label class="k-filter">
         <span>{m.filterPerson()}</span>
         <select
           class="k-select"
@@ -245,7 +153,7 @@
         </select>
       </label>
     {/if}
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterStatus()}</span>
       <select
         class="k-select"
@@ -256,14 +164,14 @@
         {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
       </select>
     </label>
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterCompute()}</span>
       <select class="k-select" value={filters.compute} onchange={(e) => setFilter("compute", e.currentTarget.value)}>
         <option value="">{m.any()}</option>
         {#each computeNames as c (c)}<option value={c}>{c}</option>{/each}
       </select>
     </label>
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterSource()}</span>
       <select
         class="k-select"
@@ -274,7 +182,7 @@
         {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
       </select>
     </label>
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterTime()}</span>
       <select
         class="k-select"
@@ -284,7 +192,7 @@
         {#each TIMES as t (t)}<option value={t}>{timeWord(t)}</option>{/each}
       </select>
     </label>
-  </div>
+  </FilterRow>
 
   {#if notice}
     <ErrorState error={notice.error} title={notice.title} />
@@ -293,77 +201,21 @@
   {#if failedRead}
     <ErrorState read error={failedRead.error} onRetry={() => failedRead.refetch()} />
   {:else}
-    {#if showsLive(filters)}
-      <section class="qy-live" aria-labelledby="qy-live-title">
-        <h2 id="qy-live-title">
-          {m.liveTitle()}
-          {#if live.isSuccess}<span class="k-badge">{nf.format(liveRows.length)}</span>{/if}
-        </h2>
-        {#if live.isError}
-          <ErrorState read error={live.error} onRetry={() => live.refetch()} />
-        {:else if !live.isSuccess}
-          <Loading lines={2} />
-        {:else if liveRows.length === 0}
-          <p class="qy-quiet">{m.liveEmpty()}</p>
-        {:else}
-          <ul class="qy-live-list">
-            {#each liveRows as q (q.key)}
-              {@const view = stateView(q.state)}
-              <li class="qy-live-row">
-                <span class={badgeClass(view.tone)}>{view.word}</span>
-                <div class="qy-live-main">
-                  <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
-                    {listText(q.text) || q.id}
-                  </a>
-                  <span class="qy-meta">{metaLine(q)}</span>
-                  {#if q.state === "running"}
-                    <span class="qy-meta">{m.elapsedLine({ elapsed: elapsed(q) })}</span>
-                  {:else}
-                    <span class="qy-meta">{m.queuedLine()}</span>
-                  {/if}
-                </div>
-                {#if q.cancel_by}
-                  <button
-                    class="k-btn k-btn--sm"
-                    aria-label={m.cancelName({ query: firstLine(q.text) || q.id })}
-                    disabled={cancel.isPending}
-                    onclick={() => cancel.mutate(q)}
-                  >
-                    {m.cancel()}
-                  </button>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
-    {/if}
-
-    {#if showsFinished(filters)}
-      <section class="qy-finished" aria-labelledby="qy-finished-title">
-        <h2 id="qy-finished-title">{m.finishedTitle()}</h2>
-        <DataTable
-          label={m.listLabel()}
-          id="activity-queries"
-          key={(q: QuerySummary) => q.key}
-          {columns}
-          acts={rowActs}
-          list={{
-            rows: finishedRows,
-            complete: false,
-            loading: finished.isFetchingNextPage || finished.isPlaceholderData,
-            error: finished.error ?? undefined,
-            retry: () => void (finished.isFetchNextPageError ? finished.fetchNextPage() : finished.refetch()),
-            more: finished.hasNextPage ? () => void finished.fetchNextPage() : undefined,
-          }}
-          clearFilters={filtered ? clearFilters : undefined}
-        >
-          {#snippet empty()}
-            <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="hist" />
-          {/snippet}
-        </DataTable>
-        {#if finishedRows?.length}<p class="qy-zone">{m.zoneLine({ zone: zoneText(now) })}</p>{/if}
-      </section>
-    {/if}
+    <Lazy load={lists} loading={Loading}>
+      {#snippet children(Lists)}
+        <Lists
+          {ws}
+          {filters}
+          {liveRows}
+          {finishedRows}
+          {live}
+          {finished}
+          {now}
+          {filtered}
+          {clearFilters}
+          onfailed={(n) => (notice = n)}
+        />
+      {/snippet}
+    </Lazy>
   {/if}
-</Activity>
+</div>

@@ -1,10 +1,7 @@
 {
   "title": "[Åçtîvîtý ··]",
-  "tabsLabel": "[Åçtîvîtý ··]",
-  "tabQueries": "[Qüérîéš ·]",
-  "tabRuns": "[Rüñš ·]",
-  "tabAlerts": "[Ålértš ·]",
-  "tabHealth": "[Héálth ·]",
+  "runsTitle": "[Rüñš ·]",
+  "runsIntro": "[Rüñš öf thé jöbš îñ {ws} thát ýöü çáñ šéé. ···············]",
   "noneTitle": "[Ñöthîñg tö šhöw héré ······]",
   "noneBody": "[Yöü hávé ñö rîght tö šéé qüérîéš, rüñš, álértš ör héálth îñ thîš wörkšpáçé. Åñ ádmîñîštrátör çáñ gîvé ît. ········································]",
   "runsLabel": "[Rüñš öf thîš wörkšpáçé'š jöbš ··········]",
