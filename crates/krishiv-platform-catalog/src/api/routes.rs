@@ -25,7 +25,7 @@ use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, Ve
 use super::wire::{
     BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList,
     LookupAnswer, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate,
-    SchemaItem, TableStats, UndropAnswer, UndropRequest,
+    SchemaItem, TableStats, UndropAnswer, UndropRequest, VolumeCreate,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -737,6 +737,31 @@ pub static SCHEMA_CREATE: RouteEntry = RouteEntry::new(
         SYSTEM_OR_DENIED,
         NOT_VISIBLE,
         Answer::empty(409, "A live schema of the catalog has this name."),
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/schemas/{sch}/volumes`.
+pub static VOLUME_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/schemas/{sch}/volumes",
+    WS_USE,
+    Audit::Action("object.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_volume",
+    summary: "CREATE VOLUME in a schema of a managed catalog. Needs `CREATE VOLUME` on the schema, with `USE` on \
+              its parents.",
+    request: Some(schema::<VolumeCreate>),
+    answers: &[
+        Answer::json(201, "The new volume.", schema::<ObjectItem>),
+        Answer::empty(
+            400,
+            "The name or the comment is not one a volume takes, or the catalog takes no managed volume.",
+        ),
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        Answer::empty(409, "A live volume of the schema has this name."),
     ],
 });
 
