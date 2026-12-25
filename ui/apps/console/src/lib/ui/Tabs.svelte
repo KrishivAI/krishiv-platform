@@ -9,7 +9,7 @@
        <Tabs label={m.views()} tabs={[{ id: "runs", label: m.runs(), count: 12 }, …]} current={tab} /> -->
 <script lang="ts">
   import { page } from "$app/state";
-  import { showCurrent, tabHref } from "./tabs.ts";
+  import { followCurrent, tabHref } from "./tabs.ts";
 
   let {
     tabs,
@@ -28,7 +28,7 @@
 
   let row: HTMLElement | undefined = $state();
   $effect(() => {
-    if (current && row) showCurrent(row);
+    if (row) return followCurrent(row);
   });
 </script>
 
