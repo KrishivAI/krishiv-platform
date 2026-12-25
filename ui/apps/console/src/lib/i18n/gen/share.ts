@@ -68,10 +68,11 @@ export const levelViewBody = (): string => msg("share", "levelViewBody", "Open a
 export const levelRunBody = (): string => msg("share", "levelRunBody", "Run it on a compute they may use, as themselves.");
 export const levelEditBody = (): string => msg("share", "levelEditBody", "Change and save.");
 export const levelManageBody = (): string => msg("share", "levelManageBody", "Share, move, delete.");
+export const shared = (): string => msg("share", "shared", "Shared");
 export const withMe = (): string => msg("share", "withMe", "Shared with me");
 export const byMe = (): string => msg("share", "byMe", "Shared by me");
-export const withMeIntro = (values: { ws: string | number }): string => msg("share", "withMeIntro", "What other people shared with you or your teams in {ws}.", values);
-export const byMeIntro = (values: { ws: string | number }): string => msg("share", "byMeIntro", "What you shared with other people in {ws}.", values);
+export const withMeHelp = (): string => msg("share", "withMeHelp", "Everything in this workspace that other people shared with you, or with a team you are in. A share that ends leaves the list by itself.");
+export const byMeHelp = (): string => msg("share", "byMeHelp", "Everything in this workspace that you shared with other people, teams, service principals or agents. To change or end a share, open the object and choose Share.");
 export const listFiles = (): string => msg("share", "listFiles", "Files");
 export const listPlaces = (): string => msg("share", "listPlaces", "Shared lists");
 export const listKind = (): string => msg("share", "listKind", "Kind");

@@ -309,6 +309,10 @@ ids! {
     TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
+    /// A pipeline.
+    PipelineId => "pl", "pipeline";
+    /// One kept version of a pipeline.
+    PipelineVersionId => "plv", "pipeline version";
     /// A catalog.
     CatalogId => "cat", "catalog";
     /// A table.
@@ -333,6 +337,8 @@ ids! {
     DashboardId => "dash", "dashboard";
     /// An alert on a saved query (the prefix is ours, DB-1); an alert rule of the workspace's health is another kind.
     AlertId => "alert", "alert";
+    /// A backup of a self-hosted install (the prefix is ours).
+    BackupId => "bkp", "backup";
     /// A sandbox: the place a notebook's kernel or a job's task runs in.
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.

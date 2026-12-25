@@ -800,8 +800,13 @@ async fn a_report_is_taken_and_every_dead_token_has_one_answer() -> TestResult {
             Some(live.as_str()),
         ),
     ] {
-        let (status, answer, _) = post(&router, at, token, "r2", line.clone()).await?;
+        let (status, mut answer, _) = post(&router, at, token, "r2", line.clone()).await?;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{what}");
+        // The request's own id, the only part that may differ.
+        let support_id = answer["error"]
+            .as_object_mut()
+            .and_then(|e| e.remove("support_id"));
+        assert!(support_id.is_some_and(|id| id.is_string()), "{what}");
         answers.push((what, answer));
     }
     for (what, answer) in &answers {

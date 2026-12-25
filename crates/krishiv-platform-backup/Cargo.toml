@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+[package]
+name = "krishiv-platform-backup"
+description = "Krishiv Platform backups: keys, the kit, the signed manifest and the encrypted parts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+age = { workspace = true }
+aws-lc-rs = { workspace = true }
+base64 = { workspace = true }
+jiff = { workspace = true, features = ["serde"] }
+krishiv-platform-ext = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+uuid = { workspace = true, features = ["serde"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["std", "v4", "v7"] }
+
+[lints]
+workspace = true

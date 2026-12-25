@@ -69,14 +69,14 @@ const PAGES: {
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
   { path: "/login", ready: "Sign in", controls: 4 },
-  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 5 },
+  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 7 },
   {
     path: "/setup/r3c0",
     ready: "Get back into Krishiv",
-    controls: 4,
+    controls: 5,
     overrides: { "GET /api/v1/auth/setup/r3c0": { json: { ...setupLink(), kind: "recover" } } },
   },
-  { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
+  { path: "/invite/c0de", ready: "You were added to Acme", controls: 4 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal", controls: 2 },
   {
     path: "/authorize?response_type=code&client_id=c1",
@@ -134,7 +134,7 @@ const PAGES: {
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
-  { path: "/me/tokens", ready: "My tokens", controls: 12 },
+  { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
   { path: "/org/people", ready: "People", controls: 30 },
   { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
@@ -213,13 +213,13 @@ const PAGES: {
     ? [
         {
           path: "/w/acme/files/access-requests",
-          ready: "Access requests",
-          controls: 25,
+          ready: "Shared",
+          controls: 27,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]
     : []),
-  { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 21, overrides: SHARED_PAGE },
+  { path: "/w/acme/files/shared-with-me", ready: "Shared", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
@@ -230,11 +230,11 @@ const PAGES: {
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 23, overrides: DROPPED_PAGE },
   ...(TABLE_LOADS_SERVED
     ? [
-        { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 15 },
+        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 21 },
         {
           path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
-          ready: "Table from a file",
-          controls: 20,
+          ready: "Load data",
+          controls: 29,
           overrides: {
             "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
               json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
