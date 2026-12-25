@@ -296,7 +296,7 @@ mod tests {
         let root = old.root_sha256()?;
         assert!(made);
         // A member started before the renewal keeps its anchor and its server leaf.
-        let anchor = old.member_trust("statements")?.program_ca_pem;
+        let anchor = old.program_ca_pem().to_owned();
         let near = start + ISSUER_LIFE - 10 * DAY;
         let member_leaf =
             old.issue_member_server("m0", &crate::authority::ListenerNames::default(), near)?;
@@ -335,11 +335,7 @@ mod tests {
             member_takes(&anchor, &before_leaf, near)?,
             "old anchor, old leaf"
         );
-        assert!(member_takes(
-            &renewed.member_trust("statements")?.program_ca_pem,
-            &before_leaf,
-            near
-        )?);
+        assert!(member_takes(renewed.program_ca_pem(), &before_leaf, near)?);
         assert!(platformd_takes(old.root_pem(), &member_leaf, "m0", near)?);
         let new_member = renewed.issue_member_server(
             "m0",
@@ -574,7 +570,7 @@ mod tests {
     fn a_held_program_certificate_takes_the_renewed_authority() -> Res {
         let start = SystemTime::now();
         let old = Arc::new(Authority::create(INSTALL, start)?);
-        let anchor = old.member_trust("statements")?.program_ca_pem;
+        let anchor = old.program_ca_pem().to_owned();
         let near = start + ISSUER_LIFE - DAY;
         let held = ProgramCertificate::new(Arc::clone(&old), "statements", near)?;
         let renewed = Arc::new(old.recertified(near)?);

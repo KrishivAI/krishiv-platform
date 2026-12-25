@@ -353,10 +353,10 @@ impl ProgramsTls {
         let mut installed = Installed::default();
         loop {
             let renewals = *renewed.borrow_and_update();
-            let outcome = match authority.program_certificate().await {
-                Ok(Some(certificate)) => self.install(
+            let outcome = match authority.certificates().await {
+                Ok(Some(certificates)) => self.install(
                     &mut installed,
-                    &certificate.authority(),
+                    &certificates.statements.authority(),
                     renewals,
                     SystemTime::now(),
                 ),

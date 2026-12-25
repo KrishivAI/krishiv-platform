@@ -11,18 +11,23 @@
 //! install (`CN=platformd, OU=<role>, O=<install>`, URI SAN `spiffe://<install>/platformd/<role>`, no DNS name),
 //! lives 24 hours and is renewed at 12; its key is made per issue and never written down.
 //!
-//! On a member's engine the program's URI has the engine role [`ENGINE_ROLE`], and it may impersonate two groups,
-//! each the one impersonation group of its role:
+//! `platformd` has two such certificates. The **statements** one ([`StatementsCertificate`]) runs statements for users
+//! and is the only one that may act for somebody; the **manager** one ([`ManagerCertificate`]) manages members on
+//! their admin service and acts for nobody. What a member grants each is its [`AdminTrust`], fixed when it starts.
+//!
+//! On a member's engine the statements URI may impersonate two groups, each the one impersonation group of its role:
 //!
 //! | Group | Engine role | For |
 //! |---|---|---|
 //! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | a statement that only reads; the role cannot write |
 //! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | a statement that may write |
 //!
-//! The program's own role is the higher one because the engine caps an end user's role at the caller's; the engine
-//! lets only `admin` write. `admin` also may run client code and write outside the workspace's catalogs, so
-//! [`WRITES_GROUP`] is only for a session the engine confirms to refuse those, never for a plain one. A member
-//! started before the group existed does not know it and refuses the call.
+//! The engine caps an end user's role at the caller's, and lets only `admin` write. So under [`AdminTrust::Both`] the
+//! statements URI has [`ENGINE_ROLE`] itself, beside the manager; under [`AdminTrust::Manager`] the engine takes the
+//! cap from a setting of its own and the statements URI is only a [`SESSION_ROLE`]. `admin` also may run client code
+//! and write outside the workspace's catalogs, so [`WRITES_GROUP`] is only for a session the engine confirms to
+//! refuse those, never for a plain one. A member started before the group existed does not know it and refuses the
+//! call.
 //!
 //! The issuing certificates live [`ISSUER_LIFE`]; [`Authority::renew`] signs them again from the root, same keys,
 //! before they end (module `renew`). [`Authority::open`] refuses a file whose root or issuing certificate is past
@@ -42,7 +47,6 @@ use std::os::unix::fs::{
 };
 use std::path::{Path, PathBuf};
 use std::str::FromStr as _;
-use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
@@ -66,9 +70,10 @@ use x509_cert::spki::{SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
 use x509_cert::time::{Time, Validity};
 use x509_cert::{Certificate, TbsCertificate};
 
+mod program;
 mod programs;
 mod renew;
-
+pub use program::{ManagerCertificate, ProgramCertificate, StatementsCertificate};
 pub use programs::{
     LISTENER_NAMES_INVALID, ListenerNames, ListenerNamesError, MEMBER_NAME_REFUSED,
     PROGRAM_NOT_ISSUABLE, PROGRAMS_SERVER_ROLE, ProgramLeaf, certificate_not_after,
@@ -91,15 +96,21 @@ pub const EXPIRED: &str = "install_authority_expired";
 pub const NOT_YET_VALID: &str = "install_authority_not_yet_valid";
 /// The reason word when a name, a key or a certificate cannot be built.
 pub const BUILD: &str = "install_authority_build";
-/// The engine role the program's URI has on a member (`krishiv.auth.roles.<role>`), and the role whose one
-/// impersonation group is [`WRITES_GROUP`]: an end user's role is capped at the program's, and only `admin` writes.
+/// The engine role the manager's URI has on a member (`krishiv.auth.roles.<role>`), and the role whose one
+/// impersonation group is [`WRITES_GROUP`]: only `admin` writes. Which other URI has it is [`AdminTrust`]'s.
 pub const ENGINE_ROLE: &str = "admin";
 /// The engine role whose one impersonation group is [`STATEMENTS_GROUP`]: it reads, and cannot write.
 pub const STATEMENTS_ROLE: &str = "operator";
 /// The audit action of the authority's creation (an install record, no organization).
 pub const CREATE_ACTION: &str = "install_authority.create";
+/// The engine role the statements URI has under [`AdminTrust::Manager`]: the least one that may open a session.
+pub const SESSION_ROLE: &str = "viewer";
+/// The engine setting that turns Flight SQL on or off.
+const FLIGHT_SQL_KEY: &str = "krishiv.flightSql.enabled";
 /// The role of the program certificate the statement routes present (`/api/v1` statements and the MCP route).
 pub const ROLE_STATEMENTS: &str = "statements";
+/// The role of the program certificate for a member's admin service: activity, probe, resource groups, sessions.
+pub const ROLE_MANAGER: &str = "manager";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).
 pub const STATEMENTS_GROUP: &str = "krishiv-platform-statements";
 /// The group of a statement that may write (see the module docs for the sessions it is for).
@@ -255,7 +266,38 @@ impl std::fmt::Debug for Issued {
     }
 }
 
-/// What a member's engine is given so that it takes `platformd`'s program certificate and nothing else: the
+/// Which program certificates a member's engine takes on its admin service, from the settings it was started with.
+/// Later ones are greater; a member started before the manager certificate has none and takes the statements one only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AdminTrust {
+    /// The statements and the manager certificate: for an engine that caps a user's role at the caller's own.
+    Both,
+    /// The manager certificate only: for an engine that takes `impersonationRole` and `impersonationDataOnly`.
+    Manager,
+}
+
+impl AdminTrust {
+    /// The recorded word.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Both => "both",
+            Self::Manager => "manager",
+        }
+    }
+
+    /// The trust `word` records; `None` for any other word.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "both" => Some(Self::Both),
+            "manager" => Some(Self::Manager),
+            _ => None,
+        }
+    }
+}
+
+/// What a member's engine is given so that it takes `platformd`'s program certificates and nothing else: the
 /// client trust anchor (the program issuing certificate only, never the root) and the engine settings of CS13 (2).
 /// The compute manager's start path writes both (CM-T11).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -811,43 +853,61 @@ impl Authority {
         Ok((format!("{pem}{}", issuer.pem), not_after(&cert)))
     }
 
-    /// The trust a member's engine is given for `platformd`'s `role` certificate (CS13 (2)): client certificates
-    /// required, anchored at the program issuing certificate, the program's URI a principal with engine role
-    /// [`ENGINE_ROLE`] that may only impersonate [`STATEMENTS_GROUP`] (role [`STATEMENTS_ROLE`]) and
-    /// [`WRITES_GROUP`] (role [`ENGINE_ROLE`]).
-    ///
-    /// # Errors
-    /// [`AuthorityError::Build`] when `role` is not a plain name.
-    pub fn member_trust(&self, role: &str) -> Result<MemberTrust, AuthorityError> {
-        let uri = self.program_uri(Program::Platformd, rdn_value(role)?);
-        let settings = [
-            ("krishiv.auth.clientCertificates", "required".to_owned()),
-            ("krishiv.auth.clientCa", format!("file:{CLIENT_CA_PATH}")),
-            (&*format!("krishiv.auth.roles.{ENGINE_ROLE}"), uri.clone()),
+    /// The trust a member's engine is given for `platformd`'s two certificates (CS13 (2)): client certificates
+    /// required, anchored at the program issuing certificate. The statements URI may only impersonate
+    /// [`STATEMENTS_GROUP`] (role [`STATEMENTS_ROLE`]) and [`WRITES_GROUP`] (role [`ENGINE_ROLE`]); the manager URI has
+    /// [`ENGINE_ROLE`] and no principal entry, so it acts for nobody. `trust` says what else the statements URI has.
+    /// Flight SQL is off: it shares the member's listener and nothing calls it.
+    #[must_use]
+    pub fn member_trust(&self, trust: AdminTrust) -> MemberTrust {
+        let statements = self.program_uri(Program::Platformd, ROLE_STATEMENTS);
+        let manager = self.program_uri(Program::Platformd, ROLE_MANAGER);
+        let principal = |key: &str| format!("krishiv.auth.principals.{statements}.{key}");
+        let mut settings = vec![
             (
-                &*format!("krishiv.auth.principals.{uri}.privileges"),
-                "impersonate".to_owned(),
+                "krishiv.auth.clientCertificates".to_owned(),
+                "required".to_owned(),
             ),
             (
-                &*format!("krishiv.auth.principals.{uri}.impersonates"),
+                "krishiv.auth.clientCa".to_owned(),
+                format!("file:{CLIENT_CA_PATH}"),
+            ),
+        ];
+        let admin = format!("krishiv.auth.roles.{ENGINE_ROLE}");
+        match trust {
+            AdminTrust::Both => settings.push((admin, format!("{statements},{manager}"))),
+            // The two principal keys below are an engine's that caps the impersonated role; no pinned engine has them
+            // yet. Check both names against that engine when it is pinned.
+            AdminTrust::Manager => settings.extend([
+                (admin, manager),
+                (
+                    format!("krishiv.auth.roles.{SESSION_ROLE}"),
+                    statements.clone(),
+                ),
+                (principal("impersonationRole"), ENGINE_ROLE.to_owned()),
+                (principal("impersonationDataOnly"), "true".to_owned()),
+            ]),
+        }
+        settings.extend([
+            (principal("privileges"), "impersonate".to_owned()),
+            (
+                principal("impersonates"),
                 format!("group:{STATEMENTS_GROUP},group:{WRITES_GROUP}"),
             ),
             (
-                &*format!("krishiv.auth.impersonation.roles.{STATEMENTS_ROLE}"),
+                format!("krishiv.auth.impersonation.roles.{STATEMENTS_ROLE}"),
                 STATEMENTS_GROUP.to_owned(),
             ),
             (
-                &*format!("krishiv.auth.impersonation.roles.{ENGINE_ROLE}"),
+                format!("krishiv.auth.impersonation.roles.{ENGINE_ROLE}"),
                 WRITES_GROUP.to_owned(),
             ),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v))
-        .collect();
-        Ok(MemberTrust {
+            (FLIGHT_SQL_KEY.to_owned(), "false".to_owned()),
+        ]);
+        MemberTrust {
             program_ca_pem: self.program.pem.clone(),
             settings,
-        })
+        }
     }
 
     /// The authority in `dir`, which must be there: never makes one. For a caller that knows an authority was
@@ -1154,112 +1214,6 @@ pub(crate) fn owner_only(path: &Path, meta: &fs::Metadata) -> Result<(), Authori
     Ok(())
 }
 
-/// `platformd`'s current program certificate for one role, renewed at the first read with less than
-/// [`PROGRAM_RENEW_LEFT`] left. A renewed pair is presented from the next channel on. Every holder shares one, so an
-/// authority with renewed issuing certificates reaches them all through [`ProgramCertificate::adopt`].
-pub struct ProgramCertificate {
-    role: String,
-    current: RwLock<Current>,
-}
-
-/// The authority and the pair it issued, changed together.
-struct Current {
-    authority: Arc<Authority>,
-    issued: Issued,
-}
-
-impl std::fmt::Debug for ProgramCertificate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ProgramCertificate")
-            .field("role", &self.role)
-            .finish_non_exhaustive()
-    }
-}
-
-impl ProgramCertificate {
-    /// The first certificate for `role`, issued now.
-    ///
-    /// # Errors
-    /// As [`Authority::issue_program`].
-    pub fn new(
-        authority: Arc<Authority>,
-        role: &str,
-        now: SystemTime,
-    ) -> Result<Self, AuthorityError> {
-        let issued = authority.issue_program(role, now)?;
-        Ok(Self {
-            role: role.to_owned(),
-            current: RwLock::new(Current { authority, issued }),
-        })
-    }
-
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Current> {
-        self.current
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Current> {
-        self.current
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// The authority as of now; a later call may give a renewed one.
-    #[must_use]
-    pub fn authority(&self) -> Arc<Authority> {
-        Arc::clone(&self.read().authority)
-    }
-
-    /// Takes `authority` (the same install's, its issuing certificates renewed) and a pair issued from it, for this
-    /// and every later read. On an error the held authority and pair stay. Does not check that the root is the same:
-    /// the caller compares it with the install's.
-    ///
-    /// # Errors
-    /// As [`Authority::issue_program`].
-    pub fn adopt(&self, authority: Arc<Authority>, now: SystemTime) -> Result<(), AuthorityError> {
-        let issued = authority.issue_program(&self.role, now)?;
-        *self.write() = Current { authority, issued };
-        Ok(())
-    }
-
-    /// The pair to present at `now`, renewed first when due. A failed renewal keeps the current pair while it is
-    /// still valid (for up to [`PROGRAM_RENEW_LEFT`]) and is tried again at the next read.
-    ///
-    /// # Errors
-    /// The renewal's [`AuthorityError`] once the current pair is past its `notAfter`.
-    pub fn current(&self, now: SystemTime) -> Result<Issued, AuthorityError> {
-        // A leaf already cut to its issuer's `notAfter` is not due while it is still valid: a new one would end at
-        // the same time, so the issuer's last hours would issue a key at every read. Once it has ended it is due, and
-        // the renewal's error (the issuer has ended too) is the answer.
-        let due = |held: &Current| {
-            let issued = &held.issued;
-            issued
-                .not_after
-                .duration_since(now)
-                .map_or(true, |left| left < PROGRAM_RENEW_LEFT)
-                && (now > issued.not_after
-                    || issued.not_after + Duration::from_secs(1)
-                        < not_after(&held.authority.program.cert))
-        };
-        {
-            let read = self.read();
-            if !due(&read) {
-                return Ok(read.issued.clone());
-            }
-        }
-        let mut write = self.write();
-        if due(&write) {
-            match write.authority.issue_program(&self.role, now) {
-                Ok(fresh) => write.issued = fresh,
-                Err(e) if now > write.issued.not_after => return Err(e),
-                Err(_) => {}
-            }
-        }
-        Ok(write.issued.clone())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     //! Tests of the install authority: the chains under the verifier the engine uses (rustls's webpki with aws-lc-rs),
@@ -1286,8 +1240,9 @@ mod tests {
     use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectAltName};
 
     use super::{
-        Authority, AuthorityError, CLIENT_CA_PATH, ISSUER_LIFE, Issued, KEYS_FILE,
-        MEMBER_SERVER_LIFE, NOT_YET_VALID, PROGRAM_LIFE, ProgramCertificate, ROLE_STATEMENTS,
+        AdminTrust, Authority, AuthorityError, CLIENT_CA_PATH, ISSUER_LIFE, Issued, KEYS_FILE,
+        MEMBER_SERVER_LIFE, ManagerCertificate, NOT_YET_VALID, PROGRAM_LIFE, PROGRAM_RENEW_LEFT,
+        ProgramCertificate, ROLE_STATEMENTS, StatementsCertificate,
     };
 
     type Res = Result<(), Box<dyn std::error::Error>>;
@@ -1486,43 +1441,169 @@ mod tests {
         Ok(())
     }
 
+    fn settings_of(authority: &Authority, trust: AdminTrust) -> Vec<(String, String)> {
+        authority.member_trust(trust).settings
+    }
+
+    fn owned(settings: &[(&str, &str)]) -> Vec<(String, String)> {
+        settings
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
     #[test]
     fn the_member_trust_anchors_at_the_program_issuing_certificate() -> Res {
         let authority = Authority::create(INSTALL, SystemTime::now())?;
-        assert!(authority.member_trust("a.b=c").is_err());
-        let trust = authority.member_trust(ROLE_STATEMENTS)?;
-        assert_eq!(trust.program_ca_pem, authority.program_ca_pem());
-        assert_ne!(trust.program_ca_pem, authority.root_pem());
-        let uri = format!("spiffe://{INSTALL}/platformd/statements");
-        let want: Vec<(String, String)> = [
-            (
-                "krishiv.auth.clientCertificates".to_owned(),
-                "required".to_owned(),
-            ),
-            (
-                "krishiv.auth.clientCa".to_owned(),
-                format!("file:{CLIENT_CA_PATH}"),
-            ),
-            ("krishiv.auth.roles.admin".to_owned(), uri.clone()),
-            (
-                format!("krishiv.auth.principals.{uri}.privileges"),
-                "impersonate".to_owned(),
-            ),
-            (
-                format!("krishiv.auth.principals.{uri}.impersonates"),
-                "group:krishiv-platform-statements,group:krishiv-platform-writes".to_owned(),
-            ),
-            (
-                "krishiv.auth.impersonation.roles.operator".to_owned(),
-                "krishiv-platform-statements".to_owned(),
-            ),
-            (
-                "krishiv.auth.impersonation.roles.admin".to_owned(),
-                "krishiv-platform-writes".to_owned(),
-            ),
-        ]
-        .into();
-        assert_eq!(trust.settings, want);
+        for trust in [AdminTrust::Both, AdminTrust::Manager] {
+            let given = authority.member_trust(trust).program_ca_pem;
+            assert_eq!(given, authority.program_ca_pem());
+            assert_ne!(given, authority.root_pem());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_member_that_takes_both_gives_admin_to_the_statements_and_the_manager_certificate() -> Res {
+        let authority = Authority::create(INSTALL, SystemTime::now())?;
+        let statements = format!("spiffe://{INSTALL}/platformd/statements");
+        let manager = format!("spiffe://{INSTALL}/platformd/manager");
+        assert_eq!(
+            settings_of(&authority, AdminTrust::Both),
+            owned(&[
+                ("krishiv.auth.clientCertificates", "required"),
+                ("krishiv.auth.clientCa", &format!("file:{CLIENT_CA_PATH}")),
+                (
+                    "krishiv.auth.roles.admin",
+                    &format!("{statements},{manager}")
+                ),
+                (
+                    &format!("krishiv.auth.principals.{statements}.privileges"),
+                    "impersonate"
+                ),
+                (
+                    &format!("krishiv.auth.principals.{statements}.impersonates"),
+                    "group:krishiv-platform-statements,group:krishiv-platform-writes"
+                ),
+                (
+                    "krishiv.auth.impersonation.roles.operator",
+                    "krishiv-platform-statements"
+                ),
+                (
+                    "krishiv.auth.impersonation.roles.admin",
+                    "krishiv-platform-writes"
+                ),
+                ("krishiv.flightSql.enabled", "false"),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_member_with_the_impersonation_role_gives_admin_to_the_manager_only() -> Res {
+        let authority = Authority::create(INSTALL, SystemTime::now())?;
+        let statements = format!("spiffe://{INSTALL}/platformd/statements");
+        assert_eq!(
+            settings_of(&authority, AdminTrust::Manager),
+            owned(&[
+                ("krishiv.auth.clientCertificates", "required"),
+                ("krishiv.auth.clientCa", &format!("file:{CLIENT_CA_PATH}")),
+                (
+                    "krishiv.auth.roles.admin",
+                    &format!("spiffe://{INSTALL}/platformd/manager")
+                ),
+                ("krishiv.auth.roles.viewer", &statements),
+                (
+                    &format!("krishiv.auth.principals.{statements}.impersonationRole"),
+                    "admin"
+                ),
+                (
+                    &format!("krishiv.auth.principals.{statements}.impersonationDataOnly"),
+                    "true"
+                ),
+                (
+                    &format!("krishiv.auth.principals.{statements}.privileges"),
+                    "impersonate"
+                ),
+                (
+                    &format!("krishiv.auth.principals.{statements}.impersonates"),
+                    "group:krishiv-platform-statements,group:krishiv-platform-writes"
+                ),
+                (
+                    "krishiv.auth.impersonation.roles.operator",
+                    "krishiv-platform-statements"
+                ),
+                (
+                    "krishiv.auth.impersonation.roles.admin",
+                    "krishiv-platform-writes"
+                ),
+                ("krishiv.flightSql.enabled", "false"),
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_manager_may_impersonate_nobody() -> Res {
+        let authority = Authority::create(INSTALL, SystemTime::now())?;
+        for trust in [AdminTrust::Both, AdminTrust::Manager] {
+            for (key, value) in settings_of(&authority, trust) {
+                assert!(!key.contains("/platformd/manager"), "{trust:?}: {key}");
+                assert!(
+                    !value.contains("/platformd/manager") || key == "krishiv.auth.roles.admin",
+                    "{trust:?}: {key}={value}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_admin_trust_reads_back_as_written_and_orders_oldest_first() {
+        for trust in [AdminTrust::Both, AdminTrust::Manager] {
+            assert_eq!(AdminTrust::parse(trust.as_str()), Some(trust));
+        }
+        assert_eq!(AdminTrust::parse("statements"), None);
+        // A member without a recorded trust is older than any with one.
+        assert!(None < Some(AdminTrust::Both));
+        assert!(AdminTrust::Both < AdminTrust::Manager);
+    }
+
+    #[test]
+    fn the_two_program_certificates_name_their_roles_and_renew_separately() -> Res {
+        let start = SystemTime::now();
+        let authority = Arc::new(Authority::create(INSTALL, start)?);
+        let statements = StatementsCertificate::new(Arc::clone(&authority), start)?;
+        let manager = ManagerCertificate::new(authority, start)?;
+        let (first_s, first_m) = (statements.current(start)?, manager.current(start)?);
+        assert_ne!(first_s.key_pem, first_m.key_pem);
+        let uri = |issued: &Issued| -> Result<String, Box<dyn std::error::Error>> {
+            // The leaf comes first in the chain.
+            let chain = Certificate::load_pem_chain(issued.chain_pem.as_bytes())?;
+            let (_, san) = chain
+                .first()
+                .ok_or("an empty chain")?
+                .tbs_certificate()
+                .get_extension::<SubjectAltName>()?
+                .ok_or("no SAN")?;
+            match san.0.as_slice() {
+                [GeneralName::UniformResourceIdentifier(uri)] => Ok(uri.as_str().to_owned()),
+                other => Err(format!("{other:?}").into()),
+            }
+        };
+        assert_eq!(
+            uri(&first_s)?,
+            format!("spiffe://{INSTALL}/platformd/statements")
+        );
+        assert_eq!(
+            uri(&first_m)?,
+            format!("spiffe://{INSTALL}/platformd/manager")
+        );
+        let later = start + PROGRAM_LIFE - PROGRAM_RENEW_LEFT + Duration::from_secs(60);
+        assert_ne!(manager.current(later)?.key_pem, first_m.key_pem);
+        // The manager's renewal left the statements pair alone; it renews at its own next read.
+        assert_eq!(statements.current(start)?.key_pem, first_s.key_pem);
+        assert_ne!(statements.current(later)?.key_pem, first_s.key_pem);
         Ok(())
     }
 

@@ -242,7 +242,8 @@ mod tests {
     };
     use crate::authority::tests::{INSTALL, ext, leaf, member_takes, platformd_takes};
     use crate::authority::{
-        Authority, AuthorityError, Issued, PROGRAM_LIFE, ROLE_STATEMENTS, new_key, spki,
+        AdminTrust, Authority, AuthorityError, Issued, PROGRAM_LIFE, ROLE_MANAGER, ROLE_STATEMENTS,
+        new_key, spki,
     };
 
     type Res = Result<(), Box<dyn std::error::Error>>;
@@ -429,7 +430,7 @@ mod tests {
 
         // The router's leaf chains to the engines' only client anchor, but the member trust admits only the
         // `platformd` URI: no role, no privilege, no impersonation for it.
-        let trust = authority.member_trust(ROLE_STATEMENTS)?;
+        let trust = authority.member_trust(AdminTrust::Both);
         assert!(member_takes(&trust.program_ca_pem, &issued, now)?);
         assert!(
             trust
@@ -450,7 +451,11 @@ mod tests {
                 .settings
                 .iter()
                 .filter(|(k, _)| k.starts_with("krishiv.auth.roles."))
-                .all(|(_, v)| *v == authority.program_uri(Program::Platformd, ROLE_STATEMENTS))
+                .flat_map(|(_, v)| v.split(','))
+                .all(
+                    |uri| uri == authority.program_uri(Program::Platformd, ROLE_STATEMENTS)
+                        || uri == authority.program_uri(Program::Platformd, ROLE_MANAGER)
+                )
         );
         Ok(())
     }

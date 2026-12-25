@@ -3,13 +3,13 @@
 //! The install authority as `serve` keeps it (HQ1-2 (a)): the directory
 //! [`crate::serve::AUTHORITY_DIR`] names, the root fingerprint the install keeps (`install_settings` key
 //! [`krishiv_platform_store::AUTHORITY_FINGERPRINT_KEY`]), the `install_authority.create` record of `install_audit_records` and
-//! `platformd`'s program certificate from it (role [`ROLE_STATEMENTS`]). `serve` makes the authority; `platformd init` does
-//! not.
+//! `platformd`'s two program certificates from it ([`ProgramCertificates`]). `serve` makes the authority; `platformd init`
+//! does not.
 //!
 //! **When:** the authority names the install, so there is none before `platformd admin init`. `serve` tries at its
 //! start; before `init` that finds no install and the authority is made at the **first use after `init`**
-//! ([`InstallAuthority::program_certificate`]), without a restart. Once read, the certificate is kept for the life
-//! of the process.
+//! ([`InstallAuthority::certificates`]), without a restart. Once read, the certificates are kept for the life of the
+//! process.
 //!
 //! **Never a second authority silently** (every running member, anchored at the first, would refuse `platformd`):
 //! the install keeps the root certificate's SHA-256 in `install_settings`, which no retention ages out, set once
@@ -36,8 +36,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_identity::authority::{
-    Authority, AuthorityError, CREATE_ACTION, ISSUER_RENEW_LEFT, ProgramCertificate,
-    ROLE_STATEMENTS,
+    Authority, AuthorityError, CREATE_ACTION, ISSUER_RENEW_LEFT, ManagerCertificate,
+    StatementsCertificate,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_store::records::audit::{
@@ -54,14 +54,14 @@ pub const MISMATCH: &str = "install_authority_mismatch";
 /// Less than this left on an issuing certificate is logged when the authority is read.
 pub const RENEW_WARNING: Duration = ISSUER_RENEW_LEFT;
 
-/// The install authority's source: the store, the directory and, once read, the program certificate.
+/// The install authority's source: the store, the directory and, once read, the program certificates.
 pub struct InstallAuthority {
     store: Store,
     dir: PathBuf,
-    certificate: Mutex<Option<Arc<ProgramCertificate>>>,
-    /// The same certificate once held, for a look that never waits on [`Self::certificate`]'s lock (the system
-    /// health's `signing_key` part). It is set once and never taken back, as `certificate` is.
-    held: OnceLock<Arc<ProgramCertificate>>,
+    certificates: Mutex<Option<ProgramCertificates>>,
+    /// The same certificates once held, for a look that never waits on [`Self::certificates`]'s lock (the system
+    /// health's `signing_key` part). It is set once and never taken back, as `certificates` is.
+    held: OnceLock<ProgramCertificates>,
     /// The install's id, set at the first read of the install's identity.
     install_id: Arc<OnceLock<Uuid>>,
     metrics: Arc<Metrics>,
@@ -71,6 +71,36 @@ pub struct InstallAuthority {
     renewed: watch::Sender<u64>,
     /// Where the root's PEM is written each time the authority is read or made; `None`: nowhere.
     root_file: Option<PathBuf>,
+}
+
+/// `platformd`'s two program certificates, both under one authority.
+#[derive(Debug, Clone)]
+pub struct ProgramCertificates {
+    /// Runs statements for users.
+    pub statements: Arc<StatementsCertificate>,
+    /// Manages members on their admin service.
+    pub manager: Arc<ManagerCertificate>,
+}
+
+impl ProgramCertificates {
+    fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
+        Ok(Self {
+            statements: Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?),
+            manager: Arc::new(ManagerCertificate::new(authority, now)?),
+        })
+    }
+
+    /// The authority both are under. While [`Self::adopt`] is half done it is the old one.
+    fn authority(&self) -> Arc<Authority> {
+        self.statements.authority()
+    }
+
+    /// Moves both to `authority`. The statements certificate goes last: when either fails, [`Self::authority`] is
+    /// still the old one and the next renewal run adopts into both again.
+    fn adopt(&self, authority: &Arc<Authority>, now: SystemTime) -> Result<(), AuthorityError> {
+        self.manager.adopt(Arc::clone(authority), now)?;
+        self.statements.adopt(Arc::clone(authority), now)
+    }
 }
 
 /// What the install keeps about its authority.
@@ -103,7 +133,7 @@ impl InstallAuthority {
         Self {
             store,
             dir,
-            certificate: Mutex::new(None),
+            certificates: Mutex::new(None),
             held: OnceLock::new(),
             install_id: Arc::new(OnceLock::new()),
             metrics,
@@ -132,7 +162,7 @@ impl InstallAuthority {
     pub fn held_issuers_not_after(&self) -> Option<SystemTime> {
         self.held
             .get()
-            .map(|certificate| certificate.authority().issuers_not_after())
+            .map(|certificates| certificates.authority().issuers_not_after())
     }
 
     /// The install's id, empty until the authority has been read once after `init`: the program TLS listener checks
@@ -176,17 +206,35 @@ impl InstallAuthority {
         }))
     }
 
-    /// `platformd`'s program certificate: read (or made, see the module doc) at the first call after `init`,
+    /// The certificate that runs statements for users, as [`Self::certificates`].
+    ///
+    /// # Errors
+    /// As [`Self::certificates`].
+    pub async fn statements_certificate(
+        &self,
+    ) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
+        Ok(self.certificates().await?.map(|held| held.statements))
+    }
+
+    /// The certificate that manages members, as [`Self::certificates`].
+    ///
+    /// # Errors
+    /// As [`Self::certificates`].
+    pub async fn manager_certificate(&self) -> Result<Option<Arc<ManagerCertificate>>, ServeError> {
+        Ok(self.certificates().await?.map(|held| held.manager))
+    }
+
+    /// `platformd`'s program certificates: read (or made, see the module doc) at the first call after `init`,
     /// then kept. `None` before `init`. A failed call is tried again at the next.
     ///
     /// # Errors
     /// [`ServeError::Authority`] when the authority cannot be made or read, is missing or expired;
     /// [`ServeError::AuthorityMismatch`] when it is not the recorded one; [`ServeError::Store`] or
     /// [`ServeError::Timeout`] when the install read, the record read or the record write fails.
-    pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
-        let mut cached = self.certificate.lock().await;
-        if let Some(certificate) = &*cached {
-            return Ok(Some(Arc::clone(certificate)));
+    pub async fn certificates(&self) -> Result<Option<ProgramCertificates>, ServeError> {
+        let mut cached = self.certificates.lock().await;
+        if let Some(certificates) = &*cached {
+            return Ok(Some(certificates.clone()));
         }
         let Some(Kept {
             install,
@@ -273,15 +321,11 @@ impl InstallAuthority {
                 })?;
             log("install_authority", "root file written");
         }
-        let certificate = Arc::new(ProgramCertificate::new(
-            Arc::new(authority),
-            ROLE_STATEMENTS,
-            SystemTime::now(),
-        )?);
-        *cached = Some(Arc::clone(&certificate));
+        let certificates = ProgramCertificates::new(Arc::new(authority), SystemTime::now())?;
+        *cached = Some(certificates.clone());
         // Only the holder of `cached`'s lock sets it, once: a second set cannot happen.
-        let _ = self.held.set(Arc::clone(&certificate));
-        Ok(Some(certificate))
+        let _ = self.held.set(certificates.clone());
+        Ok(Some(certificates))
     }
 
     /// The install's fingerprint of `authority` and its `install_authority.create` record, in one transaction.

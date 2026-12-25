@@ -125,7 +125,63 @@ pub struct Read {
     pub stamp: Stamp,
 }
 
+/// Which children of one node a list needs to read ([`Read::children`]): never fewer than the caller sees, so a
+/// list that puts this in its SQL loses nothing, and at times more, so the decision is still made for each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every child: a right on a node above reaches all of them.
+    All,
+    /// Only the children with one of these ids, and those `owner` owns.
+    Only {
+        /// The ids the caller holds a row on, itself or through a tag, sorted, each once.
+        ids: Vec<String>,
+        /// The caller.
+        owner: Uuid,
+    },
+    /// No child: the caller is not active, or does not hold `USE` on every node above.
+    None,
+}
+
 impl Read {
+    /// Which children of kind `kind` under `parent` (a path from the workspace down) the subject can see. It asks
+    /// [`Read::decide`] about a child that has no owner and no row of its own: if that one is visible, so is every
+    /// other. If it is not, a child is visible only through what sits on the child itself.
+    ///
+    /// Only a read that holds every row of the subject ([`read_workspace`]) may be asked: one made for given paths
+    /// lacks the rows on children it was not given.
+    #[must_use]
+    pub fn children(&self, workspace: Uuid, parent: &[Node], kind: Kind) -> Children {
+        // No object has the empty id, so no row is on this node.
+        let bare = Node {
+            kind,
+            id: String::new(),
+            owner: None,
+        };
+        let path: Vec<Node> = parent.iter().cloned().chain([bare]).collect();
+        let decision = self.decide(workspace, &path, Verb::Use);
+        match decision.outcome {
+            Outcome::Allowed | Outcome::Denied => return Children::All,
+            Outcome::Inactive(_) => return Children::None,
+            Outcome::Hidden => {}
+        }
+        // The chain ends at the first node that lacks its link; only the child's own may be the one missing.
+        if decision.chain.len() != path.len() {
+            return Children::None;
+        }
+        let mut ids: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|row| row.kind == kind)
+            .map(|row| row.id.clone())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Children::Only {
+            ids,
+            owner: self.subject.id,
+        }
+    }
+
     /// The decision of `verb` on `path`'s last node over this read.
     #[must_use]
     pub fn decide(&self, workspace: Uuid, path: &[Node], verb: Verb) -> Decision {

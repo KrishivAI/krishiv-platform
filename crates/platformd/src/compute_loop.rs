@@ -46,7 +46,7 @@ use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_identity::authority::{ListenerNames, ProgramCertificate};
+use krishiv_platform_identity::authority::{ListenerNames, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -647,7 +647,7 @@ enum Backend {
 }
 
 /// What the executor needs: the program certificate and the opened backend.
-type Started = (Arc<ProgramCertificate>, Backend);
+type Started = (Arc<StatementsCertificate>, Backend);
 
 /// One try of everything before the executor serves; `None` before `init`, an error (the reason, logged) to try
 /// again.
@@ -712,8 +712,8 @@ async fn prepare(
     store: &Store,
     authority: &InstallAuthority,
     readers: &SignerReaders,
-) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
-    let Some(certificate) = authority.program_certificate().await? else {
+) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
+    let Some(certificate) = authority.statements_certificate().await? else {
         return Ok(None);
     };
     signer_keys(store, authority, readers)

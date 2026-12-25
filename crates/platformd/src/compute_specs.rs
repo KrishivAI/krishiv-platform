@@ -11,7 +11,7 @@
 //! - **The size.** The member row's size from the install's size list, CPU in thousandths of a core.
 //! - **The trust** (CS13 (2)). A server certificate of the install authority's server key whose one DNS name is the
 //!   member's [`server_name`], so every caller checks this member's certificate and no other; the client trust
-//!   anchor is the program issuing certificate ([`Authority::member_trust`] for [`ROLE_STATEMENTS`], whose settings
+//!   anchor is the program issuing certificate ([`Authority::member_trust`] with [`AdminTrust::Both`], whose settings
 //!   go in the engine configuration); the verification keys and the member's compute-internal token come from the
 //!   [`MemberCredentials`]. The certificate is kept per member in memory and issued again when 14 days of it are
 //!   left ([`RENEW_LEFT`]) or after a restart of `platformd` (the next pass then renews the member's material in
@@ -46,7 +46,7 @@ use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::authority::{
-    Authority, Issued, ListenerNames, ProgramCertificate, ROLE_STATEMENTS,
+    AdminTrust, Authority, Issued, ListenerNames, StatementsCertificate,
 };
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
@@ -125,7 +125,7 @@ pub struct CatalogWiring {
 pub struct PlatformSpecs {
     engine: MemberEngine,
     sizes: SizeList,
-    certificate: Arc<ProgramCertificate>,
+    certificate: Arc<StatementsCertificate>,
     credentials: Arc<dyn MemberCredentials>,
     /// Each member's certificate, under the fingerprint of the server-certificate CA in its chain.
     issued: Mutex<HashMap<MemberId, (String, Issued)>>,
@@ -168,7 +168,7 @@ impl PlatformSpecs {
     pub fn new(
         engine: MemberEngine,
         sizes: SizeList,
-        certificate: Arc<ProgramCertificate>,
+        certificate: Arc<StatementsCertificate>,
         credentials: Arc<dyn MemberCredentials>,
         listener_names: ListenerNames,
     ) -> Self {
@@ -298,15 +298,11 @@ impl PlatformSpecs {
 
     fn trust(&self, key: &ComputeKey, member: MemberId) -> Result<TrustMaterial, BackendError> {
         let certificate = self.member_certificate(member)?;
-        let anchor = self
-            .authority()
-            .member_trust(ROLE_STATEMENTS)
-            .map_err(unavailable)?;
         Ok(TrustMaterial {
             verification_keys: self.credentials.verification_keys()?,
             certificate_pem: certificate.chain_pem,
             private_key_pem: certificate.key_pem.to_string(),
-            client_ca_pem: anchor.program_ca_pem,
+            client_ca_pem: self.authority().program_ca_pem().to_owned(),
             member_token: self.credentials.member_token(key, member)?,
         })
     }
@@ -314,11 +310,7 @@ impl PlatformSpecs {
     /// The engine configuration of member `member`: the client-certificate settings of the program trust and, when
     /// the engine takes it, the member id. Sorted by key.
     fn engine_config(&self, member: MemberId) -> Result<Vec<(String, String)>, BackendError> {
-        let anchor = self
-            .authority()
-            .member_trust(ROLE_STATEMENTS)
-            .map_err(unavailable)?;
-        let mut config = anchor.settings;
+        let mut config = self.authority().member_trust(AdminTrust::Both).settings;
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
@@ -484,12 +476,12 @@ async fn workspace_agents(
     Ok(agents)
 }
 
-/// The TLS material for `member` from the program certificate `certificate` (see [`PlatformSpecs::member_tls`]).
+/// The TLS material for `member` from the statements certificate `certificate` (see [`PlatformSpecs::member_tls`]).
 ///
 /// # Errors
-/// [`BackendError::Unavailable`] when the program certificate cannot be renewed.
+/// [`BackendError::Unavailable`] when the certificate cannot be renewed.
 pub fn program_tls(
-    certificate: &ProgramCertificate,
+    certificate: &StatementsCertificate,
     member: MemberId,
 ) -> Result<TlsMaterial, BackendError> {
     let pair = certificate
@@ -654,14 +646,10 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<String, BackendError> {
         let certificate = self.member_certificate(MemberId(member.id))?;
-        let anchor = self
-            .authority()
-            .member_trust(ROLE_STATEMENTS)
-            .map_err(unavailable)?;
         Ok(krishiv_platform_computes::backend::trust_version(
             &self.credentials.verification_keys()?,
             &certificate.chain_pem,
-            &anchor.program_ca_pem,
+            self.authority().program_ca_pem(),
         ))
     }
 
