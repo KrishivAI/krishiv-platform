@@ -2769,6 +2769,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-ingest"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-jobs"
 version = "0.1.0"
 dependencies = [
