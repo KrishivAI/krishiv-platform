@@ -139,7 +139,7 @@ use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
-use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
+use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
@@ -273,7 +273,7 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
 /// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
-/// `LISTEN` hold one each for the life of the process.
+/// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1382,7 +1382,8 @@ impl Started {
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
-        for work in store_work()
+        // The file events a Trigger loop has still to read stay in the outbox.
+        for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain([Arc::new(diagnoses) as _])

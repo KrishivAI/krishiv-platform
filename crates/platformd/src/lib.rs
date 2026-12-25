@@ -23,6 +23,7 @@ pub mod init;
 pub mod install_authority;
 mod job_loops;
 mod job_placement;
+mod job_volumes;
 mod log_text;
 pub mod managed;
 
@@ -75,6 +76,7 @@ use std::sync::Arc;
 use krishiv_platform_access::decide::RoleCheck;
 
 pub use job_placement::JobPlacement;
+pub use job_volumes::JobVolumes;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 use krishiv_platform_catalog::context::ContextItems;

@@ -307,6 +307,55 @@ class AutoDecisionList(TypedDict):
     next_page_token: NotRequired[Union[str, None]]
 
 
+class Backfill(TypedDict):
+    """One backfill."""
+
+    created_at: Required[str]
+    end: Required[str]
+    ended_at: NotRequired[str]
+    id: Required[str]
+    job_id: Required[str]
+    max_concurrency: Required[int]
+    operation_id: Required[str]
+    runs: Required["BackfillRuns"]
+    skip_succeeded: Required[bool]
+    start: Required[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+    step: Required[str]
+    succeeded_steps: Required[int]
+    time_zone: Required[str]
+
+
+class BackfillEstimate(TypedDict):
+    """A guess at a backfill's duration."""
+
+    basis_runs: Required[int]
+    duration_seconds: Required[int]
+
+
+class BackfillPlan(TypedDict):
+    """What a dry run answers."""
+
+    estimate: Required[Union["BackfillEstimate", None]]
+    fire_match: Required[str]
+    runs: Required[int]
+    steps_total: Required[int]
+    steps_without_fire: Required[Union[int, None]]
+    succeeded_step_starts: Required[list[str]]
+    succeeded_steps: Required[int]
+
+
+class BackfillRuns(TypedDict):
+    """The runs a backfill has made, by where they are."""
+
+    cancelled: Required[int]
+    failed: Required[int]
+    queued: Required[int]
+    running: Required[int]
+    succeeded: Required[int]
+
+
 class BeaconBatch(TypedDict):
     """The console's events."""
 
@@ -428,6 +477,12 @@ class BudgetStatus(TypedDict):
     spent: NotRequired[Union[int, None]]
     spent_final: NotRequired[Union[int, None]]
     state: Required["BudgetState"]
+
+
+class CancelBackfill(TypedDict):
+    """What `POST /backfills/{backfill}:cancel` takes."""
+
+    force: NotRequired[bool]
 
 
 class CapabilityReport(TypedDict):
@@ -2588,7 +2643,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -2665,6 +2720,7 @@ class Run(TypedDict):
     started_at: NotRequired[Union[str, None]]
     state: Required[str]
     trigger_kind: Required[str]
+    trigger_ref: NotRequired[Union["TriggerRef", None]]
     wait_reason: NotRequired[Union[str, None]]
 
 
@@ -2932,6 +2988,17 @@ class SignInMethods(TypedDict):
     password: Required[bool]
 
 
+class StartBackfill(TypedDict):
+    """What `POST /jobs/{job}:backfill` takes."""
+
+    dry_run: NotRequired[bool]
+    end: Required[Union[str, None]]
+    max_concurrency: NotRequired[int]
+    skip_succeeded: NotRequired[bool]
+    start: Required[Union[str, None]]
+    step: NotRequired[str]
+
+
 class StatementBody(TypedDict):
     """A statement as the routes answer it."""
 
@@ -3152,6 +3219,17 @@ class TransferAgent(TypedDict):
     """`POST /org/agents/{agent}:transfer`."""
 
     owner: Required["AgentOwner"]
+
+
+class TriggerRef(TypedDict):
+    """What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+    started joined it."""
+
+    before: NotRequired[Union[str, None]]
+    file_count: NotRequired[int]
+    files: NotRequired[list[str]]
+    more: Required[int]
+    runs: Required[list[str]]
 
 
 class TrustRule(TypedDict):
@@ -3669,6 +3747,10 @@ __all__ = [
     "AutoBounds",
     "AutoDecision",
     "AutoDecisionList",
+    "Backfill",
+    "BackfillEstimate",
+    "BackfillPlan",
+    "BackfillRuns",
     "BeaconBatch",
     "BeaconEvent",
     "BranchCreate",
@@ -3687,6 +3769,7 @@ __all__ = [
     "BudgetState",
     "BudgetStatus",
     "BudgetUnit",
+    "CancelBackfill",
     "CapabilityReport",
     "CatalogColumn",
     "CatalogCreate",
@@ -4018,6 +4101,7 @@ __all__ = [
     "SignInMethods",
     "SignInState",
     "Standing",
+    "StartBackfill",
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
@@ -4054,6 +4138,7 @@ __all__ = [
     "TokenRequest",
     "TokenScope",
     "TransferAgent",
+    "TriggerRef",
     "TrustProvider",
     "TrustRule",
     "TrustRuleId",
@@ -4113,6 +4198,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
+    "backfill_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:backfill"),
+    "cancel_backfill": ("POST", "/api/v1/w/{ws}/backfills/{backfill}:cancel"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
@@ -4199,6 +4286,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
+    "get_backfill": ("GET", "/api/v1/w/{ws}/backfills/{backfill}"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
     "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
@@ -4270,6 +4358,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
+    "list_backfills": ("GET", "/api/v1/w/{ws}/jobs/{job}/backfills"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
