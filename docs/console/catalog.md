@@ -81,7 +81,7 @@ Workspace admins also have the **Access** page:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
-  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its People tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
+  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its People tab. Each row has a role to choose: Viewer, Operator, Admin, or member without a role. One service principal is listed, and an organization admin whose role is not changed here.">
 </picture>
 
 ## Branches
