@@ -10,8 +10,6 @@
   "menuOpen": "[Öpéñ méñü ··]",
   "menuClose": "[Çlöšé méñü ··]",
   "navLabel": "[Wörkšpáçé ··]",
-  "switcherLabel": "[{ws}. Çháñgé wörkšpáçé ör örgáñîzátîöñ ··············]",
-  "switchWorkspaces": "[Wörkšpáçéš ··]",
   "areaOrganization": "[Ådmîñ ·]",
   "areaMe": "[Yöür áççöüñt ···]",
   "commandsPlaceholder": "[Gö tö á págé ör rüñ á çömmáñd ··········]",
@@ -63,5 +61,10 @@
   "paletteTheme": "[Thémé: {theme} ····]",
   "openingWorkspace": "[öpéñîñg ýöür wörkšpáçé ·······]",
   "noWorkspaceTitle": "[Ñö wörkšpáçé ýét ·····]",
-  "noWorkspaceBody": "[Yöü áré ñöt á mémbér öf áñý wörkšpáçé. Åšk ýöür Krîšhîv ádmîñ tö ádd ýöü tö öñé. ······························]"
+  "noWorkspaceBody": "[Yöü áré ñöt á mémbér öf áñý wörkšpáçé. Åšk ýöür Krîšhîv ádmîñ tö ádd ýöü tö öñé. ······························]",
+  "helpAbout": "[Hélp: {topic} ····]",
+  "learnMore": "[Léárñ möré ··]",
+  "moreActions": "[Möré áçtîöñš: {name} ······]",
+  "filters": "[Fîltérš ·]",
+  "filtersSet": "[Fîltérš ({n}) ····]"
 }

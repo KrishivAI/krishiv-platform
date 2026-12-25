@@ -552,7 +552,7 @@ test("people added to acme from People show here when the page is next open, wit
   await expect(members(page).getByRole("row", { name: /ana@example\.com/ })).toHaveCount(0);
   const reads = () => sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members").length;
   const before = reads();
-  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Admin" }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Add people" }).click();

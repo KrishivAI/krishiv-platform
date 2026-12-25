@@ -20,7 +20,8 @@ export const grantsManageFailed = (): string => msg("catalog", "grantsManageFail
 export const grantsManageRetry = (): string => msg("catalog", "grantsManageRetry", "Check again");
 export const deletedTitle = (): string => msg("catalog", "deletedTitle", "Recently deleted");
 export const newTableTitle = (): string => msg("catalog", "newTableTitle", "Table from a file");
-export const deletedIntro = (values: { days: string | number }): string => msg("catalog", "deletedIntro", "Dropped catalogs, schemas, tables, views, functions and volumes stay here for {days} days. Undrop brings each back with its grants.", values);
+export const deletedIntro = (values: { days: string | number }): string => msg("catalog", "deletedIntro", "Dropped objects stay here for {days} days.", values);
+export const deletedRules = (): string => msg("catalog", "deletedRules", "Catalogs, schemas, tables, views, functions and volumes are kept when they are dropped. Undrop brings each back with its grants.");
 export const deletedEmptyTitle = (): string => msg("catalog", "deletedEmptyTitle", "Nothing deleted");
 export const deletedEmptyBody = (): string => msg("catalog", "deletedEmptyBody", "When a table, schema or catalog is dropped, it is kept here for a while and can be brought back.");
 export const deletedDroppedBy = (values: { when: string | number; who: string | number }): string => msg("catalog", "deletedDroppedBy", "Dropped {when} by {who}", values);
@@ -96,6 +97,7 @@ export const restoreBody = (): string => msg("catalog", "restoreBody", "This sta
 export const restoreCopy = (): string => msg("catalog", "restoreCopy", "Copy statement");
 export const restoreCopied = (): string => msg("catalog", "restoreCopied", "Statement copied.");
 export const explorerCatalogs = (): string => msg("catalog", "explorerCatalogs", "Catalogs");
+export const explorerPages = (): string => msg("catalog", "explorerPages", "Catalog pages");
 export const explorerNone = (): string => msg("catalog", "explorerNone", "No catalogs you can use");
 export const findLabel = (): string => msg("catalog", "findLabel", "Go to");
 export const findPlaceholder = (): string => msg("catalog", "findPlaceholder", "catalog.schema.table");

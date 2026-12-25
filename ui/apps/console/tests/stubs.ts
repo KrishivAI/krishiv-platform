@@ -812,7 +812,7 @@ export const PEOPLE = {
 };
 
 /** What Priya Shah owns (`GET /api/v1/org/people/{person}/owned`): a job and a compute in acme, a job in a
- * workspace the switcher does not hold; nobody else owns anything. */
+ * workspace the first page of workspaces does not hold; nobody else owns anything. */
 export const OWNED = {
   items: [
     {
@@ -2101,6 +2101,18 @@ const WORKSPACE_READS = [
   "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?usable=1",
 ];
 const PICKER_READ = WORKSPACE_READS[1];
+
+/** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
+export async function followLink(page: Page, href: string): Promise<void> {
+  await page.evaluate((to) => {
+    const link = document.createElement("a");
+    link.href = to;
+    document.querySelector(".k-main")!.append(link);
+    link.click();
+    link.remove();
+  }, href);
+  await page.waitForURL((url) => url.pathname === href);
+}
 
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
 export async function stubApi(page: Page, overrides: Overrides = {}): Promise<Stubs> {

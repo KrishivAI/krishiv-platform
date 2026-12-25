@@ -10,22 +10,28 @@
     button,
     items,
     buttonClass = "k-btn k-btn--icon",
-    align = "end",
+    place,
   }: {
     label: string;
     button: Snippet;
     items: Snippet<[() => void]>;
     buttonClass?: string;
-    align?: "start" | "end";
+    /** Puts the menu somewhere else than under the button, for one inside a box that scrolls (`MoreMenu`). */
+    place?: (button: HTMLElement, menu: HTMLElement) => void;
   } = $props();
 
   let open = $state(false);
   let root: HTMLElement | undefined = $state();
   let trigger: HTMLButtonElement | undefined = $state();
+  let menu: HTMLElement | undefined = $state();
   const id = $props.id();
 
   function menuItems(): HTMLElement[] {
     return [...(root?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+  }
+
+  function put() {
+    if (open && trigger && menu) place?.(trigger, menu);
   }
 
   function close(focus = true) {
@@ -36,6 +42,7 @@
   async function show(first = true) {
     open = true;
     await Promise.resolve();
+    put();
     const list = menuItems();
     (first ? list[0] : list.at(-1))?.focus();
   }
@@ -66,6 +73,8 @@
 </script>
 
 <svelte:window
+  onscrollcapture={put}
+  onresize={put}
   onclick={(e) => {
     if (open && root && !root.contains(e.target as Node)) close(false);
   }}
@@ -85,7 +94,15 @@
     {@render button()}
   </button>
   {#if open}
-    <div class={["k-menu", "k-dd-menu", align]} role="menu" {id} aria-label={label} tabindex="-1" onkeydown={onMenuKey}>
+    <div
+      bind:this={menu}
+      class="k-menu k-dd-menu"
+      role="menu"
+      {id}
+      aria-label={label}
+      tabindex="-1"
+      onkeydown={onMenuKey}
+    >
       {@render items(() => close())}
     </div>
   {/if}

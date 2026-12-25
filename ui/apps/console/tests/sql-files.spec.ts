@@ -6,7 +6,7 @@
 // opens their version or saves theirs as a copy. File tabs hold the open files, are remembered per workspace, and a
 // closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { stubApi } from "./stubs";
+import { followLink, stubApi } from "./stubs";
 
 type Json = Record<string, unknown>;
 type Stored = { text: string; token: string };
@@ -538,11 +538,9 @@ test("another workspace while a new query's first save is on its way, and back: 
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT 42");
-  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
-  await page.getByRole("menuitemradio", { name: "beta" }).click(); // the new query's first save starts now
+  await followLink(page, "/w/beta"); // the new query's first save starts now
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await page.getByRole("button", { name: "beta. Change workspace or organization" }).click();
-  await page.getByRole("menuitemradio", { name: "acme" }).click();
+  await followLink(page, "/w/acme");
   await expect(page).toHaveURL(/\/w\/acme$/);
   await nav(page).getByRole("link", { name: "SQL" }).click();
   // The SQL page waits for that save and opens the file it made.

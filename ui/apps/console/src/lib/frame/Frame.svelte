@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The frame of every signed-in page (UI6): top bar with the switcher,
-     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px. In a
+<!-- The frame of every signed-in page (UI6): top bar with the workspace's name,
+     search, + New, help and the user menu (own pages, Admin, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px. In a
      workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
-     `/me` the menu is the person's own and there is no "+ New". The palette goes to pages and runs commands. The Admin area (`/org`, organization administrators
+     `/me` the menu is the person's own, there is no "+ New" and `back` is the way back to the workspace. The palette goes to pages and runs commands. The Admin area (`/org`, organization administrators
      only: its layout answers anyone else) gives its own `head` (`AdminHead.svelte`) instead: "Admin · {organization}" and the way back to
-     the workspace in place of the switcher, and no search, palette, compute picker or "+ New".
+     the workspace in place of the workspace's name, and no search, palette, compute picker or "+ New".
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
      `#lib/computes/ComputePicker.svelte`). -->
 <script lang="ts">
@@ -20,7 +20,7 @@
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
-  import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, meQuery, versionQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -43,11 +43,10 @@
     workspaceBase,
   } from "./menu";
 
-  let { area, head, children }: { area: Area; head?: Snippet; children: Snippet } = $props();
+  let { area, head, back, children }: { area: Area; head?: Snippet; back?: Snippet; children: Snippet } = $props();
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
-  const workspaces = createQuery(workspacesQuery);
   const ws = $derived(area.kind === "workspace" ? area.ws : undefined);
   const caps = createQuery(() => ({ ...capabilitiesQuery(ws ?? ""), enabled: ws !== undefined }));
   const version = createQuery(versionQuery);
@@ -181,12 +180,6 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#snippet adminLink(close: () => void)}
-  {#if me.data?.organization_admin}
-    <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
-  {/if}
-{/snippet}
-
 <a class="k-skip" href="#main">{m.skipToContent()}</a>
 <div class="k-app" data-nav={navOpen ? "open" : undefined}>
   <header class="k-top">
@@ -209,28 +202,8 @@
       {#if head}
         {@render head()}
       {:else}
-        <Dropdown
-          label={m.switcherLabel({ ws: areaName })}
-          buttonClass={ws === undefined ? "k-switch k-switch--area" : "k-switch"}
-          align="start"
-        >
-          {#snippet button()}<span class="lbl">{areaName}</span><Icon name="cd" small />{/snippet}
-          {#snippet items(close)}
-            <div class="lbl">{m.switchWorkspaces()}</div>
-            {#each workspaces.data?.items ?? [] as w (w.id)}
-              <a
-                role="menuitemradio"
-                aria-checked={w.name === ws}
-                href={consolePath(`/w/${encodeURIComponent(w.name)}`)}
-                onclick={close}
-              >
-                {w.name}
-              </a>
-            {/each}
-            {#if me.data?.organization_admin}<hr />{/if}
-            {@render adminLink(close)}
-          {/snippet}
-        </Dropdown>
+        <span class="k-ws" class:k-ws--area={ws === undefined} title={areaName}>{areaName}</span>
+        {@render back?.()}
       {/if}
     </div>
     {#if !head}
@@ -272,30 +245,31 @@
         {/if}
       {/snippet}
     </Dropdown>
-    <Dropdown label={m.theme()}>
-      {#snippet button()}<Icon name={theme === "light" ? "sun" : theme === "dark" ? "moon" : "monitor"} />{/snippet}
-      {#snippet items(close)}
-        {#each THEMES as t (t)}
-          <button
-            role="menuitemradio"
-            aria-checked={t === theme}
-            onclick={() => {
-              close();
-              void setTheme(t);
-            }}
-          >
-            {themeLabel(t)}
-          </button>
-        {/each}
-      {/snippet}
-    </Dropdown>
     <Dropdown label={m.profile({ name: me.data?.name ?? "" })} buttonClass="k-btn k-btn--icon k-avatar-btn">
       {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
       {#snippet items(close)}
         {#if me.data}<div class="lbl">{me.data.email}</div>{/if}
         <a role="menuitem" href={consolePath("/me")} onclick={close}>{m.myProfile()}</a>
         <a role="menuitem" href={consolePath("/me/tokens")} onclick={close}>{m.myTokens()}</a>
-        {@render adminLink(close)}
+        {#if me.data?.organization_admin}
+          <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
+        {/if}
+        <hr />
+        <div role="group" aria-label={m.theme()}>
+          <div class="lbl" aria-hidden="true">{m.theme()}</div>
+          {#each THEMES as t (t)}
+            <button
+              role="menuitemradio"
+              aria-checked={t === theme}
+              onclick={() => {
+                close();
+                void setTheme(t);
+              }}
+            >
+              {themeLabel(t)}
+            </button>
+          {/each}
+        </div>
         <hr />
         <button role="menuitem" onclick={() => signOut(false)}>{m.signOut()}</button>
         <button role="menuitem" class="danger" onclick={() => signOut(true)}>{m.signOutEverywhere()}</button>

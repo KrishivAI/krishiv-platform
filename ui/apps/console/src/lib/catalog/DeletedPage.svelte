@@ -45,6 +45,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   let { ws }: { ws: string } = $props();
   const client = useQueryClient();
@@ -182,8 +183,9 @@
 </script>
 
 <div class="k-page">
-  <div class="k-page-head"><h1>{m.deletedTitle()}</h1></div>
-  <p>{m.deletedIntro({ days: String(retention) })}</p>
+  <PageHead title={m.deletedTitle()} lead={m.deletedIntro({ days: String(retention) })}>
+    {#snippet help()}{m.deletedRules()}{/snippet}
+  </PageHead>
   <div class="d-filters">
     <div class="k-field">
       <label for="deleted-kind">{m.deletedKind()}</label>
@@ -220,52 +222,63 @@
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if groups.length === 0 && !list.hasNextPage && filtered}
-    <Empty title={m.deletedNoMatchTitle()} body={m.deletedNoMatchBody({ days: String(retention) })} icon="hist">
+    <Empty
+      title={m.deletedNoMatchTitle()}
+      body={m.deletedNoMatchBody({ days: String(retention) })}
+      icon="hist"
+      heading={2}
+    >
       {#snippet actions()}<a class="k-btn" href={here}>{m.deletedShowAll()}</a>{/snippet}
     </Empty>
   {:else if groups.length === 0 && !list.hasNextPage}
-    <Empty title={m.deletedEmptyTitle()} body={m.deletedEmptyBody()} icon="hist" />
+    <Empty title={m.deletedEmptyTitle()} body={m.deletedEmptyBody()} icon="hist" heading={2} />
   {:else}
-    <ul class="d-list" aria-label={m.deletedTitle()}>
+    <ul class="k-rows d-list" aria-label={m.deletedTitle()}>
       {#each groups as g (g.item.id)}
         {@const at = when.format(new Date(g.item.dropped_at))}
         <li>
-          <strong>{g.item.name}</strong>
-          <span>{g.item.kind}</span>
-          <span>
-            {g.item.dropped_by_name
-              ? m.deletedDroppedBy({ when: at, who: g.item.dropped_by_name })
-              : m.deletedDroppedUnknown({ when: at })}
-          </span>
-          <span>{m.deletedDaysLeft({ count: daysLeft(g.item.purge_after) })}</span>
-          {#if FOLDERS.has(g.item.kind) && g.item.children > 0}
-            <!-- The tree dropped with a schema or catalog, on its own: the server's count, which holds rows
+          <div class="main">
+            <strong>{g.item.name}</strong>
+            <div class="meta">
+              <span>{g.item.kind}</span>
+              <span>
+                {g.item.dropped_by_name
+                  ? m.deletedDroppedBy({ when: at, who: g.item.dropped_by_name })
+                  : m.deletedDroppedUnknown({ when: at })}
+              </span>
+              <span>{m.deletedDaysLeft({ count: daysLeft(g.item.purge_after) })}</span>
+              {#if FOLDERS.has(g.item.kind) && g.item.children > 0}
+                <!-- The tree dropped with a schema or catalog, on its own: the server's count, which holds rows
                  another filter may hide here. -->
-            <a href={filterHref({ within: g.item.id, name: g.item.name })}>
-              {m.deletedWith({ count: g.item.children })}
-            </a>
-          {:else if g.children.length > 0}
-            <span>{m.deletedWith({ count: g.children.length })}</span>
-          {/if}
-          <button
-            type="button"
-            class="k-btn"
-            disabled={busy !== undefined || g.item.parent_dropped}
-            onclick={() => bringBack(g.item)}
-          >
-            {m.undrop()}
-          </button>
-          <button
-            type="button"
-            class="k-btn"
-            disabled={busy !== undefined}
-            onclick={() => {
-              purging = g.item;
-              purgeOpen = true;
-            }}
-          >
-            {m.purge()}
-          </button>
+                <a href={filterHref({ within: g.item.id, name: g.item.name })}>
+                  {m.deletedWith({ count: g.item.children })}
+                </a>
+              {:else if g.children.length > 0}
+                <span>{m.deletedWith({ count: g.children.length })}</span>
+              {/if}
+            </div>
+          </div>
+          <div class="actions">
+            <button
+              type="button"
+              class="k-btn"
+              disabled={busy !== undefined || g.item.parent_dropped}
+              onclick={() => bringBack(g.item)}
+            >
+              {m.undrop()}
+            </button>
+            <button
+              type="button"
+              class="k-btn"
+              disabled={busy !== undefined}
+              onclick={() => {
+                purging = g.item;
+                purgeOpen = true;
+              }}
+            >
+              {m.purge()}
+            </button>
+          </div>
           {#if refused[g.item.id]}
             <p role="alert">{refused[g.item.id]}</p>
           {:else if g.item.parent_dropped}
@@ -321,21 +334,7 @@
     align-items: end;
   }
   .d-list {
-    display: grid;
-    margin: var(--space-4) 0 0;
-    padding: 0;
-    list-style: none;
-  }
-  .d-list li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    align-items: center;
-    padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .d-list strong {
-    overflow-wrap: anywhere;
+    margin-top: var(--space-4);
   }
   .d-list p {
     flex-basis: 100%;

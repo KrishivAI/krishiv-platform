@@ -21,6 +21,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -65,18 +66,18 @@
 
 <svelte:head><title>{m.explorerTitle()} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <h1>{m.explorerTitle()}</h1>
-    {#if branchesServed}
-      <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
-        {m.tabBranches()}
+  <PageHead title={m.explorerTitle()} lead={m.explorerIntro({ ws })} tabsLabel={m.explorerPages()}>
+    {#snippet tabs()}
+      {#if branchesServed}
+        <a class="k-tab" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
+          {m.tabBranches()}
+        </a>
+      {/if}
+      <a class="k-tab" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
+        {m.deletedTitle()}
       </a>
-    {/if}
-    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" })}>
-      {m.deletedTitle()}
-    </a>
-  </div>
-  <p>{m.explorerIntro({ ws })}</p>
+    {/snippet}
+  </PageHead>
 
   <form
     class="e-find"
@@ -153,7 +154,8 @@
     margin-bottom: var(--space-4);
   }
   .e-find input {
-    min-width: 20rem;
+    flex: 1 1 12rem;
+    max-width: 24rem;
   }
   .e-list {
     display: grid;

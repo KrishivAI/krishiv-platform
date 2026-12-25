@@ -52,15 +52,10 @@
 }
 .k-dd-menu {
   position: absolute;
+  right: 0;
   top: calc(100% + 4px);
   z-index: var(--z-pop, 50);
   max-width: min(320px, calc(100vw - 16px));
-}
-.k-dd-menu.end {
-  right: 0;
-}
-.k-dd-menu.start {
-  left: 0;
 }
 .k-menu [role="menuitemradio"] {
   display: flex;

@@ -54,11 +54,15 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canEveryone = $derived((caps.data?.monitor?.length ?? 0) > 0);
   const filters = $derived(parseFilters(page.url.searchParams, canEveryone));
+  const filtersSet = $derived(
+    (Object.keys(DEFAULT_FILTERS) as (keyof Filters)[]).filter((k) => filters[k] !== DEFAULT_FILTERS[k]).length,
+  );
   const computes = createQuery(() => computesQuery(ws));
   // The address's compute is an option from the first render, so the select shows it before the list loads.
   const computeNames = $derived(
@@ -187,9 +191,9 @@
     </div>
   </div>
 
-  <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
+  <FilterRow label={m.filtersLabel()} set={filtersSet}>
     {#if canEveryone}
-      <label class="c-filter">
+      <label class="k-filter">
         <span>{m.filterPerson()}</span>
         <select
           class="k-select"
@@ -201,7 +205,7 @@
         </select>
       </label>
     {/if}
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterStatus()}</span>
       <select
         class="k-select"
@@ -212,14 +216,14 @@
         {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
       </select>
     </label>
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterCompute()}</span>
       <select class="k-select" value={filters.compute} onchange={(e) => setFilter("compute", e.currentTarget.value)}>
         <option value="">{m.any()}</option>
         {#each computeNames as c (c)}<option value={c}>{c}</option>{/each}
       </select>
     </label>
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterSource()}</span>
       <select
         class="k-select"
@@ -230,7 +234,7 @@
         {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
       </select>
     </label>
-    <label class="c-filter">
+    <label class="k-filter">
       <span>{m.filterTime()}</span>
       <select
         class="k-select"
@@ -240,7 +244,7 @@
         {#each TIMES as t (t)}<option value={t}>{timeWord(t)}</option>{/each}
       </select>
     </label>
-  </div>
+  </FilterRow>
 
   {#if notice}
     <ErrorState error={notice.error} title={notice.title} />

@@ -73,9 +73,9 @@ test.describe("the Admin area", () => {
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
-    // No switcher, search, compute picker or "+ New": help, theme and profile only.
-    await expect(header.getByRole("button")).toHaveCount(3);
-    for (const name of ["Help", "Theme", "Signed in as Asha Rao. Profile and sign out"])
+    // No search, compute picker or "+ New": help and the user menu only.
+    await expect(header.getByRole("button")).toHaveCount(2);
+    for (const name of ["Help", "Signed in as Asha Rao. Profile and sign out"])
       await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
     expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
   });
@@ -141,30 +141,33 @@ test.describe("the Admin area", () => {
     });
   }
 
-  test("the switcher and the profile menu lead to Admin, for organization administrators only", async ({ page }) => {
+  test("the user menu leads to Admin, for organization administrators only", async ({ page }) => {
     const overrides: Overrides = {};
     const stubs = await stubApi(page, overrides);
     const entry = page.getByRole("menuitem", { name: "Admin", exact: true });
-    const menus = ["acme. Change workspace or organization", "Signed in as Asha Rao. Profile and sign out"];
+    const userMenu = page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" });
     await page.goto("/w/acme");
     await stubs.settled();
-    for (const name of menus) {
-      await page.getByRole("button", { name }).click();
-      await expect(entry).toHaveAttribute("href", "/org");
-      await page.keyboard.press("Escape");
-    }
+    await userMenu.click();
+    await expect(entry).toHaveAttribute("href", "/org");
     Object.assign(overrides, NOT_ADMIN);
     await page.reload();
-    for (const name of menus) {
-      await page.getByRole("button", { name }).click();
-      await expect(page.getByRole("menu")).toBeVisible();
-      await expect(entry).toHaveCount(0);
-      await page.keyboard.press("Escape");
-    }
+    await userMenu.click();
+    await expect(page.getByRole("menuitem", { name: "My profile" })).toBeVisible();
+    await expect(entry).toHaveCount(0);
   });
 });
 
 test.describe("outside a workspace", () => {
+  test("/me leads back to the workspace used last, and keeps its palette", async ({ page }) => {
+    await stubApi(page);
+    await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
+    await page.goto("/me");
+    const header = page.getByRole("banner");
+    await expect(header.getByRole("link", { name: "Back to beta" })).toHaveAttribute("href", "/w/beta");
+    await expect(header.getByRole("button", { name: "Go to a page or run a command" })).toBeVisible();
+  });
+
   test("/me has the person's own pages in the menu", async ({ page }) => {
     await stubApi(page);
     await page.goto("/me");
@@ -415,10 +418,46 @@ test("the theme is saved with If-Match and applied", async ({ page }) => {
   });
   await page.goto("/w/acme");
   await stubs.settled();
-  await page.getByRole("button", { name: "Theme" }).click();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
   await page.getByRole("menuitemradio", { name: "Dark" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(patched).toEqual({ ifMatch: '"1"', body: { theme: "dark" } });
+});
+
+test("the theme is a named group of the user menu, chosen with the keyboard", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.route("**/api/v1/me", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ json: { ...ME, theme: "dark", version: 2 } })
+      : route.fallback(),
+  );
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const userMenu = page.getByRole("button", { name: /^Signed in as Asha Rao/ });
+  const themes = page.getByRole("menu").getByRole("group", { name: "Theme", exact: true });
+  await userMenu.focus();
+  await page.keyboard.press("Enter");
+  await expect(themes.getByRole("menuitemradio")).toHaveText(["System", "Light", "Dark"]);
+  await expect(themes.getByRole("menuitemradio", { name: "System", checked: true })).toBeVisible();
+  const dark = themes.getByRole("menuitemradio", { name: "Dark" });
+  for (let i = 0; i < 10 && !(await dark.evaluate((e) => e === document.activeElement)); i++)
+    await page.keyboard.press("ArrowDown");
+  await expect(dark).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(userMenu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(themes.getByRole("menuitemradio", { name: "Dark", checked: true })).toBeVisible();
+});
+
+test("the top bar names the workspace, with no menu of workspaces and no theme button", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const header = page.getByRole("banner");
+  await expect(header.getByText("acme", { exact: true })).toHaveAttribute("title", "acme");
+  await expect(header.getByRole("button", { name: /^acme/ })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "Theme" })).toHaveCount(0);
 });
 
 test("a refused theme save keeps the server's theme", async ({ page }) => {
@@ -432,7 +471,7 @@ test("a refused theme save keeps the server's theme", async ({ page }) => {
   });
   await page.goto("/w/acme");
   await stubs.settled();
-  await page.getByRole("button", { name: "Theme" }).click();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
   await page.getByRole("menuitemradio", { name: "Dark" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 });

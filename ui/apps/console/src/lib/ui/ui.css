@@ -53,6 +53,22 @@ textarea {
   font: inherit;
   color: inherit;
 }
+/* iOS Safari zooms the page when a field with text under 16px gets the focus. The code editors take their size from
+   --editor-size. */
+:root {
+  --editor-size: 13.5px;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  :root {
+    --editor-size: 16px;
+  }
+  /* A phone zooms in on a smaller field that is typed in; a read-only one stays small, to show its value whole. */
+  input:where(:not([readonly])),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
 svg.i {
   width: 18px;
   height: 18px;
@@ -171,9 +187,6 @@ code {
   min-width: 0;
   flex: 0 1 auto;
 }
-.k-switch .lbl {
-  min-width: 6ch;
-}
 .k-mark {
   width: 26px;
   height: 22px;
@@ -191,28 +204,15 @@ code {
   stroke-width: 16;
   stroke-linejoin: round;
 }
-.k-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--ctl-h);
+/* The workspace's name (or "Your account"), cut when it is long. */
+.k-ws {
   padding: 0 8px;
-  min-width: 0;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-weight: 600;
-  cursor: pointer;
-}
-.k-switch:hover {
-  background: var(--surface-2);
-}
-.k-switch .lbl {
+  min-width: 6ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 22ch;
+  max-width: 24ch;
+  font-weight: 600;
 }
 /* The Admin area's header: its title, cut when the organization's name is long, and the way back. */
 .k-area {
@@ -460,6 +460,38 @@ code {
   color: var(--muted);
   margin-top: 4px;
 }
+/* The way back to the list, over the title of a page below one. */
+.k-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin-bottom: var(--space-1);
+  color: var(--muted);
+}
+.k-up:hover {
+  color: var(--text);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .k-up {
+    min-height: 44px;
+  }
+}
+.k-page-title {
+  min-width: 0;
+}
+.k-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.k-page-head--tabs {
+  margin-bottom: var(--space-3);
+}
+.k-page-tabs {
+  margin-bottom: var(--space-6);
+}
 .k-page-head .actions {
   margin-left: auto;
   display: flex;
@@ -529,20 +561,14 @@ code {
   .k-top .k-new .t {
     display: none;
   }
-  .k-switch .lbl {
-    max-width: 11ch;
-  }
-  /* Outside a workspace the label is the area's own word ("Your account"), never cut; the bar has no "+ New" and
-     no compute picker there, so it has the room. */
-  .k-switch--area {
-    flex-shrink: 0;
-  }
-  .k-switch--area .lbl {
-    max-width: none;
-  }
-  .k-switch,
+  .k-ws,
   .k-area {
     padding: 0 4px;
+  }
+  /* Outside a workspace the label is the area's own word, never cut. */
+  .k-ws--area {
+    flex-shrink: 0;
+    max-width: none;
   }
   /* No room for one line: the title wraps, up to three lines in the bar's height. */
   .k-area {
@@ -749,11 +775,44 @@ code {
 }
 
 /* ---------- Form controls ---------- */
+/* A short form in one line: its fields, then its button level with the inputs. On a phone the button goes below. */
+.k-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+.k-form-row > .k-field {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+.k-form-row > .k-field--short {
+  flex: 0 1 8.5rem;
+}
+.k-form-row > .k-btn {
+  margin-top: 26px; /* the label's line and the gap under it */
+}
+@media (max-width: 767px) {
+  .k-form-row > .k-field {
+    flex-basis: 9rem;
+  }
+  .k-form-row > .k-btn {
+    margin-top: 0;
+  }
+}
+/* A label with its help beside it. */
+.k-label-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 20px;
+}
 .k-field {
   display: grid;
   gap: 6px;
 }
 .k-field > label,
+.k-label-row > label,
 .k-label {
   color: var(--text);
   font-weight: 600;
@@ -847,6 +906,61 @@ code {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
+}
+
+/* ---------- The row above a list (FilterRow) ---------- */
+.k-filters,
+.k-filters-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.k-filters {
+  margin-bottom: var(--space-4);
+}
+.k-filters > .k-input-icon {
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+.k-filters-btn {
+  display: none;
+}
+.k-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+.k-filter .k-select {
+  width: auto;
+}
+@media (max-width: 767px) {
+  .k-filters > .k-input-icon {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+  .k-filters-btn {
+    display: inline-flex;
+  }
+  .k-filters-btn[aria-expanded="true"] > svg {
+    transform: rotate(180deg);
+  }
+  .k-filters-more {
+    flex-basis: 100%;
+  }
+  .k-filters-more:not(.open) {
+    display: none;
+  }
+  .k-filter {
+    flex: 1 1 100%;
+    justify-content: space-between;
+    min-height: 44px;
+  }
+  .k-filter .k-select {
+    width: 60%;
+  }
 }
 
 /* ---------- Badges, status, chips ---------- */
@@ -995,10 +1109,10 @@ code {
 .k-tab:hover {
   color: var(--text);
 }
-.k-tab[aria-selected="true"] {
+.k-tab:is([aria-selected="true"], [aria-current="page"]) {
   color: var(--text);
 }
-.k-tab[aria-selected="true"]::after {
+.k-tab:is([aria-selected="true"], [aria-current="page"])::after {
   content: "";
   position: absolute;
   left: 8px;
@@ -1276,6 +1390,87 @@ code {
     display: none;
   }
 }
+/* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name
+   (`td.lead`) and its state (`td.state`), then two or three facts, a `data-label` before a fact that needs one.
+   `td.wide` is left out there; what it says must be in the menu or on the row's own page. */
+.k-grid td.acts,
+.k-grid th.acts {
+  width: 1%;
+  text-align: right;
+}
+@media (max-width: 767px) {
+  .k-grid--rows thead,
+  .k-grid--rows thead th {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .k-grid--rows,
+  .k-grid--rows tbody {
+    display: block;
+    width: 100%;
+  }
+  .k-grid--rows tbody tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px var(--space-3);
+    min-height: 60px;
+    padding: 8px 56px 8px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .k-grid--rows tbody tr:last-child {
+    border-bottom: 0;
+  }
+  /* Ends the first line. */
+  .k-grid--rows tbody tr::before {
+    content: "";
+    flex: 0 0 100%;
+    order: 2;
+  }
+  .k-grid--rows tbody td {
+    order: 3;
+    display: block;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .k-grid--rows tbody td[data-label]::before {
+    content: attr(data-label) " ";
+  }
+  .k-grid--rows tbody td.lead {
+    order: 0;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+  .k-grid--rows tbody td.state {
+    order: 1;
+  }
+  .k-grid--rows tbody td.wide,
+  .k-grid--rows tbody td:empty {
+    display: none;
+  }
+  .k-grid--rows tbody td.acts {
+    position: absolute;
+    inset: 0 6px 0 auto;
+    display: flex;
+    align-items: center;
+    width: auto;
+  }
+}
 .k-grid-foot {
   display: flex;
   align-items: center;
@@ -1509,6 +1704,15 @@ code {
   padding: 28px;
   max-width: 56ch;
 }
+/* One line and one action. */
+.k-empty--line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-4) 0;
+  max-width: none;
+}
 .k-empty--center {
   justify-items: center;
   text-align: center;
@@ -1523,7 +1727,7 @@ code {
   border: 1px dashed var(--border-strong);
   color: var(--muted);
 }
-.k-empty h3 {
+.k-empty :is(h1, h2, h3) {
   font: var(--t-section);
 }
 .k-empty p {
@@ -1534,6 +1738,9 @@ code {
   gap: var(--space-2);
   flex-wrap: wrap;
   margin-top: 6px;
+}
+.k-empty--line .acts {
+  margin-top: 0;
 }
 .k-skel {
   display: block;
@@ -1598,7 +1805,90 @@ code {
   color: var(--text);
 }
 
-/* ---------- Floating layers: menu, tooltip, toast, dialog, palette ---------- */
+/* ---------- Rows: a list of things, each with a line about it and its actions ---------- */
+.k-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.k-rows .main {
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.k-rows .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  color: var(--muted);
+  font-size: 13px;
+}
+.k-rows .actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* ---------- Floating layers: help, menu, tooltip, toast, dialog, palette ---------- */
+/* The (i) button is a full target that takes no more room in its line than the icon's circle: the negative margin. */
+.k-help {
+  display: inline-flex;
+}
+.k-help-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.k-help-btn:hover,
+.k-help-btn[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .k-help-btn {
+    width: 44px;
+    height: 44px;
+    margin-block: -12px;
+  }
+}
+.k-help-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.k-help-text > p + p {
+  margin-top: var(--space-2);
+}
+.k-help-pop > a {
+  display: inline-block;
+  margin-top: var(--space-2);
+}
 .k-menu {
   min-width: 220px;
   padding: 6px;

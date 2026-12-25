@@ -17,8 +17,6 @@ export const skipToContent = (): string => msg("frame", "skipToContent", "Skip t
 export const menuOpen = (): string => msg("frame", "menuOpen", "Open menu");
 export const menuClose = (): string => msg("frame", "menuClose", "Close menu");
 export const navLabel = (): string => msg("frame", "navLabel", "Workspace");
-export const switcherLabel = (values: { ws: string | number }): string => msg("frame", "switcherLabel", "{ws}. Change workspace or organization", values);
-export const switchWorkspaces = (): string => msg("frame", "switchWorkspaces", "Workspaces");
 export const areaOrganization = (): string => msg("frame", "areaOrganization", "Admin");
 export const areaMe = (): string => msg("frame", "areaMe", "Your account");
 export const commandsPlaceholder = (): string => msg("frame", "commandsPlaceholder", "Go to a page or run a command");
@@ -71,3 +69,8 @@ export const paletteTheme = (values: { theme: string | number }): string => msg(
 export const openingWorkspace = (): string => msg("frame", "openingWorkspace", "opening your workspace");
 export const noWorkspaceTitle = (): string => msg("frame", "noWorkspaceTitle", "No workspace yet");
 export const noWorkspaceBody = (): string => msg("frame", "noWorkspaceBody", "You are not a member of any workspace. Ask your Krishiv admin to add you to one.");
+export const helpAbout = (values: { topic: string | number }): string => msg("frame", "helpAbout", "Help: {topic}", values);
+export const learnMore = (): string => msg("frame", "learnMore", "Learn more");
+export const moreActions = (values: { name: string | number }): string => msg("frame", "moreActions", "More actions: {name}", values);
+export const filters = (): string => msg("frame", "filters", "Filters");
+export const filtersSet = (values: { n: string | number }): string => msg("frame", "filtersSet", "Filters ({n})", values);

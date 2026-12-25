@@ -42,7 +42,7 @@ test("the page shows the person's state, email, dates, teams, workspaces and wha
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["nightly-stats", "Job", "acme"]);
   await expect(rows.nth(2).getByRole("cell")).toHaveText(["etl-m", "Compute", "acme"]);
   await expect(rows.nth(2).getByRole("link", { name: "etl-m" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
-  // A workspace the switcher's page does not hold shows its id.
+  // A workspace the first page of workspaces does not hold shows its id.
   await expect(rows.nth(3).getByRole("cell")).toHaveText(["archive", "Job", "ws_01jde6x3rgf8xsrbaebxn7q39z"]);
 });
 
@@ -152,7 +152,7 @@ test("a new owner who is not in every owning workspace is said in the page's wor
   page,
 }) => {
   const deactivate = `POST /api/v1/org/people/${PRIYA?.id}:deactivate`;
-  // One id the switcher holds (its name shown), one it does not (its id shown).
+  // One id the first page of workspaces holds (its name shown), one it does not (its id shown).
   await open(page, PRIYA?.id, {
     [deactivate]: {
       status: 409,

@@ -10,8 +10,6 @@
   "menuOpen": "Open menu",
   "menuClose": "Close menu",
   "navLabel": "Workspace",
-  "switcherLabel": "{ws}. Change workspace or organization",
-  "switchWorkspaces": "Workspaces",
   "areaOrganization": "Admin",
   "areaMe": "Your account",
   "commandsPlaceholder": "Go to a page or run a command",
@@ -63,5 +61,10 @@
   "paletteTheme": "Theme: {theme}",
   "openingWorkspace": "opening your workspace",
   "noWorkspaceTitle": "No workspace yet",
-  "noWorkspaceBody": "You are not a member of any workspace. Ask your Krishiv admin to add you to one."
+  "noWorkspaceBody": "You are not a member of any workspace. Ask your Krishiv admin to add you to one.",
+  "helpAbout": "Help: {topic}",
+  "learnMore": "Learn more",
+  "moreActions": "More actions: {name}",
+  "filters": "Filters",
+  "filtersSet": "Filters ({n})"
 }
