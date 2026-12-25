@@ -7,7 +7,17 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { ME, nextPoll, type Overrides, runningClock, stubApi, WORKSPACE, WORKSPACES, WS_MEMBERS } from "./stubs";
+import {
+  ME,
+  nextPoll,
+  type Overrides,
+  runningClock,
+  searched,
+  stubApi,
+  WORKSPACE,
+  WORKSPACES,
+  WS_MEMBERS,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
@@ -20,14 +30,14 @@ test("the menu shows only what the capability report names and this build has a 
     "Home",
     "Catalog",
     "SQL",
+    "Activity",
     "Computes",
-    "Queries",
     "Access",
     "Settings",
   ]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
-  // The switcher cuts a long name; its title holds the whole one.
-  await expect(page.locator(".k-switch .lbl").first()).toHaveAttribute("title", "acme");
+  // The top bar cuts a long name; its title holds the whole one.
+  await expect(page.locator(".k-ws").first()).toHaveAttribute("title", "acme");
   await page.getByRole("button", { name: "New" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
 });
@@ -37,7 +47,7 @@ test("/ opens the workspace used last", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
   await page.goto("/");
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   await expect
     .poll(() => stubs.sent.map((s) => s.path))
     .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
@@ -134,9 +144,9 @@ test.describe("the Admin area", () => {
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
-    // No switcher, search, compute picker or "+ New": help, theme and profile only.
-    await expect(header.getByRole("button")).toHaveCount(3);
-    for (const name of ["Help", "Theme", "Signed in as Asha Rao. Profile and sign out"])
+    // No search, compute picker or "+ New": help and the user menu only.
+    await expect(header.getByRole("button")).toHaveCount(2);
+    for (const name of ["Help", "Signed in as Asha Rao. Profile and sign out"])
       await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
     expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
   });
@@ -202,30 +212,33 @@ test.describe("the Admin area", () => {
     });
   }
 
-  test("the switcher and the profile menu lead to Admin, for organization administrators only", async ({ page }) => {
+  test("the user menu leads to Admin, for organization administrators only", async ({ page }) => {
     const overrides: Overrides = {};
     const stubs = await stubApi(page, overrides);
     const entry = page.getByRole("menuitem", { name: "Admin", exact: true });
-    const menus = ["acme. Change workspace or organization", "Signed in as Asha Rao. Profile and sign out"];
+    const userMenu = page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" });
     await page.goto("/w/acme");
     await stubs.settled();
-    for (const name of menus) {
-      await page.getByRole("button", { name }).click();
-      await expect(entry).toHaveAttribute("href", "/org");
-      await page.keyboard.press("Escape");
-    }
+    await userMenu.click();
+    await expect(entry).toHaveAttribute("href", "/org");
     Object.assign(overrides, NOT_ADMIN);
     await page.reload();
-    for (const name of menus) {
-      await page.getByRole("button", { name }).click();
-      await expect(page.getByRole("menu")).toBeVisible();
-      await expect(entry).toHaveCount(0);
-      await page.keyboard.press("Escape");
-    }
+    await userMenu.click();
+    await expect(page.getByRole("menuitem", { name: "My profile" })).toBeVisible();
+    await expect(entry).toHaveCount(0);
   });
 });
 
 test.describe("outside a workspace", () => {
+  test("/me leads back to the workspace used last, and keeps its palette", async ({ page }) => {
+    await stubApi(page);
+    await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
+    await page.goto("/me");
+    const header = page.getByRole("banner");
+    await expect(header.getByRole("link", { name: "Back to beta" })).toHaveAttribute("href", "/w/beta");
+    await expect(header.getByRole("button", { name: "Go to a page or run a command" })).toBeVisible();
+  });
+
   test("/me has the person's own pages in the menu", async ({ page }) => {
     await stubApi(page);
     await page.goto("/me");
@@ -299,13 +312,13 @@ test.describe("palette", () => {
     const top = await page.getByRole("banner").boundingBox();
     const said = await main.getByRole("heading", NOT_LOADED).boundingBox();
     expect(said?.y ?? 0).toBeGreaterThanOrEqual((top?.y ?? 0) + (top?.height ?? Infinity));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
     await main.getByRole("button", { name: "Reload" }).click();
     await expect(main.getByRole("heading", NOT_LOADED)).toHaveCount(0);
     // The page is back: before that, nothing listens for the key.
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search and commands" });
     await expect(palette.getByRole("combobox")).toBeFocused();
@@ -317,7 +330,7 @@ test.describe("palette", () => {
     await page.goto("/w/acme/computes");
     await stubs.settled();
     await page.goto("/w/acme");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
@@ -391,17 +404,38 @@ test.describe("what the palette lists in a workspace", () => {
     await expect(page).toHaveURL(/\/w\/acme\/queries\/q_7f3a91$/);
   });
 
-  test("typed, it finds what the page has loaded, asks the server nothing more, and opens it", async ({ page }) => {
+  test("typed, it asks once for the names, keeps what the page has loaded, and opens it", async ({ page }) => {
     const { stubs, palette } = await openPalette(page, "/w/acme/catalog");
     await expect(palette.getByRole("presentation").first()).toHaveText("Recent");
     const before = stubs.sent.length;
     await palette.getByRole("combobox").fill("main");
     await expect(palette.getByRole("option", { name: "main Catalog", exact: true })).toBeVisible();
     await stubs.idle();
-    expect(stubs.sent.slice(before)).toEqual([]);
+    expect(stubs.sent.slice(before).map((s) => s.path)).toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search"]);
     await palette.getByRole("option", { name: "main Catalog", exact: true }).click();
     await expect(palette).toBeHidden();
     await expect(page).toHaveURL(/\/w\/acme\/catalog\/main$/);
+  });
+
+  test("part of a name finds a table no page has read, and says that more match", async ({ page }) => {
+    const { palette } = await openPalette(page, "/w/acme", searched(true, ["tbl_o", "table", "main.sales.order"]));
+    await palette.getByRole("combobox").fill("sales.ord");
+    await expect(palette.getByRole("option", { name: "main.sales.order Table", exact: true })).toBeVisible();
+    await expect(palette.getByRole("status")).toHaveText("More names match. Type more to narrow the list.");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/acme\/catalog\/main\/sales\/order$/);
+  });
+
+  test("a search that fails says so and leaves the commands", async ({ page }) => {
+    const { palette } = await openPalette(page, "/w/acme", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search": {
+        status: 500,
+        json: { error: { code: "internal", message: "internal", support_id: "stub-500" } },
+      },
+    });
+    await palette.getByRole("combobox").fill("theme");
+    await expect(palette.getByRole("status")).toHaveText("Names could not be searched. Type again to retry.");
+    await expect(palette.getByRole("option", { name: "Theme: Dark" })).toBeVisible();
   });
 
   test("the code of the lists does not load: the commands are there and run", async ({ page }) => {
@@ -419,7 +453,7 @@ test.describe("what the palette lists in a workspace", () => {
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
     await page.goBack();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect.poll(() => chunks.refused).toBeGreaterThan(0);
@@ -464,6 +498,25 @@ test.describe("drawer at 390", () => {
     await nav.getByRole("link", { name: "Home" }).click();
     await expect(page.getByRole("button", { name: "Open menu" })).toHaveAttribute("aria-expanded", "false");
   });
+
+  test("with the keyboard: focus goes into the drawer and back, and never to a closed one", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    const nav = page.locator("#k-nav");
+    await expect(nav).toBeHidden();
+    const button = page.locator("button[aria-controls='k-nav']");
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect(nav.locator("a, button").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+    await expect(nav).toBeHidden();
+    await page.keyboard.press("Enter");
+    await nav.locator("a, button").last().focus();
+    await page.keyboard.press("Tab");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+  });
 });
 
 test("the theme is saved with If-Match and applied", async ({ page }) => {
@@ -476,10 +529,46 @@ test("the theme is saved with If-Match and applied", async ({ page }) => {
   });
   await page.goto("/w/acme");
   await stubs.settled();
-  await page.getByRole("button", { name: "Theme" }).click();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
   await page.getByRole("menuitemradio", { name: "Dark" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   expect(patched).toEqual({ ifMatch: '"1"', body: { theme: "dark" } });
+});
+
+test("the theme is a named group of the user menu, chosen with the keyboard", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.route("**/api/v1/me", (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ json: { ...ME, theme: "dark", version: 2 } })
+      : route.fallback(),
+  );
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const userMenu = page.getByRole("button", { name: /^Signed in as Asha Rao/ });
+  const themes = page.getByRole("menu").getByRole("group", { name: "Theme", exact: true });
+  await userMenu.focus();
+  await page.keyboard.press("Enter");
+  await expect(themes.getByRole("menuitemradio")).toHaveText(["System", "Light", "Dark"]);
+  await expect(themes.getByRole("menuitemradio", { name: "System", checked: true })).toBeVisible();
+  const dark = themes.getByRole("menuitemradio", { name: "Dark" });
+  for (let i = 0; i < 10 && !(await dark.evaluate((e) => e === document.activeElement)); i++)
+    await page.keyboard.press("ArrowDown");
+  await expect(dark).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(userMenu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(themes.getByRole("menuitemradio", { name: "Dark", checked: true })).toBeVisible();
+});
+
+test("the top bar names the workspace, with no menu of workspaces and no theme button", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const header = page.getByRole("banner");
+  await expect(header.getByText("acme", { exact: true })).toHaveAttribute("title", "acme");
+  await expect(header.getByRole("button", { name: /^acme/ })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "Theme" })).toHaveCount(0);
 });
 
 test("a refused theme save keeps the server's theme", async ({ page }) => {
@@ -493,7 +582,7 @@ test("a refused theme save keeps the server's theme", async ({ page }) => {
   });
   await page.goto("/w/acme");
   await stubs.settled();
-  await page.getByRole("button", { name: "Theme" }).click();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
   await page.getByRole("menuitemradio", { name: "Dark" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 });
@@ -619,6 +708,29 @@ async function replaceRelease(page: Page, fixed: boolean) {
   });
   return documents;
 }
+
+test("resting the pointer on a link whose page is missing leaves the open page as it is", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const documents: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
+  });
+  chunks.failing = true;
+  const link = page.getByRole("main").getByRole("link", { name: "New query" });
+  await link.hover();
+  await expect.poll(() => chunks.refused).toBeGreaterThan(0);
+  await stubs.idle();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  expect(documents).toEqual([]);
+  // The new files are there: the click asks for them again and opens the page.
+  chunks.failing = false;
+  await link.click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Something went wrong");
+});
 
 test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
   const documents = await replaceRelease(page, true);
@@ -753,14 +865,20 @@ test("an action that answers 404 keeps its own words, not the not-available-yet 
 test("Access, Settings and Queries render and ask the server for themselves when the capability read answers 404", async ({
   page,
 }) => {
-  await stubApi(page, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED });
+  const report = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities";
+  const stubs = await stubApi(page, { [`GET ${report}`]: NOT_SERVED });
   for (const path of ["access", "settings", "queries"]) {
+    const before = stubs.sent.length;
     await page.goto(`/w/acme/${path}`);
     await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
     await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);
+    // The page settles: a failed report is not asked for again and again.
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await stubs.idle();
+    expect(stubs.sent.slice(before).filter((s) => s.path === report).length, path).toBeLessThanOrEqual(3);
   }
 });
 

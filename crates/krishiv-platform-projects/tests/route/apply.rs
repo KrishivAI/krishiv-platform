@@ -499,9 +499,15 @@ async fn one_step(w: &World, apply: &Apply, now: Timestamp) -> TestResult<Step> 
 async fn a_pass_ends_at_its_limit_of_steps_or_time() -> TestResult {
     let w = world().await?;
     let kinds: Arc<Schemas> = Arc::default();
-    accepted(&w, &kinds, changes()).await?;
+    // Five changes, so that the deployment is still applying after both passes.
+    let many: Vec<Value> = ["new", "edited", "c", "d", "e"]
+        .iter()
+        .map(|name| json!({"address": format!("schema/w.{name}"), "spec": {"comment": "b"}}))
+        .collect();
+    accepted(&w, &kinds, Value::Array(many)).await?;
     let start = SystemClock.now();
-    let apply = looped(&w, &kinds).with_pass_steps(2);
+    let apply = looped(&w, &kinds).with_pass_steps(3);
+    assert_eq!(one_step(&w, &apply, start).await?, Step::More);
     assert_eq!(one_step(&w, &apply, start).await?, Step::More);
     assert_eq!(one_step(&w, &apply, start).await?, Step::Done);
     assert_eq!(state(&w).await?.0, "applying");
@@ -573,7 +579,14 @@ async fn a_cancel_ends_the_wait_after_a_failed_step() -> TestResult {
     run(&w, MAKER_ANN(&w), &kinds).await?;
     let (outcome, rows) = state(&w).await?;
     assert_eq!(outcome, "cancelled", "{rows:?}");
-    assert!(state(&w).await?.1.iter().all(|r| r.1 == "not_run"));
+    // What was applied before the failed step stays.
+    assert_eq!(
+        rows,
+        [
+            row("schema/w.edited", "done", None),
+            row("schema/w.new", "not_run", None),
+        ]
+    );
     Ok(())
 }
 

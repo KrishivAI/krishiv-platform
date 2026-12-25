@@ -56,7 +56,7 @@ async fn a_conflict_shows_both_sides_and_may_be_settled_again() -> TestResult {
     let conflicts = seen.get("conflicts").and_then(Value::as_array);
     assert_eq!(conflicts.map(Vec::len), Some(2), "{seen}");
 
-    let path = format!("{copy}/conflicts/dir/b%20c.py");
+    let path = format!("{copy}/conflicts/dir%2Fb%20c.py");
     let (status, conflict) = w.ann("GET", &path, None).await?;
     assert_eq!(
         (status, text(&conflict, "path")?),

@@ -141,6 +141,10 @@ pub enum Reserved {
     Versions,
 }
 
+/// The first folder of every backup of the installation, beside the volume layout's `o/`. Whoever can write there can
+/// replace a backup's files and whoever can read there can copy them, so no client key reaches it.
+pub const BACKUPS_FOLDER: &str = "_krishiv_backups";
+
 /// A load attempt's folder, component by component; `None` is an id. The first five are the workspace's
 /// `_staging/`, which no client key reaches.
 const LOAD_ATTEMPT: [Option<&str>; 8] = [
@@ -180,6 +184,13 @@ const VOLUME_LAYOUTS: [&[Option<&str>]; 3] = [
 ];
 
 impl Prefix {
+    /// Whether this path is [`BACKUPS_FOLDER`] itself or in it: only the backup worker reads and writes there.
+    /// [`Prefix::place`] says [`Place::Other`] of it.
+    #[must_use]
+    pub fn is_backups(&self) -> bool {
+        self.0.split('/').next() == Some(BACKUPS_FOLDER)
+    }
+
     /// Where this path, relative to the store's root, sits in the volume layout.
     #[must_use]
     pub fn place(&self) -> Place {
@@ -255,6 +266,25 @@ mod tests {
 
     use super::{MAX_PREFIX_BYTES, Prefix};
     use crate::storage::StorageError;
+
+    #[test]
+    fn the_backups_folder_is_known_by_its_first_part() {
+        for (path, want) in [
+            ("_krishiv_backups/", true),
+            ("_krishiv_backups/i/b/", true),
+            ("_krishiv_backups2/", false),
+            ("o/a/w/b/v/vol/_krishiv_backups/", false),
+        ] {
+            assert_eq!(Prefix::folder(path).unwrap().is_backups(), want, "{path}");
+        }
+        for (key, want) in [
+            ("_krishiv_backups/i/b/manifest.json", true),
+            ("_krishiv_backups", true),
+            ("o/a/w/b/v/vol/_krishiv_backups/x", false),
+        ] {
+            assert_eq!(Prefix::key(key).unwrap().is_backups(), want, "{key}");
+        }
+    }
 
     #[test]
     fn load_staging_is_a_place_of_its_own() {

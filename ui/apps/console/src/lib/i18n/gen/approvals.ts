@@ -6,8 +6,9 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("approvals", { "en-XA": () => import("./approvals.en-XA.json") });
 
-export const title = (): string => msg("approvals", "title", "Approvals");
-export const intro = (): string => msg("approvals", "intro", "Changes that agents asked for and may not make on their own. Nothing runs until a person approves it.");
+export const title = (): string => msg("approvals", "title", "Requests");
+export const intro = (): string => msg("approvals", "intro", "Changes that agents asked for and may not make on their own.");
+export const rules = (): string => msg("approvals", "rules", "Nothing runs until a person approves it.");
 export const filterLabel = (): string => msg("approvals", "filterLabel", "Which proposals");
 export const listWaiting = (): string => msg("approvals", "listWaiting", "Waiting");
 export const listDecided = (): string => msg("approvals", "listDecided", "Decided");

@@ -1004,10 +1004,9 @@ async fn within(
     Ok(())
 }
 
-/// How many objects past their `purge_after` wait for a [`FolderPurge`] (the purge's held rows, reported on
-/// the trash page and by `krishiv doctor`). A row counts from its `purge_after`, when it stops being undroppable, so
-/// also in the [`PURGE_MARGIN`] before the purge would take it. Counts what `conn`'s settings show: run it as the
-/// cross-organization role for the whole install.
+/// How many objects past their `purge_after` wait for a [`FolderPurge`] (the purge's held rows). A row counts from
+/// its `purge_after`, when it stops being undroppable, so also in the [`PURGE_MARGIN`] before the purge would take
+/// it. Counts what `conn`'s settings show: run it as the cross-organization role for the whole install.
 ///
 /// # Errors
 /// The store.

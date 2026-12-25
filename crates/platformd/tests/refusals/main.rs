@@ -18,10 +18,12 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
@@ -86,10 +88,12 @@ const AREAS: &[Area] = &[
     computes::AREA,
     cost::AREA,
     dashboards::AREA,
+    git::AREA,
     identity::AREA,
     jobs::AREA,
     notebooks::AREA,
     organization::AREA,
+    pipelines::AREA,
     platform::AREA,
     projects::AREA,
     records::AREA,
@@ -125,6 +129,17 @@ struct World {
     calls: AtomicU32,
     /// The value of a path parameter, by `<operation id>.<parameter>` or, for every other operation, by `<parameter>`.
     named: BTreeMap<String, String>,
+}
+
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
 }
 
 impl World {
@@ -164,10 +179,15 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
             sandboxes: None,
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
             storage_root: None,
@@ -387,9 +407,11 @@ impl World {
         jobs::fill(self, boss).await?;
         projects::fill(self).await?;
         notebooks::fill(self).await?;
+        pipelines::fill(self).await?;
         organization::fill(self, boss).await?;
         agents::fill(self, boss).await?;
         sandboxes::fill(self).await?;
+        git::fill(self).await?;
         identity::fill(self, token).await?;
         Ok(())
     }

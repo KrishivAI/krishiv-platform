@@ -277,8 +277,22 @@ mod tests {
             branch(name).unwrap();
         }
         for name in [
-            "", "-x", "a..b", "a b", "a/", "/a", "a//b", ".a", "a/.b", "a.lock", "a.", "@", "a@{b",
-            "a:b", "a\nb", "HEAD",
+            "",
+            "-x",
+            "a..b",
+            "a b",
+            "a/",
+            "/a",
+            "a//b",
+            ".a",
+            "a/.b",
+            "a.lock",
+            "a.",
+            "@",
+            "a@\u{7b}b",
+            "a:b",
+            "a\nb",
+            "HEAD",
         ] {
             assert!(branch(name).is_err(), "{name:?}");
         }

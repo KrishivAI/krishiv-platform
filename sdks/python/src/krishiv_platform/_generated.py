@@ -356,6 +356,52 @@ class BackfillRuns(TypedDict):
     succeeded: Required[int]
 
 
+class Backup(TypedDict):
+    """One backup of the install."""
+
+    finished_at: NotRequired[Union[str, None]]
+    id: Required["BackupId"]
+    platform_version: NotRequired[Union[str, None]]
+    reason: NotRequired[Union["BackupReason", None]]
+    requested_at: Required[str]
+    size_bytes: NotRequired[Union[int, None]]
+    started_at: NotRequired[Union[str, None]]
+    state: Required["BackupState"]
+    target: Required[str]
+    trigger: Required["BackupTrigger"]
+    verified_at: NotRequired[Union[str, None]]
+
+
+class BackupSchedule(TypedDict):
+    """When backups are taken, how many are kept and where they go."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    next_at: NotRequired[Union[str, None]]
+    target: Required[str]
+    targets: Required[list["BackupTarget"]]
+    timezone: Required[str]
+    version: Required[int]
+
+
+class BackupScheduleUpdate(TypedDict):
+    """The new schedule, whole."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    target: Required[str]
+    timezone: Required[str]
+
+
+class BackupTarget(TypedDict):
+    """Where backups can go, by the name the host's settings give it."""
+
+    name: Required[str]
+    same_machine: Required[bool]
+
+
 class BeaconBatch(TypedDict):
     """The console's events."""
 
@@ -590,6 +636,13 @@ class ChangeAgent(TypedDict):
     software: NotRequired[str]
 
 
+class CheckoutGitBranch(TypedDict):
+    """A change of the copy's branch."""
+
+    branch: Required[str]
+    create: NotRequired[bool]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -646,6 +699,13 @@ class ColumnsOf(TypedDict):
 
     columns: Required[list[str]]
     table: Required["TableId"]
+
+
+class CommitGitCopy(TypedDict):
+    """A commit of the copy's changed files."""
+
+    message: Required[str]
+    paths: NotRequired[list[str]]
 
 
 class CommitItem(TypedDict):
@@ -1068,6 +1128,15 @@ class CreateExternalLocation(TypedDict):
     url: Required[str]
 
 
+class CreateGitCopy(TypedDict):
+    """A new copy of a repository."""
+
+    branch: Required[str]
+    folder: NotRequired[Union[str, None]]
+    repo_url: Required[str]
+    secret: Required[str]
+
+
 class CreateJob(TypedDict):
     """`POST /jobs`."""
 
@@ -1081,6 +1150,14 @@ class CreateNotebookSession(TypedDict):
 
     compute: NotRequired[Union[str, None]]
     file_id: Required[str]
+
+
+class CreatePipeline(TypedDict):
+    """A pipeline to make."""
+
+    description: NotRequired[str]
+    files: NotRequired[Union[list["PipelineFile"], None]]
+    name: Required[str]
 
 
 class CreateSavedQuery(TypedDict):
@@ -1240,6 +1317,12 @@ class DeletedFile(TypedDict):
     versions: Required[list["FileVersionEntry"]]
 
 
+class DeployRequest(TypedDict):
+    """The body of [`DEPLOY`]."""
+
+    plan: Required[str]
+
+
 class Deprecated(TypedDict):
     """A deprecated operation."""
 
@@ -1283,6 +1366,12 @@ class DiffLine(TypedDict):
     before: NotRequired[Union[int, None]]
     kind: Required["LineKind"]
     text: Required[str]
+
+
+class DiscardGitChanges(TypedDict):
+    """The changed files to bring back to the last commit."""
+
+    paths: Required[list[str]]
 
 
 class DropAnswer(TypedDict):
@@ -1556,6 +1645,83 @@ class FloorReplace(TypedDict):
 
     engine_setting: Required[str]
     last_failure: NotRequired[Union[str, None]]
+
+
+class GitChange(TypedDict):
+    """A file that differs from the last commit."""
+
+    change: Required[str]
+    path: Required[str]
+
+
+class GitConflict(TypedDict):
+    """A file that the caller and the remote both changed."""
+
+    mine: Required["GitSide"]
+    path: Required[str]
+    state: Required[str]
+    theirs: Required["GitSide"]
+
+
+class GitCopy(TypedDict):
+    """A person's copy of a repository."""
+
+    ahead: NotRequired[Union[int, None]]
+    behind: NotRequired[Union[int, None]]
+    branch: Required[str]
+    changes: Required[list["GitChange"]]
+    changes_total: Required[int]
+    conflicts: Required[list["GitConflict"]]
+    folder: Required[str]
+    head: NotRequired[Union[str, None]]
+    id: Required[str]
+    merging: Required[bool]
+    operation: NotRequired[Union["GitOperation", None]]
+    repo_url: Required[str]
+    secret: NotRequired[Union["GitSecret", None]]
+    status_at: NotRequired[Union[str, None]]
+
+
+class GitCopyList(TypedDict):
+    """The caller's copies."""
+
+    copies: Required[list["GitCopy"]]
+
+
+class GitOperation(TypedDict):
+    """One operation on a copy. A copy runs one at a time."""
+
+    ended_at: NotRequired[Union[str, None]]
+    error: NotRequired[Union["GitOperationError", None]]
+    id: Required[str]
+    kind: Required[str]
+    started_at: Required[str]
+    state: Required[str]
+
+
+class GitOperationError(TypedDict):
+    """Why an operation failed."""
+
+    code: Required[str]
+    message: Required[str]
+    paths: NotRequired[list[str]]
+    recovered: NotRequired[list["RecoveredGitFile"]]
+
+
+class GitSecret(TypedDict):
+    """The secret a copy signs in with."""
+
+    id: Required[str]
+    name: Required[str]
+
+
+class GitSide(TypedDict):
+    """One side of a conflict: either `absent`, or the other three fields."""
+
+    absent: NotRequired[Union[bool, None]]
+    hash: NotRequired[Union[str, None]]
+    relay_path: NotRequired[Union[str, None]]
+    size: NotRequired[Union[int, None]]
 
 
 class Grant(TypedDict):
@@ -2083,9 +2249,10 @@ class NotebookTicket(TypedDict):
 
 
 class NotebookTicketRequest(TypedDict):
-    """Asks for a ticket."""
+    """Asks for a ticket, for a notebook or for a Git copy: exactly one of `file_id` and `git_copy_id`."""
 
-    file_id: Required[str]
+    file_id: NotRequired[Union[str, None]]
+    git_copy_id: NotRequired[Union[str, None]]
     kernel_id: NotRequired[Union[str, None]]
     right: Required[Literal["read", "edit", "run"]]
     take_over: NotRequired[Union[bool, None]]
@@ -2405,6 +2572,14 @@ class PatchJob(TypedDict):
     run_as: NotRequired[Union[str, None]]
 
 
+class PatchPipeline(TypedDict):
+    """What to change of a pipeline. An absent field stays as it is."""
+
+    description: NotRequired[Union[str, None]]
+    files: NotRequired[Union[list["PipelineFile"], None]]
+    name: NotRequired[Union[str, None]]
+
+
 class Person(TypedDict):
     """A person of the organization."""
 
@@ -2424,6 +2599,50 @@ class PersonPatch(TypedDict):
     """`PATCH /api/v1/org/people/{person}` (a JSON merge patch)."""
 
     name: NotRequired[str]
+
+
+class Pipeline(TypedDict):
+    """A pipeline."""
+
+    created_at: Required[str]
+    current_version: Required[int]
+    deleted_at: NotRequired[str]
+    description: Required[str]
+    id: Required[str]
+    managed_by: Required[str]
+    name: Required[str]
+    owner: Required["PipelinePrincipal"]
+    run_as: Required["PipelinePrincipal"]
+    storage: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class PipelineFile(TypedDict):
+    """One file of a pipeline."""
+
+    content: Required[str]
+    path: Required[str]
+
+
+class PipelinePrincipal(TypedDict):
+    """A person, service principal or agent."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[str]
+
+
+class PipelineVersion(TypedDict):
+    """One version of a pipeline's files. It never changes once saved."""
+
+    created_at: Required[str]
+    created_by: Required["PipelinePrincipal"]
+    files: NotRequired[list["PipelineFile"]]
+    id: Required[str]
+    number: Required[int]
+    source: Required[str]
+    state: Required[str]
 
 
 class PlanChange(TypedDict):
@@ -2683,6 +2902,13 @@ class RecentItem(TypedDict):
     state: Required[str]
 
 
+class RecoveredGitFile(TypedDict):
+    """A file of the caller that a failed operation had replaced and that was put back under another name."""
+
+    path: Required[str]
+    recovered_path: Required[str]
+
+
 class RecoveryCodes(TypedDict):
     """`POST /api/v1/me/credentials/recovery:regenerate`: the new recovery codes, shown once."""
 
@@ -2719,6 +2945,13 @@ class RepairRun(TypedDict):
     accept_unfinished: NotRequired[bool]
     tasks: NotRequired[Union[list[str], None]]
     version: NotRequired["RepairVersion"]
+
+
+class ResolveGitConflict(TypedDict):
+    """The settling of one conflict."""
+
+    path: Required[str]
+    take: Required["GitTake"]
 
 
 class ResourceBody(TypedDict):
@@ -2763,7 +2996,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy", "git copy", "git operation"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3012,6 +3245,14 @@ class SchemaItem(TypedDict):
     version: Required[int]
 
 
+class SearchAnswer(TypedDict):
+    """`GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+    an empty list, whether or not there is one the caller may not see."""
+
+    items: Required[list["LookupItem"]]
+    more: Required[bool]
+
+
 class ServicePrincipal(TypedDict):
     """A service principal."""
 
@@ -3126,6 +3367,13 @@ class StartBackfill(TypedDict):
     skip_succeeded: NotRequired[bool]
     start: Required[Union[str, None]]
     step: NotRequired[str]
+
+
+class StartedGitCopy(TypedDict):
+    """A new copy and the clone that fills it."""
+
+    id: Required[str]
+    operation: Required["GitOperation"]
 
 
 class StatementBody(TypedDict):
@@ -3684,6 +3932,14 @@ AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
 
+BackupId: TypeAlias = str
+
+BackupReason: TypeAlias = Union[Literal["target_unreachable", "target_refused", "dump_failed", "disk_full", "interrupted", "timeout"], str]
+
+BackupState: TypeAlias = Union[Literal["queued", "running", "complete", "failed"], str]
+
+BackupTrigger: TypeAlias = Union[Literal["schedule", "manual", "upgrade"], str]
+
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
 
 BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
@@ -3737,6 +3993,8 @@ FileId: TypeAlias = str
 FileWriteHandleId: TypeAlias = str
 
 FlagValue: TypeAlias = Union[bool, str]
+
+GitTake: TypeAlias = Literal["mine", "theirs", "edited"]
 
 GrantId: TypeAlias = str
 
@@ -3794,7 +4052,7 @@ PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "Panel
 
 ParameterType: TypeAlias = Literal["string", "long", "double", "boolean", "date", "timestamp"]
 
-PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low", "overdue", "kit_outdated"], str]
 
 PersonId: TypeAlias = str
 
@@ -3932,6 +4190,14 @@ __all__ = [
     "BackfillEstimate",
     "BackfillPlan",
     "BackfillRuns",
+    "Backup",
+    "BackupId",
+    "BackupReason",
+    "BackupSchedule",
+    "BackupScheduleUpdate",
+    "BackupState",
+    "BackupTarget",
+    "BackupTrigger",
     "BeaconBatch",
     "BeaconEvent",
     "BranchCreate",
@@ -3964,6 +4230,7 @@ __all__ = [
     "Change",
     "ChangeAgent",
     "ChangeKind",
+    "CheckoutGitBranch",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -3972,6 +4239,7 @@ __all__ = [
     "ClosedPage",
     "ClosedReason",
     "ColumnsOf",
+    "CommitGitCopy",
     "CommitItem",
     "CompleteRequest",
     "CompletedPart",
@@ -4018,8 +4286,10 @@ __all__ = [
     "CreateCredential",
     "CreateDashboard",
     "CreateExternalLocation",
+    "CreateGitCopy",
     "CreateJob",
     "CreateNotebookSession",
+    "CreatePipeline",
     "CreateSavedQuery",
     "CreateStorageCredential",
     "CreatedToken",
@@ -4040,11 +4310,13 @@ __all__ = [
     "Deactivate",
     "DeleteAnswer",
     "DeletedFile",
+    "DeployRequest",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
     "DeviceStart",
     "DiffLine",
+    "DiscardGitChanges",
     "DropAnswer",
     "DroppedList",
     "DroppedObject",
@@ -4082,6 +4354,15 @@ __all__ = [
     "FlagValue",
     "FlagView",
     "FloorReplace",
+    "GitChange",
+    "GitConflict",
+    "GitCopy",
+    "GitCopyList",
+    "GitOperation",
+    "GitOperationError",
+    "GitSecret",
+    "GitSide",
+    "GitTake",
     "Grant",
     "GrantChange",
     "GrantId",
@@ -4204,11 +4485,16 @@ __all__ = [
     "PasswordChange",
     "PasswordSignIn",
     "PatchJob",
+    "PatchPipeline",
     "Person",
     "PersonId",
     "PersonPatch",
     "PersonState",
     "PinnedField",
+    "Pipeline",
+    "PipelineFile",
+    "PipelinePrincipal",
+    "PipelineVersion",
     "PlanChange",
     "PlanDrift",
     "PlanIdentity",
@@ -4240,6 +4526,7 @@ __all__ = [
     "QueryRecord",
     "RecentItem",
     "RecentKind",
+    "RecoveredGitFile",
     "RecoveryCodes",
     "Redirect",
     "Reduce",
@@ -4248,6 +4535,7 @@ __all__ = [
     "RenameRequest",
     "RepairRun",
     "RepairVersion",
+    "ResolveGitConflict",
     "ResourceBody",
     "ResourceGroup",
     "ResourceGroupList",
@@ -4279,6 +4567,7 @@ __all__ = [
     "SchemaCreate",
     "SchemaItem",
     "ScopeState",
+    "SearchAnswer",
     "SecondStepKind",
     "Secret",
     "SecurableKind",
@@ -4299,6 +4588,7 @@ __all__ = [
     "SignInState",
     "Standing",
     "StartBackfill",
+    "StartedGitCopy",
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
@@ -4388,6 +4678,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "abort_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:abort"),
+    "abort_git_merge": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:abort-merge"),
     "accept_invitation": ("POST", "/api/v1/auth/invitations/{code}:accept"),
     "accept_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:accept"),
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
@@ -4405,15 +4696,19 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_backfill": ("POST", "/api/v1/w/{ws}/backfills/{backfill}:cancel"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
+    "cancel_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel"),
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "checkout_git_branch": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:checkout"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
+    "commit_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:commit"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
+    "create_backup": ("POST", "/api/v1/org/system/backups"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
@@ -4424,11 +4719,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
     "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_external_location": ("POST", "/api/v1/w/{ws}/external-locations"),
+    "create_git_copy": ("POST", "/api/v1/w/{ws}/git-copies"),
     "create_job": ("POST", "/api/v1/w/{ws}/jobs"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
     "create_notebook_ticket": ("POST", "/api/v1/w/{ws}/notebook-tickets"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_pipeline": ("POST", "/api/v1/w/{ws}/pipelines"),
+    "create_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
     "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -4459,6 +4757,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_file": ("DELETE", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "delete_flag": ("DELETE", "/api/v1/org/flags/{flag}"),
     "delete_flag_rule": ("DELETE", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
+    "delete_git_copy": ("DELETE", "/api/v1/w/{ws}/git-copies/{copy}"),
     "delete_job": ("DELETE", "/api/v1/w/{ws}/jobs/{job}"),
     "delete_my_credential": ("DELETE", "/api/v1/me/credentials/{credential}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
@@ -4466,6 +4765,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
     "delete_notebook_session": ("DELETE", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_pipeline": ("DELETE", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
@@ -4480,6 +4780,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
+    "discard_git_changes": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:discard"),
     "dismiss_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:dismiss"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
@@ -4497,6 +4798,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_backfill": ("GET", "/api/v1/w/{ws}/backfills/{backfill}"),
+    "get_backup_schedule": ("GET", "/api/v1/org/system/backup-schedule"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
     "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
@@ -4515,6 +4817,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
+    "get_git_conflict": ("GET", "/api/v1/w/{ws}/git-copies/{copy}/conflicts/{path}"),
+    "get_git_copy": ("GET", "/api/v1/w/{ws}/git-copies/{copy}"),
+    "get_git_operation": ("GET", "/api/v1/w/{ws}/git-copies/{copy}/operations/{operation}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
@@ -4533,6 +4838,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
+    "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
     "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
@@ -4574,6 +4881,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_backfills": ("GET", "/api/v1/w/{ws}/jobs/{job}/backfills"),
+    "list_backups": ("GET", "/api/v1/org/system/backups"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
@@ -4594,6 +4902,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),
     "list_files": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files"),
     "list_flags": ("GET", "/api/v1/org/flags"),
+    "list_git_copies": ("GET", "/api/v1/w/{ws}/git-copies"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires"),
     "list_job_versions": ("GET", "/api/v1/w/{ws}/jobs/{job}/versions"),
@@ -4609,6 +4918,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
+    "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
     "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
@@ -4646,13 +4957,16 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
     "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
     "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
+    "pull_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:pull"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
+    "push_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:push"),
     "put_project_bundle": ("PUT", "/api/v1/w/{ws}/projects/{project}/bundles/{version}"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
+    "read_git_status": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:status"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
@@ -4669,6 +4983,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
+    "resolve_git_conflict": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:resolve"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
@@ -4684,6 +4999,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_names": ("GET", "/api/v1/w/{ws}/search"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_certification": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/certification"),
@@ -4711,6 +5027,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
+    "undelete_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:undelete"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
@@ -4720,6 +5037,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_agent_settings": ("PUT", "/api/v1/w/{ws}/settings/agents"),
     "update_alert": ("PATCH", "/api/v1/w/{ws}/alerts/{alert}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "update_backup_schedule": ("PUT", "/api/v1/org/system/backup-schedule"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_compute_policy": ("PATCH", "/api/v1/w/{ws}/compute-policies/{policy}"),
@@ -4733,6 +5051,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
+    "update_pipeline": ("PATCH", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "update_saved_query": ("PATCH", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
     "update_storage_credential": ("PATCH", "/api/v1/w/{ws}/storage-credentials/{scr}"),

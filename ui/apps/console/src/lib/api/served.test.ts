@@ -64,7 +64,7 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
-  // Table from a file: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
+  // Load data: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
   "WR1-e2": ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
@@ -72,13 +72,6 @@ const WAITING: Record<string, readonly string[]> = {
     "POST /w/{}/secrets",
     "PATCH /w/{}/secrets/{}",
     "POST /w/{}/secrets/{}:rotate",
-  ],
-  // The Backups page waits for the backup worker's routes.
-  "BKP-1 routes": [
-    "GET /org/system/backup-schedule",
-    "PUT /org/system/backup-schedule",
-    "GET /org/system/backups",
-    "POST /org/system/backups",
   ],
   // What changed outside a project: `projects/served.ts` keeps the page out of reach.
   "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
@@ -170,7 +163,13 @@ describe("the routes the console calls", () => {
 
   it("lead to Backups only when the server answers all of it", () => {
     // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
-    if (BACKUPS_SERVED) expect(WAITING["BKP-1 routes"]?.filter((c) => !served.has(c)) ?? []).toEqual([]);
+    const routes = [
+      "GET /org/system/backup-schedule",
+      "PUT /org/system/backup-schedule",
+      "GET /org/system/backups",
+      "POST /org/system/backups",
+    ];
+    if (BACKUPS_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {
@@ -195,7 +194,7 @@ describe("the routes the console calls", () => {
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
-  it("lead to Table from a file exactly when the server loads one", () => {
+  it("lead to Load data exactly when the server loads one", () => {
     const routes = ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"];
     expect(routes.filter((c) => !called.has(c))).toEqual([]);
     expect(TABLE_LOADS_SERVED).toBe(routes.every((c) => served.has(c)));

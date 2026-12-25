@@ -94,10 +94,12 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
@@ -172,10 +174,12 @@ const AREAS: &[&[(&str, Class)]] = &[
     computes::CLASSES,
     cost::CLASSES,
     dashboards::CLASSES,
+    git::CLASSES,
     identity::CLASSES,
     jobs::CLASSES,
     notebooks::CLASSES,
     organization::CLASSES,
+    pipelines::CLASSES,
     platform::CLASSES,
     projects::CLASSES,
     records::CLASSES,

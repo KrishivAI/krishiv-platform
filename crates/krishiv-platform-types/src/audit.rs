@@ -169,6 +169,8 @@ const NAME: &[AuditField] = &[AuditField {
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
 const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+/// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
+const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -228,6 +230,15 @@ const ALERT_RULE: &[AuditField] = &[
     plain("for_seconds"),
     plain("enabled"),
     plain("destinations"),
+];
+
+/// What a change of the backup schedule may say.
+const BACKUP_SCHEDULE: &[AuditField] = &[
+    plain("enabled"),
+    plain("cron"),
+    plain("timezone"),
+    plain("keep"),
+    plain("target"),
 ];
 
 /// What a change of a feature flag may say.
@@ -353,10 +364,11 @@ const fn starting(
 
 /// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
 /// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
-/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
-/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
-/// `schema.*`). The token route (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for
-/// the token-exchange grant; a route names one action, so `token.exchange` names no operation.
+/// Iceberg REST catalog's creates and registers (`object.create`, `object.register`), `table.commit`, `table.read` and
+/// `view.read`. Its drops, renames, view replaces and namespace writes share the actions of the REST API's routes
+/// (`object.drop`, `object.rename`, `object.update`, `schema.*`). The token route
+/// (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for the token-exchange grant; a
+/// route names one action, so `token.exchange` names no operation.
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
@@ -401,6 +413,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         )
     },
     action("backfill.cancel", &["cancel_backfill"]),
+    action("backup.create", &["create_backup"]),
+    action("backup.expire", &[]),
+    action("backup.finish", &[]),
+    action("backup.restore", &[]),
+    changing(
+        "backup_schedule.update",
+        &["update_backup_schedule"],
+        BACKUP_SCHEDULE,
+    ),
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),
@@ -560,6 +581,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    action("pipeline.create", &["create_pipeline"]),
+    action("pipeline.delete", &["delete_pipeline"]),
+    action("pipeline.undelete", &["undelete_pipeline"]),
+    changing("pipeline.update", &["update_pipeline"], PIPELINE),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
     // Written by the apply loop, which no request starts.
@@ -677,6 +702,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("view.read", &[])
+    },
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("volume.credentials", &["get_volume_credentials"])

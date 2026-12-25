@@ -3,7 +3,7 @@
 // Home's sample data (J6): the button installs it (the person's click; one Idempotency-Key), the page follows the
 // operation, and a refused, failed or unreadable install says which it was and can be started again.
 import { expect, test, type Page } from "@playwright/test";
-import { CATALOGS, stubApi, WORKSPACE } from "./stubs";
+import { CATALOGS, HOME, stubApi, WORKSPACE } from "./stubs";
 
 test("Home offers the sample data and the SQL editor", async ({ page }) => {
   const stubs = await stubApi(page);
@@ -21,20 +21,24 @@ const LOADED = {
   ],
 };
 const API = `/api/v1/w/${WORKSPACE.id}`;
+/** Home with a first step still open: the panel with the steps goes when every one is done. */
+const STARTING = {
+  json: {
+    ...HOME,
+    first_steps: { ...HOME.first_steps, steps: HOME.first_steps.steps.map((s) => ({ ...s, at: null })) },
+  },
+};
 
-test("sample data loaded before is said at once, with its query and no button", async ({ page }) => {
+test("sample data loaded before is a step that is done, without the button", async ({ page }) => {
   const found = { items: [{ id: "tbl_lineitem", kind: "table", full_name: "samples.tpch.lineitem" }] };
   const stubs = await stubApi(page, {
     [`GET ${API}/catalogs`]: { json: LOADED },
     [`GET ${API}/lookup`]: { json: found },
+    [`GET ${API}/home`]: STARTING,
   });
   await page.goto("/w/acme");
-  await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Try the sample data Done", exact: true })).toBeVisible();
   await stubs.idle();
-  await expect(page.getByRole("main")).toContainText("FROM samples.tpch.lineitem");
-  const query = page.getByRole("region", { name: "Run the sample query in the SQL editor:" });
-  await query.focus();
-  await expect(query).toBeFocused();
   await expect(page.getByRole("button", { name: /Load sample data|Load again/ })).toHaveCount(0);
   const asked = stubs.sent.filter((s) => s.path === `${API}/lookup`);
   expect(asked.map((s) => new URL(s.request.url()).searchParams.get("name"))).toEqual(["samples.tpch.lineitem"]);
@@ -67,6 +71,7 @@ async function sampleOnly(
 ) {
   const stubs = await stubApi(page, {
     [`POST /api/v1/w/${WORKSPACE.id}/samples:install`]: post,
+    [`GET ${API}/home`]: STARTING,
   });
   let reads = 0;
   await page.route(`**/api/v1/w/${WORKSPACE.id}/operations/op_1`, async (route) => {
@@ -99,14 +104,17 @@ test("the button loads the sample data once and follows its operation", async ({
   await expect(page.getByRole("button", { name: "Load sample data" })).toBeHidden();
   release();
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole("main")).toContainText("FROM samples.tpch.lineitem");
+  const query = page.getByRole("region", { name: "Run the sample query in the SQL editor:" });
+  await expect(query).toContainText("FROM samples.tpch.lineitem");
+  await query.focus();
+  await expect(query).toBeFocused();
   await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");
   const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/samples:install"));
   expect(posts).toHaveLength(1);
   expect(posts[0]?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-test("Home opened again after an install says the data is loaded, without the button in between", async ({ page }) => {
+test("Home opened again after an install has the step done, without the button in between", async ({ page }) => {
   await sampleOnly(page, { status: 202, json: op("running") }, [op("succeeded")]);
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "SQL editor" }).click();
@@ -114,7 +122,7 @@ test("Home opened again after an install says the data is loaded, without the bu
   // The new visit's own look at the catalog gets no answer: what is shown comes from the install.
   await page.route(`**${API}/catalogs?*`, () => {});
   await page.goBack();
-  await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Try the sample data Done", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
 });
 
