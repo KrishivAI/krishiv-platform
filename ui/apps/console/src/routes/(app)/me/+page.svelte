@@ -21,7 +21,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { consolePath } from "#lib/nav.ts";
+  import { consolePath, loadPart } from "#lib/nav.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -87,12 +87,17 @@
   const codesDialog = () => import("#lib/profile/CodesDialog.svelte");
   let codesAsked = $state(false);
   let codesOpen = $state(false);
+  // Loaded before a second step is added: a dialog that fails to load once the codes exist would lose them for good.
+  async function codesReady() {
+    if (!ONE_TIME_CODES_SERVED) return;
+    codesAsked = true;
+    await loadPart(codesDialog);
+  }
   function enrolled(answer: Enrolled, text: string) {
     report(text);
     // Codes this release cannot take are not shown: they would promise a way in that is not there.
     if (ONE_TIME_CODES_SERVED && answer.recovery_codes.length) {
       codes = answer.recovery_codes;
-      codesAsked = true;
       codesOpen = true;
     }
   }
@@ -104,7 +109,10 @@
   // A passkey: the browser's prompt between `:begin` and `:finish`.
   const addPasskey = createMutation(() => ({
     ...SECRET,
-    mutationFn: enrolPasskey,
+    mutationFn: async () => {
+      await codesReady();
+      return enrolPasskey();
+    },
     onMutate: () => report(""),
     onSuccess: (answer: Enrolled) => {
       enrolled(answer, m.passkeyAdded());
@@ -120,7 +128,10 @@
   let totpOpen = $state(false);
   const beginTotp = createMutation(() => ({
     ...SECRET,
-    mutationFn: async () => body(await api.POST("/api/v1/me/credentials/totp:begin")),
+    mutationFn: async () => {
+      await Promise.all([codesReady(), loadPart(totpDialog)]);
+      return body(await api.POST("/api/v1/me/credentials/totp:begin"));
+    },
     onMutate: () => report(""),
     onSuccess: (answer: Enrolment) => {
       totp = answer;

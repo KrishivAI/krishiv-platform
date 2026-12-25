@@ -6,6 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served.ts";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { CREDENTIALS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -160,6 +161,23 @@ test("Add a passkey runs the ceremony, and shows recovery codes only where they 
   await expect(codes).toBeHidden();
 });
 
+test("no second step is added when the dialog for its recovery codes does not load", async ({ page }) => {
+  test.skip(!ONE_TIME_CODES_SERVED, "this release takes no one-time codes");
+  await standInPasskey(page);
+  const chunks = await refuseNewChunks(page);
+  const stubs = await open(page, {
+    "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
+  });
+  chunks.failing = true;
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+  await page.getByRole("button", { name: "Set up an authenticator app" }).click();
+  await expect(page.getByText(/^The authenticator app could not be set up/)).toBeVisible();
+  expect(chunks.refused).toBeGreaterThan(0);
+  expect(sent(stubs, "POST", "/api/v1/me/credentials/passkey:begin")).toHaveLength(0);
+  expect(sent(stubs, "POST", "/api/v1/me/credentials/totp:begin")).toHaveLength(0);
+});
+
 test("Set up an authenticator app shows the key and sends the code with its challenge", async ({ page }) => {
   test.skip(!ONE_TIME_CODES_SERVED, "this release takes no one-time codes");
   const stubs = await open(page, {
@@ -274,6 +292,33 @@ test("a password change checks the new one twice, says a wrong current one, then
   await expect(dialog.getByLabel("New password again")).toHaveValue("");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me/sessions").length).toBeGreaterThan(sessionReads);
+});
+
+test("a password refused after Cancel is not said when the dialog opens again", async ({ page }) => {
+  await open(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/me/credentials/password:change", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Change password" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your password" });
+  await dialog.getByLabel("Current password").fill("wrong-password-1");
+  await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
+  await dialog.getByLabel("New password again").fill("a long new password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  const refused = page.waitForResponse("**/api/v1/me/credentials/password:change");
+  answer();
+  await (await refused).finished();
+  // The refusal is on the closed dialog before it is opened again.
+  const said = page.getByText("That is not your current password.");
+  await expect(said).toHaveCount(1);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(said).toHaveCount(0);
 });
 
 test("the headings and fields explain themselves in their help", async ({ page }) => {

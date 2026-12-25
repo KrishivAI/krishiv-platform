@@ -40,9 +40,10 @@
     focusOn(at);
   }
   // Closing the dialog, by a change or Cancel, empties the three fields; the mutation keeps no password either.
+  // Opening it drops the refusal of a change that was answered after Cancel.
   $effect(() => {
+    passwordError = undefined;
     if (!open) {
-      passwordError = undefined;
       current = next = repeat = "";
       untrack(() => changePassword.reset());
     }
