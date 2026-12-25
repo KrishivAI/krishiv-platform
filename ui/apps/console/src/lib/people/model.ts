@@ -5,10 +5,20 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/people.ts";
-import { stateWord, type Person } from "#lib/people/state.ts";
+import { addRoleWord, roleWord, stateWord, type AddRole, type Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 
-export { peopleQuery, stateTone, stateWord, type Person } from "#lib/people/state.ts";
+export {
+  ADD_ROLES,
+  ADD_ROLE_DEFAULT,
+  addRoleWord,
+  peopleQuery,
+  roleWord,
+  stateTone,
+  stateWord,
+  type AddRole,
+  type Person,
+} from "#lib/people/state.ts";
 export type NewPerson = components["schemas"]["NewPerson"];
 export type AddedPerson = components["schemas"]["AddedPerson"];
 export type OneUseCode = components["schemas"]["OneUseCode"];
@@ -50,12 +60,6 @@ export function teamsText(p: Person): string {
     .map((t) => t.name)
     .sort((a, b) => a.localeCompare(b))
     .join(", ");
-}
-
-/** A role held in a workspace, in the words of the role picker; a role the console does not know yet as the server
- * wrote it. */
-export function roleWord(role: string): string {
-  return (ADD_ROLES as readonly string[]).includes(role) ? addRoleWord(role as AddRole) : role;
 }
 
 /** The workspaces column, one `workspace: role` per direct membership, by
@@ -272,19 +276,6 @@ export function newOwners(people: readonly Person[], leaving: string): Person[] 
 export function nameProblem(name: string): string | undefined {
   if (name.trim() === "") return m.nameRequired();
   return undefined;
-}
-
-/** The roles Add people offers in the chosen workspace; `member` binds no role. */
-export const ADD_ROLES = ["member", "viewer", "operator", "admin"] as const;
-export type AddRole = (typeof ADD_ROLES)[number];
-/** Viewer: a new person reads before they change anything. */
-export const ADD_ROLE_DEFAULT: AddRole = "viewer";
-
-export function addRoleWord(role: AddRole): string {
-  if (role === "viewer") return m.roleViewer();
-  if (role === "operator") return m.roleOperator();
-  if (role === "admin") return m.roleAdmin();
-  return m.roleMember();
 }
 
 /** What Add people sets on each person after their `201`. */

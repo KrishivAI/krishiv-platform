@@ -85,7 +85,7 @@
         // Not read again: the next save sends the old version and is refused the same way.
       }
     },
-    // The switcher's list too: its links carry the name.
+    // The list of workspaces too: its links carry the name.
     onSettled: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: workspaceAll() }),

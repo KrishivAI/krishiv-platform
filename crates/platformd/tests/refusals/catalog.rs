@@ -74,6 +74,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("read_file", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
+    ("search_names", [200, 200, 404, 200]),
     ("start_file_upload", [404, 404, 404, 404]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
@@ -90,6 +91,7 @@ const EMPTY: &[(&str, &[usize])] = &[
     ("list_catalogs", &[0]),
     ("list_dropped", &[0, 1]),
     ("list_schemas", &[1]),
+    ("search_names", &[0, 1]),
 ];
 
 /// Makes what the paths of this area name.
@@ -183,6 +185,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
 fn query(_: &World, operation: &str) -> Option<String> {
     Some(match operation {
         "lookup_name" => "?name=main.sales.orders".to_owned(),
+        "search_names" => "?q=orders".to_owned(),
         _ => return None,
     })
 }

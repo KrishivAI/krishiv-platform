@@ -34,7 +34,7 @@ function write(store: () => Storage, key: string, value: string | null): void {
 const local = () => localStorage;
 const session = () => sessionStorage;
 
-/** The workspace the person used last, by name, so `/` and the switcher open it again. */
+/** The workspace the person used last, by name, so `/` and the way back open it again. */
 export function lastWorkspace(): string | null {
   return read(local, LAST_WORKSPACE);
 }

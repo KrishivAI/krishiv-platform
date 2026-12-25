@@ -42,7 +42,8 @@
     startLoad,
     type LoadRequest,
   } from "#lib/catalog/loads.ts";
-  import { addressOf, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
+  import { addressOf } from "#lib/catalog/address.ts";
+  import { lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { cellText } from "#lib/catalog/sample.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
@@ -61,6 +62,8 @@
 
   // Step 1: the file, from the address.
   const opened = { volume: page.url.searchParams.get("volume") ?? "", path: page.url.searchParams.get("path") ?? "" };
+  /** Where the table goes, when the page was opened from a schema. */
+  const into = nameParts(page.url.searchParams.get("into") ?? "");
   let volume = $state(opened.volume);
   let path = $state(opened.path);
   const volumeParts = $derived(nameParts(volume));
@@ -318,8 +321,9 @@
   let mode = $state<WriteMode>("create");
   function toTarget() {
     if (targetTable === "") {
-      targetCatalog = volumeParts[0] ?? "";
-      targetSchema = volumeParts[1] ?? "";
+      const [catalog, schema] = into[0] ? into : volumeParts;
+      targetCatalog = catalog ?? "";
+      targetSchema = schema ?? "";
       targetTable = tableNameFor(path);
     }
     step = 3;
