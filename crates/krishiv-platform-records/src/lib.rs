@@ -61,7 +61,7 @@ pub mod write;
 use krishiv_platform_api::RouteEntry;
 
 /// The module's route entries, which `platformd` adds to the frame's: the query history API's, the audit search's,
-/// ingest's, the alert rules', then the failure causes'.
+/// ingest's, the compute reports', the alert rules', then the failure causes'.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = queries::query_entries();

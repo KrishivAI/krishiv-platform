@@ -882,6 +882,7 @@ fn the_entries_make_a_public_document_with_their_filters() -> Result<(), String>
             "status",
             "compute",
             "source",
+            "reported_by",
             "from",
             "to"
         ]

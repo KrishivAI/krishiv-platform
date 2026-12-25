@@ -390,7 +390,7 @@ async fn a_token_is_read_again_inside_the_delivery_transaction() -> TestResult {
     let refused = f.deliver(&stolen, ("r2", "0:0", "0:9"), &line).await;
     assert!(matches!(refused, Err(ReportError::DeadToken)));
 
-    f.exec("UPDATE computes SET deleted_at = now() WHERE id = $1")
+    f.exec("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE id = $1")
         .await?;
     let refused = f
         .deliver(&a, ("r1", "0:20", "0:30"), &[f.finished("q3")])
@@ -687,9 +687,7 @@ fn service(f: &Fixture) -> IngestService {
 }
 
 fn router(service: &IngestService) -> Result<Router, Box<dyn Error>> {
-    let mut entries = vec![&krishiv_platform_api::VERSION];
-    entries.extend(report_entries());
-    let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
+    let table = RouteTable::new(report_entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public);
     Ok(mount_report(router, service)?.finish((), FrameConfig::default())?)
 }
@@ -763,7 +761,7 @@ async fn a_report_is_taken_and_every_dead_token_has_one_answer() -> TestResult {
     let mut admin = f.db.connect_admin().await?;
     for (sql, id) in [
         (
-            "UPDATE computes SET deleted_at = now() WHERE id = $1",
+            "UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE id = $1",
             deleted,
         ),
         (

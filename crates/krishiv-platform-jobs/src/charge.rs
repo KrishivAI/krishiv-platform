@@ -3,7 +3,7 @@
 //! What a job's cost is charged to: its owner team and its cost tags, as a request sets them.
 //!
 //! Both are fields of the job beside `run_as`, not of its definition: a change of them makes no new version, and a run
-//! copies them when it is made ([`crate::new_run`]). Who may see the job sees both.
+//! copies them when it is made (`new_run`). Who may see the job sees both.
 //!
 //! - **The team** is checked where a request names it, and at a create ([`owner_team`] has the rules). A change to the
 //!   team that the job has is none, so a client may send back what it read.

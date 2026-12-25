@@ -3,7 +3,7 @@
 //! What a registered compute may put in the query records.
 //!
 //! The platform does not run a registered compute's engine, so what the engine reports about its queries is that
-//! compute's claim, not something the platform saw. [`Claim::admit`] turns each event into one that can only speak for
+//! compute's claim, not something the platform saw. `Claim::admit` turns each event into one that can only speak for
 //! the compute itself before [`crate::write`] applies it: the principal becomes the compute, a delegation is dropped,
 //! the statement text is cut, and the event's days must lie inside the window ingest keeps. The rows carry
 //! `reported_by = 'compute'`, and their tags stand in `claimed_tags`, so no bill, budget or audit answer reads them as
