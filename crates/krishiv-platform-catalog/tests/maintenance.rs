@@ -3,10 +3,12 @@
 //! Table maintenance runs on a real Postgres: which tables the planner queues, and a run's life.
 
 use std::error::Error;
+use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::maintenance::planner::maintenance_work;
 use krishiv_platform_catalog::maintenance::runs::{self, Kind, Outcome};
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
 
@@ -15,7 +17,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 const LEASE: SignedDuration = SignedDuration::from_mins(5);
 
 struct World {
-    db: TestDb,
+    db: Arc<TestDb>,
     org: Uuid,
     ws: Uuid,
     person: Uuid,
@@ -23,11 +25,16 @@ struct World {
 
 /// An organization with one workspace, one catalog `c` and one schema `s`.
 async fn world() -> Result<World, Box<dyn Error>> {
-    let db = TestDb::new().await?;
+    world_in(Arc::new(TestDb::new().await?)).await
+}
+
+/// The same in a database that may hold others.
+async fn world_in(db: Arc<TestDb>) -> Result<World, Box<dyn Error>> {
     let (org, ws, person) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let mut tx = db.store.organization(org).await?;
-    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, $2, $2)")
         .bind(org)
+        .bind(org.to_string())
         .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
@@ -117,9 +124,21 @@ impl World {
 
     async fn plan(&self) -> TestResult {
         let work = maintenance_work(&self.db.store);
-        let work = work.first().ok_or("the work")?;
+        self.step(work.first().ok_or("the work")?.as_ref()).await?;
+        Ok(())
+    }
+
+    async fn step(&self, work: &dyn Work) -> Result<Step, Box<dyn Error>> {
         let mut tx = self.db.store.cross_organization().await?;
-        work.run(&mut tx, Timestamp::now()).await?;
+        let step = work.run(&mut tx, Timestamp::now()).await?;
+        tx.commit().await?;
+        Ok(step)
+    }
+
+    /// Runs `sql` with the table as `$1`.
+    async fn exec(&self, sql: &'static str, table: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(sql).bind(table).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -205,6 +224,8 @@ async fn the_planner_goes_by_the_settings_of_the_table_then_of_the_workspace() -
         w.table("off", 30).await?,
         w.table("on", 30).await?,
     ];
+    let other = world_in(Arc::clone(&w.db)).await?;
+    let theirs = other.table("theirs", 30).await?;
     let set = async |table: Option<Uuid>, enabled: Option<bool>, days: Option<i32>| -> TestResult {
         let mut tx = w.db.store.workspace(w.org, w.ws).await?;
         sqlx::query(
@@ -244,6 +265,11 @@ async fn the_planner_goes_by_the_settings_of_the_table_then_of_the_workspace() -
     set(Some(on), Some(true), None).await?;
     set(Some(kept), Some(true), Some(90)).await?;
     assert_eq!(queued().await?, sorted(vec![kept, on]), "not {off}");
+    assert_eq!(
+        other.runs().await?,
+        [row(theirs, "queued")],
+        "one workspace's settings are not another's"
+    );
 
     w.due().await?;
     while let Some(run) = w.claim().await? {
@@ -256,6 +282,28 @@ async fn the_planner_goes_by_the_settings_of_the_table_then_of_the_workspace() -
     // Changed settings: the run from before them covers nothing.
     set(Some(on), Some(true), Some(3)).await?;
     assert_eq!(queued().await?, sorted(vec![kept, on]));
+
+    // The other way round: the workspace turns expiry on, and a table's own `false` and days win over it.
+    set(Some(on), Some(false), None).await?;
+    set(Some(kept), None, Some(3)).await?;
+    set(None, Some(true), Some(90)).await?;
+    w.exec(
+        "DELETE FROM maintenance_runs WHERE $1::uuid IS NOT NULL",
+        on,
+    )
+    .await?;
+    assert_eq!(queued().await?, sorted(vec![kept, off]));
+    w.due().await?;
+    while let Some(run) = w.claim().await? {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        assert!(runs::finish(&mut tx, &run, &Outcome::Succeeded(serde_json::Map::new())).await?);
+        tx.commit().await?;
+    }
+    assert_eq!(
+        queued().await?,
+        [off],
+        "covered by the table's 3 days, not by 90"
+    );
     Ok(())
 }
 
@@ -352,6 +400,119 @@ async fn a_lapsed_run_with_a_successor_fails_and_a_deleting_workspace_gets_no_ru
     assert_eq!(w.claim().await?, None);
     w.table("late", 0).await?;
     w.plan().await?;
+    assert_eq!(w.runs().await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_trashed_table_is_not_claimed_and_a_deleted_one_takes_its_runs_along() -> TestResult {
+    let w = world().await?;
+    let table = w.table("t", 0).await?;
+    let stays = w.table("stays", 0).await?;
+    w.plan().await?;
+    w.exec(
+        "DELETE FROM maintenance_runs WHERE table_id <> $1 AND state = 'queued'",
+        table,
+    )
+    .await?;
+    w.due().await?;
+    w.exec(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE id = $1",
+        table,
+    )
+    .await?;
+    assert_eq!(w.claim().await?, None, "in the trash");
+    w.plan().await?;
+    let mut runs = w.runs().await?;
+    runs.sort_unstable();
+    let mut both = [row(table, "queued"), row(stays, "queued")];
+    both.sort_unstable();
+    assert_eq!(runs, both);
+
+    w.exec("DELETE FROM tables WHERE object_id = $1", table)
+        .await?;
+    w.exec("DELETE FROM objects WHERE id = $1", table).await?;
+    assert_eq!(w.runs().await?, [row(stays, "queued")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn ended_runs_go_after_90_days_but_not_the_one_that_covers_the_table() -> TestResult {
+    let w = world().await?;
+    let table = w.table("t", 300).await?;
+    let failed = w.table("failed", 300).await?;
+    // Three runs that did their work, a dry run after them, a failed one, and a failed one of last month.
+    w.exec(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, state, dry_run, not_before, finished_at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'expiry', v.state, v.dry, \
+                now() - make_interval(days => v.days), now() - make_interval(days => v.days) \
+         FROM objects, (VALUES ('succeeded', false, 200), ('skipped', false, 190), ('succeeded', false, 180), \
+                               ('succeeded', true, 170), ('failed', false, 160), ('failed', false, 30)) \
+              v (state, dry, days) \
+         WHERE id = $1",
+        table,
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, state, not_before, finished_at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'expiry', 'failed', now() - interval '91 days', \
+                now() - interval '91 days' FROM objects WHERE id = $1",
+        failed,
+    )
+    .await?;
+    for _ in 0..2 {
+        w.plan().await?;
+        let mut runs = w.runs().await?;
+        runs.sort_unstable();
+        let mut left = [
+            row(table, "failed"),
+            row(table, "succeeded"),
+            row(failed, "queued"),
+        ];
+        left.sort_unstable();
+        assert_eq!(runs, left);
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let newest: bool = sqlx::query_scalar(
+        "SELECT not_before > now() - interval '185 days' AND NOT dry_run FROM maintenance_runs \
+         WHERE state = 'succeeded'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert!(newest);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_takes_some_workspaces_and_the_next_one_goes_on_after_them() -> TestResult {
+    let db = Arc::new(TestDb::new().await?);
+    let mut worlds = Vec::new();
+    for _ in 0..21 {
+        let w = world_in(Arc::clone(&db)).await?;
+        w.table("t", 0).await?;
+        worlds.push(w);
+    }
+    worlds.sort_unstable_by_key(|w| w.org);
+    let queued = async || -> Result<Vec<usize>, Box<dyn Error>> {
+        let mut queued = Vec::new();
+        for w in &worlds {
+            queued.push(w.runs().await?.len());
+        }
+        Ok(queued)
+    };
+    let work = maintenance_work(&db.store);
+    let work = work.first().ok_or("the work")?.as_ref();
+    let w = worlds.first().ok_or("a world")?;
+    assert_eq!(w.step(work).await?, Step::More);
+    let mut expected = vec![1; 20];
+    expected.push(0);
+    assert_eq!(queued().await?, expected);
+    assert_eq!(w.step(work).await?, Step::Done);
+    assert_eq!(queued().await?, vec![1; 21]);
+    // The next walk starts again at the first workspace.
+    w.table("second", 0).await?;
+    assert_eq!(w.step(work).await?, Step::Done);
     assert_eq!(w.runs().await?.len(), 2);
     Ok(())
 }

@@ -58,7 +58,8 @@ pub struct Claimed {
     pub released: bool,
 }
 
-/// Claims the oldest due run of `kind` in an active workspace whose table has no run running, for `lease`.
+/// Claims the oldest due run of `kind` in an active workspace whose table is live and has no run running, for `lease`.
+/// The run of a table in the trash waits: it goes on when the table is restored, and goes with the table otherwise.
 /// `None` also when a claim of the other kind took the same table at the same moment.
 ///
 /// # Errors
@@ -75,6 +76,8 @@ pub async fn claim(
              WHERE r.state = 'queued' AND r.kind = $1 AND r.not_before <= statement_timestamp() \
                AND EXISTS (SELECT FROM workspaces w WHERE w.org_id = r.org_id AND w.id = r.workspace_id \
                    AND w.state = 'active') \
+               AND EXISTS (SELECT FROM objects t WHERE t.org_id = r.org_id AND t.workspace_id = r.workspace_id \
+                   AND t.id = r.table_id AND t.state = 'live' AND t.deleted_at IS NULL) \
                AND NOT EXISTS (SELECT FROM maintenance_runs o WHERE o.org_id = r.org_id \
                    AND o.workspace_id = r.workspace_id AND o.table_id = r.table_id AND o.state = 'running') \
              ORDER BY r.not_before LIMIT 1 FOR UPDATE OF r SKIP LOCKED) \

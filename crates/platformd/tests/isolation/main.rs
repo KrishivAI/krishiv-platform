@@ -531,6 +531,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
     .bind(i32::try_from(figure)?)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'expiry', now())",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(

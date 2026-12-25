@@ -28,7 +28,7 @@ use super::{
     BrowseRoutes, Level, Row, Stop, Who, apart, id_of, seen, signed_in, tagged, workspace_of,
 };
 use crate::iceberg::store::table_by_id;
-use crate::trash::OPEN_EDITION_PERIOD;
+use crate::maintenance::DEFAULT_KEEP_DAYS;
 
 /// A number's default and bounds.
 struct Bounds {
@@ -38,10 +38,8 @@ struct Bounds {
 }
 
 const MAX_DAYS: i32 = 3_650;
-/// Snapshots are kept as long as dropped tables: the default follows the trash's period, which is the same for
-/// every plan today.
 const KEEP_DAYS: Bounds = Bounds {
-    default: (OPEN_EDITION_PERIOD.as_hours() / 24) as i32,
+    default: DEFAULT_KEEP_DAYS,
     floor: 1,
     ceiling: MAX_DAYS,
 };

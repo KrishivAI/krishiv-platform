@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
 -- Automatic table maintenance (catalog spec section 8.2): one row per run of one kind over one table. The planner
--- queues runs, an executor claims them, and the rows stay as the table's maintenance history.
+-- queues runs, an executor claims them, and the ended rows stay as the table's maintenance history for 90 days (the
+-- last one that covers the table's commits for longer).
 SET lock_timeout = '5s';
 
 CREATE TABLE maintenance_runs (
@@ -39,4 +40,23 @@ CREATE UNIQUE INDEX maintenance_runs_running ON maintenance_runs (org_id, worksp
     WHERE state = 'running';
 CREATE INDEX maintenance_runs_due ON maintenance_runs (not_before) WHERE state = 'queued';
 CREATE INDEX maintenance_runs_history ON maintenance_runs (org_id, workspace_id, table_id, kind, not_before);
+-- The planner's search for ended runs past their 90 days, over all workspaces.
+CREATE INDEX maintenance_runs_ended ON maintenance_runs (finished_at) WHERE finished_at IS NOT NULL;
 SELECT tenancy_apply('maintenance_runs', 'workspace');
+
+-- A deleted table takes its runs with it, in the same transaction, whichever statement deleted it. It runs as the
+-- caller, under the caller's tenancy.
+CREATE FUNCTION objects_maintenance_runs()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $fn$
+BEGIN
+    DELETE FROM maintenance_runs r
+    WHERE r.org_id = OLD.org_id AND r.workspace_id = OLD.workspace_id AND r.table_id = OLD.id;
+    RETURN NULL;
+END
+$fn$;
+CREATE TRIGGER objects_maintenance_runs_deleted AFTER DELETE ON objects
+    FOR EACH ROW WHEN (OLD.kind = 'table')
+    EXECUTE FUNCTION objects_maintenance_runs();
