@@ -10,6 +10,10 @@
   gap: var(--space-3);
   margin-block-end: var(--space-4);
 }
+/* `display` above would show the panel of a tab that is not open. */
+.p-section[hidden] {
+  display: none;
+}
 .p-section h2 {
   margin: 0;
 }
