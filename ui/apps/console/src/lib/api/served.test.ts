@@ -46,8 +46,6 @@ const WAITING: Record<string, readonly string[]> = {
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
-  // Backfill: the same file keeps its button and its progress off the job page.
-  "JB-2 backfill": ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"],
   // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
   "ACC-S": [
     "GET /w/{}/access-requests",
@@ -59,11 +57,8 @@ const WAITING: Record<string, readonly string[]> = {
   "DI1-b1b": ["POST /w/{}/tickets"],
   // The setup page. `onboarding-served.ts` keeps it out of reach until the server has these.
   "AO1 server": ["GET /w/{}/onboarding", "POST /w/{}/onboarding:dismiss", "POST /w/{}/onboarding:restore"],
-  // Connections to outside databases and their foreign catalogs.
+  // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
-    "GET /w/{}/connections",
-    "POST /w/{}/connections",
-    "GET /w/{}/connections/{}",
     "GET /w/{}/connections/{}/capabilities",
     "GET /w/{}/connections/{}/sessions",
     "POST /w/{}/connections/{}:test",
@@ -73,7 +68,7 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // Table from a file: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
   "WR1-e2": ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"],
-  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the page out of reach.
+  // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
     "POST /w/{}/secrets",
@@ -183,7 +178,8 @@ describe("the routes the console calls", () => {
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {
-    expect(BACKFILL_SERVED).toBe(WAITING["JB-2 backfill"]?.every((c) => served.has(c)) ?? true);
+    const routes = ["POST /w/{}/jobs/{}:backfill", "GET /w/{}/jobs/{}/backfills", "POST /w/{}/backfills/{}:cancel"];
+    expect(BACKFILL_SERVED).toBe(routes.every((c) => served.has(c)));
     // Its progress lists one backfill's runs, and the server refuses a filter it does not know.
     const runs = description.paths["/api/v1/w/{ws}/runs"] as { get: { parameters?: { name?: string }[] } };
     if (BACKFILL_SERVED) expect(runs.get.parameters?.map((p) => p.name)).toContain("backfill");

@@ -13,6 +13,7 @@
 mod caps;
 mod check;
 mod choice;
+mod hosts;
 mod spec;
 
 use std::future::Future;
@@ -26,6 +27,7 @@ use serde_json::{Map, Value};
 pub use caps::{EgressEnforcement, ImageKind, Isolation, SandboxCaps};
 pub use check::{Check, CheckState};
 pub use choice::{Candidate, InstallKind, Missing, Need, NoBackend, Policy, Rejected, choose};
+pub use hosts::HostListProblem;
 pub use krishiv_platform_compute_backend::InstallId;
 pub use krishiv_sandbox_protocol::End;
 pub use spec::{

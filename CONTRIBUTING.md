@@ -39,6 +39,9 @@ cargo build --workspace
 cargo xtask doctor                           # what is missing on this machine, with the fix for each
 ```
 
+The commit hook runs fmt, and clippy for the crates the commit changes only; CI runs the workspace on every pull request.
+`KRISHIV_HOOKS_FULL=1` runs clippy on the workspace at commit too.
+
 Maintainers also name their private-terms list, a file outside the repository, once per clone:
 `git config krishiv.privateTermsFile <path>`. The push hook then refuses a push whose commits hold a term of it.
 
@@ -163,8 +166,9 @@ yourself.
 - One change per pull request. CI prints its size (counted changed lines: test code at half weight; lock files and
   generated files are not counted) and nothing fails on it, but a smaller change is reviewed faster.
 - Open the pull request as a draft while you work: on a draft CI runs only the fast checks (fmt, lints, secrets,
-  private terms, PR policy) and its `gates-ready` stays red; the whole gate runs when you mark it ready for review
-  and on every push after that.
+  private terms, PR policy, and the UI's lints, types and unit tests when `ui/` changed) and its `gates-ready` stays red.
+  The whole gate, the benchmarks, the kind smoke test and the gVisor sandbox tests run when you mark it ready for
+  review and on every push after that. A workflow you add for pull requests follows the same rule.
 - Tests come with the change, and docs are updated in the same pull request.
 - A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
   other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX

@@ -49,7 +49,8 @@ use krishiv_platform_engine_client::proto::{
 };
 use krishiv_platform_engine_client::{CLIENT_TYPE, SessionMode, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP, WRITES_GROUP,
+    AdminTrust, Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP,
+    WRITES_GROUP,
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -289,7 +290,7 @@ async fn start(
     let MemberTrust {
         program_ca_pem,
         settings: trust,
-    } = authority.member_trust(ROLE_STATEMENTS)?;
+    } = authority.member_trust(AdminTrust::Both);
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     let private = |name: &str, text: &str| -> std::io::Result<()> {
         std::fs::OpenOptions::new()
@@ -314,6 +315,14 @@ async fn start(
         .args(["--host", "127.0.0.1"])
         .args(["--port", &admin.port().to_string()])
         .args(["--connect-port", &connect.port().to_string()]);
+    // The event file, at the place under its folder that a local member has.
+    let events = dir.join("events");
+    std::fs::create_dir_all(&events)?;
+    let events = events.join("ev");
+    command.args([
+        "--conf",
+        &format!("krishiv.events.file.path={}", events.display()),
+    ]);
     let tls = [
         (
             "krishiv.server.tls.certFile".to_owned(),
@@ -555,7 +564,16 @@ impl Lab {
             auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
-        let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
+        // The compute's name in the engine's events, which records ingest compares. No backend sets it yet
+        // (#316 does, as `<workspace id>/<compute id>`): until then the harness gives the form ingest takes.
+        let mut tx = db.store.workspace(org, ws).await?;
+        let compute: Uuid = sqlx::query_scalar("SELECT id FROM computes")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        let mut settings = made.settings.clone();
+        settings.push(("krishiv.compute.id".to_owned(), compute.to_string()));
+        let server = start(&authority, &engine_dir, settings, &token).await?;
         Ok(Self {
             org,
             ws,

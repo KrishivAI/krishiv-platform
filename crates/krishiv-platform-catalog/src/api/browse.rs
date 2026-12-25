@@ -7,11 +7,11 @@
 //! caller's grants in its transaction. A schema or object whose key starts with `__` is the platform's own and absent
 //! to everyone.
 //!
-//! **A list** reads its rows in rounds of `ROUND_ROWS`, keeps the visible ones until the page is full, and reads on to
-//! the next visible one: only that gives a full page a token, so hidden rows behind it do not show. After `ROUNDS`
-//! rounds the page ends as it is, perhaps empty, with a token that goes on, so nothing a caller may see is cut off. A
-//! token is readable by its holder: it names the last row only when the page holds it, and has the bare id of a hidden
-//! one, which is looked up in the same list only.
+//! **A list** reads only the rows the caller's grants can show ([`Children`]), in rounds of `ROUND_ROWS`, and still
+//! decides on each. It keeps the visible ones until the page is full and reads on to the next visible one: only that
+//! gives a full page a token. A token is readable by its holder, so it names a row of its page and no other. The
+//! statement may read a few rows too many, so a page also ends after `ROUNDS` rounds: with a token after its last row,
+//! or, when it holds none, as the end of the list, and the server logs that.
 //!
 //! **A table's metadata file** holds its columns and its snapshots' operations, so they take `READ` on the table, as
 //! `loadTable` does. It is read after the transaction ends, for [`METADATA_WITHIN`] at most. When it cannot be read the
@@ -47,7 +47,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::refusal::Refusal;
-use super::trash_gate::{Need, Step, TrashGate, TrashRights};
+use super::trash_gate::{Children, Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
     CatalogCreate, CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch,
@@ -102,9 +102,9 @@ macro_rules! micros {
     };
 }
 
-/// A live catalog's row ([`Row`]), with `$tail` after the conditions.
+/// A live catalog's row ([`Row`]), with the `$tail`s after the conditions.
 macro_rules! catalogs {
-    ($tail:literal) => {
+    ($($tail:literal)+) => {
         concat!(
             "SELECT c.kind, c.id, c.name_key, c.comment, c.version, ",
             micros!("c.created_at"),
@@ -115,14 +115,14 @@ macro_rules! catalogs {
              NULL::uuid AS s_id, NULL::uuid AS s_owner, NULL::text AS s_name, \
              NULL::uuid AS o_owner, NULL::text AS o_name \
              FROM catalogs c WHERE c.deleted_at IS NULL ",
-            $tail
+            $($tail),+
         )
     };
 }
 
 /// A live schema's row, in a live catalog.
 macro_rules! schemas {
-    ($tail:literal) => {
+    ($($tail:literal)+) => {
         concat!(
             "SELECT 'schema' AS kind, s.id, s.name_key, s.comment, s.version, ",
             micros!("s.created_at"),
@@ -135,17 +135,17 @@ macro_rules! schemas {
              FROM schemas s JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id \
                                            AND c.id = s.catalog_id \
              WHERE s.deleted_at IS NULL AND c.deleted_at IS NULL AND NOT starts_with(s.name_key, '__') ",
-            $tail
+            $($tail),+
         )
     };
 }
 
 /// A live object's row, in a live schema. `details` are for who sees the object, `secured` for who may read it.
 macro_rules! objects {
-    (list $tail:literal) => {
-        objects!(@ "NULL::text", $tail)
+    (list $($tail:literal)+) => {
+        objects!(@ "NULL::text", $($tail)+)
     };
-    ($tail:literal) => {
+    ($($tail:literal)+) => {
         objects!(@ "(CASE o.kind \
                 WHEN 'view' THEN jsonb_build_object('dialects', w.dialects, 'schema', w.schema_json) \
                 WHEN 'function' THEN jsonb_build_object('signature', f.signature, 'body', f.body) \
@@ -153,9 +153,9 @@ macro_rules! objects {
                     'source', jsonb_build_object('type', m.source_type, 'text', m.source_text), \
                     'filter', m.fields -> 'filter', 'dimensions', m.fields -> 'dimensions', \
                     'measures', m.fields -> 'measures', 'yaml', m.yaml, 'schema', m.schema_json)) \
-                END)::text", $tail)
+                END)::text", $($tail)+)
     };
-    (@ $secured:literal, $tail:literal) => {
+    (@ $secured:literal, $($tail:literal)+) => {
         concat!(
             "SELECT o.kind, o.id, o.name_key, o.comment, o.version, ",
             micros!("o.created_at"),
@@ -188,7 +188,7 @@ macro_rules! objects {
                                      AND m.object_id = o.id \
              WHERE o.deleted_at IS NULL AND o.state = 'live' AND s.deleted_at IS NULL AND c.deleted_at IS NULL \
                AND NOT starts_with(o.name_key, '__') AND NOT starts_with(s.name_key, '__') ",
-            $tail
+            $($tail),+
         )
     };
 }
@@ -344,8 +344,12 @@ enum Of {
     Objects(Uuid),
 }
 
-/// Where a list goes on: after the key and id of a row, the key `None` for a hidden row (module doc).
-type After = (Option<String>, Uuid);
+/// Where a list goes on: after the key and id of a row.
+type After = (String, Uuid);
+
+/// The first value of a list token's key: the list was in the order of its names' bytes. A token from before that order
+/// has only the key and id, and going on from it could skip rows without a word, so it is refused.
+const BYTE_ORDER: &str = "bytes";
 
 /// `?page_size=&page_token=`.
 #[derive(Debug, Default, Deserialize)]
@@ -506,36 +510,32 @@ impl BrowseRoutes {
     ) -> Result<(Vec<Row>, Option<PageToken>), Stop> {
         let (mut tx, rights) = self.open(caller, workspace).await?;
         // What is listed lies in something the caller must see, also when there is nothing in it.
-        match request.of {
+        let parent = match request.of {
             Of::Catalogs => None,
             Of::Schemas(id) => Some(seen(&mut tx, rights.as_ref(), Level::Catalog, id).await?),
             Of::Objects(id) => Some(seen(&mut tx, rights.as_ref(), Level::Schema, id).await?),
         };
-        let mut after = match request.after.clone() {
-            Some((None, id)) => Some((key_of(&mut tx, request.of, id).await?, id)),
-            Some((Some(key), id)) => Some((key, id)),
-            None => None,
-        };
+        let reads = rights.children(
+            &parent.as_ref().map_or_else(|| Ok(Vec::new()), Row::path)?,
+            parent.as_ref().is_some_and(|p| p.c_kind == "foreign"),
+            &request.kinds(),
+        );
+        let mut after = request.after.clone();
         let mut kept: Vec<Row> = Vec::new();
-        // Where the next page goes on, when there is one: after the last row of a full page, whatever hidden rows
-        // were read behind it, else after the last row read.
-        let mut next: Option<After> = None;
+        // Whether a visible row lies behind the page, or may: the rounds ran out before the end of the list.
         let mut more = true;
         'page: for _ in 0..ROUNDS {
-            let mut round = round(&mut tx, &request, after.as_ref()).await?;
+            let mut round = round(&mut tx, &request, &reads, after.as_ref()).await?;
             // One row past the round says whether the list goes on.
             let ended = round.len() <= ROUND_ROWS;
             round.truncate(ROUND_ROWS);
             for row in round {
-                let shown = row.may(rights.as_ref(), Need::See)?;
                 after = Some((row.name_key.clone(), row.id));
-                if kept.len() < request.size {
-                    next = Some((shown.then(|| row.name_key.clone()), row.id));
-                    if shown {
-                        kept.push(row);
+                if row.may(rights.as_ref(), Need::See)? {
+                    if kept.len() == request.size {
+                        break 'page;
                     }
-                } else if shown {
-                    break 'page;
+                    kept.push(row);
                 }
             }
             if ended {
@@ -544,8 +544,16 @@ impl BrowseRoutes {
             }
         }
         tx.commit().await?;
-        let next = next.filter(|_| more).map(|(key, id)| {
-            let key = vec![key.into(), id.to_string().into()];
+        if more && kept.is_empty() {
+            tracing::warn!("a list of the catalog ended before all of its rows were read");
+        }
+        // The next page goes on after a row of this one, so a token holds nothing the page does not.
+        let next = kept.last().filter(|_| more).map(|row| {
+            let key = vec![
+                BYTE_ORDER.into(),
+                row.name_key.clone().into(),
+                row.id.to_string().into(),
+            ];
             page::encode(key, &request.filters, self.clock.now())
         });
         Ok((kept, next))
@@ -1059,71 +1067,99 @@ pub(super) async fn seen(
     }
 }
 
-/// One round of a list: the rows after `after`, one more than [`ROUND_ROWS`] at most.
+/// The binds of the list queries: the parent's id, an object kind, the key and id the round starts after, and the rows
+/// of the round; then, where only some rows are read ([`Children::Only`]), their ids, the owner and the kinds. The names
+/// go by their bytes (`COLLATE "C"`), as in the lists of the Iceberg REST catalog and in the indexes that serve both.
+macro_rules! list_catalogs {
+    ($only:literal) => {
+        catalogs!(
+            "AND $1::uuid IS NULL AND $2::text IS NULL \
+             AND ($3::text IS NULL OR (c.name_key COLLATE \"C\", c.id) > ($3, $4::uuid)) "
+            $only
+            " ORDER BY c.name_key COLLATE \"C\", c.id LIMIT $5"
+        )
+    };
+}
+
+macro_rules! list_schemas {
+    ($only:literal) => {
+        schemas!(
+            "AND s.catalog_id = $1 AND $2::text IS NULL \
+             AND ($3::text IS NULL OR (s.name_key COLLATE \"C\", s.id) > ($3, $4::uuid)) "
+            $only
+            " ORDER BY s.name_key COLLATE \"C\", s.id LIMIT $5"
+        )
+    };
+}
+
+macro_rules! list_objects {
+    ($only:literal) => {
+        objects!(
+            list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
+             AND ($3::text IS NULL OR (o.name_key COLLATE \"C\", o.id) > ($3, $4::uuid)) "
+            $only
+            " ORDER BY o.name_key COLLATE \"C\", o.id LIMIT $5"
+        )
+    };
+}
+
+const LIST_CATALOGS: &str = list_catalogs!("");
+/// A workspace has few catalogs, so one statement serves with and without kinds.
+const LIST_ONLY_CATALOGS: &str = list_catalogs!(
+    "AND (c.id = ANY($6) OR c.owner_id = $7 \
+          OR (CASE c.kind WHEN 'foreign' THEN 'foreign' ELSE 'catalog' END) = ANY($8))"
+);
+
+/// One round of a catalog's schemas; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = list_schemas!("");
+/// The same for a caller who sees some of them. They are of one kind, so `$8` is always empty.
+#[doc(hidden)]
+pub const LIST_ONLY_SCHEMAS: &str =
+    list_schemas!("AND (s.id = ANY($6) OR s.owner_id = $7) AND cardinality($8::text[]) = 0");
+
+/// One round of a schema's objects; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_OBJECTS: &str = list_objects!("");
+/// The same for a caller who sees no whole kind of them: `$8` is empty, and the rows are found by the indexes.
+#[doc(hidden)]
+pub const LIST_ONLY_OBJECTS: &str =
+    list_objects!("AND (o.id = ANY($6) OR o.owner_id = $7) AND cardinality($8::text[]) = 0");
+/// The same for a caller who sees every object of the kinds `$8`, and some of the others.
+const LIST_KINDS_OBJECTS: &str =
+    list_objects!("AND (o.id = ANY($6) OR o.owner_id = $7 OR o.kind = ANY($8))");
+
+/// One round of a list: the rows of `reads` after `after`, one more than [`ROUND_ROWS`] at most.
 async fn round(
     tx: &mut TenantTx,
     request: &ListRequest,
-    after: Option<&(String, Uuid)>,
+    reads: &Children,
+    after: Option<&After>,
 ) -> Result<Vec<Row>, Stop> {
-    let (sql, parent) = match request.of {
-        Of::Catalogs => (
-            catalogs!(
-                "AND $1::uuid IS NULL AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (c.name_key, c.id) > ($3, $4::uuid)) \
-                 ORDER BY c.name_key, c.id LIMIT $5"
-            ),
-            None,
-        ),
-        Of::Schemas(id) => (
-            schemas!(
-                "AND s.catalog_id = $1 AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (s.name_key, s.id) > ($3, $4::uuid)) \
-                 ORDER BY s.name_key, s.id LIMIT $5"
-            ),
-            Some(id),
-        ),
-        Of::Objects(id) => (
-            objects!(
-                list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
-                 AND ($3::text IS NULL OR (o.name_key, o.id) > ($3, $4::uuid)) \
-                 ORDER BY o.name_key, o.id LIMIT $5"
-            ),
-            Some(id),
-        ),
+    let parent = match request.of {
+        Of::Catalogs => None,
+        Of::Schemas(id) | Of::Objects(id) => Some(id),
     };
-    Ok(sqlx::query_as(sql)
+    let sql = match (reads, request.of) {
+        (Children::None, _) => return Ok(Vec::new()),
+        (Children::All, Of::Catalogs) => LIST_CATALOGS,
+        (Children::All, Of::Schemas(_)) => LIST_SCHEMAS,
+        (Children::All, Of::Objects(_)) => LIST_OBJECTS,
+        (Children::Only { .. }, Of::Catalogs) => LIST_ONLY_CATALOGS,
+        (Children::Only { .. }, Of::Schemas(_)) => LIST_ONLY_SCHEMAS,
+        (Children::Only { kinds, .. }, Of::Objects(_)) if kinds.is_empty() => LIST_ONLY_OBJECTS,
+        (Children::Only { .. }, Of::Objects(_)) => LIST_KINDS_OBJECTS,
+    };
+    let mut query = sqlx::query_as(sql)
         .bind(parent)
         .bind(&request.kind)
         .bind(after.map(|a| &a.0))
         .bind(after.map(|a| a.1))
-        .bind(limit(ROUND_ROWS))
-        .fetch_all(&mut **tx)
-        .await?)
-}
-
-/// The key of the hidden row a token ended at, dropped since or not; a row that is gone for good ends the token. Only a
-/// row of the same list: a token is not signed, so its id may be any.
-async fn key_of(tx: &mut TenantTx, of: Of, id: Uuid) -> Result<String, Stop> {
-    let (sql, parent) = match of {
-        Of::Catalogs => (
-            "SELECT name_key FROM catalogs WHERE id = $1 AND $2::uuid IS NULL",
-            None,
-        ),
-        Of::Schemas(catalog) => (
-            "SELECT name_key FROM schemas WHERE id = $1 AND catalog_id = $2",
-            Some(catalog),
-        ),
-        Of::Objects(schema) => (
-            "SELECT name_key FROM objects WHERE id = $1 AND schema_id = $2",
-            Some(schema),
-        ),
-    };
-    let key: Option<String> = sqlx::query_scalar(sql)
-        .bind(id)
-        .bind(parent)
-        .fetch_optional(&mut **tx)
-        .await?;
-    Ok(key.ok_or_else(|| bad_token().with_hint("Start the list again without a page token."))?)
+        .bind(limit(ROUND_ROWS));
+    if let Children::Only { kinds, ids, owner } = reads {
+        query = query.bind(ids).bind(owner).bind(kinds);
+    }
+    Ok(query.fetch_all(&mut **tx).await?)
 }
 
 /// The live securables a dotted name names, visible or not. `workspace` in the first place is the workspace's default
@@ -1252,19 +1288,38 @@ pub(super) fn bad_token() -> ApiError {
     refused("page_token", "is not valid")
 }
 
-/// The key of a list's token; one this list did not write is refused.
+/// The key of a list's token; one this list did not write is refused. One of an earlier release is no longer valid:
+/// from before [`BYTE_ORDER`], or without the name of its row.
 fn after_of(key: &[Value]) -> Result<After, ApiError> {
-    let (name, id) = match key {
+    let (ordered, row) = match key {
+        [Value::String(order), row @ ..] if order == BYTE_ORDER && row.len() == 2 => (true, row),
+        _ => (false, key),
+    };
+    let (name, id) = match row {
         [Value::Null, Value::String(id)] => (None, id),
         [Value::String(name), Value::String(id)] if !name.contains('\0') => (Some(name), id),
         _ => return Err(bad_token()),
     };
-    Uuid::try_parse(id)
-        .map(|id| (name.cloned(), id))
-        .map_err(|_| bad_token())
+    let id = Uuid::try_parse(id).map_err(|_| bad_token())?;
+    name.filter(|_| ordered)
+        .map(|name| (name.clone(), id))
+        .ok_or_else(page::no_longer_valid)
 }
 
 impl ListRequest {
+    /// The kinds of what it lists.
+    fn kinds(&self) -> Vec<SecurableKind> {
+        match self.of {
+            Of::Catalogs => vec![SecurableKind::Catalog],
+            Of::Schemas(_) => vec![SecurableKind::Schema],
+            Of::Objects(_) => routes::KINDS
+                .iter()
+                .filter(|word| self.kind.as_deref().is_none_or(|kind| kind == **word))
+                .filter_map(|word| SecurableKind::from_word(word))
+                .collect(),
+        }
+    }
+
     fn new(
         routes: &BrowseRoutes,
         of: Of,
@@ -1787,16 +1842,31 @@ mod tests {
     fn a_token_of_another_list_is_refused() {
         let id = Uuid::from_u128(7).to_string();
         let key = |k: Value| after_of(k.as_array().map_or(&[][..], Vec::as_slice));
-        assert!(key(serde_json::json!(["a", id])).is_ok_and(|a| a.0.as_deref() == Some("a")));
-        assert!(key(serde_json::json!([null, id])).is_ok_and(|a| a.0.is_none()));
+        let named = key(serde_json::json!(["bytes", "a", id]));
+        assert!(named.is_ok_and(|a| a.0 == "a"));
         for bad in [
             serde_json::json!([]),
+            serde_json::json!(["bytes"]),
+            serde_json::json!(["bytes", 1, id]),
+            serde_json::json!(["bytes", "a", "b"]),
+            serde_json::json!(["bytes", "a\0", id]),
+            serde_json::json!(["bytes", "a", id, id]),
+            serde_json::json!(["other", "a", id]),
             serde_json::json!([1, id]),
             serde_json::json!(["a", "b"]),
-            serde_json::json!(["a\0", id]),
-            serde_json::json!(["a", id, id]),
         ] {
-            assert!(key(bad).is_err());
+            assert!(key(bad).is_err_and(|e| e == bad_token()));
+        }
+    }
+
+    #[test]
+    fn a_token_of_an_earlier_release_says_to_start_again() {
+        let id = Uuid::from_u128(7).to_string();
+        let nameless = after_of(&["bytes".into(), Value::Null, id.clone().into()]);
+        assert!(nameless.is_err_and(|e| e == page::no_longer_valid()));
+        for name in [Value::Null, "a".into(), "bytes".into()] {
+            let old = after_of(&[name, id.clone().into()]);
+            assert!(old.is_err_and(|e| e == page::no_longer_valid()));
         }
     }
 }

@@ -2,6 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! Unit tests of `serve.rs`.
 
+use krishiv_platform_api::console::Console;
+
+use super::super::listeners::browser_origin;
 use super::super::*;
 
 /// The document's reserved workspace names are the names the server refuses: the ones reserved for every

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Catalogs, schemas, objects, volumes and their files, branches, context items and the trash.
+//! Catalogs, schemas, objects, volumes and their files, branches, context items, connections, storage credentials,
+//! external locations and the trash.
 
-use krishiv_platform_types::{FileWriteHandleId, PlatformId as _, VolumeId};
+use krishiv_platform_types::{
+    ConnectionId, ExternalLocationId, FileWriteHandleId, PlatformId as _, StorageCredentialId,
+    VolumeId,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -21,29 +25,42 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("complete_file_upload", [404, 404, 404, 404]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
+    ("create_connection", [403, 403, 404, 201]),
     ("create_context_item", [403, 403, 404, 201]),
+    ("create_external_location", [400, 400, 404, 201]),
     ("create_schema", [404, 403, 404, 201]),
+    ("create_storage_credential", [403, 403, 404, 201]),
+    ("delete_connection", [404, 404, 404, 404]),
     ("delete_context_item", [403, 403, 404, 404]),
+    ("delete_external_location", [404, 404, 404, 404]),
     ("delete_file", [404, 404, 404, 404]),
+    ("delete_storage_credential", [404, 404, 404, 404]),
     ("discard_branch", [403, 403, 404, 202]),
     ("drop_catalog", [404, 403, 404, 412]),
     ("drop_object", [404, 404, 404, 412]),
     ("drop_schema", [404, 404, 404, 412]),
     ("get_branch", [200, 200, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
+    ("get_connection", [404, 404, 404, 404]),
+    ("get_external_location", [404, 404, 404, 404]),
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_object", [404, 404, 404, 200]),
     ("get_schema", [404, 404, 404, 200]),
+    ("get_storage_credential", [404, 404, 404, 404]),
     ("get_table_stats", [404, 404, 404, 200]),
+    ("get_volume_credentials", [404, 404, 404, 404]),
     ("install_samples", [403, 403, 404, 202]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
+    ("list_connections", [200, 200, 404, 200]),
     ("list_context_items", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
+    ("list_external_locations", [200, 200, 404, 200]),
     ("list_file_versions", [404, 404, 404, 404]),
     ("list_files", [404, 404, 404, 404]),
     ("list_objects", [404, 404, 404, 200]),
     ("list_schemas", [404, 200, 404, 200]),
+    ("list_storage_credentials", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
     ("lookup_name", [404, 404, 404, 200]),
     ("move_file", [404, 404, 404, 404]),
@@ -62,7 +79,10 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
     ("unmute_table_stats", [404, 404, 404, 200]),
+    ("update_connection", [404, 404, 404, 404]),
     ("update_context_item", [403, 403, 404, 404]),
+    ("update_external_location", [404, 404, 404, 404]),
+    ("update_storage_credential", [404, 404, 404, 404]),
 ];
 
 /// See [`Area::empty`].
@@ -105,6 +125,26 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
              VALUES ($1, $2, '{table}', 'iceberg', 's3://b/orders', true, $3) RETURNING object_id"
         ))
         .await?;
+    // The secret `create_connection` names.
+    w.plant(&format!(
+        "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                            owner_id, created_by) \
+                       VALUES ($1, $2, gen_random_uuid(), '{sch}', 'secret', 'secret', 'pg', 'pg', $3, $3) \
+                       RETURNING id) \
+         INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+         SELECT $1, $2, id, 'generic', 1, $3 FROM made RETURNING object_id"
+    ))
+    .await?;
+    // The storage credential `create_external_location` names; the paths name one that is not there.
+    let lake = w
+        .plant(
+            "INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                              created_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'lake', 'lake', 'aws', \
+                     '{\"role_arn\": \"arn:aws:iam::123456789012:role/lake\"}', $3, $3) RETURNING id",
+        )
+        .await?;
+    w.name("lake", StorageCredentialId::from_uuid(lake));
     w.name("cat", cat);
     w.name("sch", sch);
     w.name("id", table);
@@ -130,6 +170,10 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         "branch",
         branch["id"].as_str().ok_or("a branch with no id")?,
     );
+    // As a webhook: a connection that is not there.
+    w.name("con", ConnectionId::from_uuid(Uuid::new_v4()));
+    w.name("scr", StorageCredentialId::from_uuid(Uuid::new_v4()));
+    w.name("xlc", ExternalLocationId::from_uuid(Uuid::new_v4()));
     // As a webhook: a context item that is not there.
     w.name("item", Uuid::new_v4());
     Ok(())
@@ -144,7 +188,7 @@ fn query(_: &World, operation: &str) -> Option<String> {
 }
 
 /// See [`Area::body`].
-fn body(_: &World, operation: &str) -> Option<Value> {
+fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
         "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
         "create_catalog" | "create_schema" => json!({"name": "walked"}),
@@ -154,6 +198,22 @@ fn body(_: &World, operation: &str) -> Option<Value> {
             "name": "Churn", "source": "the data team", "published": true,
             "document": {"kind": "term", "definition": "Customers who left."},
         }),
+        "create_connection" => json!({
+            "name": "walked", "kind": "postgres",
+            "options": {"host": "db.example.com", "database": "shop", "user": "reader"},
+            "secret_ref": "main.sales.pg",
+        }),
+        "update_connection" | "update_storage_credential" | "update_external_location" => {
+            json!({"name": "renamed"})
+        }
+        "create_storage_credential" => json!({
+            "name": "walked", "cloud": "aws",
+            "identity": {"role_arn": "arn:aws:iam::123456789012:role/lake"},
+        }),
+        "create_external_location" => json!({
+            "name": "walked", "url": "s3://acme-data/walked", "credential_id": w.named["lake"],
+        }),
+        "get_volume_credentials" => json!({"prefix": "", "mode": "read"}),
         "undrop_catalog" | "undrop_schema" | "undrop_object" => json!({}),
         _ => return None,
     })

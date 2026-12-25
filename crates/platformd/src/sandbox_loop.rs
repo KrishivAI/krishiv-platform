@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::authority::ManagerCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::sandbox_key::SandboxControlKey;
 use krishiv_platform_sandbox_backend::{
@@ -321,7 +321,7 @@ struct Built {
 async fn start(deps: &Deps, settings: &SandboxSettings) -> Result<Option<Manager>, String> {
     let Some(certificate) = deps
         .authority
-        .program_certificate()
+        .manager_certificate()
         .await
         .map_err(|e| error_text(&e))?
     else {
@@ -409,7 +409,7 @@ async fn local_backend(
 async fn docker_backend(
     settings: &DockerSandboxSettings,
     install: InstallId,
-    certificate: Arc<ProgramCertificate>,
+    certificate: Arc<ManagerCertificate>,
     key: ControlKey,
 ) -> Result<Built, String> {
     let caller = SandboxCaller::new(certificate, SystemTime::now())
@@ -592,6 +592,8 @@ mod tests {
     #[tokio::test]
     async fn the_manager_starts_once_the_install_is_recorded() -> TestResult {
         let db = TestDb::new().await?;
+        // A test directory with a fresh UUID in its name.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
         let base = std::env::temp_dir().join(format!("sbx-{}", Uuid::now_v7().simple()));
         tokio::fs::create_dir(&base).await?;
         let dir = base.join("authority");

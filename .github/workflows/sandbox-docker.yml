@@ -6,9 +6,11 @@
 # in `ci.yml` with the engine as it is.
 # Not a required check: GitHub's image brings its own engine version, and a pull request of another crate has no use
 # for it.
+# A draft pull request skips the job; marking it ready for review starts it.
 name: sandbox-docker
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - crates/krishiv-platform-sandbox-docker/**
       - crates/krishiv-platform-sandbox-backend/**
@@ -38,6 +40,7 @@ concurrency:
 
 jobs:
   docker-gvisor:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

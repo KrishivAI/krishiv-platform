@@ -52,6 +52,29 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/trigger.rs",
         "AssertSqlSafe",
     ),
+    // Who may read a watched volume: the dynamic texts join a constant and a constant.
+    ("crates/platformd/src/job_volumes.rs", "AssertSqlSafe"),
+    // The jobs event triggers: the search for triggers with an event to read, over every organization. The
+    // dynamic texts join constants only.
+    (
+        "crates/krishiv-platform-jobs/src/feed.rs",
+        ".cross_organization()",
+    ),
+    ("crates/krishiv-platform-jobs/src/feed.rs", "AssertSqlSafe"),
+    // The jobs backfill pass finds the unfinished backfills of every organization and advances each under its
+    // tenant's settings.
+    (
+        "crates/krishiv-platform-jobs/src/backfill/advance.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/backfill/advance.rs",
+        "AssertSqlSafe",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/backfill.rs",
+        "AssertSqlSafe",
+    ),
     // The jobs Dispatch loop finds the ready attempts of every organization with no
     // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
     (
@@ -120,6 +143,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The view lineage loop's list of the due views of every organization (LI-1e): ids only, limited; each claim and
+    // write opens the view's own workspace. Its start registers the loop as a writer of lineage, an install-wide row.
+    (
+        "crates/krishiv-platform-records/src/view_lineage.rs",
+        ".cross_organization()",
+    ),
     // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (
@@ -132,8 +161,8 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/task_logs/tests.rs",
         ".cross_organization()",
     ),
-    // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
-    // touch text, `&'static str` constants the modules register at compile time (catalog's and computes'
+    // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner,
+    // touch and live text, `&'static str` constants the modules register at compile time (catalog's and computes'
     // `OWNED_KINDS`); every value is a `$n` placeholder, never text in the statement.
     (
         "crates/krishiv-platform-store/src/owned.rs",
@@ -225,6 +254,12 @@ const ALLOWED: &[(&str, &str)] = &[
     (
         "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
+    ),
+    // A module of tests only: it fills a test database's rows, in the workspace's own transaction, from literals and
+    // ids that the test draws.
+    (
+        "crates/platformd/src/view_lineage/tests.rs",
+        "AssertSqlSafe",
     ),
 ];
 

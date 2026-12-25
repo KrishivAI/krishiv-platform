@@ -349,6 +349,13 @@ jobs:
           else
             echo "generated: no generated.toml yet (comes with PF-D)"
           fi
+      - name: Python client
+        # The SDK's own tests, against its checked-in client; standard library only, nothing installed.
+        working-directory: sdks/python
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: src
+        run: python3 -m unittest discover -s tests
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
@@ -705,6 +712,8 @@ jobs:
         run: .github/scripts/check-identity.sh "$BASE_SHA" "$HEAD_SHA"
       - name: commit identity check cases
         run: .github/scripts/check-identity-test.sh
+      - name: commit hook cases
+        run: .github/scripts/pre-commit-test.sh
       - name: private terms check cases
         run: .github/scripts/private-terms-test.sh
       - name: PR base check cases

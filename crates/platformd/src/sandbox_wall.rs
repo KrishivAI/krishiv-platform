@@ -73,6 +73,7 @@ pub fn wall_ports(
         authority_dir: _,
         storage_root: _,
         samples_dir: _,
+        limits: _,
         egress: _,
         oidc_secrets: _,
         admission: _,
@@ -123,6 +124,7 @@ pub fn wall_ports(
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops where it fails")]
 
+    use krishiv_platform_api::limits::RequestLimits;
     use krishiv_platform_identity::secret_ref::EnvOrFile;
     use krishiv_platform_outbound::Egress;
     use sqlx::postgres::PgConnectOptions;
@@ -158,6 +160,7 @@ mod tests {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: krishiv_platform_computes::admission::Admission::default(),
+            limits: RequestLimits::default(),
         }
     }
 
