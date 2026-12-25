@@ -1,10 +1,11 @@
 {
   "title": "[Qüötáš ·]",
-  "intro": "[Lîmîtš övér évérý wörkšpáçé öf thé örgáñîzátîöñ. Öñlý áñ örgáñîzátîöñ ádmîñ çáñ çháñgé thém. ···································]",
+  "lead": "[Lîmîtš övér évérý wörkšpáçé öf thé örgáñîzátîöñ. ··················]",
+  "help": "[Öñlý áñ örgáñîzátîöñ ádmîñ çáñ çháñgé thém. Whéré ýöür pláñ šétš thé qüötáš, théý çáññöt bé çháñgéd héré. ········································]",
   "formLabel": "[Örgáñîzátîöñ qüötáš ······]",
   "compute": "[Çömpüté ·]",
   "vcpus": "[vÇPÜš rüññîñg át öñçé ·······]",
-  "vcpusHelp": "[Léávé émptý för ñö lîmît. Å štárt ör á lárgér šîzé thát wöüld gö pášt thé lîmît îš réfüšéd. Çömpütéš thát álréádý rüñ gö öñ. ················································]",
+  "vcpusHelp": "[Léávé émptý för ñö lîmît. Thé vÇPÜš öf évérý rüññîñg çömpüté çöüñt, îñ áll wörkšpáçéš. Å štárt ör á lárgér šîzé thát wöüld gö pášt thé lîmît îš réfüšéd. Çömpütéš thát álréádý rüñ gö öñ. ········································································]",
   "none": "[Ñö lîmît ··]",
   "invalid": "[Éñtér á whölé ñümbér, 0 ör möré, ör léávé ît émptý för ñö lîmît. ························]",
   "unsaved": "[Üñšávéd çháñgéš ····]",

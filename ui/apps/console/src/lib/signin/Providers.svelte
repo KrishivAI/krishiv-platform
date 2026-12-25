@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The identity providers of the sign-in settings (wireframe signin-settings.html):
-     the list, Add and Edit in one form (issuer and client id stay as made), Test with each check's outcome, and Turn
-     off and Delete asking first. A `409 admins_would_lose_access` is said in the page's words; a `412` reads the
-     provider again and keeps what was typed. Edit, like Add, is offered only while the form is closed, so another
-     row's Edit never replaces what was typed. The client secret is never here: the form takes its reference. -->
+     the list, Add and Edit in one dialog (issuer and client id stay as made, so Edit leaves them out), and in each
+     row's menu Test with each check's outcome, and Turn off and Delete asking first. A `409 admins_would_lose_access`
+     is said in the page's words; a `412` reads the provider again and keeps what was typed. The client secret is
+     never here: the form takes its reference. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -15,7 +15,11 @@
   import { isHttps, losesAdmins, type Provider, type ProviderCheck, providersQuery } from "./model.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   const list = createQuery(() => providersQuery());
   const client = useQueryClient();
@@ -45,7 +49,7 @@
     status?.focus();
   }
 
-  // Add (no `editing`) and Edit share one form.
+  // Add (no `editing`) and Edit share one dialog.
   type Text = "name" | "issuer" | "client" | "secret";
   const EMPTY: Record<Text, string> = { name: "", issuer: "", client: "", secret: "" };
   let formOpen = $state(false);
@@ -54,9 +58,8 @@
   let owns = $state(false);
   let problems = $state<Partial<Record<Text, string>>>({});
   let stale = $state(false);
-  let form: HTMLFormElement | undefined = $state();
 
-  async function openForm(p?: Provider) {
+  function openForm(p?: Provider) {
     clear();
     save.reset();
     stale = false;
@@ -72,8 +75,6 @@
       : { ...EMPTY };
     owns = p?.owns_email_domains ?? false;
     formOpen = true;
-    await tick();
-    form?.querySelector("input")?.focus();
   }
 
   type Saved = { p: Provider | undefined; t: Record<Text, string>; owns: boolean };
@@ -110,18 +111,13 @@
     onSettled: refresh,
   }));
 
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     stale = false;
     problems = {};
     for (const f of ["name", "issuer", "client", "secret"] as const)
       if (text[f].trim() === "") problems[f] = m.required();
     if (!problems.issuer && !editing && !isHttps(text.issuer.trim())) problems.issuer = m.issuerInvalid();
     if (Object.keys(problems).length === 0) save.mutate({ p: editing, t: { ...text }, owns });
-    else {
-      await tick();
-      form?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-    }
   }
 
   const test = createMutation(() => ({
@@ -184,29 +180,43 @@
   const busy = $derived(test.isPending || toggle.isPending || remove.isPending);
 </script>
 
-{#snippet field(f: Text, label: string, help: string, fixed = false)}
-  <div class="k-field" class:k-field--error={problems[f]}>
-    <label for="{id}-{f}">{label}</label>
-    <input
-      id="{id}-{f}"
-      class="k-input"
-      autocomplete="off"
-      spellcheck="false"
-      readonly={fixed}
-      bind:value={text[f]}
-      aria-invalid={problems[f] ? "true" : undefined}
-      aria-describedby={problems[f] ? `${id}-${f}-h ${id}-${f}-e` : `${id}-${f}-h`}
-    />
-    <p class="help" id="{id}-{f}-h">{help}</p>
-    {#if problems[f]}<p class="k-field-msg" id="{id}-{f}-e">{problems[f]}</p>{/if}
+{#snippet field(f: Text, label: string, help: string)}
+  <Field {label} {help} error={problems[f]}>
+    {#snippet control(at)}
+      <input
+        class="k-input"
+        {...at}
+        autocomplete="off"
+        spellcheck="false"
+        readonly={save.isPending}
+        bind:value={text[f]}
+      />
+    {/snippet}
+  </Field>
+{/snippet}
+
+{#snippet ownsField()}
+  <div class="k-label-row">
+    <label class="k-check">
+      <input type="checkbox" bind:checked={owns} disabled={save.isPending} />{m.ownsDomains()}
+    </label>
+    <HelpTip topic={m.ownsDomains()} help={m.ownsDomainsHelp()} />
   </div>
+{/snippet}
+
+{#snippet notice()}
+  {#if stale}
+    <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.providerStale()}</div>
+  {:else if save.isError}
+    <div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{said(save.error)}</div>
+  {/if}
 {/snippet}
 
 <section class="k-panel" aria-labelledby="{id}-p">
   <div class="k-panel-head">
     <h2 id="{id}-p">{m.providers()}</h2>
     <span class="spacer"></span>
-    {#if !formOpen && list.isSuccess}
+    {#if list.isSuccess}
       <button class="k-btn k-btn--sm" type="button" onclick={() => openForm()}>{m.addProvider()}</button>
     {/if}
   </div>
@@ -231,37 +241,6 @@
           </ul>
         </div>
       </div>
-    {/if}
-
-    {#if formOpen}
-      <form class="stack" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-        <h3 id="{id}-f">{editing ? m.editTitle({ name: editing.name }) : m.addProvider()}</h3>
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.providerStale()}</div>
-        {:else if save.isError}
-          <div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{said(save.error)}</div>
-        {/if}
-        <fieldset class="stack" disabled={save.isPending}>
-          {@render field("name", m.name(), m.nameHelp())}
-          {@render field("issuer", m.issuer(), m.issuerHelp(), editing !== undefined)}
-          {@render field("client", m.clientId(), m.clientIdHelp(), editing !== undefined)}
-          {@render field("secret", m.secretRef(), m.secretRefHelp())}
-          <div class="k-field">
-            <label class="k-check">
-              <input type="checkbox" bind:checked={owns} aria-describedby="{id}-owns-h" />{m.ownsDomains()}
-            </label>
-            <p class="help" id="{id}-owns-h">{m.ownsDomainsHelp()}</p>
-          </div>
-        </fieldset>
-        <div class="row">
-          <button class="k-btn k-btn--primary" disabled={save.isPending}>
-            {save.isPending ? m.saving() : m.save()}
-          </button>
-          <button type="button" class="k-btn" disabled={save.isPending} onclick={() => (formOpen = false)}>
-            {m.cancel()}
-          </button>
-        </div>
-      </form>
     {/if}
 
     {#if list.isPending}
@@ -293,44 +272,56 @@
                 </td>
                 <td data-label={m.colDomains()}>{p.owns_email_domains ? m.owned() : m.notOwned()}</td>
                 <td data-label={m.colActions()}>
-                  <span class="si-actions">
-                    <button
-                      class="k-btn k-btn--sm"
-                      type="button"
-                      aria-label={m.testOf({ name: p.name })}
-                      disabled={busy}
-                      onclick={() => test.mutate(p)}
-                    >
-                      {m.test()}
-                    </button>
-                    <button
-                      class="k-btn k-btn--sm"
-                      type="button"
-                      aria-label={m.editOf({ name: p.name })}
-                      disabled={busy || formOpen}
-                      onclick={() => openForm(p)}
-                    >
-                      {m.edit()}
-                    </button>
-                    <button
-                      class="k-btn k-btn--sm"
-                      type="button"
-                      aria-label={p.enabled ? m.turnOffOf({ name: p.name }) : m.turnOnOf({ name: p.name })}
-                      disabled={busy}
-                      onclick={() => (p.enabled ? ask(p, "off") : toggle.mutate(p))}
-                    >
-                      {p.enabled ? m.turnOff() : m.turnOn()}
-                    </button>
-                    <button
-                      class="k-btn k-btn--sm"
-                      type="button"
-                      aria-label={m.removeOf({ name: p.name })}
-                      disabled={busy}
-                      onclick={() => ask(p, "delete")}
-                    >
-                      {m.remove()}
-                    </button>
-                  </span>
+                  <MoreMenu name={p.name}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busy}
+                        onclick={() => {
+                          close();
+                          test.mutate(p);
+                        }}
+                      >
+                        {m.test()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busy}
+                        onclick={() => {
+                          close();
+                          openForm(p);
+                        }}
+                      >
+                        {m.edit()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={busy}
+                        onclick={() => {
+                          close();
+                          if (p.enabled) ask(p, "off");
+                          else toggle.mutate(p);
+                        }}
+                      >
+                        {p.enabled ? m.turnOff() : m.turnOn()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        disabled={busy}
+                        onclick={() => {
+                          close();
+                          ask(p, "delete");
+                        }}
+                      >
+                        {m.remove()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </td>
               </tr>
             {/each}
@@ -340,6 +331,30 @@
     {/if}
   </div>
 </section>
+
+<FormDialog
+  bind:open={formOpen}
+  title={editing ? m.editTitle({ name: editing.name }) : m.addProvider()}
+  action={save.isPending ? m.saving() : m.save()}
+  busy={save.isPending}
+  locked={save.isPending}
+  onsubmit={submit}
+  notice={stale || save.isError ? notice : undefined}
+>
+  {@render field("name", m.name(), m.nameHelp())}
+  {#if editing}
+    {@render field("secret", m.secretRef(), m.secretRefHelp())}
+    {@render ownsField()}
+  {:else}
+    {@render field("issuer", m.issuer(), m.issuerHelp())}
+    {@render field("client", m.clientId(), m.clientIdHelp())}
+    {@render field("secret", m.secretRef(), m.secretRefHelp())}
+    <details>
+      <summary>{m.moreOptions()}</summary>
+      {@render ownsField()}
+    </details>
+  {/if}
+</FormDialog>
 
 {#if asked}
   {@const { provider, what } = asked}

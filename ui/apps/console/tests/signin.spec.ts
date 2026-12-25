@@ -12,7 +12,7 @@ const SETTINGS_PATH = "/api/v1/org/settings/";
 const PROVIDERS_PATH = "/api/v1/org/oidc-providers";
 const OKTA = PROVIDERS.items[0];
 const OKTA_PATH = `${PROVIDERS_PATH}/${OKTA?.id}`;
-const IDLE = "A console session ends after idle (minutes)";
+const IDLE = "Idle sessions end after (minutes)";
 const TOKEN = "Longest token lifetime (days)";
 
 async function open(page: Page, overrides: Overrides = {}) {
@@ -25,6 +25,11 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path.startsWith(path));
 const field = (page: Page, name: string) => page.getByRole("textbox", { name });
+/** One of the actions in a provider's menu. */
+async function act(page: Page, name: string, action: string) {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  await page.getByRole("menuitem", { name: action }).click();
+}
 const save = (page: Page) => page.getByRole("button", { name: "Save changes" }).click();
 
 test("the settings and providers read as they are, and nothing is to save", async ({ page }) => {
@@ -33,7 +38,7 @@ test("the settings and providers read as they are, and nothing is to save", asyn
   await expect(page.getByRole("radio", { name: "Password and a second step" })).toBeChecked();
   await expect(field(page, IDLE)).toHaveValue("720");
   await expect(field(page, TOKEN)).toHaveValue("90");
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
   const rows = page.getByRole("region", { name: "Identity providers" }).getByRole("row");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(1)).toContainText("Google");
@@ -66,6 +71,8 @@ test("a number outside its range is said at its field, and nothing is sent", asy
   expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(field(page, IDLE)).toHaveValue("720");
+  await expect(field(page, IDLE)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
 });
 
 test("a way to sign in that would lock an admin out is refused and said, and the other change is kept", async ({
@@ -75,6 +82,7 @@ test("a way to sign in that would lock an admin out is refused and said, and the
     [`PUT ${SETTINGS_PATH}sign_in.methods`]: { status: 409, json: ERROR("admins_would_lose_access") },
   });
   await page.getByRole("radio", { name: "Passkey only" }).check();
+  await expect(page.getByText("Every organization admin needs a passkey first.", { exact: true })).toBeVisible();
   await field(page, TOKEN).fill("30");
   await save(page);
   await expect(page.getByText("an organization admin would have no way to sign in.")).toBeVisible();
@@ -144,7 +152,7 @@ test("another admin's token lifetime change reads /me again", async ({ page }) =
 test("Add provider checks its fields, sends them once, and never asks for the secret itself", async ({ page }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "Add provider" }).click();
-  const form = page.getByRole("form", { name: "Add provider" });
+  const form = page.getByRole("dialog", { name: "Add provider" });
   await expect(form.getByRole("textbox", { name: "Name" })).toBeFocused();
   await form.getByRole("textbox", { name: "Name" }).fill("Entra");
   await form.getByRole("textbox", { name: "Issuer" }).fill("http://login.example.com");
@@ -155,6 +163,7 @@ test("Add provider checks its fields, sends them once, and never asks for the se
   expect(sentTo(stubs, "POST", PROVIDERS_PATH)).toHaveLength(0);
   await form.getByRole("textbox", { name: "Issuer" }).fill("https://login.example.com");
   await form.getByRole("textbox", { name: "Client secret reference" }).fill("org/entra");
+  await form.getByText("More options").click();
   await expect(form.getByRole("checkbox", { name: "This provider owns its e-mail domains" })).not.toBeChecked();
   await form.getByRole("checkbox", { name: "This provider owns its e-mail domains" }).check();
   await form.getByRole("button", { name: "Save" }).click();
@@ -175,9 +184,9 @@ test("Add provider checks its fields, sends them once, and never asks for the se
 test("Edit keeps what was typed over a 412 and sends on the new version", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit Okta" }).click();
-  const form = page.getByRole("form", { name: "Edit Okta" });
-  await expect(form.getByRole("textbox", { name: "Issuer" })).toHaveAttribute("readonly", "");
+  await act(page, "Okta", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit Okta" });
+  await expect(form.getByRole("textbox", { name: "Issuer" })).toHaveCount(0);
   const owns = form.getByRole("checkbox", { name: "This provider owns its e-mail domains" });
   await expect(owns).toBeChecked();
   await form.getByRole("textbox", { name: "Name" }).fill("Okta SSO");
@@ -196,15 +205,15 @@ test("Edit keeps what was typed over a 412 and sends on the new version", async 
   expect(patches.map((s) => s.request.postDataJSON().owns_email_domains)).toEqual([false, false]);
 });
 
-test("while the form is open no row's Edit can replace what was typed", async ({ page }) => {
+test("Cancel drops what was typed: Edit starts from what is saved", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Edit Okta" }).click();
-  const form = page.getByRole("form", { name: "Edit Okta" });
+  await act(page, "Okta", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit Okta" });
   await form.getByRole("textbox", { name: "Name" }).fill("Okta SSO");
-  await expect(page.getByRole("button", { name: "Edit Google" })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Edit Okta" })).toBeDisabled();
   await form.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("button", { name: "Edit Google" })).toBeEnabled();
+  await expect(form).toHaveCount(0);
+  await act(page, "Okta", "Edit");
+  await expect(form.getByRole("textbox", { name: "Name" })).toHaveValue("Okta");
 });
 
 test("Turn off and Delete of a provider changed since it was read say so", async ({ page }) => {
@@ -213,20 +222,20 @@ test("Turn off and Delete of a provider changed since it was read say so", async
     [`DELETE ${OKTA_PATH}`]: { status: 412, json: ERROR("conflict") },
   });
   const changed = "Someone else changed Okta since you opened this, so nothing was done.";
-  await page.getByRole("button", { name: "Turn off Okta" }).click();
+  await act(page, "Okta", "Turn off");
   await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
   await expect(page.getByRole("alert")).toContainText(changed);
-  await page.getByRole("button", { name: "Delete Okta" }).click();
+  await act(page, "Okta", "Delete");
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText(changed);
 });
 
 test("Test says each check's outcome", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Test Okta" }).click();
+  await act(page, "Okta", "Test");
   await expect(page.getByText("Okta: every check passed.")).toBeVisible();
-  await page.getByRole("button", { name: "Test Google" }).click();
+  await act(page, "Google", "Test");
   await expect(page.getByText("Google: a check did not pass.")).toBeVisible();
   await expect(page.getByText("Provider's keys: unreachable")).toBeVisible();
 });
@@ -234,7 +243,7 @@ test("Test says each check's outcome", async ({ page }) => {
 test("Turn off asks first, and a refusal that keeps an admin's way in is said", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Turn off Okta" }).click();
+  await act(page, "Okta", "Turn off");
   await expect(page.getByRole("dialog")).toContainText("Turn off Okta?");
   expect(sentTo(stubs, "PATCH", OKTA_PATH)).toHaveLength(0);
   overrides[`PATCH ${OKTA_PATH}`] = { status: 409, json: ERROR("admins_would_lose_access") };
@@ -242,7 +251,7 @@ test("Turn off asks first, and a refusal that keeps an admin's way in is said", 
   await expect(page.getByRole("alert")).toContainText("an organization admin would have no way to sign in.");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   delete overrides[`PATCH ${OKTA_PATH}`];
-  await page.getByRole("button", { name: "Turn off Okta" }).click();
+  await act(page, "Okta", "Turn off");
   await page.getByRole("dialog").getByRole("button", { name: "Turn off" }).click();
   await expect(page.getByText("Okta is off.")).toBeVisible();
   const patch = sentTo(stubs, "PATCH", OKTA_PATH)[1];
@@ -252,9 +261,9 @@ test("Turn off asks first, and a refusal that keeps an admin's way in is said", 
 
 test("Turn on needs no question; Delete does, on its version", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Turn on Google" }).click();
+  await act(page, "Google", "Turn on");
   await expect(page.getByText("Google is on.")).toBeVisible();
-  await page.getByRole("button", { name: "Delete Okta" }).click();
+  await act(page, "Okta", "Delete");
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByText("Okta is deleted.")).toBeVisible();
   const deletes = sentTo(stubs, "DELETE", OKTA_PATH);

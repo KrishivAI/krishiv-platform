@@ -25,13 +25,13 @@ const saved = (page: Page) => page.getByRole("status").filter({ hasText: "Saved.
 test("a limit is saved with the version read, and the result takes the focus", async ({ page }) => {
   const stubs = await open(page);
   await expect(field(page)).toHaveValue("64");
-  await expect(save(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0);
   await field(page).fill(" 128 ");
   await expect(page.getByText("Unsaved changes")).toBeVisible();
   await save(page).click();
   await expect(saved(page)).toBeFocused();
   await expect(field(page)).toHaveValue("128");
-  await expect(save(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0);
   expect(puts(stubs).map((p) => p.request.postDataJSON())).toEqual([{ compute_vcpus: 128 }]);
   expect(await puts(stubs)[0]?.request.headerValue("If-Match")).toBe(`"${QUOTAS.version}"`);
 });
@@ -64,6 +64,8 @@ test("Discard brings back the limit served", async ({ page }) => {
   await field(page).fill("8");
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(field(page)).toHaveValue("64");
+  await expect(field(page)).toBeFocused();
+  await expect(save(page)).toHaveCount(0);
   expect(puts(stubs)).toHaveLength(0);
 });
 
@@ -106,7 +108,7 @@ test("a save refused because someone else set the same limit is saved all the sa
   await save(page).click();
   await expect(saved(page)).toBeFocused();
   await expect(field(page)).toHaveValue("128");
-  await expect(save(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0);
   expect(puts(stubs)).toHaveLength(1);
 });
 
@@ -122,7 +124,7 @@ test("someone else's change read while typing leaves what was typed, and the sav
   await expect(save(page)).toBeEnabled();
   overrides[`GET ${API}`] = { json: { compute_vcpus: 32, version: 5 } };
   await nextPoll(page);
-  await expect(save(page)).toBeDisabled(); // their 32 was read: what is typed is no change any more
+  await expect(save(page)).toHaveCount(0); // their 32 was read: what is typed is no change any more
   await expect(field(page)).toHaveValue("32");
   await field(page).fill("128");
   await save(page).click();
