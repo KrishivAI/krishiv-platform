@@ -10,6 +10,7 @@
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import * as m from "#lib/i18n/gen/authorize.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -61,17 +62,14 @@
     <h1>{outcome === "allowed" ? m.allowedTitle() : m.deniedTitle()}</h1>
     <p role="status">{m.returning()}</p>
   {:else}
-    <div>
-      <h1>{m.title()}</h1>
-      {#if me.data}<p class="muted">{m.signedInAs({ name: me.data.name })}</p>{/if}
-    </div>
+    <AuthHead title={m.title()} lead={me.data && m.signedInAs({ name: me.data.name })} />
     {#if consent.isPending}
       <Loading stage={m.loading()} />
     {:else if consent.isError}
       <ErrorState error={consent.error} onRetry={() => consent.refetch()} />
     {:else}
       {@const asked = consent.data}
-      <dl class="asked">
+      <dl class="auth-asked">
         <div>
           <dt>{m.client()}</dt>
           <dd>
@@ -92,7 +90,14 @@
           </dd>
         </div>
       </dl>
-      <p>{m.scope()}</p>
+      <div>
+        <p>{m.scope()}</p>
+        <ul class="auth-list">
+          <li>{m.scopeQuery()}</li>
+          <li>{m.scopeLimit()}</li>
+          <li>{m.scopeEnd()}</li>
+        </ul>
+      </div>
       <button
         class="k-btn k-btn--primary k-btn--lg"
         type="button"
@@ -109,18 +114,3 @@
   {/if}
   {#snippet foot()}<p>{m.denyNote()}</p>{/snippet}
 </AuthCard>
-
-<style>
-  .asked {
-    display: grid;
-    gap: 12px;
-    margin: 0;
-  }
-  .asked dt {
-    font-weight: 600;
-  }
-  .asked dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-</style>
