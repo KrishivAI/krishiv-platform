@@ -24,11 +24,13 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
+use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
 use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_access::tag_assignment_routes::{TagAssignmentRoutes, mount_tag_assignments};
@@ -36,6 +38,7 @@ use krishiv_platform_access::tag_routes::{TagRoutes, mount_tags};
 use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
+use krishiv_platform_api::limits::mount_limits;
 use krishiv_platform_api::operation::{ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -55,10 +58,11 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
-    TokenKind, TokenScope, agent_routes, device, mcp_sign_in, oidc_provider_routes, own, routes,
-    token, workspace_member_routes,
+    TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
+    own, routes, token, workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_store::TenantTx;
@@ -99,7 +103,8 @@ enum Class {
     WorkspaceFigures,
     /// Under `/api/v1/org/`: the caller's organization; the answer holds nothing of the other one.
     Org,
-    /// `/api/v1/me` and under it: the caller's own; the answer holds nothing of the other organization.
+    /// `/api/v1/me` and under it, and the caller's request limits: the caller's own; the answer holds nothing of the
+    /// other organization.
     Me,
     /// Before sign-in: names no organization (an install serves one; `tenancy.md` section 1), or the install's
     /// own (`/api/v1/version`).
@@ -174,6 +179,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(agent_routes::entries());
+    entries.extend(agent_limits::entries());
     entries.extend(workspace_member_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_cost::entries());
@@ -425,6 +431,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        (
+            "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+             VALUES ($1, $2, 'table', $4::text, 'certified', 'checked', $3)",
+            vec![table],
+        ),
     ] {
         let mut binds = vec![org, ws, admin];
         binds.extend(ids);
@@ -564,12 +575,13 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
-    let router = agent_routes::mount(router)?;
+    let router = agent_limits::mount(agent_routes::mount(router)?)?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
     let router = mount_shared(
@@ -581,6 +593,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_tag_assignments(
         router,
         &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
+    )?;
+    let router = mount_tag_policies(
+        router,
+        &TagPolicyRoutes::new(TagRoutes::new(db.store.clone())),
+    )?;
+    let router = mount_certifications(
+        router,
+        &CertificationRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
     )?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(db.store.clone()))?;
     // No pages: who sees the workspace is asked before any page is.
@@ -613,7 +633,15 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
         Arc::new(Metrics::new()),
     );
-    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let router = krishiv_platform_jobs::mount(
+        router,
+        &jobs,
+        &RunLogs::new(
+            jobs.clone(),
+            Some(Arc::new(jobs::HolderLogs)),
+            FollowLimits::default(),
+        ),
+    )?;
     let projects = Projects::new(
         db.store.clone(),
         Arc::new(RoleCheck::new(db.store.clone())),
@@ -799,6 +827,8 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
+    // The world sets no default compute: the settings name no object.
+    "/api/v1/w/{ws}/settings/agents",
 ];
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
@@ -906,7 +936,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 15, "the workspace GETs served");
+    assert_eq!(tested, 17, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1065,10 +1095,15 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             };
             let (status, answer) = w.send(me, "GET", &uri, None).await?;
             assert_eq!(status, StatusCode::OK, "GET {uri}: {answer}");
-            assert_own_only(&answer, me, other, &format!("GET {uri}"));
+            if entry.path == "/api/v1/limits" {
+                // It names nobody: figures only.
+                assert!(leaks(&answer, other).is_empty(), "GET {uri}: {answer}");
+            } else {
+                assert_own_only(&answer, me, other, &format!("GET {uri}"));
+            }
         }
     }
-    assert_eq!(tested, 9, "the organization and own GETs served");
+    assert_eq!(tested, 10, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

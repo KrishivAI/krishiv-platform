@@ -1,0 +1,52 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT n.place AS \"place!\", o.id, o.kind\n           FROM unnest($3::text[], $4::text[], $5::text[], $6::text[])\n                WITH ORDINALITY AS n (catalog, schema, object, class, place)\n           JOIN catalogs c ON c.org_id = $1 AND c.workspace_id = $2 AND c.name_key = n.catalog\n                AND c.deleted_at IS NULL\n           JOIN schemas s ON s.org_id = $1 AND s.workspace_id = $2 AND s.catalog_id = c.id AND s.name_key = n.schema\n                AND s.deleted_at IS NULL\n           JOIN objects o ON o.org_id = $1 AND o.workspace_id = $2 AND o.schema_id = s.id AND o.name_key = n.object\n                AND o.ns_class = n.class AND o.state = 'live' AND o.deleted_at IS NULL\n           FOR SHARE OF c, s, o NOWAIT",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "place!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "objects",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "objects",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "ca010e1d9f55963c670e0a36a5e0e3aa8e7a93245509e22d893c6f973b32ff5a"
+}

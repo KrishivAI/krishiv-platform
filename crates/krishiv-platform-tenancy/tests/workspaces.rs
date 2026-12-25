@@ -905,6 +905,73 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
 }
 
 #[tokio::test]
+async fn package_hosts_are_stored_as_given_and_a_wrong_host_changes_nothing() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let url = setting(ws, "package_hosts");
+    let unset = f.call(f.admin, "GET", &url, None, None).await?;
+    assert_eq!(unset.status, StatusCode::OK);
+    assert_eq!(unset.body["value"], json!([]));
+    let hosts = json!([
+        {"name": "pypi.org", "port": null},
+        {"name": "files.pythonhosted.org"},
+        {"name": "packages.example.com", "port": 8443},
+    ]);
+    let put = f
+        .call(f.admin, "PUT", &url, Some(json!({ "value": hosts })), None)
+        .await?;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.body);
+    assert_eq!(put.body["value"], hosts);
+    for (host, says) in [
+        (json!("pypi.org"), "host 2 is not an object"),
+        (json!({"name": "*.example.com"}), "the name of host 2"),
+        (json!({"name": "10.0.0.1"}), "the name of host 2"),
+        (
+            json!({"name": "a.example", "port": 0}),
+            "the port of host 2",
+        ),
+        (json!({"name": "pypi.org"}), "host 2 is in the list twice"),
+    ] {
+        let bad = f
+            .call(
+                f.admin,
+                "PUT",
+                &url,
+                Some(json!({"value": [{"name": "pypi.org"}, host]})),
+                None,
+            )
+            .await?;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{host}");
+        let detail = &bad.body["error"]["details"][0];
+        assert_eq!(detail["field"], "value", "{host}");
+        assert!(
+            detail["problem"]
+                .as_str()
+                .is_some_and(|p| p.starts_with(says)),
+            "{host}: {detail}"
+        );
+    }
+    let read = f.call(f.admin, "GET", &url, None, None).await?;
+    assert_eq!(read.body["value"], hosts);
+    assert_eq!(read.body["version"], 1);
+    // One record, for the change that was made; a refused list leaves none.
+    let set: Vec<Value> = records(&f)
+        .await?
+        .into_iter()
+        .filter(|r| r["action"] == "workspace_setting.set")
+        .map(|r| json!([r["outcome"], r["object"]]))
+        .collect();
+    assert_eq!(
+        set,
+        [json!([
+            "allowed",
+            ["workspace_setting", "package_hosts", "package_hosts"]
+        ])]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace() -> TestResult {
     let f = fixture().await?;
     let ws = f.create_active("sales").await?;
