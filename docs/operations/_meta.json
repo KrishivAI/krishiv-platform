@@ -5,6 +5,7 @@
   "monitoring": "Monitoring",
   "troubleshooting": "Troubleshooting",
   "grafana": "Grafana",
+  "records-collector": "Records collector",
   "retention-and-deletion": "Retention and deletion",
   "upgrade": "Upgrading from 0.1"
 }

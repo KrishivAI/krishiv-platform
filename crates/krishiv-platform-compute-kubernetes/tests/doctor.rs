@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! [`Definition`] against a stub API server.
+
+use std::convert::Infallible;
+
+use http::{Request, Response};
+use krishiv_platform_compute_kubernetes::crd::CRD_REVISION;
+use krishiv_platform_compute_kubernetes::doctor::Definition;
+use krishiv_platform_types::doctor::{Check, CheckStatus};
+use kube::Client;
+use kube::client::Body;
+use serde_json::{Value, json};
+use tower::service_fn;
+
+type Answer = (u16, Value);
+
+/// Answers the list of computes with `list` and the get of the definition with `definition`.
+async fn check(list: Answer, definition: Answer) -> (CheckStatus, &'static str) {
+    let service = service_fn(move |request: Request<Body>| {
+        let (code, answer) = if request.uri().path().contains("/customresourcedefinitions/") {
+            definition.clone()
+        } else {
+            list.clone()
+        };
+        async move {
+            let mut response = Response::new(Body::from(answer.to_string().into_bytes()));
+            if let Ok(status) = http::StatusCode::from_u16(code) {
+                *response.status_mut() = status;
+            }
+            Ok::<_, Infallible>(response)
+        }
+    });
+    let finding = Definition::new(Client::new(service, "other"), "ns")
+        .run()
+        .await;
+    (finding.status, finding.reason)
+}
+
+fn refused(code: u16) -> Answer {
+    let status = json!({
+        "apiVersion": "v1", "kind": "Status", "status": "Failure",
+        "message": "said no", "reason": "No", "code": code,
+    });
+    (code, status)
+}
+
+fn listed() -> Answer {
+    let list = json!({
+        "apiVersion": "compute.krishiv.ai/v1alpha1", "kind": "KrishivComputeList",
+        "metadata": {}, "items": [],
+    });
+    (200, list)
+}
+
+fn defined(revision: Option<u32>) -> Answer {
+    let annotations = revision.map(|r| json!({ "krishiv.ai/crd-revision": r.to_string() }));
+    let definition = json!({
+        "apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
+        "metadata": { "name": "krishivcomputes.compute.krishiv.ai", "annotations": annotations },
+        "spec": {
+            "group": "compute.krishiv.ai", "scope": "Namespaced",
+            "names": { "kind": "KrishivCompute", "plural": "krishivcomputes" },
+            "versions": [],
+        },
+    });
+    (200, definition)
+}
+
+#[tokio::test]
+async fn the_revision_of_the_definition_must_not_be_older() {
+    for revision in [CRD_REVISION, CRD_REVISION + 1] {
+        let (status, reason) = check(listed(), defined(Some(revision))).await;
+        assert_eq!(status, CheckStatus::Ok, "{reason}");
+    }
+    for revision in [Some(CRD_REVISION - 1), None] {
+        let (status, reason) = check(listed(), defined(revision)).await;
+        assert_eq!(status, CheckStatus::Failure, "{reason}");
+        assert!(reason.contains("older"), "{reason}");
+    }
+}
+
+#[tokio::test]
+async fn a_cluster_that_does_not_serve_or_admit_is_a_failure() {
+    for (code, word) in [
+        (404, "does not serve"),
+        (403, "refuses"),
+        (500, "did not answer"),
+    ] {
+        let (status, reason) = check(refused(code), refused(code)).await;
+        assert_eq!(status, CheckStatus::Failure, "{reason}");
+        assert!(reason.contains(word), "{code}: {reason}");
+    }
+}
+
+#[tokio::test]
+async fn a_revision_platformd_may_not_read_is_left_to_the_chart() {
+    let (status, reason) = check(listed(), refused(403)).await;
+    assert_eq!(status, CheckStatus::Ok, "{reason}");
+    assert!(reason.contains("preflight"), "{reason}");
+    let (status, reason) = check(listed(), refused(500)).await;
+    assert_eq!(status, CheckStatus::Warning, "{reason}");
+}
