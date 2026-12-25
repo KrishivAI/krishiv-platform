@@ -427,6 +427,25 @@ test.describe("drawer at 390", () => {
     await nav.getByRole("link", { name: "Home" }).click();
     await expect(page.getByRole("button", { name: "Open menu" })).toHaveAttribute("aria-expanded", "false");
   });
+
+  test("with the keyboard: focus goes into the drawer and back, and never to a closed one", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    const nav = page.locator("#k-nav");
+    await expect(nav).toBeHidden();
+    const button = page.locator("button[aria-controls='k-nav']");
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect(nav.locator("a, button").first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(button).toBeFocused();
+    await expect(nav).toBeHidden();
+    await page.keyboard.press("Enter");
+    await nav.locator("a, button").last().focus();
+    await page.keyboard.press("Tab");
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+  });
 });
 
 test("the theme is saved with If-Match and applied", async ({ page }) => {

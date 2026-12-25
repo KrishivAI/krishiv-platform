@@ -44,7 +44,7 @@
   });
 
   const tab = $derived(openTab(page.url, ACCESS_TABS));
-  let object = $state(page.url.searchParams.get("object") ?? "");
+  const object = $derived(page.url.searchParams.get("object") ?? "");
   // What Explain asked for and a "Grant" button hands to Grants: the object, who and the verb.
   let prefill = $state<{ grantee: string; verb: string } | undefined>();
   $effect(() => {
@@ -53,7 +53,6 @@
 
   /** Opens Grants on `of`, which stays in the address, so a link or a reload opens the same view. */
   function openGrants(of: string) {
-    object = of;
     const at = resolve("/(app)/w/[ws]/access", { ws });
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with its query string
     void goto(`${at}?tab=grants${of ? `&object=${encodeURIComponent(of)}` : ""}`, {

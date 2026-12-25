@@ -885,6 +885,16 @@ test.describe("Catalog explorer and object pages", () => {
     await axe(page);
   });
 
+  test("a table the reader may see but not read has no Query button", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...LOOKUP,
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: false, chain: [] } },
+    });
+    await stubs.settled();
+    await expect(page.getByRole("button", { name: "More actions: main.sales.order" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveCount(0);
+  });
+
   test("Overview: what it is, a sample that waits to be asked, and what it is connected to", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, LOOKUP);
     await expect(tab(page, "Overview")).toHaveAttribute("aria-current", "page");
@@ -1083,8 +1093,11 @@ test.describe("Catalog explorer and object pages", () => {
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["table/tbl_order"]);
     // MANAGE is asked about the caller itself: no principal, so nothing is recorded.
-    expect(sentAt(stubs, "POST", EXPLAIN_API).map((s) => s.request.postDataJSON())).toEqual([
+    // So is READ, for the Query button.
+    const asked = sentAt(stubs, "POST", EXPLAIN_API).map((s) => s.request.postDataJSON() as { verb: string });
+    expect(asked.sort((a, b) => a.verb.localeCompare(b.verb))).toEqual([
       { verb: "MANAGE", object: "table/tbl_order" },
+      { verb: "READ", object: "table/tbl_order" },
     ]);
     await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
   });

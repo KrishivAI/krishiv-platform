@@ -14,7 +14,7 @@
   import { afterNavigate, goto } from "$app/navigation";
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { PROPOSAL_EVENTS, waitingQuery } from "#lib/approvals/queries.ts";
@@ -56,6 +56,19 @@
   const capsUnknown = $derived(isNotServed(caps.error));
 
   let navOpen = $state(false);
+  let menuButton: HTMLButtonElement | undefined = $state();
+  let drawer: HTMLElement | undefined = $state();
+  /** The menu button of a phone: the drawer opens with its first entry in focus, and closes when focus leaves it. */
+  async function toggleNav() {
+    navOpen = !navOpen;
+    if (!navOpen) return;
+    await tick();
+    drawer?.querySelector<HTMLElement>("a, button")?.focus();
+  }
+  function leftNav(e: FocusEvent) {
+    const to = e.relatedTarget;
+    if (navOpen && to instanceof Node && to !== menuButton && !drawer?.contains(to)) navOpen = false;
+  }
   let paletteOpen = $state(false);
   let paletteSeen = $state(false);
   let paletteFailed = $state(false);
@@ -169,7 +182,10 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape" && navOpen) navOpen = false;
+    if (e.key === "Escape" && navOpen) {
+      navOpen = false;
+      menuButton?.focus();
+    }
     if (head) return; // The Admin area: no palette there.
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
@@ -201,7 +217,8 @@
       aria-label={navOpen ? m.menuClose() : m.menuOpen()}
       aria-expanded={navOpen}
       aria-controls="k-nav"
-      onclick={() => (navOpen = !navOpen)}
+      bind:this={menuButton}
+      onclick={toggleNav}
     >
       <Icon name="menu" />
     </button>
@@ -293,7 +310,13 @@
       {/snippet}
     </Dropdown>
   </header>
-  <nav class="k-nav" id="k-nav" aria-label={ws === undefined ? areaName : m.navLabel()}>
+  <nav
+    class="k-nav"
+    id="k-nav"
+    aria-label={ws === undefined ? areaName : m.navLabel()}
+    bind:this={drawer}
+    onfocusout={leftNav}
+  >
     {#if ws !== undefined}
       <div class="k-nav-ws" class:k-nav-ws--one={!others}>
         {#if others}

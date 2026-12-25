@@ -432,6 +432,25 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
 });
 
+test("Back to another object shows that object's name and grants", async ({ page }) => {
+  await open(page, `?tab=grants&object=${OBJECT}`);
+  const field = page.getByRole("textbox", { name: "Object" });
+  await expect(field).toHaveValue(OBJECT);
+  // Another address of the same page, as a link gives it: the page stays, only its query changes.
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = `${location.pathname}?tab=grants&object=table/main.ops.none`;
+    link.textContent = "another object";
+    document.querySelector("main")?.append(link);
+  });
+  await page.getByRole("link", { name: "another object" }).click();
+  await expect(field).toHaveValue("table/main.ops.none");
+  await expect(page.getByText("There is no object table/main.ops.none, or you cannot see it.")).toBeVisible();
+  await page.goBack();
+  await expect(field).toHaveValue(OBJECT);
+  await expect(page.getByText("There is no object table/main.ops.none")).toHaveCount(0);
+});
+
 test("an object that is not there is said so", async ({ page }) => {
   await open(page, "?tab=grants&object=table/main.ops.none");
   await expect(page.getByText("There is no object table/main.ops.none, or you cannot see it.")).toBeVisible();

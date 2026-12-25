@@ -765,7 +765,11 @@ code {
     width: min(300px, 86vw);
     z-index: var(--z-drawer);
     transform: translateX(-105%);
-    transition: transform var(--dur-2) var(--ease);
+    /* Closed, it is out of the tab order too, once it has slid away. */
+    visibility: hidden;
+    transition:
+      transform var(--dur-2) var(--ease),
+      visibility 0s linear var(--dur-2);
     box-shadow: var(--shadow-pop);
     padding-top: var(--space-4);
   }
@@ -819,6 +823,8 @@ code {
   }
   .k-app[data-nav="open"] .k-nav {
     transform: none;
+    visibility: visible;
+    transition: transform var(--dur-2) var(--ease);
   }
   .k-app[data-nav="open"] .k-scrim {
     display: block;

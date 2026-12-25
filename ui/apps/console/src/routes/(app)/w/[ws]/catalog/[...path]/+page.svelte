@@ -8,6 +8,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
+  import { readsQuery } from "#lib/access/manages.ts";
   import { kindName, queryable } from "#lib/catalog/kinds.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
@@ -39,7 +40,13 @@
   const others = $derived(lookup.data?.items.slice(1) ?? []);
 
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canQuery = $derived(found !== undefined && queryable(found.kind) && caps.data?.menu.includes("sql") === true);
+  const asksSql = $derived(found !== undefined && queryable(found.kind) && caps.data?.menu.includes("sql") === true);
+  const reads = createQuery(() => ({
+    ...readsQuery(ws, found && asksSql ? `${found.kind}/${found.id}` : ""),
+    retry: false,
+  }));
+  // Only a clear no hides Query: when the question itself fails, the SQL page says what is wrong.
+  const canQuery = $derived(asksSql && !reads.isPending && reads.data !== false);
   const catalogHome = $derived({ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: m.explorerTitle() });
   /** The steps above a schema or an object: Catalog, its catalog, its schema. */
   const crumbs = $derived([
