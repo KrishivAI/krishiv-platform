@@ -93,6 +93,7 @@ BEGIN
     RETURN NULL;
 END
 $fn$;
+REVOKE EXECUTE ON FUNCTION objects_table_quality() FROM PUBLIC;
 CREATE TRIGGER objects_table_quality_trashed AFTER UPDATE OF deleted_at ON objects
     FOR EACH ROW WHEN (NEW.kind = 'table' AND OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
     EXECUTE FUNCTION objects_table_quality();

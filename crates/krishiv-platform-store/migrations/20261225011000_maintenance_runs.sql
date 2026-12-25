@@ -57,6 +57,7 @@ BEGIN
     RETURN NULL;
 END
 $fn$;
+REVOKE EXECUTE ON FUNCTION objects_maintenance_runs() FROM PUBLIC;
 CREATE TRIGGER objects_maintenance_runs_deleted AFTER DELETE ON objects
     FOR EACH ROW WHEN (OLD.kind = 'table')
     EXECUTE FUNCTION objects_maintenance_runs();
