@@ -107,6 +107,7 @@ pub(super) fn auth_api(
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
             .chain(krishiv_platform_jobs::OWNED_KINDS)
+            .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console

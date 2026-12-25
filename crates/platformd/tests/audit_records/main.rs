@@ -57,6 +57,7 @@ mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
@@ -90,6 +91,7 @@ const AREAS: &[Area] = &[
     jobs::AREA,
     notebooks::AREA,
     organization::AREA,
+    pipelines::AREA,
     platform::AREA,
     projects::AREA,
     records::AREA,
