@@ -180,8 +180,7 @@ fn refusal(refused: Refused) -> HttpError {
             .with_class(PRINCIPAL_IN_USE, None)
             .with_hint(
                 "Give the jobs another owner team and change the workspaces' default owner team, then delete the \
-                 team. You may not see all of them: ask the workspaces' admins. The jobs of a deleted workspace \
-                 count until the workspace is purged: restore it to change them, or wait.",
+                 team. You may not see all of them: ask the workspaces' admins.",
             )
             .with_facts(facts)
         }
@@ -406,6 +405,7 @@ async fn delete(
             ("role_bindings", removed.role_bindings.to_string()),
             ("workspace_memberships", removed.memberships.to_string()),
             ("workspace_defaults", removed.defaults.to_string()),
+            ("workspace_jobs", removed.jobs.to_string()),
         ];
         let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
         record(&context, tx, &org::TEAM_DELETE, &gone, &details).await?;

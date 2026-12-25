@@ -76,7 +76,5 @@ A team that a job names, or that is a workspace's default, cannot be deleted. Th
 `409 KRISHIV_PRINCIPAL_IN_USE`, with how many jobs and workspaces use it. Give those jobs another team and change
 those defaults first.
 
-- The jobs of a deleted workspace count too, until the workspace is purged. To free the team earlier, restore the
-  workspace and give its jobs another team.
-- The default of a deleted workspace does not count. It is cleared with the team, so a restored workspace has no default
-  owner team.
+The jobs and the default of a deleted workspace do not count. Both are cleared with the team: if you restore the
+workspace later, it has no default owner team, and the jobs that named the team have no owner team.

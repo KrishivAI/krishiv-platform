@@ -933,7 +933,8 @@ async fn a_delete_takes_the_teams_memberships_grants_and_bindings_with_it() -> T
             "grants": "1",
             "role_bindings": "1",
             "workspace_memberships": "1",
-            "workspace_defaults": "0"
+            "workspace_defaults": "0",
+            "workspace_jobs": "0"
         })]
     );
     // The events went out before the row: one per member (by id), then the state change.
@@ -1059,14 +1060,17 @@ async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    let delete_workspace = "UPDATE workspaces SET state = 'deleting', deleted_at = now() WHERE org_id = $1 AND id = $2";
+    w.exec(None, delete_workspace, &[w.org, gone]).await?;
 
+    // The job of the deleted workspace does not count.
     let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     assert_eq!(class(&refused.body), Some(PRINCIPAL_IN_USE));
     assert_eq!(
         refused.body.pointer("/error/message"),
         Some(&json!(
-            "Costs are charged to this team: 2 jobs and 1 workspace default."
+            "Costs are charged to this team: 1 job and 1 workspace default."
         ))
     );
     // Counts only: whoever deletes a team may not see the workspaces.
@@ -1078,22 +1082,15 @@ async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
     assert_eq!(w.failed("team.delete").await?, 1);
 
     // The default alone holds the team, until its workspace is deleted.
-    for ws in [sales, gone] {
-        w.exec(
-            Some(ws),
-            "DELETE FROM jobs WHERE org_id = $1 AND workspace_id = $2",
-            &[w.org, ws],
-        )
-        .await?;
-    }
-    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
-    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     w.exec(
-        None,
-        "UPDATE workspaces SET state = 'deleting', deleted_at = now() WHERE org_id = $1 AND id = $2",
+        Some(sales),
+        "DELETE FROM jobs WHERE org_id = $1 AND workspace_id = $2",
         &[w.org, sales],
     )
     .await?;
+    let refused = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    w.exec(None, delete_workspace, &[w.org, sales]).await?;
     let deleted = w.call(&t, "DELETE", &uri, Some("\"1\""), None).await?;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
 
@@ -1105,6 +1102,26 @@ async fn a_team_that_costs_are_charged_to_is_not_deleted() -> TestResult {
     .fetch_one(&mut *tx)
     .await?;
     assert_eq!(left, 0);
+    drop(tx);
+
+    // So did the owner team of the deleted workspace's job. The job is there after a restore, at a new version.
+    w.exec(
+        None,
+        "UPDATE workspaces SET state = 'active', deleted_at = NULL WHERE org_id = $1 AND id = $2",
+        &[w.org, gone],
+    )
+    .await?;
+    let mut tx = w.db.store.workspace(w.org, gone).await?;
+    let jobs: Vec<(Option<Uuid>, i64)> = sqlx::query_as("SELECT owner_team_id, version FROM jobs")
+        .fetch_all(&mut *tx)
+        .await?;
+    assert_eq!(jobs, [(None, 2)]);
+    let details = w.details("team.delete").await?;
+    let [details] = details.as_slice() else {
+        return Err(format!("one team.delete record, not {details:?}").into());
+    };
+    assert_eq!(details.get("workspace_jobs"), Some(&json!("1")));
+    assert_eq!(details.get("workspace_defaults"), Some(&json!("1")));
     Ok(())
 }
 

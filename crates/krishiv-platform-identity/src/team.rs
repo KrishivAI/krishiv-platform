@@ -34,12 +34,11 @@
 //! record's details, and each object a deleted grant was on has its `grant_versions` row raised, so a share
 //! dialog's `If-Match` read before the delete is stale after it.
 //!
-//! A team that costs are charged to is refused too (`409` [`Refused::Charged`]): a job names it as its owner team, or
-//! a live workspace as its default (`krishiv_platform_store::owner_team`). The answer has the counts and no names, for
-//! the admin may not see every workspace. The runs and the usage of the past keep the id and do not hold the team.
-//! The jobs of a deleted workspace count, because it can be restored with them: they hold the team until the workspace
-//! is purged, or is restored and its jobs get another team. Its default does not count, and goes with the team, so a
-//! restored workspace names no team that is gone.
+//! A team that costs are charged to is refused too (`409` [`Refused::Charged`]): a job of a live workspace names it as
+//! its owner team, or a live workspace as its default (`krishiv_platform_store::owner_team`). The answer has the counts
+//! and no names, for the admin may not see every workspace. The runs and the usage of the past keep the id and do not
+//! hold the team. The jobs and the default of a deleted workspace do not count, for nobody can change them there. Both
+//! are cleared with the team, so a restored workspace names no team that is gone: its jobs have no owner team.
 //!
 //! **Locks.** A member change holds the team's row `FOR NO KEY UPDATE` (the version raise), which a grant's or a
 //! membership's foreign-key check (`FOR KEY SHARE`) does not wait on; the delete holds it `FOR UPDATE` from the
@@ -348,10 +347,10 @@ pub async fn rename(
     })
 }
 
-/// What costs are charged to a team, over all workspaces of the organization.
+/// What costs are charged to a team, over the live workspaces of the organization.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Charged {
-    /// The jobs whose owner team it is.
+    /// The jobs of live workspaces whose owner team it is.
     pub jobs: i64,
     /// The live workspaces whose `owner_team.default` it is.
     pub defaults: i64,
@@ -361,8 +360,7 @@ pub struct Charged {
 async fn charged(tx: &mut TenantTx, org_id: Uuid, id: TeamId) -> Result<Charged, StoreError> {
     let mut found = Charged::default();
     let saved = workspace_setting(tx).await?;
-    let live = workspaces_by_state(tx, org_id, false).await?;
-    for workspace in workspaces(tx, org_id).await? {
+    for workspace in workspaces_by_state(tx, org_id, false).await? {
         set_workspace(tx, &workspace.to_string()).await?;
         found.jobs += sqlx::query_scalar::<_, i64>(
             "SELECT count(*) FROM jobs WHERE org_id = $1 AND workspace_id = $2 AND owner_team_id = $3",
@@ -372,7 +370,7 @@ async fn charged(tx: &mut TenantTx, org_id: Uuid, id: TeamId) -> Result<Charged,
         .bind(id.as_uuid())
         .fetch_one(&mut **tx)
         .await?;
-        if live.contains(&workspace) && owner_team_default(tx).await? == Some(id.as_uuid()) {
+        if owner_team_default(tx).await? == Some(id.as_uuid()) {
             found.defaults += 1;
         }
     }
@@ -395,6 +393,8 @@ pub struct Removed {
     pub memberships: u64,
     /// The deleted workspaces whose `owner_team.default` it was.
     pub defaults: u64,
+    /// The jobs of deleted workspaces whose owner team it was.
+    pub jobs: u64,
 }
 
 /// Deletes a team at the `If-Match` version with its memberships, grants and bindings (see the module doc). The
@@ -489,6 +489,20 @@ pub async fn delete(
         }
         // Only a deleted workspace still has it here ([`charged`]), or one that was restored since that count.
         removed.defaults += u64::from(clear_owner_team_default(tx, team_id).await?);
+        // The statement reads the state itself: the jobs of a workspace that was restored since that count keep the
+        // team, and the key refuses the delete.
+        removed.jobs += sqlx::query(
+            "UPDATE jobs SET owner_team_id = NULL, version = version + 1, updated_at = now() \
+             WHERE org_id = $1 AND workspace_id = $2 AND owner_team_id = $3 \
+               AND EXISTS (SELECT 1 FROM workspaces w \
+                           WHERE w.org_id = $1 AND w.id = $2 AND w.deleted_at IS NOT NULL)",
+        )
+        .bind(org_id)
+        .bind(workspace)
+        .bind(team_id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
     }
     set_workspace(tx, &saved).await?;
     let mut members = members;
