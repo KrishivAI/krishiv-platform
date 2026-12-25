@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{HeaderName, Method, StatusCode, header};
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
-use krishiv_platform_types::PersonId;
+use krishiv_platform_types::{PersonId, PlatformId as _};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
