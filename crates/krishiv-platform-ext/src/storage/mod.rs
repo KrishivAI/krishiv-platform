@@ -37,7 +37,7 @@ use std::time::Duration;
 pub use error::StorageError;
 pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
-pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
+pub use prefix::{BACKUPS_FOLDER, MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
 pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
@@ -569,10 +569,12 @@ fn check_staged_events(key: &Prefix) -> Result<(), StorageError> {
 /// the backend's**: [`Caller::Client`] does not tell `platformd` from a person (ST-T15g brings the callers that
 /// do). A volume root's own key carries the denies (`policy.rs`).
 ///
+/// No client key of any mode reaches the installation's backups ([`Prefix::is_backups`]).
+///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
-/// client key above volume roots, inside a volume's reserved folders or in a workspace's `_staging/`, and for an
-/// [`Caller::Ingest`] key on anything but one load attempt's folder.
+/// client key above volume roots, inside a volume's reserved folders, in a workspace's `_staging/` or in the backups'
+/// folder, and for an [`Caller::Ingest`] key on anything but one load attempt's folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -600,6 +602,7 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
 /// Whether a client's key is refused for the place it names.
 fn client_refused(request: &KeyRequest, place: Place) -> bool {
     match place {
+        _ if request.prefix.is_backups() => true,
         Place::AboveVolumes | Place::LoadStaging | Place::LoadAttempt => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()

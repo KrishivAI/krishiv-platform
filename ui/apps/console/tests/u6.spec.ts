@@ -188,7 +188,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 34,
+    controls: 35,
     // The last change is a read of its own, answered after the page.
     part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
@@ -302,7 +302,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 38,
+    controls: 39,
     part: ".o-panel form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -318,7 +318,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 36,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -332,9 +332,9 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=health",
     ready: "order",
     longReady: "order",
-    controls: 23,
+    controls: 35,
     part: "#h-reasons",
-    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
   {

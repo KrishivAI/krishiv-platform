@@ -1795,6 +1795,261 @@
         ],
         "type": "object"
       },
+      "Backup": {
+        "description": "One backup of the install.",
+        "properties": {
+          "finished_at": {
+            "description": "When it was complete or failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/BackupId",
+            "description": "Its id."
+          },
+          "platform_version": {
+            "description": "The release that took it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupReason",
+                "description": "Why it failed."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_at": {
+            "description": "When it was asked for (RFC 3339, UTC).",
+            "type": "string"
+          },
+          "size_bytes": {
+            "description": "Its size in the target, encrypted.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "started_at": {
+            "description": "When the worker started it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/BackupState",
+            "description": "Where it is on its way."
+          },
+          "target": {
+            "description": "The name of the target it went to.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/BackupTrigger",
+            "description": "What asked for it."
+          },
+          "verified_at": {
+            "description": "When a restore was last tried with it on the host.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "trigger",
+          "requested_at",
+          "target"
+        ],
+        "type": "object"
+      },
+      "BackupId": {
+        "description": "A backup id.",
+        "examples": [
+          "bkp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^bkp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "BackupReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "target_unreachable",
+              "target_refused",
+              "dump_failed",
+              "disk_full",
+              "interrupted",
+              "timeout"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a backup failed.",
+        "x-krishiv-open": true
+      },
+      "BackupSchedule": {
+        "description": "When backups are taken, how many are kept and where they go.",
+        "properties": {
+          "cron": {
+            "description": "The five-field cron expression.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether scheduled backups are taken.",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "How many good backups are kept, 1 to 90. The one before an upgrade is not counted.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "next_at": {
+            "description": "When the next one is due (RFC 3339, UTC); `null` while `enabled` is false.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "description": "The name of the target backups go to.",
+            "type": "string"
+          },
+          "targets": {
+            "description": "Every target the host's settings name.",
+            "items": {
+              "$ref": "#/components/schemas/BackupTarget"
+            },
+            "type": "array"
+          },
+          "timezone": {
+            "description": "The IANA time zone `cron` is read in.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, which is also the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "cron",
+          "timezone",
+          "keep",
+          "target",
+          "targets",
+          "version"
+        ],
+        "type": "object"
+      },
+      "BackupScheduleUpdate": {
+        "additionalProperties": false,
+        "description": "The new schedule, whole.",
+        "properties": {
+          "cron": {
+            "description": "A five-field cron expression that fires at most once an hour.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether scheduled backups are taken.",
+            "type": "boolean"
+          },
+          "keep": {
+            "description": "How many good backups to keep.",
+            "format": "int32",
+            "maximum": 90,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "target": {
+            "description": "The name of one of `targets`.",
+            "type": "string"
+          },
+          "timezone": {
+            "description": "An IANA time zone, such as `Asia/Kolkata`.",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "cron",
+          "timezone",
+          "keep",
+          "target"
+        ],
+        "type": "object"
+      },
+      "BackupState": {
+        "anyOf": [
+          {
+            "enum": [
+              "queued",
+              "running",
+              "complete",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where a backup is on its way.",
+        "x-krishiv-open": true
+      },
+      "BackupTarget": {
+        "description": "Where backups can go, by the name the host's settings give it.",
+        "properties": {
+          "name": {
+            "description": "Its name: `install` is the install's own object store.",
+            "type": "string"
+          },
+          "same_machine": {
+            "description": "Whether losing the install's machine loses these backups as well, as the host's settings say.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "same_machine"
+        ],
+        "type": "object"
+      },
+      "BackupTrigger": {
+        "anyOf": [
+          {
+            "enum": [
+              "schedule",
+              "manual",
+              "upgrade"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What asked for a backup.",
+        "x-krishiv-open": true
+      },
       "BeaconBatch": {
         "additionalProperties": false,
         "description": "The console's events.",
@@ -10969,7 +11224,9 @@
               "expired",
               "not_running",
               "low",
-              "very_low"
+              "very_low",
+              "overdue",
+              "kit_outdated"
             ],
             "type": "string"
           },
@@ -12958,6 +13215,7 @@
                   "saved query",
                   "dashboard",
                   "alert",
+                  "backup",
                   "sandbox",
                   "project deployment",
                   "notebook session",
@@ -25055,6 +25313,355 @@
         }
       }
     },
+    "/api/v1/org/system/backup-schedule": {
+      "get": {
+        "operationId": "get_backup_schedule",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSchedule"
+                }
+              }
+            },
+            "description": "The schedule.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: when backups of the install are taken, how many are kept, and the targets the host's settings name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_backup_schedule",
+        "parameters": [
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`).",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupScheduleUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSchedule"
+                }
+              }
+            },
+            "description": "The schedule.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The host has not made the backup keys (`backup_not_set_up`).",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_schedule` or `backup_target_unknown`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: replaces the schedule. `If-Match` is required. `409` `backup_not_set_up` when it is turned on before the host made the backup keys; `422` `invalid_schedule` or `backup_target_unknown` for a value that cannot be used.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/system/backups": {
+      "get": {
+        "operationId": "list_backups",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order requested_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Backup"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The backups.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: the backups of the install, newest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_backup",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backup"
+                }
+              }
+            },
+            "description": "The backup, queued.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`backup_running` or `backup_not_set_up`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`backup_target_unknown`: the host's settings no longer name the schedule's target.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Self-hosted installs only: asks for a backup now, to the schedule's target. The worker on the host takes it; read the list for its progress. `409` `backup_running` with the open one's id in `details.backup_id`, or `backup_not_set_up`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/system/health": {
       "get": {
         "operationId": "get_system_health",
@@ -25098,7 +25705,7 @@
             }
           }
         },
-        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
+        "summary": "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk, backup), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"

@@ -14,6 +14,7 @@
 //! - [`CollectorPart`]: `unavailable`, `not_running`: this release starts no one-machine collector, and a part that
 //!   said `ok` while nothing collects would be the zero OP-1 forbids.
 //! - [`DiskPart`]: the space available to this process under the storage root and the authority folder.
+//! - [`BackupPart`](crate::backup::health::BackupPart): in its own module, beside the backup routes.
 //!
 //! No path, address or error text reaches a report: a `fix` names a setting, a command or a log word.
 
@@ -66,7 +67,7 @@ const FIX_STORAGE_REPLACED: &str = "the folder `KRISHIV_STORAGE_ROOT` names is n
 const FIX_DISK_UNSET: &str =
     "neither `KRISHIV_STORAGE_ROOT` nor `KRISHIV_AUTHORITY_DIR` is set: no folder to read";
 
-fn report(
+pub(crate) fn report(
     name: &str,
     state: HealthState,
     reason: Option<PartReason>,

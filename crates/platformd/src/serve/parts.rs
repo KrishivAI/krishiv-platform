@@ -59,6 +59,7 @@ use super::{
     AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
 };
 use crate::access_mount::access_routes;
+use crate::backup::{health::BackupPart, routes as backup_routes};
 use crate::computes_mount::SetupComputes;
 use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
@@ -221,7 +222,7 @@ pub(super) fn folder_purges(
     (purge_files, temporary_files)
 }
 
-/// Mounts the samples, the install's health, the trash and the catalog's browse routes.
+/// Mounts the samples, the install's health, the backups, the trash and the catalog's browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
@@ -244,8 +245,12 @@ pub(super) fn catalog_routes(
         .part(Arc::new(storage.part))
         .part(Arc::new(SigningKeyPart::new(authority.cloned())))
         .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new(disk_folders)));
+        .part(Arc::new(DiskPart::new(disk_folders)))
+        .part(Arc::new(BackupPart::new(store.clone())));
     let router = mount_system_health(router, &system_health)?;
+    let has_store = config.object_store.is_some();
+    let backups = backup_routes::Backups::new(store.clone(), &config.backup, has_store);
+    let router = backup_routes::mount(router, &backups)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     Ok(mount_browse(router, browse)?)
 }

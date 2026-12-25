@@ -22065,9 +22065,9 @@ export interface operations {
   update_backup_schedule: {
     parameters: {
       query?: never;
-      header?: {
-        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
-        "If-Match"?: string;
+      header: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`). */
+        "If-Match": string;
         /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
         "X-Krishiv-Csrf"?: string;
       };

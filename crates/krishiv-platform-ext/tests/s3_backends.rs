@@ -1638,6 +1638,21 @@ async fn client_keys_stay_out_of_volume_reserved_folders() {
             "{version}"
         );
     }
+    // The installation's backups: no client key, not even a read of one file.
+    for mode in [
+        AccessMode::Read,
+        AccessMode::Write,
+        AccessMode::WriteFiles,
+        AccessMode::DeleteFiles,
+    ] {
+        for path in [
+            "_krishiv_backups/",
+            "_krishiv_backups/i/b/",
+            "_krishiv_backups/i/b/manifest.json",
+        ] {
+            assert!(refused(&at(path, mode, Caller::Client)), "{mode:?} {path}");
+        }
+    }
     // Housekeeping's `maintain` on the reserved folder passes the layout.
     assert!(
         check_caller(&at(
