@@ -51,6 +51,7 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 | `createTable` | `POST /v1/{prefix}/namespaces/{namespace}/tables` | `CREATE TABLE` on the namespace |
 | `registerTable` | `POST /v1/{prefix}/namespaces/{namespace}/register` | `CREATE TABLE` on the namespace; always refused today (below) |
 | `loadTable` | `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `READ` on the table |
+| `loadCredentials` | `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials` | `READ` on the table; for a key that writes, `WRITE` |
 | `updateTable` | `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `WRITE` on the table; for the first commit of a staged create, `CREATE TABLE` on the namespace |
 | `tableExists` | `HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}` | To see the table |
 | `dropTable` | `DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `MANAGE` on the table |
@@ -89,6 +90,9 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
   External tables are not offered yet, so another catalog answers `501` to a create or a register.
 - **Loading a table** takes `snapshots=refs` for only the snapshots a branch or tag points at, and answers `304` to an
   `If-None-Match` that holds the table's current `ETag`.
+- **Storage keys.** For a managed table in an object store, `loadTable` with the header
+  `X-Iceberg-Access-Delegation: vended-credentials`, or `loadCredentials`, gives the client a key for the table's files
+  when the install offers them: [Keys for a table's files](../install.md#keys-for-a-tables-files).
 - **Drops go to the trash.** `dropNamespace` drops an empty namespace only; a namespace that still has tables
   is `409 NamespaceNotEmptyException`. A dropped namespace, managed table or view stays in the trash for 7 days in the
   open edition. Dropping an external table removes only the catalog's rows and never touches its files.
@@ -101,8 +105,8 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 A view is a stored query. The catalog keeps its text as the client sent it and does not run or check it.
 
 - **Names.** Views and tables of a namespace share their names: a create or a rename to a name that either has is
-  `409 AlreadyExistsException`, also when you cannot see the object that has it. A view is in no list of tables, and `loadTable` on its name is `404`; the same
-  holds for a table on the view routes.
+  `409 AlreadyExistsException`, also when you cannot see the object that has it. A view is in no list of tables, and
+  `loadTable` on its name is `404`; the same holds for a table on the view routes.
 - **Whose rights the text runs with.** The property `security` is `definer` (the owner's rights, the default) or
   `invoker` (the reader's). Any other value is `400`. The catalog stores the choice, and an engine has to apply it:
   a client such as Spark or Trino runs the text itself, with the rights of the person who signed in.

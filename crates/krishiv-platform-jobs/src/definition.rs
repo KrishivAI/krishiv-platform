@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::cron::{CronError, Schedule};
-use crate::model::{OverlapPolicy, RunIf, TaskKind};
+use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -20,6 +20,14 @@ pub const MAX_TASKS: usize = 100;
 pub const MAX_RETRIES: u32 = 10;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
+/// The least `min_interval_seconds` of a file trigger, and its default.
+pub const MIN_INTERVAL_SECONDS: u32 = 60;
+/// The most: the events a trigger has not read are kept for a day.
+/// Half of what the outbox keeps an event, so a stop as long as the rest loses nothing.
+pub const MAX_INTERVAL_SECONDS: u32 =
+    (krishiv_platform_store::outbox::KEEP_AT_MOST.as_secs() / 2) as u32;
+/// Longest `glob`.
+pub const MAX_GLOB_CHARS: usize = 256;
 /// Failed scheduled runs in a row that pause a job whose definition names no number.
 pub const PAUSE_AFTER_FAILURES: u32 = 5;
 /// Most failed runs in a row a definition may name: the Sweeper reads that many runs on every pass.
@@ -111,6 +119,47 @@ pub enum TriggerDefinition {
         #[serde(default = "skip")]
         overlap: OverlapPolicy,
     },
+    /// A run of another job of the workspace ended.
+    JobFinished {
+        /// The other job: its id (`job_…`) or its name. A name is looked up when the trigger is saved first; the
+        /// trigger then follows that job, also after a rename, until this field changes or the job is deleted.
+        job: String,
+        /// The final states that start a run.
+        #[serde(default = "succeeded")]
+        states: Vec<RunState>,
+    },
+    /// A file was written through the platform under a volume path. Writes made outside the platform are not seen.
+    FileArrived {
+        /// `/Volumes/<catalog>/<schema>/<volume>[/<folder>]` or `vol://<catalog>.<schema>.<volume>[/<folder>]`.
+        path: String,
+        /// Which files under the folder count: `*` and `?` stay within one folder, `**` crosses folders. Without it,
+        /// every file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        glob: Option<String>,
+        /// The least time between two runs of this trigger; files that arrive sooner start one run later.
+        #[serde(default = "min_interval")]
+        min_interval_seconds: u32,
+    },
+}
+
+impl TriggerDefinition {
+    /// The `kind` as text.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Cron { .. } => "cron",
+            Self::JobFinished { .. } => "job_finished",
+            Self::FileArrived { .. } => "file_arrived",
+        }
+    }
+}
+
+const fn min_interval() -> u32 {
+    MIN_INTERVAL_SECONDS
+}
+
+fn succeeded() -> Vec<RunState> {
+    vec![RunState::Succeeded]
 }
 
 const fn skip() -> OverlapPolicy {
@@ -259,17 +308,70 @@ impl JobDefinition {
             }
         }
         for (i, trigger) in self.triggers.iter().enumerate() {
-            let TriggerDefinition::Cron {
-                expression,
-                time_zone,
-                ..
-            } = trigger;
-            if let Err(e) = Schedule::parse(expression, time_zone) {
-                let field = match e {
-                    CronError::Zone => "time_zone",
-                    _ => "expression",
-                };
-                problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+            match trigger {
+                TriggerDefinition::Cron {
+                    expression,
+                    time_zone,
+                    ..
+                } => {
+                    if let Err(e) = Schedule::parse(expression, time_zone) {
+                        let field = match e {
+                            CronError::Zone => "time_zone",
+                            _ => "expression",
+                        };
+                        problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+                    }
+                }
+                TriggerDefinition::FileArrived {
+                    path,
+                    glob,
+                    min_interval_seconds,
+                } => {
+                    if !path.starts_with("/Volumes/") && !path.starts_with("vol://") {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/path"),
+                            "a volume path (`/Volumes/…`); outside locations cannot be watched yet",
+                        ));
+                    }
+                    if glob
+                        .as_ref()
+                        .is_some_and(|g| g.is_empty() || g.chars().count() > MAX_GLOB_CHARS)
+                    {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/glob"),
+                            format!("1 to {MAX_GLOB_CHARS} characters"),
+                        ));
+                    }
+                    if !(MIN_INTERVAL_SECONDS..=MAX_INTERVAL_SECONDS).contains(min_interval_seconds)
+                    {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/min_interval_seconds"),
+                            format!("{MIN_INTERVAL_SECONDS} to {MAX_INTERVAL_SECONDS}"),
+                        ));
+                    }
+                }
+                TriggerDefinition::JobFinished { job, states } => {
+                    if job.trim().is_empty() {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/job"),
+                            "names the job to follow",
+                        ));
+                    }
+                    if states.is_empty() {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/states"),
+                            "at least one state",
+                        ));
+                    }
+                    for (j, state) in states.iter().enumerate() {
+                        if !state.is_final() || *state == RunState::Skipped {
+                            problems.push(Problem::at(
+                                format!("/triggers/{i}/states/{j}"),
+                                format!("a run does not end `{}`", state.as_str()),
+                            ));
+                        }
+                    }
+                }
             }
         }
         if self
@@ -562,6 +664,67 @@ mod tests {
             ),
         ];
         assert_eq!(problems, want.map(|(p, m)| (p.to_owned(), m.to_owned())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_finished_trigger_reads_with_its_default_and_refuses_what_no_run_ends_in()
+    -> Result<(), serde_json::Error> {
+        let def: JobDefinition = serde_json::from_str(
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}], "triggers": [
+            {"kind": "job_finished", "job": "nightly"},
+            {"kind": "job_finished", "job": " ", "states": []},
+            {"kind": "job_finished", "job": "x", "states": ["failed", "running", "skipped"]}]}"#,
+        )?;
+        assert_eq!(
+            def.triggers[0],
+            TriggerDefinition::JobFinished {
+                job: String::from("nightly"),
+                states: vec![RunState::Succeeded],
+            }
+        );
+        assert_eq!(def.triggers[0].kind(), "job_finished");
+        let found: Vec<_> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            found,
+            [
+                "/triggers/1/job",
+                "/triggers/1/states",
+                "/triggers/2/states/1",
+                "/triggers/2/states/2",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_trigger_reads_with_its_default_and_refuses_an_outside_location()
+    -> Result<(), serde_json::Error> {
+        let def: JobDefinition = serde_json::from_str(
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}], "triggers": [
+            {"kind": "file_arrived", "path": "/Volumes/main/shop/in"},
+            {"kind": "file_arrived", "path": "s3://bucket/in", "glob": "", "min_interval_seconds": 59},
+            {"kind": "file_arrived", "path": "vol://main.shop.in", "min_interval_seconds": 86401}]}"#,
+        )?;
+        assert_eq!(def.triggers[0].kind(), "file_arrived");
+        assert!(matches!(
+            def.triggers[0],
+            TriggerDefinition::FileArrived {
+                glob: None,
+                min_interval_seconds: 60,
+                ..
+            }
+        ));
+        let found: Vec<_> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            found,
+            [
+                "/triggers/1/path",
+                "/triggers/1/glob",
+                "/triggers/1/min_interval_seconds",
+                "/triggers/2/min_interval_seconds",
+            ]
+        );
         Ok(())
     }
 
