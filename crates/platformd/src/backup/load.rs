@@ -104,7 +104,8 @@ pub(super) async fn load<V: Vault + Send + 'static>(
     let facts = match fed {
         Ok(facts) => facts,
         Err(e) => {
-            child.kill().await.map_err(failed)?;
+            // What went wrong with the backup is what the reader needs, also when the child could not be ended.
+            drop(child.kill().await);
             return Err(ServeError::Config(e.to_string()));
         }
     };
