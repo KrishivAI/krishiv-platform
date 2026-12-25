@@ -25,8 +25,8 @@
 //! that worker only. Its marks are made with the install's own key
 //! ([`krishiv_platform_store::install::volume_copy_key`]). Over the object store it also runs the sweep that aborts
 //! uploads left open for a day ([`UploadSweep`]), the one that clears the staging folders ([`StagingSweep`]) and the
-//! one that keeps the old versions of versioned volumes ([`VersionKeeper`]); a folder takes no uploads and keeps no
-//! versions. With a managed storage root it runs the one that clears the table loads' files ([`LoadSweep`]) over either
+//! one that keeps the old versions of versioned volumes ([`VersionKeeper`]) and the one that removes those past the
+//! volume's retention ([`VersionTrim`]); a folder takes no uploads and keeps no versions. With a managed storage root it runs the one that clears the table loads' files ([`LoadSweep`]) over either
 //! store: loads bring their source to that root.
 
 use std::error::Error;
@@ -53,6 +53,9 @@ use krishiv_platform_catalog::volumes::staging_sweep::{
 };
 use krishiv_platform_catalog::volumes::upload_sweep::{self, SweepPass, Unswept, UploadSweep};
 use krishiv_platform_catalog::volumes::uploads::UploadError;
+use krishiv_platform_catalog::volumes::version_trim::{
+    self, TrimError, TrimPass, UntrimmedVolume, VersionTrim,
+};
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::folder::scratch::ScratchFolders;
 use krishiv_platform_ext::storage::{
@@ -293,6 +296,8 @@ pub struct BucketWork<B> {
     staging: StagingSweep<B>,
     /// The keeper of old versions.
     versions: VersionKeeper<B>,
+    /// The trim of versions past their retention.
+    trim: VersionTrim<B>,
     /// The sweep of the table loads' files; `None` without a managed storage root.
     loads: Option<Box<LoadSweep<B>>>,
     /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
@@ -327,6 +332,12 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             Arc::clone(&backend),
             Uuid::new_v4(),
         );
+        let trim = VersionTrim::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::clone(&backend),
+            Uuid::new_v4(),
+        );
         let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
         let (router, copies) = over(backend, keys, router, store)?;
         let work = Self {
@@ -334,6 +345,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             sweep,
             staging,
             versions,
+            trim,
             loads,
             to_make,
         };
@@ -345,6 +357,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
         self.sweep.start().await?;
         self.staging.start().await?;
         self.versions.start().await?;
+        self.trim.start().await?;
         match &self.loads {
             Some(loads) => loads.start().await,
             None => Ok(()),
@@ -371,6 +384,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             () = self.sweep.run(report_sweep) => {}
             () = self.staging.run(report_staging) => {}
             () = self.versions.run(report_keeper) => {}
+            () = self.trim.run(report_trim) => {}
             () = loading => {}
             () = making => {}
         }
@@ -593,6 +607,48 @@ fn report_keeper(pass: Result<KeeperPass, StoreError>) {
     match driver {
         Some(driver) => log_error(EVENT, Some(&text), driver),
         None => log(EVENT, &text),
+    }
+}
+
+/// Logs what went wrong in a pass of the version trim: one line for all its volumes.
+fn report_trim(pass: Result<TrimPass, StoreError>) {
+    const EVENT: &str = "volume_versions_not_trimmed";
+    let pass = match pass {
+        Err(e) => return log_error("volume_version_trim_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.untrimmed.first() else {
+        return;
+    };
+    let (text, driver) = not_trimmed(&pass.untrimmed, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
+/// What to say of the volumes not wholly trimmed.
+fn not_trimmed<'a>(
+    all: &[UntrimmedVolume],
+    first: &'a UntrimmedVolume,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "volumes left: {}, the first is volume {} workspace {}",
+        all.len(),
+        first.volume_id,
+        first.workspace_id
+    );
+    match &first.error {
+        Some(TrimError::Store(e)) => (context, Some(e)),
+        Some(TrimError::Db(e)) => (context, Some(e)),
+        None => (
+            format!(
+                "{context}: the store did not delete {} of its versions, next try in {} h",
+                first.failed,
+                version_trim::PERIOD.as_hours()
+            ),
+            None,
+        ),
     }
 }
 

@@ -29,6 +29,7 @@ mod sweep_lease;
 pub mod upload_route;
 pub mod upload_sweep;
 pub mod uploads;
+pub mod version_trim;
 pub mod versions;
 pub mod versions_route;
 
