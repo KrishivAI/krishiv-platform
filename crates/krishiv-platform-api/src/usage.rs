@@ -287,9 +287,8 @@ impl Group {
     }
 }
 
-/// The kinds of task whose queries carry their job. The platform writes that for an SQL task's queries already; `sql`
-/// comes into this list with the engine release that opens and closes a session by its id (E-q), since no SQL task reaches an engine before.
-const METERED_TASK_KINDS: &[&str] = &[];
+/// The kinds of task whose queries carry their job: the platform writes the job on an SQL task's statements.
+const METERED_TASK_KINDS: &[&str] = &["sql"];
 
 /// Which work has its job on its time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -367,7 +366,7 @@ fn rfc3339<S: Serializer>(at: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
 
 fn bad(field: &str, problem: impl Into<String>) -> ApiError {
     ApiError::invalid_fields(
-        "The request has a bad field.",
+        "A field of the request is not accepted; `details` says which.",
         vec![FieldProblem {
             field: field.to_owned(),
             problem: problem.into(),
@@ -625,7 +624,7 @@ fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
 fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts [`GET_USAGE`] on `router`, answered from `usage`. The router needs the access check

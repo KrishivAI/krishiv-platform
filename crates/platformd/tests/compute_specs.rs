@@ -28,10 +28,10 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::fake::{self, Admin};
 use krishiv_platform_identity::authority::{Authority, ISSUER_LIFE, LOCK_WAIT};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::AdminTrust;
+use krishiv_platform_types::{AdminTrust, ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
-    ADMIN_TRUST, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
-    admin_tls,
+    ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine,
+    PlatformSpecs, admin_tls,
 };
 use platformd::install_authority::ProgramCertificates;
 use serde_json::{Map, Value};
@@ -202,6 +202,19 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
         keys.contains(&"krishiv.auth.clientCertificates"),
         "{keys:?}"
     );
+    assert_eq!(keys.iter().filter(|k| **k == COMPUTE_ID_KEY).count(), 1);
+    // The compute's name, which its query events carry: records ingest takes no other.
+    let name = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        ComputeId::from_uuid(key.compute_id)
+    );
+    assert!(
+        spec.engine_config
+            .contains(&(COMPUTE_ID_KEY.to_owned(), name)),
+        "{:?}",
+        spec.engine_config
+    );
     assert!(
         !keys.contains(&MEMBER_ID_KEY),
         "an engine without CM-E1 refuses the key"
@@ -335,10 +348,15 @@ async fn a_member_is_configured_with_the_trust_its_row_records() -> TestResult {
     ] {
         let mut row = member(Uuid::new_v4(), None, None);
         row.admin_trust = recorded;
-        let spec = specs
-            .member_spec(&key(), &compute(local::KIND), &row)
-            .await?;
+        let key = key();
+        let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
         let mut expected = certificates.authority().member_trust(configured).settings;
+        let name = format!(
+            "{}/{}",
+            WorkspaceId::from_uuid(key.workspace_id),
+            ComputeId::from_uuid(key.compute_id)
+        );
+        expected.push((COMPUTE_ID_KEY.to_owned(), name));
         expected.sort();
         assert_eq!(spec.engine_config, expected, "{recorded:?}");
     }

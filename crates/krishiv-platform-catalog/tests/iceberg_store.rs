@@ -499,7 +499,7 @@ async fn a_list_reads_in_bounded_rounds() -> TestResult {
     assert!(page.items.is_empty() && page.truncated, "the case at hand");
     let reads = Children::Only {
         ids: vec![last, Uuid::new_v4()],
-        owner: me,
+        owner: Some(me),
     };
     let page = store::list_schemas(&mut tx, w.catalog, None, 10, &reads, &mine).await?;
     let names: Vec<_> = page.items.iter().map(|s| s.name.as_str()).collect();
@@ -560,9 +560,12 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
 
     let stranger = Uuid::new_v4();
     for (ids, owner, listed) in [
-        (vec![external], stranger, vec!["ext"]),
-        (Vec::new(), stranger, Vec::new()),
-        (Vec::new(), w.owner, vec!["ext", "orders"]),
+        (vec![external], Some(stranger), vec!["ext"]),
+        (Vec::new(), Some(stranger), Vec::new()),
+        (Vec::new(), Some(w.owner), vec!["ext", "orders"]),
+        // An agent: no owner is named, and that matches no row.
+        (vec![external], None, vec!["ext"]),
+        (Vec::new(), None, Vec::new()),
     ] {
         let reads = Children::Only { ids, owner };
         let page = store::list_tables(&mut tx, sales.id, None, None, 10, &reads, &all).await?;
@@ -934,7 +937,26 @@ async fn a_filtered_list_reads_by_id_and_by_owner() -> TestResult {
     .bind(Uuid::new_v4())
     .fetch_all(&mut *tx)
     .await?;
-    for (index, plan) in [("schemas_owner", schemas), ("objects_owner", tables)] {
+    let mut plans = vec![("schemas_owner", schemas), ("objects_owner", tables)];
+    // The lists of the browse API.
+    for (index, sql, parent) in [
+        ("schemas_owner", browse::LIST_ONLY_SCHEMAS, w.catalog),
+        ("objects_owner", browse::LIST_ONLY_OBJECTS, schema),
+    ] {
+        let plan = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+            .bind(parent)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<Uuid>)
+            .bind(1_001_i64)
+            .bind(&ids)
+            .bind(Uuid::new_v4())
+            .bind(Vec::<String>::new())
+            .fetch_all(&mut *tx)
+            .await?;
+        plans.push((index, plan));
+    }
+    for (index, plan) in plans {
         let plan = plan.join("\n");
         assert!(plan.contains(index), "{index} is not used:\n{plan}");
     }

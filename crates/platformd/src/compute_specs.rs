@@ -23,6 +23,7 @@
 //!   member's host), with the program certificate the member takes ([`admin_tls`]).
 
 use krishiv_platform_agent::limits::{BudgetPeriod, Limits as AgentLimits, capped, with_agents};
+use krishiv_platform_api::workspace_token::compute_name;
 use krishiv_platform_compute_kubernetes::backend::{self as kubernetes, ADMIN_PORT};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -48,7 +49,7 @@ use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_identity::authority::{AdminTrust, Authority, Issued, StatementsCertificate};
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
+use krishiv_platform_types::{ComputeId, PlatformId as _, ServicePrincipalId, WorkspaceId};
 use serde_json::Value;
 use sqlx::Row as _;
 
@@ -63,6 +64,11 @@ pub const ADMIN_TRUST: AdminTrust = AdminTrust::Both;
 
 /// The engine setting that names the member (engine need CM-E1).
 pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
+
+/// The engine setting that names the member's compute (engine 0.3.0, so every engine a member can run takes it): what
+/// every query event calls the compute. Without it an engine writes its host's name, and records ingest refuses events
+/// that name another compute.
+pub const COMPUTE_ID_KEY: &str = "krishiv.compute.id";
 
 /// The engine every member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,19 +314,28 @@ impl PlatformSpecs {
         })
     }
 
-    /// The engine configuration of member `member`, whose row records `trust`: the client-certificate settings of that
-    /// trust and, when the engine takes it, the member id. Sorted by key.
+    /// The engine configuration of member `member` of the compute `key`, whose row records `trust`: the
+    /// client-certificate settings of that trust, the compute's name and, when the engine takes it, the member id.
+    /// Sorted by key.
     ///
     /// The row may be from another release than this `platformd`, so the settings come from it and not from
     /// [`ADMIN_TRUST`]: [`admin_tls`] picks the certificate from the same record. A row without one is managed with the
     /// statements certificate, which an engine takes on its admin service under [`AdminTrust::Both`].
     fn engine_config(
         &self,
+        key: &ComputeKey,
         member: MemberId,
         trust: Option<AdminTrust>,
     ) -> Result<Vec<(String, String)>, BackendError> {
         let trust = trust.unwrap_or(AdminTrust::Both);
         let mut config = self.authority().member_trust(trust).settings;
+        config.push((
+            COMPUTE_ID_KEY.to_owned(),
+            compute_name(
+                WorkspaceId::from_uuid(key.workspace_id),
+                ComputeId::from_uuid(key.compute_id),
+            ),
+        ));
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
@@ -580,7 +595,7 @@ impl Specs for PlatformSpecs {
             .get(&member.size)
             .map_err(|e| invalid(format!("size {:?}: {e}", member.size)))?;
         let id = MemberId(member.id);
-        let mut engine_config = self.engine_config(id, member.admin_trust)?;
+        let mut engine_config = self.engine_config(key, id, member.admin_trust)?;
         engine_config.extend(self.catalog_config(key, member).await?);
         engine_config.sort();
         Ok(MemberSpec {

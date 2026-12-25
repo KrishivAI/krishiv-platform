@@ -138,3 +138,37 @@ pub async fn without(
     .fetch_all(conn)
     .await
 }
+
+/// How many names the sentence of a change that locks admins out holds; `details.admins` has them all.
+const NAMED_ADMINS: usize = 3;
+
+/// The sentence of a refused change that would lock the named admins out:
+/// "2 organization admins could no longer sign in: Asha, Ravi."
+#[must_use]
+pub fn locked_out<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let count = names.len();
+    let named = names.take(NAMED_ADMINS).collect::<Vec<_>>().join(", ");
+    let more = match count.saturating_sub(NAMED_ADMINS) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let unit = if count == 1 { "admin" } else { "admins" };
+    format!("{count} organization {unit} could no longer sign in: {named}{more}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::locked_out;
+
+    #[test]
+    fn a_change_that_locks_admins_out_names_the_first_three() {
+        assert_eq!(
+            locked_out(["Asha"].into_iter()),
+            "1 organization admin could no longer sign in: Asha."
+        );
+        assert_eq!(
+            locked_out(["Asha", "Ravi", "Dana", "Lee", "Kim"].into_iter()),
+            "5 organization admins could no longer sign in: Asha, Ravi, Dana and 2 more."
+        );
+    }
+}
