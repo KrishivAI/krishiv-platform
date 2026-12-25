@@ -6,6 +6,9 @@ import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
 import { endText } from "./ends.ts";
 import { roleWord, type ChainLink, type Grant, type ObjectGrants } from "./model.ts";
+import { nameOf } from "./members.ts";
+
+export { nameOf };
 
 /**
  * An object reference, `<kind>/<id>`, from what a person typed: a name without a kind is a catalog (`main`), a schema
@@ -48,9 +51,6 @@ export function sourceWord(source: Grant["source"]): string {
   if (typeof source === "object" && "role" in source) return m.sourceRole({ role: roleWord(source.role) });
   return m.sourceOther();
 }
-
-/** A principal's name where the answer carries one, else its id. */
-export const nameOf = (p: { id: string; name?: string | undefined }): string => p.name ?? p.id;
 
 /** What a warning about a grant on `object` says. */
 export function warningText(w: ObjectGrants["warnings"][number], object: string): string {

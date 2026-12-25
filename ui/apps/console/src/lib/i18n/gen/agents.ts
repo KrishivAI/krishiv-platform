@@ -99,8 +99,6 @@ export const suspendedPlain = (): string => msg("agents", "suspendedPlain", "Sus
 export const suspendedReason = (values: { reason: string | number }): string => msg("agents", "suspendedReason", "Reason: {reason}", values);
 export const tokensEnd = (values: { time: string | number }): string => msg("agents", "tokensEnd", "A compute may still take a token it holds until {time}.", values);
 export const history = (): string => msg("agents", "history", "History");
-export const historyBody = (): string => msg("agents", "historyBody", "Who created, changed, suspended or resumed this agent in the last 30 days.");
-export const historyOpen = (): string => msg("agents", "historyOpen", "Open in the audit log");
 export const credentials = (): string => msg("agents", "credentials", "Credentials");
 export const credentialsIntro = (): string => msg("agents", "credentialsIntro", "The agent trades a credential for short tokens. Two can live at once, so you can replace one without a gap.");
 export const credentialsLabel = (values: { name: string | number }): string => msg("agents", "credentialsLabel", "Credentials of {name}", values);

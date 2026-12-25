@@ -8,7 +8,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { kindWord, membersQuery, nameOf, rolesQuery } from "#lib/access/model.ts";
+  import { kindWord, membersQuery, nameOf, rolesQuery } from "#lib/access/members.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { badgeClass, stateView } from "#lib/computes/model.ts";
@@ -29,9 +29,8 @@
   import { keys } from "#lib/query.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Field from "#lib/ui/Field.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -68,7 +67,7 @@
   let nameError = $state("");
   let stale = $state(false);
   // Each opening of the form has its own number; a save carries the one it was sent from.
-  let opened = 0;
+  let opened = $state(0);
   type Rename = { workspace: Workspace; name: string; form: number };
   const rename = createMutation(() => ({
     mutationFn: async ({ workspace, name }: Rename) =>
@@ -122,6 +121,7 @@
     rename.isError ? workspaceNameRefusal(rename.error, rename.variables?.name ?? "") : undefined,
   );
 
+  const forms = () => import("#lib/ui/forms.ts");
   function openRename() {
     if (!w) return;
     base = w;
@@ -270,30 +270,36 @@
       </section>
     {/if}
 
-    <FormDialog
-      bind:open={renaming}
-      title={m.rename()}
-      action={m.save()}
-      busy={rename.isPending}
-      onsubmit={submitRename}
-    >
-      {#snippet notice()}
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: w.name })}
-          </div>
-        {:else if refused}
-          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-      {/snippet}
-      <Field label={m.nameLabel()} hint={m.nameHint()} help={m.nameHelp()} error={nameError}>
-        {#snippet control(at)}
-          <input class="k-input" {...at} bind:value={newName} autocomplete="off" spellcheck="false" />
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={renaming}
+            title={m.rename()}
+            action={m.save()}
+            busy={rename.isPending}
+            onsubmit={submitRename}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />{m.renameStale({ name: w.name })}
+                </div>
+              {:else if refused}
+                <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
+              {:else if rename.isError}
+                <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+              {/if}
+            {/snippet}
+            <ui.Field label={m.nameLabel()} hint={m.nameHint()} help={m.nameHelp()} error={nameError}>
+              {#snippet control(at)}
+                <input class="k-input" {...at} bind:value={newName} autocomplete="off" spellcheck="false" />
+              {/snippet}
+            </ui.Field>
+          </ui.FormDialog>
         {/snippet}
-      </Field>
-    </FormDialog>
+      </Lazy>{/if}
   {/if}
 </div>
 

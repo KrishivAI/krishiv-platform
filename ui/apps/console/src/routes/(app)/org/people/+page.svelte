@@ -14,7 +14,6 @@
   import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/people.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -52,9 +51,8 @@
   import { teamsQuery } from "#lib/teams/query.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Field from "#lib/ui/Field.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -85,6 +83,8 @@
   // Invite: one request per person, in order, so each answer is that person's own (an address already in the
   // organization fails alone); every link is shown once.
   let formOpen = $state(false);
+  let formUsed = $state(false);
+  const forms = () => import("#lib/ui/forms.ts");
   let lines = $state("");
   let linesError = $state("");
   const parsed = $derived(parseLines(lines));
@@ -207,6 +207,7 @@
     done = "";
     add.reset();
     linesError = "";
+    formUsed = true;
     formOpen = true;
   }
 
@@ -241,6 +242,7 @@
   // Suspend asks once, naming the person; Restore does not (it only gives back what Suspend took).
   let suspending = $state<Person | undefined>();
   let suspendOpen = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   let done = $state("");
   let actionError = $state<{ name: string; error: unknown } | undefined>();
   // Resend voids the earlier invitation and shows the new link once, in the same callout as an Add's links.
@@ -517,95 +519,106 @@
 
 {#if suspending}
   {@const p = suspending}
-  <Confirm
-    bind:open={suspendOpen}
-    title={m.suspendTitle({ name: p.name })}
-    action={m.suspend()}
-    danger
-    busy={change.isPending}
-    onconfirm={() => change.mutate({ person: p, to: "suspend" })}
-  >
-    <p>{m.suspendBody({ name: p.name })}</p>
-  </Confirm>
+  <!-- Loaded when the question is first asked. -->
+  <Lazy load={confirm}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={suspendOpen}
+        title={m.suspendTitle({ name: p.name })}
+        action={m.suspend()}
+        danger
+        busy={change.isPending}
+        onconfirm={() => change.mutate({ person: p, to: "suspend" })}
+      >
+        <p>{m.suspendBody({ name: p.name })}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}
 
-<FormDialog
-  bind:open={formOpen}
-  title={m.formTitle()}
-  action={add.isPending
-    ? m.adding({ done: progress, count: add.variables?.people.length ?? 0 })
-    : parsed.people.length > 0
-      ? m.add({ count: parsed.people.length })
-      : m.formTitle()}
-  busy={add.isPending || change.isPending}
-  locked={add.isPending}
-  onsubmit={submit}
->
-  <Field label={m.lines()} help={m.linesHelp({ count: MAX_LINES })} error={linesError}>
-    {#snippet control(at)}
-      <textarea
-        class="k-textarea mono"
-        rows="5"
-        {...at}
-        bind:value={lines}
-        autocomplete="off"
-        spellcheck="false"
-        placeholder={EXAMPLE}></textarea>
+{#if formUsed}
+  <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+  <Lazy load={forms}>
+    {#snippet children(ui)}
+      <ui.FormDialog
+        bind:open={formOpen}
+        title={m.formTitle()}
+        action={add.isPending
+          ? m.adding({ done: progress, count: add.variables?.people.length ?? 0 })
+          : parsed.people.length > 0
+            ? m.add({ count: parsed.people.length })
+            : m.formTitle()}
+        busy={add.isPending || change.isPending}
+        locked={add.isPending}
+        onsubmit={submit}
+      >
+        <ui.Field label={m.lines()} help={m.linesHelp({ count: MAX_LINES })} error={linesError}>
+          {#snippet control(at)}
+            <textarea
+              class="k-textarea mono"
+              rows="5"
+              {...at}
+              bind:value={lines}
+              autocomplete="off"
+              spellcheck="false"
+              placeholder={EXAMPLE}></textarea>
+          {/snippet}
+        </ui.Field>
+        {#if linesError && parsed.errors.length > 0}
+          <ul class="p-line-errors">
+            {#each parsed.errors as e (e.line)}
+              <li>{m.lineError({ line: e.line, text: e.text, reason: e.reason })}</li>
+            {/each}
+          </ul>
+        {/if}
+        <details class="p-more">
+          <summary>{m.moreOptions()} <span class="muted">{joinSet.join(" · ")}</span></summary>
+          <div class="stack">
+            <fieldset class="k-field">
+              <legend>{m.addTeams()}</legend>
+              {#if teamList.isError}
+                <ErrorState read error={teamList.error} />
+              {:else if teamList.isPending}
+                <Loading />
+              {:else if teamList.data.length === 0}
+                <p class="muted">{m.addTeamsNone()}</p>
+              {:else}
+                <div class="p-join-teams">
+                  {#each teamList.data as t (t.id)}
+                    <label class="k-check"><input type="checkbox" value={t.id} bind:group={joinTeams} />{t.name}</label>
+                  {/each}
+                </div>
+              {/if}
+            </fieldset>
+            <div class="p-join-ws">
+              <div class="k-field">
+                <label for="{id}-ws">{m.addWorkspace()}</label>
+                <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
+                  <option value="">{m.addWorkspaceNone()}</option>
+                  {#each wsChoices as w (w.id)}
+                    <option value={w.id}>{w.name}</option>
+                  {/each}
+                </select>
+                {#if myRow.isError}
+                  <ErrorState error={myRow.error} />
+                {/if}
+              </div>
+              {#if joinWs !== ""}
+                <div class="k-field">
+                  <label for="{id}-role">{m.addRole()}</label>
+                  <select id="{id}-role" class="k-select" bind:value={joinRole}>
+                    {#each ADD_ROLES as r (r)}
+                      <option value={r}>{addRoleWord(r)}</option>
+                    {/each}
+                  </select>
+                </div>
+              {/if}
+            </div>
+          </div>
+        </details>
+        {#snippet notice()}
+          {#if add.isError}<ErrorState error={add.error} />{/if}
+        {/snippet}
+      </ui.FormDialog>
     {/snippet}
-  </Field>
-  {#if linesError && parsed.errors.length > 0}
-    <ul class="p-line-errors">
-      {#each parsed.errors as e (e.line)}
-        <li>{m.lineError({ line: e.line, text: e.text, reason: e.reason })}</li>
-      {/each}
-    </ul>
-  {/if}
-  <details class="p-more">
-    <summary>{m.moreOptions()} <span class="muted">{joinSet.join(" · ")}</span></summary>
-    <div class="stack">
-      <fieldset class="k-field">
-        <legend>{m.addTeams()}</legend>
-        {#if teamList.isError}
-          <ErrorState read error={teamList.error} />
-        {:else if teamList.isPending}
-          <Loading />
-        {:else if teamList.data.length === 0}
-          <p class="muted">{m.addTeamsNone()}</p>
-        {:else}
-          <div class="p-join-teams">
-            {#each teamList.data as t (t.id)}
-              <label class="k-check"><input type="checkbox" value={t.id} bind:group={joinTeams} />{t.name}</label>
-            {/each}
-          </div>
-        {/if}
-      </fieldset>
-      <div class="p-join-ws">
-        <div class="k-field">
-          <label for="{id}-ws">{m.addWorkspace()}</label>
-          <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
-            <option value="">{m.addWorkspaceNone()}</option>
-            {#each wsChoices as w (w.id)}
-              <option value={w.id}>{w.name}</option>
-            {/each}
-          </select>
-          {#if myRow.isError}
-            <ErrorState error={myRow.error} />
-          {/if}
-        </div>
-        {#if joinWs !== ""}
-          <div class="k-field">
-            <label for="{id}-role">{m.addRole()}</label>
-            <select id="{id}-role" class="k-select" bind:value={joinRole}>
-              {#each ADD_ROLES as r (r)}
-                <option value={r}>{addRoleWord(r)}</option>
-              {/each}
-            </select>
-          </div>
-        {/if}
-      </div>
-    </div>
-  </details>
-  {#snippet notice()}
-    {#if add.isError}<ErrorState error={add.error} />{/if}
-  {/snippet}
-</FormDialog>
+  </Lazy>{/if}

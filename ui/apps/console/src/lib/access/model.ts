@@ -6,9 +6,10 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
+import type { Member, RoleBinding } from "./members.ts";
 
-export type Member = components["schemas"]["Member"];
-export type RoleBinding = components["schemas"]["RoleBinding"];
+export { kindWord, membersQuery, nameOf, rolesQuery, type Member, type RoleBinding } from "./members.ts";
+
 export type Grant = components["schemas"]["Grant"];
 export type ObjectGrants = components["schemas"]["ObjectGrants"];
 export type ChainLink = components["schemas"]["ChainLink"];
@@ -98,15 +99,6 @@ export function addable<T extends { id: string }>(all: readonly T[], members: re
   return all.filter((p) => !there.has(p.id));
 }
 
-/** A principal's kind as the page says it; one the console does not know yet as the server wrote it. */
-export function kindWord(kind: string): string {
-  if (kind === "person") return m.kindPerson();
-  if (kind === "team") return m.kindTeam();
-  if (kind === "service_principal") return m.kindServicePrincipal();
-  if (kind === "agent") return m.kindAgent();
-  return kind;
-}
-
 /** A role as the page says it; "" is a member without one, an unknown word as the server wrote it. */
 export function roleWord(role: string): string {
   if (role === "") return m.roleNone();
@@ -116,25 +108,6 @@ export function roleWord(role: string): string {
   if (role === "org_admin") return m.roleOrgAdmin();
   return role;
 }
-
-/** Every member of the workspace: the pickers need the whole list. */
-export const membersQuery = (ws: string) => ({
-  queryKey: keys.accessMembers(ws),
-  queryFn: async () => {
-    const items: Member[] = [];
-    let page_token: string | undefined;
-    do {
-      const page = body(
-        await api.GET("/api/v1/w/{ws}/members", {
-          params: { path: { ws }, query: { page_size: 1000, page_token } },
-        }),
-      );
-      items.push(...page.items);
-      page_token = page.next_page_token;
-    } while (page_token);
-    return items;
-  },
-});
 
 /** One list's members, a page at a time, found by the start of a name or an address. Under the members' key, so a
  * change of a membership reads it again. */
@@ -156,23 +129,4 @@ export const memberPagesQuery = (ws: string, who: Who, search: string) => ({
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
-});
-
-/** Every role bound in the workspace. */
-export const rolesQuery = (ws: string) => ({
-  queryKey: keys.accessRoles(ws),
-  queryFn: async () => {
-    const items: RoleBinding[] = [];
-    let page_token: string | undefined;
-    do {
-      const page = body(
-        await api.GET("/api/v1/w/{ws}/role-bindings", {
-          params: { path: { ws }, query: { page_size: 1000, page_token } },
-        }),
-      );
-      items.push(...page.items);
-      page_token = page.next_page_token;
-    } while (page_token);
-    return items;
-  },
 });

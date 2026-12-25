@@ -13,7 +13,6 @@
   import { untrack } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/serviceprincipals.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
@@ -35,8 +34,6 @@
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
   import Tokens from "#lib/tokens/Tokens.svelte";
-  import TextField from "#lib/agents/TextField.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -69,7 +66,8 @@
   let nameError = $state("");
   let stale = $state(false);
   // Each opening of the form has its own number; a save carries the one it was sent from.
-  let opened = 0;
+  let opened = $state(0);
+  const forms = () => import("#lib/ui/forms.ts");
   type Rename = { one: ServicePrincipal; name: string; form: number };
   const rename = createMutation(() => ({
     mutationFn: async ({ one, name }: Rename) =>
@@ -132,6 +130,9 @@
 
   // Delete asks once; a 412 (changed since read) says so and reads it again.
   let deleteOpen = $state(false);
+  // Delete or Suspend was asked once: their dialogs are loaded then.
+  let asked = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   let deleteStale = $state(false);
   const remove = createMutation(() => ({
     mutationFn: async (one: ServicePrincipal) => {
@@ -261,7 +262,16 @@
             {m.reactivate()}
           </button>
         {:else}
-          <button class="k-btn" disabled={change.isPending} onclick={() => (suspendOpen = true)}>{m.suspend()}</button>
+          <button
+            class="k-btn"
+            disabled={change.isPending}
+            onclick={() => {
+              asked = true;
+              suspendOpen = true;
+            }}
+          >
+            {m.suspend()}
+          </button>
         {/if}
         <MoreMenu name={s.name}>
           {#snippet items(close)}
@@ -272,6 +282,7 @@
               disabled={remove.isPending}
               onclick={() => {
                 close();
+                asked = true;
                 deleteOpen = true;
               }}
             >
@@ -353,46 +364,60 @@
       {/key}
     {/if}
 
-    <FormDialog
-      bind:open={renaming}
-      title={m.rename()}
-      action={rename.isPending ? m.saving() : m.save()}
-      busy={rename.isPending}
-      onsubmit={submitRename}
-    >
-      {#snippet notice()}
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: s.name })}
-          </div>
-        {:else if renameRefused}
-          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-      {/snippet}
-      <TextField bind:value={newName} label={m.renameLabel()} help={m.nameHelp()} error={nameError} />
-    </FormDialog>
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={renaming}
+            title={m.rename()}
+            action={rename.isPending ? m.saving() : m.save()}
+            busy={rename.isPending}
+            onsubmit={submitRename}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />{m.renameStale({ name: s.name })}
+                </div>
+              {:else if renameRefused}
+                <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
+              {:else if rename.isError}
+                <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+              {/if}
+            {/snippet}
+            <ui.Field label={m.renameLabel()} help={m.nameHelp()} error={nameError}>
+              {#snippet control(at)}<input class="k-input" {...at} bind:value={newName} autocomplete="off" />{/snippet}
+            </ui.Field>
+          </ui.FormDialog>
+        {/snippet}
+      </Lazy>{/if}
 
-    <Confirm
-      bind:open={deleteOpen}
-      title={m.deleteTitle({ name: s.name })}
-      action={m.deleteOne()}
-      danger
-      busy={remove.isPending}
-      onconfirm={() => remove.mutate(s)}
-    >
-      <p>{m.deleteBody()}</p>
-    </Confirm>
-    <Confirm
-      bind:open={suspendOpen}
-      title={m.suspendTitle({ name: s.name })}
-      action={m.suspend()}
-      danger
-      busy={change.isPending}
-      onconfirm={() => change.mutate({ one: s, suspend: true })}
-    >
-      <p>{m.suspendBody()}</p>
-    </Confirm>
+    {#if asked}
+      <!-- Loaded when one of them is first asked. -->
+      <Lazy load={confirm}>
+        {#snippet children(Confirm)}
+          <Confirm
+            bind:open={deleteOpen}
+            title={m.deleteTitle({ name: s.name })}
+            action={m.deleteOne()}
+            danger
+            busy={remove.isPending}
+            onconfirm={() => remove.mutate(s)}
+          >
+            <p>{m.deleteBody()}</p>
+          </Confirm>
+          <Confirm
+            bind:open={suspendOpen}
+            title={m.suspendTitle({ name: s.name })}
+            action={m.suspend()}
+            danger
+            busy={change.isPending}
+            onconfirm={() => change.mutate({ one: s, suspend: true })}
+          >
+            <p>{m.suspendBody()}</p>
+          </Confirm>
+        {/snippet}
+      </Lazy>{/if}
   {/if}
 </div>

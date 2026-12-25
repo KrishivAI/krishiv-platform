@@ -13,12 +13,12 @@
   import { ApiError } from "#lib/api/client.ts";
   import { keys } from "#lib/query.ts";
   import { SECRET } from "#lib/api/secret.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import {
     canText,
@@ -148,6 +148,7 @@
   // Revoke: asks once, naming the token.
   let revoking = $state<Token | undefined>();
   let revokeOpen = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   let revokedName = $state("");
   let revokeError = $state<{ name: string; error: unknown } | undefined>();
   const revoke = createMutation(() => ({
@@ -318,14 +319,19 @@
 
 {#if revoking}
   {@const t = revoking}
-  <Confirm
-    bind:open={revokeOpen}
-    title={m.revokeTitle({ name: t.name })}
-    action={m.revoke()}
-    danger
-    busy={revoke.isPending}
-    onconfirm={() => revoke.mutate(t)}
-  >
-    <p>{m.revokeBody()}</p>
-  </Confirm>
+  <!-- Loaded when the question is first asked. -->
+  <Lazy load={confirm}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={revokeOpen}
+        title={m.revokeTitle({ name: t.name })}
+        action={m.revoke()}
+        danger
+        busy={revoke.isPending}
+        onconfirm={() => revoke.mutate(t)}
+      >
+        <p>{m.revokeBody()}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}

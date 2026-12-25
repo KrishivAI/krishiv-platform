@@ -98,8 +98,6 @@
   "suspendedReason": "Reason: {reason}",
   "tokensEnd": "A compute may still take a token it holds until {time}.",
   "history": "History",
-  "historyBody": "Who created, changed, suspended or resumed this agent in the last 30 days.",
-  "historyOpen": "Open in the audit log",
   "credentials": "Credentials",
   "credentialsIntro": "The agent trades a credential for short tokens. Two can live at once, so you can replace one without a gap.",
   "credentialsLabel": "Credentials of {name}",

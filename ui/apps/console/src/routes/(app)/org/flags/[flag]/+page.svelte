@@ -10,7 +10,7 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import EndField from "#lib/access/EndField.svelte";
+  import type EndField from "#lib/access/EndField.svelte";
   import { ended, endText } from "#lib/access/ends.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
@@ -41,8 +41,6 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Field from "#lib/ui/Field.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -229,6 +227,10 @@
   // The flag as it was when the question was asked: a change made while it is open is refused, not written over.
   let asked = $state<Flag | undefined>();
   const confirm = () => import("#lib/computes/Confirm.svelte");
+  const forms = async () => {
+    const [ui, end] = await Promise.all([import("#lib/ui/forms.ts"), import("#lib/access/EndField.svelte")]);
+    return { default: { ...ui.default, EndField: end.default } };
+  };
 
   function act(flag: Flag | undefined, change: Change, said: string) {
     archiving = removing = clearing = false;
@@ -467,58 +469,64 @@
       {/if}
     </section>
 
-    <FormDialog
-      bind:open={() => form?.kind === "edit", (on) => shown("edit", on)}
-      title={m.edit()}
-      action={m.save()}
-      busy={write.isPending}
-      onsubmit={submit}
-    >
-      {#snippet notice()}{@render problem(f)}{/snippet}
-      <Field label={m.defaultValue()} help={m.defaultHelp()}>
-        {#snippet control(at)}
-          <select class="k-select" {...at} bind:value={chosen}>
-            <option value={null}>{m.asShipped({ value: shipped })}</option>
-            {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-          </select>
-        {/snippet}
-      </Field>
-      <Field label={m.description()} help={m.descriptionHelp()} error={descriptionError}>
-        {#snippet control(at)}
-          <textarea class="k-input" rows="3" {...at} bind:value={description}></textarea>
-        {/snippet}
-      </Field>
-    </FormDialog>
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={() => form?.kind === "edit", (on) => shown("edit", on)}
+            title={m.edit()}
+            action={m.save()}
+            busy={write.isPending}
+            onsubmit={submit}
+          >
+            {#snippet notice()}{@render problem(f)}{/snippet}
+            <ui.Field label={m.defaultValue()} help={m.defaultHelp()}>
+              {#snippet control(at)}
+                <select class="k-select" {...at} bind:value={chosen}>
+                  <option value={null}>{m.asShipped({ value: shipped })}</option>
+                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                </select>
+              {/snippet}
+            </ui.Field>
+            <ui.Field label={m.description()} help={m.descriptionHelp()} error={descriptionError}>
+              {#snippet control(at)}
+                <textarea class="k-input" rows="3" {...at} bind:value={description}></textarea>
+              {/snippet}
+            </ui.Field>
+          </ui.FormDialog>
 
-    {@const rule = form?.kind === "rule" ? form.rule : undefined}
-    <FormDialog
-      bind:open={() => form?.kind === "rule", (on) => shown("rule", on)}
-      title={rule ? m.changeTitle({ place: placeOf(rule, names) }) : m.setTitle()}
-      action={m.save()}
-      busy={write.isPending}
-      onsubmit={submit}
-    >
-      {#snippet notice()}{@render problem(f)}{/snippet}
-      {#if !rule}
-        <Field label={m.place()}>
-          {#snippet control(at)}
-            <select class="k-select" {...at} bind:value={place}>
-              {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-            </select>
-          {/snippet}
-        </Field>
-      {/if}
-      <Field label={m.value()}>
-        {#snippet control(at)}
-          <select class="k-select" {...at} bind:value={chosen}>
-            {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-          </select>
+          {@const rule = form?.kind === "rule" ? form.rule : undefined}
+          <ui.FormDialog
+            bind:open={() => form?.kind === "rule", (on) => shown("rule", on)}
+            title={rule ? m.changeTitle({ place: placeOf(rule, names) }) : m.setTitle()}
+            action={m.save()}
+            busy={write.isPending}
+            onsubmit={submit}
+          >
+            {#snippet notice()}{@render problem(f)}{/snippet}
+            {#if !rule}
+              <ui.Field label={m.place()}>
+                {#snippet control(at)}
+                  <select class="k-select" {...at} bind:value={place}>
+                    {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                  </select>
+                {/snippet}
+              </ui.Field>
+            {/if}
+            <ui.Field label={m.value()}>
+              {#snippet control(at)}
+                <select class="k-select" {...at} bind:value={chosen}>
+                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                </select>
+              {/snippet}
+            </ui.Field>
+            {#key opened}
+              <ui.EndField bind:this={endField} initial={rule?.expires_at ?? undefined} help={m.endHelp} />
+            {/key}
+          </ui.FormDialog>
         {/snippet}
-      </Field>
-      {#key opened}
-        <EndField bind:this={endField} initial={rule?.expires_at ?? undefined} help={m.endHelp} />
-      {/key}
-    </FormDialog>
+      </Lazy>{/if}
 
     {#if asked}
       {@const flag = asked}

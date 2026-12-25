@@ -9,7 +9,7 @@
   import "#lib/compute-policies/compute-policies.css";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
-  import { kindWord, membersQuery } from "#lib/access/model.ts";
+  import { kindWord, membersQuery } from "#lib/access/members.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { breakWord, notDone, type Policy, rules } from "#lib/compute-policies/model.ts";
