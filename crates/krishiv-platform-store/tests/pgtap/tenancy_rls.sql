@@ -190,6 +190,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) '
          'VALUES ({org}, {ws}, gen_random_uuid(), 1, 1, 2)', 'operation = ''renamed''',
          false, NULL, false, NULL),
+        ('table_scan_stats', 'org_id', 'workspace',
+         'INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), current_date, 1)', 'scans = 2',
+         false, NULL, false, NULL),
         ('table_quality_state', 'org_id', 'workspace',
          'INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) '
          'VALUES ({org}, {ws}, gen_random_uuid(), now())', 'muted_at = now()',
@@ -897,6 +901,8 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
+    INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans)
+    SELECT org_id, workspace_id, id, current_date, 1 FROM objects WHERE kind = 'table';
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at)
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)

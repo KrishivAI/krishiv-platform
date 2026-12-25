@@ -13,6 +13,7 @@ pub mod empty_table;
 pub mod error;
 pub mod gate;
 pub mod load;
+pub mod metrics;
 pub mod register;
 pub mod routes;
 pub mod store;
@@ -43,6 +44,7 @@ pub const ENDPOINTS: &[&str] = &[
     "HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics",
     "POST /v1/{prefix}/tables/rename",
 ];
 

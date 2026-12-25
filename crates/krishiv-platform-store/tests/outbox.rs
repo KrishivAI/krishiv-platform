@@ -793,7 +793,8 @@ fn the_outbox_removal_is_store_work() {
             "store.sign_in_expired",
             "store.outbox_aged",
             "store.webhook_deliveries_aged",
-            "store.table_commit_stats_aged"
+            "store.table_commit_stats_aged",
+            "store.table_scan_stats_aged"
         ]
     );
 }
