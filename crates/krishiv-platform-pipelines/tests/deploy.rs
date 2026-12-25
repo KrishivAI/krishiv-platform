@@ -696,6 +696,19 @@ async fn an_old_plan_is_not_deployed() -> Fallible {
 }
 
 #[tokio::test]
+async fn decisions_name_the_plan_they_were_made_on() -> Fallible {
+    let case = Case::new().await?;
+    case.fake.world().members = vec![member("orders", DatasetClass::DefinitionChanged)];
+    let answer = case
+        .deploy(&json!({ "decisions": { "orders": "full_refresh" } }))
+        .await?;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert_eq!(case.fake.asked(), 0);
+    assert_eq!(case.states().await?, ["1 saved"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_missing_decision_stops_only_its_own_deploy() -> Fallible {
     let case = Case::new().await?;
     case.fake.world().members = vec![member("orders", DatasetClass::DefinitionChanged)];
@@ -718,7 +731,7 @@ async fn a_missing_decision_stops_only_its_own_deploy() -> Fallible {
     assert_eq!(case.resume().await?.class(), NO_OPEN_DEPLOY);
 
     let answer = case
-        .deploy(&json!({ "decisions": { "orders": "keep" } }))
+        .deploy(&json!({ "decisions": { "orders": "keep" }, "fingerprint": "g1" }))
         .await?;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(case.state_of(2).await?, "live");
@@ -784,12 +797,12 @@ async fn a_materialized_view_is_never_kept() -> Fallible {
     assert_eq!(dataset["decisions"], json!(["full_refresh"]));
     assert_eq!(dataset["full_refresh_may_lose_data"], json!(false));
     let kept = case
-        .deploy(&json!({ "decisions": { "orders": "keep" } }))
+        .deploy(&json!({ "decisions": { "orders": "keep" }, "fingerprint": "g1" }))
         .await?;
     assert!(kept.status.is_client_error(), "{}", kept.body);
     assert_eq!(case.fake.asked(), 0);
     let refreshed = case
-        .deploy(&json!({ "decisions": { "orders": "full_refresh" } }))
+        .deploy(&json!({ "decisions": { "orders": "full_refresh" }, "fingerprint": "g1" }))
         .await?;
     assert_eq!(refreshed.status, StatusCode::OK, "{}", refreshed.body);
     Ok(())
@@ -833,6 +846,111 @@ async fn after_a_failed_fourth_step_both_ways_on_work() -> Fallible {
             assert_eq!(case.fake.world().asks[1].parent, Some(1));
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deploy_that_never_reaches_the_engine_leaves_the_open_one_to_be_finished() -> Fallible {
+    for (body, reply, changed, class, ended) in [
+        (
+            json!({ "fingerprint": "g0" }),
+            Reply::Done,
+            false,
+            PLAN_STALE,
+            "failed",
+        ),
+        (json!({}), Reply::Refuses, false, "ENGINE_REFUSED", "failed"),
+        (
+            json!({}),
+            Reply::Done,
+            true,
+            DECISION_REQUIRED,
+            "needs_decision",
+        ),
+    ] {
+        let case = Case::new().await?;
+        case.fake.world().not_made = Some("orders".to_owned());
+        assert_eq!(case.deploy(&json!({})).await?.class(), TARGET_EXISTS);
+        {
+            let mut world = case.fake.world();
+            world.not_made = None;
+            world.reply = reply;
+            if changed {
+                world.members = vec![member("orders", DatasetClass::DefinitionChanged)];
+            }
+        }
+        let answer = case.deploy(&body).await?;
+        assert_eq!(answer.class(), class, "{}", answer.body);
+        let second = format!("2 {ended}");
+        assert_eq!(case.states().await?, ["1 pending", second.as_str()]);
+
+        // It still waits for a person.
+        case.fake.sweep(&case.db).await?;
+        assert_eq!(case.states().await?, ["1 pending", second.as_str()]);
+        let answer = case.resume().await?;
+        assert_eq!(answer.status, StatusCode::OK, "{class}: {}", answer.body);
+        assert_eq!(case.states().await?, ["1 live", second.as_str()]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deploy_that_stopped_before_the_engine_had_it_leaves_the_open_one() -> Fallible {
+    let case = Case::new().await?;
+    case.fake.world().not_made = Some("orders".to_owned());
+    assert_eq!(case.deploy(&json!({})).await?.class(), TARGET_EXISTS);
+    case.fake.world().not_made = None;
+    case.fake.world().reply = Reply::Refuses;
+    assert_eq!(case.deploy(&json!({})).await?.class(), "ENGINE_REFUSED");
+
+    // The rows as they were when the process of the second deploy ended after step 1.
+    let mut tx = case
+        .db
+        .store
+        .workspace(case.place.org, case.place.ws)
+        .await?;
+    for sql in [
+        "UPDATE pipeline_versions SET state = 'superseded', deploy_ended_at = now() WHERE number = 1",
+        "UPDATE pipeline_versions SET state = 'pending', deploy_step = 1, deploy_ended_at = NULL, \
+         step_error = NULL WHERE number = 2",
+    ] {
+        sqlx::query(sql).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+
+    let answer = case.resume().await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(case.states().await?, ["1 live", "2 failed"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_is_not_deleted_while_it_is_deployed() -> Fallible {
+    let gate = Arc::new(Gate {
+        reached: Semaphore::new(0),
+        go: Semaphore::new(0),
+    });
+    let mut fake = Fake::new();
+    fake.gate = Some(gate.clone());
+    let case = Case::with(fake).await?;
+    let ask = json!({});
+    let (deployed, deleted) = tokio::join!(case.deploy(&ask), async {
+        gate.reached.acquire().await?.forget();
+        let deleted = send(&case.owner, "DELETE", &case.at(""), None).await;
+        gate.go.add_permits(1);
+        deleted
+    });
+    let (deployed, deleted) = (deployed?, deleted?);
+    assert_eq!(deleted.status, StatusCode::CONFLICT, "{}", deleted.body);
+    assert_eq!(deleted.class(), DEPLOY_RUNNING);
+    assert_eq!(deployed.status, StatusCode::OK, "{}", deployed.body);
+    assert_eq!(case.states().await?, ["1 live"]);
+
+    // Afterwards it is, and the lock is free again.
+    let deleted = send(&case.owner, "DELETE", &case.at(""), None).await?;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    let restored = send(&case.owner, "POST", &case.at(":undelete"), None).await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
     Ok(())
 }
 

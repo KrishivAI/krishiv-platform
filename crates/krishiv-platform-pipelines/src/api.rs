@@ -125,7 +125,7 @@ pub struct DeployPipeline {
     #[serde(default)]
     pub decisions: BTreeMap<String, Decision>,
     /// The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one
-    /// by now.
+    /// by now. It is needed with `decisions`.
     #[serde(default)]
     pub fingerprint: Option<String>,
     /// Why, for the audit log: at most 1,024 characters.

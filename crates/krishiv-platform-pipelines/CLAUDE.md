@@ -32,5 +32,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - A change and its audit record are one transaction. A refusal is recorded too.
 - One deploy of a pipeline at a time, under the session lock. The holder asks the lock before each step that must not
   run twice: a lost connection is a lost lock.
+- A deploy supersedes the open one, which opens again where the new one ends before the engine has it.
+- A deletion takes the deploy lock too, so it is refused while a deploy runs.
 - The engine is asked to deploy only after step 2 is written, and never by the sweeper or by a resume.
 - A deploy whose outcome cannot be proved is `diverged`: a person decides, the platform does not guess.

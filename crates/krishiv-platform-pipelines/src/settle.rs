@@ -174,6 +174,20 @@ async fn settle_in(
     subject: &Subject,
     live: Option<&Deployed>,
 ) -> Result<Standing, ApiError> {
+    loop {
+        if let Some(standing) = settle_once(tx, subject, live).await? {
+            return Ok(standing);
+        }
+    }
+}
+
+/// One look at the versions, or `None` where it opened an earlier deploy again, which is to be judged next. The engine
+/// had that one, so it is never opened a second time.
+async fn settle_once(
+    tx: &mut TenantTx,
+    subject: &Subject,
+    live: Option<&Deployed>,
+) -> Result<Option<Standing>, ApiError> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT {STANDING_COLUMNS} FROM pipeline_versions \
          WHERE pipeline_id = $1 AND state IN ('pending', 'live', 'diverged') ORDER BY number FOR UPDATE"
@@ -191,7 +205,7 @@ async fn settle_in(
     if let Some(pending) = in_state("pending") {
         match (verdict(pending, before, live), live) {
             (Verdict::NotSent, _) => {
-                end_failed(
+                let reopened = end_failed(
                     tx,
                     pending.id,
                     &json!({
@@ -200,6 +214,9 @@ async fn settle_in(
                     }),
                 )
                 .await?;
+                if reopened {
+                    return Ok(None);
+                }
             }
             (Verdict::Deployed, Some(live)) => {
                 let mut open = pending.clone();
@@ -208,11 +225,11 @@ async fn settle_in(
                     open.step = 3;
                     open.engine_version = Some(live.version);
                 }
-                return Ok(Standing::Open(Box::new(open)));
+                return Ok(Some(Standing::Open(Box::new(open))));
             }
             (Verdict::Deployed | Verdict::Unknown, _) => {
                 diverge(tx, subject, live).await?;
-                return Ok(Standing::Diverged);
+                return Ok(Some(Standing::Diverged));
             }
         }
     }
@@ -220,13 +237,13 @@ async fn settle_in(
         && before.engine_version != live.map(|live| live.version)
     {
         diverge(tx, subject, live).await?;
-        return Ok(Standing::Diverged);
+        return Ok(Some(Standing::Diverged));
     }
-    Ok(if in_state("diverged").is_some() {
+    Ok(Some(if in_state("diverged").is_some() {
         Standing::Diverged
     } else {
         Standing::Clear
-    })
+    }))
 }
 
 /// Writes step 3: the engine has the version as `live`.
@@ -253,8 +270,8 @@ pub(crate) async fn sent(
     Ok(())
 }
 
-/// Ends the pending version `id` as failed, for `why`.
-pub(crate) async fn end_failed(tx: &mut TenantTx, id: Uuid, why: &Value) -> Result<(), ApiError> {
+/// Ends the pending version `id` as failed, for `why`, and answers whether an earlier deploy is open again.
+pub(crate) async fn end_failed(tx: &mut TenantTx, id: Uuid, why: &Value) -> Result<bool, ApiError> {
     sqlx::query(
         "UPDATE pipeline_versions SET state = 'failed', step_error = $2, deploy_ended_at = now() \
          WHERE id = $1 AND state = 'pending'",
@@ -264,7 +281,27 @@ pub(crate) async fn end_failed(tx: &mut TenantTx, id: Uuid, why: &Value) -> Resu
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
-    Ok(())
+    reopen(tx, id).await
+}
+
+/// Opens the deploy again that `ended` superseded without replacing it in the engine, which still runs it: a person can
+/// finish it. Answers whether there was one.
+pub(crate) async fn reopen(tx: &mut TenantTx, ended: Uuid) -> Result<bool, ApiError> {
+    let done = sqlx::query(
+        "UPDATE pipeline_versions SET state = 'pending', deploy_ended_at = NULL WHERE id = ( \
+           SELECT v.id FROM pipeline_versions e \
+           JOIN pipeline_versions v ON v.pipeline_id = e.pipeline_id AND v.engine_version = e.parent_engine_version \
+           WHERE e.id = $1 AND e.state IN ('failed', 'needs_decision') \
+             AND v.state = 'superseded' AND v.deploy_step IN (3, 4) \
+             AND NOT EXISTS (SELECT 1 FROM pipeline_versions l WHERE l.pipeline_id = e.pipeline_id \
+               AND (l.state = 'pending' OR (l.state = 'live' AND l.engine_version = v.engine_version))) \
+           ORDER BY v.number DESC LIMIT 1)",
+    )
+    .bind(ended)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Marks what the platform took for the engine's version as not being it.

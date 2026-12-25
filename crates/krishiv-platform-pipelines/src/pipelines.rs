@@ -22,7 +22,7 @@ use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::{Caller, HttpError, IfMatch, store_error, time_text};
 use krishiv_platform_store::records::audit::{Change, Object};
-use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_store::{SessionLock, Store, TenantTx};
 use krishiv_platform_types::{
     ApiError, ErrorCode, Page, PageSize, PageToken, PipelineId, PipelineVersionId, PlatformId as _,
     WorkspaceId,
@@ -761,12 +761,19 @@ impl Pipelines {
             .map_err(store_error)?;
         let target = Target::read(&mut tx, pipeline).await?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let mut held = None;
         let made = self
-            .delete_in(attempt.tx(), &by, ws, pipeline, if_match)
+            .delete_in(attempt.tx(), &by, ws, pipeline, if_match, &mut held)
             .await;
-        by.end(attempt, &DELETE, target.object(), made).await
+        let ended = by.end(attempt, &DELETE, target.object(), made).await;
+        if let Some(lock) = held {
+            lock.release().await;
+        }
+        ended
     }
 
+    /// The deploy lock is left in `held` until the deletion is committed: a deploy would go live in a deleted pipeline.
+    /// It is only tried, so holding the row while asking for it cannot deadlock with a deploy.
     async fn delete_in(
         &self,
         tx: &mut TenantTx,
@@ -774,6 +781,7 @@ impl Pipelines {
         ws: Uuid,
         pipeline: &str,
         if_match: &IfMatch,
+        held: &mut Option<SessionLock>,
     ) -> Result<(), ApiError> {
         let caller = &by.caller;
         let row = self
@@ -786,6 +794,7 @@ impl Pipelines {
             .check(record_version(row.version)?)
             .map_err(|HttpError(e)| e)?;
         not_by_project(&row)?;
+        *held = Some(self.free_of_deploys(row.id).await?);
         sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = $2, version = version + 1, updated_at = now() \
              WHERE id = $1",

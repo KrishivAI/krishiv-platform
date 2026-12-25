@@ -35,7 +35,7 @@ use crate::project::Files;
 use crate::record::By;
 use crate::routes::{DEPLOY, RESUME_DEPLOY};
 use crate::seams::{DeployAsk, Deployed, Engine, Sources, Subject, Tables};
-use crate::settle::{STANDING_COLUMNS, Standing, Version, diverge, end_failed, sent};
+use crate::settle::{STANDING_COLUMNS, Standing, Version, diverge, end_failed, reopen, sent};
 
 /// The class of a deploy where no engine can be asked.
 pub const DEPLOY_UNAVAILABLE: &str = "KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE";
@@ -122,6 +122,15 @@ impl Pipelines {
     /// The deploy lock of the pipeline `id`, or `None` while another holds it.
     pub(crate) async fn deploy_lock(&self, id: Uuid) -> Result<Option<SessionLock>, ApiError> {
         self.store.session_lock(LOCK, id).await.map_err(store_error)
+    }
+
+    /// The deploy lock of the pipeline `id`, or the refusal of a request that cannot run beside a deploy.
+    pub(crate) async fn free_of_deploys(&self, id: Uuid) -> Result<SessionLock, ApiError> {
+        self.deploy_lock(id).await?.ok_or_else(|| {
+            ApiError::new(ErrorCode::Conflict, "Another deploy of this pipeline runs.")
+                .with_class(DEPLOY_RUNNING, None)
+                .with_retry_after(5)
+        })
     }
 
     /// Deploys the newest version. The caller runs this to its end even when the request is gone.
@@ -246,19 +255,21 @@ impl Pipelines {
         {
             return Err(bad_field("reason", "is longer than 1,024 characters"));
         }
-        let lock = held.insert(self.deploy_lock(row.id).await?.ok_or_else(|| {
-            ApiError::new(ErrorCode::Conflict, "Another deploy of this pipeline runs.")
-                .with_class(DEPLOY_RUNNING, None)
-                .with_retry_after(5)
-        })?);
+        // Without it, decisions made on one plan would answer another plan with the same questions.
+        if ask.is_some_and(|ask| !ask.decisions.is_empty() && ask.fingerprint.is_none()) {
+            return Err(bad_field("fingerprint", "is needed with decisions"));
+        }
+        let lock = held.insert(self.free_of_deploys(row.id).await?);
         let subject = subject_of(caller.org_id, ws, row);
         let (standing, live) = self.settle(deploys, &subject).await?;
         let version = match (ask, standing) {
             (None, Standing::Open(version)) => {
                 // Whoever finishes a deploy answers for its code as whoever started it did.
-                if let Some(plan) = version.plan.clone() {
-                    owners_code(caller, row, &Planned::of(plan)?.run)?;
-                }
+                let plan = version
+                    .plan
+                    .clone()
+                    .ok_or_else(|| internal("a deployed version has no plan"))?;
+                owners_code(caller, row, &Planned::of(plan)?.run)?;
                 *version
             }
             (None, Standing::Clear) => {
@@ -352,7 +363,7 @@ impl Pipelines {
     }
 
     /// Step 1: the newest version becomes `pending`, or a copy of it where it was deployed before. An open deploy ends
-    /// as superseded: the engine has it, and this one replaces it there.
+    /// as superseded: the engine has it, and this one replaces it there. It opens again where this one never gets there.
     async fn open(
         &self,
         caller: &Caller,
@@ -532,6 +543,7 @@ impl Pipelines {
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?;
+            reopen(&mut tx, version).await?;
         } else {
             end_failed(&mut tx, version, &kept(error)).await?;
         }
