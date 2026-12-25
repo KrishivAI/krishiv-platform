@@ -15,7 +15,7 @@
 //! - **Not yet**: a Python environment, `run_as`, the compute-internal URL, a collector of the member's logs, and the
 //!   Spark version, which no backend hands to the engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use krishiv_platform_compute_backend::{
@@ -224,6 +224,11 @@ fn engine_conf(spec: &MemberSpec) -> Result<String, BackendError> {
             settings::GROUPS_FILE_SETTING.to_owned(),
             format!("{SETTINGS_DIR}/{}", settings::GROUPS_KEY),
         ));
+    }
+    // The operator refuses a key that stands twice; said here, the reason reaches the compute.
+    let mut seen = BTreeSet::new();
+    if let Some((key, _)) = kept.iter().find(|(key, _)| !seen.insert(key.as_str())) {
+        return Err(invalid(format!("engine setting {key} is given twice")));
     }
     Ok(settings::engine_conf(&kept))
 }

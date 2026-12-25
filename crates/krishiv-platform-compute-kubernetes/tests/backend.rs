@@ -553,6 +553,14 @@ async fn a_spec_this_backend_cannot_run_is_invalid() {
             engine_config: vec![("krishiv.a".to_owned(), "x\nkrishiv.b=y".to_owned())],
             ..base.clone()
         },
+        MemberSpec {
+            engine_config: vec![
+                ("krishiv.a".to_owned(), "x".to_owned()),
+                ("krishiv.b".to_owned(), "y".to_owned()),
+                ("krishiv.a".to_owned(), "z".to_owned()),
+            ],
+            ..base.clone()
+        },
     ] {
         let answer = b.validate(&bad).await;
         assert!(
