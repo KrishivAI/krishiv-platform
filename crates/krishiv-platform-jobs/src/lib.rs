@@ -12,12 +12,14 @@
 
 pub mod api;
 pub mod backfill;
+pub mod check;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
 pub mod executor;
 pub mod feed;
 pub mod fires;
+pub mod granted;
 mod held;
 pub mod jobs;
 pub mod logs;
@@ -29,6 +31,7 @@ pub mod python_task;
 pub mod reaper;
 mod record;
 pub mod repair;
+pub mod run_tasks;
 pub mod runs;
 pub mod scheduler;
 pub mod sql_task;
@@ -55,6 +58,8 @@ use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = jobs::job_entries();
     entries.extend(runs::run_entries());
+    entries.extend(run_tasks::run_tasks_entries());
+    entries.extend(check::check_entries());
     entries.extend(fires::fire_entries());
     entries.extend(backfill::backfill_entries());
     entries.extend(logs::log_entries());
@@ -75,6 +80,8 @@ where
 {
     let router = jobs::mount_jobs(router, jobs)?;
     let router = runs::mount_runs(router, jobs)?;
+    let router = run_tasks::mount_run_tasks(router, jobs)?;
+    let router = check::mount_check(router)?;
     let router = fires::mount_fires(router, jobs)?;
     let router = backfill::mount_backfills(router, jobs)?;
     logs::mount_logs(router, logs)
