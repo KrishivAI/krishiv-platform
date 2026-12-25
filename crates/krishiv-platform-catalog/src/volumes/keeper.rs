@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The version keeper (`storage.md` §3.4): it walks the object versions of every versioned volume and copies each
+//! The version keeper: it walks the object versions of every versioned volume and copies each
 //! noncurrent version that is history to `.versions/`, so it outlives the bucket's noncurrent-version rule.
 //!
 //! - A platform version that was kept goes to `.versions/<file id>/s<version_seq>`; a head a `replace_head`

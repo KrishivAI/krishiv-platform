@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The version trim (`catalog.md` §5.4.1 and §5.4.4): once a day it removes, from every versioned volume, the
+//! The version trim: once a day it removes, from every versioned volume, the
 //! versions past the volume's retention, and then the deleted files that have no version left.
 //!
 //! - A version in `.versions/` is removed when it is not among the file's newest `versions_keep`, by recorded time,
@@ -10,13 +10,15 @@
 //!   version the bucket may still list is not removed here: it gives up its `.versions/` key and stays decided, so
 //!   the keeper does not take the listed version for an outside write. The keeper removes it once it is unlisted.
 //!
-//! The Git module's held versions (§5.4.5) do not exist yet, so nothing is skipped for them.
+//! - The Git module's held versions are skipped, and a deleted file with one is kept. A process with no
+//!   Git module passes none; [`VersionTrim::with_git`] gives the loop one.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::git::{GitFilesError, GitOperations};
 use krishiv_platform_ext::storage::{Prefix, StorageBackend};
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::{Store, StoreError};
@@ -31,11 +33,11 @@ pub const TASK: &str = "catalog.version_trim";
 /// How long after a finished pass the next one is due.
 pub const PERIOD: SignedDuration = SignedDuration::from_hours(24);
 
-/// The versions of the volume `$1` to remove at the time `$2`: id, `.versions/` key, and whether the bucket gave the
-/// version an id.
+/// The versions of the volume `$1` to remove at the time `$2`: id, `.versions/` key, whether the bucket gave the
+/// version an id, and the file and number a held version is named by.
 const REMOVABLE: &str = concat!(
-    "SELECT r.id, r.versions_key, r.store_version_id IS NOT NULL \
-     FROM (SELECT n.id, n.versions_key, n.store_version_id, n.state, n.created_at, f.deleted_at, \
+    "SELECT r.id, r.versions_key, r.store_version_id IS NOT NULL, r.file_id, r.version_seq \
+     FROM (SELECT n.id, n.file_id, n.version_seq, n.versions_key, n.store_version_id, n.state, n.created_at, f.deleted_at, \
                   v.versions_keep, v.versions_keep_days, \
                   coalesce(",
     held!(),
@@ -57,9 +59,11 @@ const REMOVABLE: &str = concat!(
      ORDER BY r.id"
 );
 
-/// The deleted files of the volume `$1` that nothing needs at the time `$2`. Their ended handles go with them.
+/// The deleted files of the volume `$1` that nothing needs at the time `$2`, but for those in `$3`, which have a held
+/// version. Their ended handles go with them.
 const REMOVE_FILES: &str = "DELETE FROM volume_files f \
      WHERE f.volume_id = $1 AND f.delete_done AND f.deleted_at <= $2::timestamptz - interval '720 hours' \
+       AND f.id <> ALL($3) \
        AND NOT EXISTS (SELECT 1 FROM file_versions n \
                        WHERE (n.org_id, n.workspace_id, n.file_id) = (f.org_id, f.workspace_id, f.id) \
                          AND (n.state = 'pending' OR n.versions_key IS NOT NULL \
@@ -77,6 +81,9 @@ pub enum TrimError {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] sqlx::Error),
+    /// The Git module could not say which versions it holds.
+    #[error(transparent)]
+    Git(#[from] GitFilesError),
 }
 
 /// What one trim of a volume did.
@@ -100,6 +107,7 @@ pub async fn trim<B: StorageBackend>(
     workspace_id: Uuid,
     volume_id: Uuid,
     backend: &B,
+    git: Option<&dyn GitOperations>,
     now: Timestamp,
 ) -> Result<Trimmed, TrimError> {
     let now = now.to_string();
@@ -117,13 +125,24 @@ pub async fn trim<B: StorageBackend>(
         tx.commit().await?;
         return Ok(trimmed);
     }
-    let removable: Vec<(Uuid, String, bool)> = sqlx::query_as(REMOVABLE)
+    let kept = match git {
+        Some(git) => git.held_versions(&mut tx, volume_id).await?,
+        None => Vec::new(),
+    };
+    let kept_files: Vec<Uuid> = kept.iter().map(|version| version.file_id).collect();
+    let removable: Vec<(Uuid, String, bool, Uuid, Option<i64>)> = sqlx::query_as(REMOVABLE)
         .bind(volume_id)
         .bind(&now)
         .fetch_all(&mut *tx)
         .await?;
     tx.commit().await?;
-    for (id, key, listed) in removable {
+    for (id, key, listed, file_id, version_seq) in removable {
+        if kept
+            .iter()
+            .any(|held| held.file_id == file_id && Some(held.version_seq) == version_seq)
+        {
+            continue;
+        }
         let deleted = async { backend.delete(&Prefix::key(&key)?).await }.await;
         if deleted.is_err() {
             trimmed.failed += 1;
@@ -151,6 +170,7 @@ pub async fn trim<B: StorageBackend>(
     trimmed.files = sqlx::query(REMOVE_FILES)
         .bind(volume_id)
         .bind(&now)
+        .bind(&kept_files)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -191,6 +211,7 @@ pub struct VersionTrim<B> {
     store: Store,
     clock: Arc<dyn Clock>,
     backend: Arc<B>,
+    git: Option<Arc<dyn GitOperations>>,
     lease: SweepLease,
     tick: Duration,
 }
@@ -226,9 +247,17 @@ impl<B: StorageBackend> VersionTrim<B> {
             store,
             clock,
             backend,
+            git: None,
             lease,
             tick: Self::TICK,
         }
+    }
+
+    /// Skips the versions `git` holds.
+    #[must_use]
+    pub fn with_git(mut self, git: Arc<dyn GitOperations>) -> Self {
+        self.git = Some(git);
+        self
     }
 
     /// Makes the loop's queue row if it is missing. Call it once, before the first pass.
@@ -260,8 +289,17 @@ impl<B: StorageBackend> VersionTrim<B> {
         let mut held = self.lease.held(tx, claim).await?;
         for (org_id, workspace_id, volume_id) in volumes {
             let backend = self.backend.as_ref();
+            let git = self.git.as_deref();
             let now = self.clock.now();
-            let one = trim(&self.store, org_id, workspace_id, volume_id, backend, now);
+            let one = trim(
+                &self.store,
+                org_id,
+                workspace_id,
+                volume_id,
+                backend,
+                git,
+                now,
+            );
             let Some(done) = held.during(one).await? else {
                 pass.lost = true;
                 return Ok(pass);

@@ -3,7 +3,9 @@
 //! The version trim on a real Postgres and a folder store: what a volume's retention keeps and removes.
 
 use jiff::Timestamp;
+use krishiv_platform_api::git::{CopyFolder, GitFuture, GitOperations, HeldVersion};
 use krishiv_platform_catalog::volumes::version_trim::{self, Trimmed};
+use krishiv_platform_store::TenantTx;
 use uuid::Uuid;
 
 #[expect(dead_code, reason = "the trim uses only part of the shared helpers")]
@@ -14,6 +16,50 @@ use common::{Folder, TestResult, Vol, volume};
 /// The `.versions/` key of the version `seq` of `file`.
 fn key(file: Uuid, seq: i64) -> String {
     format!("w/v/1/.versions/{file}/s{seq}")
+}
+
+/// A Git module that holds these versions.
+struct Holding(Vec<HeldVersion>);
+
+impl GitOperations for Holding {
+    fn operation_live<'a>(&'a self, _: &'a mut TenantTx, _: Uuid) -> GitFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn copy_folder<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: Uuid,
+        _: &'a str,
+    ) -> GitFuture<'a, Option<CopyFolder>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn copy_folder_moved<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: Uuid,
+        _: &'a str,
+    ) -> GitFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn has_copy_under<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: Uuid,
+        _: &'a str,
+    ) -> GitFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn held_versions<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: Uuid,
+    ) -> GitFuture<'a, Vec<HeldVersion>> {
+        Box::pin(async { Ok(self.0.clone()) })
+    }
 }
 
 impl Vol {
@@ -107,6 +153,14 @@ impl Vol {
     }
 
     async fn trim(&self, folder: &Folder) -> Result<Trimmed, Box<dyn std::error::Error>> {
+        self.trim_with(folder, None).await
+    }
+
+    async fn trim_with(
+        &self,
+        folder: &Folder,
+        git: Option<&dyn GitOperations>,
+    ) -> Result<Trimmed, Box<dyn std::error::Error>> {
         let now = Timestamp::now();
         Ok(version_trim::trim(
             &self.db.store,
@@ -114,6 +168,7 @@ impl Vol {
             self.ws,
             self.volume,
             &folder.backend,
+            git,
             now,
         )
         .await?)
@@ -155,6 +210,24 @@ async fn a_deleted_file_keeps_its_last_version_for_30_days() -> TestResult {
     assert_eq!((trimmed.versions, trimmed.files), (1, 1));
     assert_eq!(vol.held(recent).await?, [1]);
     assert!(vol.held(gone).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_version_and_its_deleted_file_stay() -> TestResult {
+    let vol = volume().await?;
+    let folder = Folder::new();
+    let gone = vol.file("gone", 2, Some(31)).await?;
+    vol.version(&folder, gone, 1, 40, None).await?;
+    vol.version(&folder, gone, 2, 31, None).await?;
+    let git = Holding(vec![HeldVersion {
+        file_id: gone,
+        version_seq: 1,
+    }]);
+
+    let trimmed = vol.trim_with(&folder, Some(&git)).await?;
+    assert_eq!((trimmed.versions, trimmed.files), (1, 0));
+    assert_eq!(vol.held(gone).await?, [1]);
     Ok(())
 }
 

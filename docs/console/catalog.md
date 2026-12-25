@@ -8,6 +8,19 @@ description: "The console's Catalog, Files and Access pages: browse tables, give
 workspace. **Files** shows the files in its volumes, and **Access** shows who may do what. Every page lists only what you may
 use. Something you have no access to is not shown, and opening its address says "Not found, or not visible to you".
 
+## The catalogs a new workspace has
+
+| Catalog | What is in it |
+|---|---|
+| Named after the workspace | Your tables. It starts with the schema `shared` |
+| `users` | One schema for each person, `users.<name>`, with the volume `files`. The person owns it |
+| `admin` | Empty at first |
+| `system` | Holds what the workspace keeps for itself |
+
+The person who made the workspace owns these catalogs. A workspace made before an upgrade gets them after it. If a
+catalog already has one of these names, it is left as it is and that default is not made. A default catalog that you
+drop is not made again, and renaming the workspace does not rename its catalog.
+
 ## Browse
 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
@@ -122,8 +135,11 @@ moving an object to another schema also needs `CREATE` for its kind there.
 
 ## Files in a volume
 
-> **Draft.** The `platformd` binary serves the files of a volume, but nothing yet lets you create a volume, in the
-> console or through the API. Until then the menu has no **Files** entry.
+> **Draft.** You create a volume through the API. The console has no button for it yet.
+
+To create one, send `POST /api/v1/w/{ws}/schemas/{sch}/volumes` with its `name`, and optionally a `comment` and
+`"versions": true` to keep earlier versions of its files. You need `CREATE VOLUME` on the schema, or to be a
+workspace admin, and you become the volume's owner.
 
 A volume holds files next to your tables. **Files** lists the volumes you may read; a volume's page in the catalog
 shows the same files. Reading needs `READ` on the volume, and changing files needs `WRITE`. An install without storage
@@ -167,3 +183,14 @@ it cannot be brought back.
 - **A file deleted earlier**: choose **Restore a deleted file** and type the path it had.
 
 A file or version whose content the volume no longer holds cannot come back, and the list says so.
+
+Once a day, old versions are removed: a version goes when it is not among the newest 30 of its file, or is older than
+30 days. The present version of a file is never removed. The last version of a deleted file is kept for 30 days.
+
+On an object store that keeps versions, files written to the store directly are recorded as versions too.
+
+### Access to one folder
+
+A grant can cover one folder of a volume. It reaches the files under that folder only, and with `WRITE` it also lets
+you upload there. A list above the folder shows the granted folders alone. Someone who holds only folder grants
+reaches the files through the volume's id in the API: the volume is not listed for them yet.

@@ -59,14 +59,12 @@ export const NEW_MENU: readonly NewEntry[] = [
  *
  * "jobs" has its pages but not its entry: the engine this release pins (`engine-version.toml`) cannot run a job's SQL
  * task. Row CN-E1, which moves the pin, puts "jobs" back here and "job" back in `NEW_PAGES`.
- *
- * "files" has its page but not its entry: no server route makes a volume yet, so the page would always be empty. Add it
- * here, and in the server's `capability_lists.rs`, when one does.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",
   "catalog",
   "sql",
+  "files",
   "dashboards",
   "alerts",
   "computes",
