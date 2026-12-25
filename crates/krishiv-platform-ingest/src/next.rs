@@ -37,12 +37,52 @@ pub struct Table {
     pub snapshots: Vec<Snapshot>,
 }
 
-/// What the user chose for a stream that cannot go on by itself. It is good for one issued load.
+/// What the user has to decide for a stream that cannot go on by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// The number of the load that the answer allows.
+    pub number: u64,
+    /// The number of the stream's newest load in the table's history, if there is one.
+    pub newest: Option<u64>,
+    /// The settings in the definition, which the load would have.
+    pub settings: Settings,
+    /// Why the stream cannot go on.
+    pub why: Why,
+}
+
+/// Why a stream cannot go on by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The table's rows were loaded with another mode or cursor. The user has to agree to a load that replaces them, or
+    /// to give a start value.
+    SettingsChanged {
+        /// The settings of the newest load in the table.
+        loaded: Settings,
+    },
+    /// Snapshots that could hold the stream's last load have expired, so a load could add rows twice.
+    HistoryCut,
+    /// The table has this load of the stream, and the platform has no row of it, or one without an end.
+    UnknownLoad(u64),
+    /// The cursor column has another type than at the last load.
+    CursorType,
+}
+
+/// The user's answer to one question. It is good for one issued load, and only while [`next`] would ask exactly that
+/// question: an answer that was not used in time never agrees to a later replacement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// The question as the user saw it.
+    pub question: Question,
+    /// What the user chose.
+    pub choice: Choice,
+}
+
+/// What the user can choose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Answer {
+pub enum Choice {
     /// Read everything again and replace the table's rows.
     Replace,
-    /// Keep the rows and load those above this value of the cursor.
+    /// Keep the rows and load those above this value of the cursor. Does not fit `full`.
     StartAfter(Position),
 }
 
@@ -60,7 +100,7 @@ pub struct Stream<'a> {
     /// The highest cursor value in the source now; none if it has no rows. `full` does not use it.
     pub highest: Option<Position>,
     /// The user's answer, if no load has used it yet.
-    pub answer: Option<Answer>,
+    pub answer: Option<&'a Answer>,
 }
 
 /// What a stream does next.
@@ -69,6 +109,9 @@ pub enum Step {
     /// Run this issued load, again or for the first time: it is not in the table.
     Resume(Load),
     /// Issue a load with a new number.
+    ///
+    /// Two runs that ask at once get the same number, so the store has to hold a stream's number only once. The run
+    /// whose row is refused asks again.
     Issue {
         /// The number, above every number the stream has had.
         number: u64,
@@ -79,25 +122,10 @@ pub enum Step {
     },
     /// The run's load is in the table, or the source has nothing new.
     Nothing,
-    /// The table's rows were loaded with another mode or cursor. The user has to agree to a load that replaces them, or
-    /// to give a start value.
-    SettingsChanged {
-        /// The settings of the newest load in the table.
-        loaded: Settings,
-    },
-    /// Where the stream stands is not certain, so a load could add rows twice. The user has to choose.
-    NoPosition(Lost),
-}
-
-/// Why a stream has no position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lost {
-    /// Snapshots that could hold the stream's last load have expired.
-    HistoryCut,
-    /// The table has this load of the stream, and the platform has no row of it, or one without an end.
-    UnknownLoad(u64),
-    /// The cursor column has another type than at the last load.
-    CursorType,
+    /// The stream stops until the user has answered.
+    Ask(Question),
+    /// The highest number is used. No answer helps.
+    NoNumberLeft,
 }
 
 /// What the walk through the current snapshot's parents found.
@@ -168,9 +196,10 @@ pub fn next(table: &Table, stream: &Stream<'_>) -> Step {
         {
             // Nothing of the stream was committed or rolled back since the load was issued, so it is still the next one.
             let same_start = newest.and_then(|(_, load)| load).is_some_and(|load| {
+                // A full load does not depend on what is in the table.
                 load.settings == last.settings
-                    && last.range.from.is_some()
-                    && load.range.to == last.range.from
+                    && (last.settings.mode == Mode::Full
+                        || (last.range.from.is_some() && load.range.to == last.range.from))
             });
             if walk.reached_base || same_start {
                 return Step::Resume(last.clone());
@@ -187,28 +216,21 @@ pub fn next(table: &Table, stream: &Stream<'_>) -> Step {
         .max()
         .unwrap_or(0);
     let Some(free) = used.checked_add(1) else {
-        return Step::NoPosition(Lost::UnknownLoad(used));
+        return Step::NoNumberLeft;
     };
 
-    match newest {
-        Some((_, Some(load))) if load.settings != *stream.settings => stream
-            .answered(free)
-            .unwrap_or_else(|| Step::SettingsChanged {
-                loaded: load.settings.clone(),
-            }),
-        Some((n, Some(load))) => match (stream.settings.mode, load.range.to) {
-            (Mode::Full, _) => stream.issue(free, None, true, false),
-            (_, Some(to)) => match stream.issue(free, Some(to), false, false) {
-                lost @ Step::NoPosition(_) => stream.answered(free).unwrap_or(lost),
-                step => step,
-            },
-            (_, None) => stream
-                .answered(free)
-                .unwrap_or(Step::NoPosition(Lost::UnknownLoad(n))),
+    let full = stream.settings.mode == Mode::Full;
+    let why = match newest {
+        Some((_, Some(load))) if load.settings != *stream.settings => Why::SettingsChanged {
+            loaded: load.settings.clone(),
         },
-        Some((n, None)) => stream
-            .answered(free)
-            .unwrap_or(Step::NoPosition(Lost::UnknownLoad(n))),
+        // Only a full load has no end.
+        Some((n, Some(load))) if load.range.to.is_none() && !full => Why::UnknownLoad(n),
+        Some((_, Some(load))) => match stream.issue(free, load.range.to, full, false) {
+            Some(step) => return step,
+            None => Why::CursorType,
+        },
+        Some((n, None)) => Why::UnknownLoad(n),
         None => {
             // The base of a stream's first load has no load of the stream before it, whatever has expired there. The
             // base of a later one does not say that: the earlier loads may be among the expired snapshots.
@@ -216,48 +238,63 @@ pub fn next(table: &Table, stream: &Stream<'_>) -> Step {
                 walk.complete
                     || (walk.reached_base && load.range.from.is_none() && !load.range.replace)
             });
-            if is_new {
-                stream.issue(free, None, stream.settings.mode == Mode::Full, false)
-            } else {
-                stream
-                    .answered(free)
-                    .unwrap_or(Step::NoPosition(Lost::HistoryCut))
+            if is_new && let Some(step) = stream.issue(free, None, full, false) {
+                return step;
             }
+            Why::HistoryCut
         }
-    }
+    };
+    stream.ask(free, walk.newest, why)
 }
 
 impl Stream<'_> {
-    /// The load that the user's answer allows; none without an answer that fits the mode.
-    fn answered(&self, number: u64) -> Option<Step> {
-        match (self.answer?, self.settings.mode) {
-            (Answer::Replace, _) => Some(self.issue(number, None, true, true)),
-            (Answer::StartAfter(_), Mode::Full) => None,
-            (Answer::StartAfter(from), _) => Some(self.issue(number, Some(from), false, true)),
-        }
+    /// The load that the user's answer to this question allows; the question if there is no such answer, or one that
+    /// does not fit the mode or the cursor's type.
+    fn ask(&self, number: u64, newest: Option<u64>, why: Why) -> Step {
+        let question = Question {
+            number,
+            newest,
+            settings: self.settings.clone(),
+            why,
+        };
+        self.answer
+            .filter(|answer| answer.question == question)
+            .and_then(|answer| match (answer.choice, self.settings.mode) {
+                (Choice::Replace, _) => self.issue(number, None, true, true),
+                (Choice::StartAfter(_), Mode::Full) => None,
+                (Choice::StartAfter(from), _) => self.issue(number, Some(from), false, true),
+            })
+            .unwrap_or(Step::Ask(question))
     }
 
-    /// The load above `from`, if the source has rows there.
-    fn issue(&self, number: u64, from: Option<Position>, replace: bool, answered: bool) -> Step {
+    /// The load above `from`, or [`Step::Nothing`] if the source has no rows there. None if `from` and the source's
+    /// highest value are of different types.
+    fn issue(
+        &self,
+        number: u64,
+        from: Option<Position>,
+        replace: bool,
+        answered: bool,
+    ) -> Option<Step> {
         let to = if self.settings.mode == Mode::Full {
             None
         } else {
             let Some(highest) = self.highest else {
-                return Step::Nothing;
+                return Some(Step::Nothing);
             };
-            match from.map(|from| highest.partial_cmp(&from)) {
-                None | Some(Some(Ordering::Greater)) => {}
-                // A lower value than before too: rows were removed from the source.
-                Some(Some(_)) => return Step::Nothing,
-                Some(None) => return Step::NoPosition(Lost::CursorType),
+            // A lower value than before is nothing new too: rows were removed from the source.
+            if let Some(from) = from
+                && highest.partial_cmp(&from)? != Ordering::Greater
+            {
+                return Some(Step::Nothing);
             }
             Some(highest)
         };
-        Step::Issue {
+        Some(Step::Issue {
             number,
             range: Range { from, to, replace },
             answered,
-        }
+        })
     }
 }
 

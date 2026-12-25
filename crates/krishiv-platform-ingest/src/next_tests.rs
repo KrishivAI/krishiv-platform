@@ -57,9 +57,26 @@ impl World {
                 run: Uuid::from_u128(run),
                 issued: &self.issued,
                 highest: self.highest,
-                answer: self.answer,
+                answer: self.answer.as_ref(),
             },
         )
+    }
+
+    /// Why the stream has to ask, if it does.
+    fn why(&self, run: u128) -> Option<Why> {
+        match self.next(run) {
+            Step::Ask(question) => Some(question.why),
+            _ => None,
+        }
+    }
+
+    /// The user answers the question that the stream asks now.
+    fn answer(&mut self, choice: Choice) {
+        let step = self.next(u128::MAX);
+        assert!(matches!(step, Step::Ask(_)), "asks nothing: {step:?}");
+        if let Step::Ask(question) = step {
+            self.answer = Some(Answer { question, choice });
+        }
     }
 
     /// Asks, and writes the row of an issued load. Gives the number of the load to run.
@@ -299,8 +316,8 @@ fn a_changed_mode_or_cursor_waits_for_the_user() {
         let mut w = World::new(before.clone(), 100);
         w.load(1);
         w.settings = after.clone();
-        assert_eq!(w.next(2), Step::SettingsChanged { loaded: before });
-        w.answer = Some(Answer::Replace);
+        assert_eq!(w.why(2), Some(Why::SettingsChanged { loaded: before }));
+        w.answer(Choice::Replace);
         assert_eq!(w.load(2), Some(2));
         let to = (after.mode == Mode::Append).then_some(Number(100));
         assert_eq!(w.range(2), Some((None, to, true)));
@@ -313,12 +330,12 @@ fn append_full_append_stops_at_the_full_load() {
     let mut w = World::new(append("id"), 100);
     w.load(1);
     w.settings = full();
-    w.answer = Some(Answer::Replace);
+    w.answer(Choice::Replace);
     w.load(2);
     w.settings = append("id");
     w.highest = Some(Number(200));
-    assert_eq!(w.next(3), Step::SettingsChanged { loaded: full() });
-    w.answer = Some(Answer::Replace);
+    assert_eq!(w.why(3), Some(Why::SettingsChanged { loaded: full() }));
+    w.answer(Choice::Replace);
     w.load(3);
     w.highest = Some(Number(250));
     assert_eq!(w.load(4), Some(4));
@@ -334,17 +351,17 @@ fn a_start_value_keeps_the_rows_and_does_not_fit_a_full_load() {
     w.load(1);
     w.settings = append("at");
     w.highest = Some(Time(900));
-    w.answer = Some(Answer::StartAfter(Time(500)));
+    w.answer(Choice::StartAfter(Time(500)));
     assert_eq!(w.load(2), Some(2));
     assert_eq!(w.range(2), Some((Some(Time(500)), Some(Time(900)), false)));
 
     w.settings = full();
-    w.answer = Some(Answer::StartAfter(Time(500)));
+    w.answer(Choice::StartAfter(Time(500)));
     assert_eq!(
-        w.next(3),
-        Step::SettingsChanged {
+        w.why(3),
+        Some(Why::SettingsChanged {
             loaded: append("at")
-        }
+        })
     );
 }
 
@@ -353,12 +370,83 @@ fn an_answer_is_good_for_the_retries_of_its_load_and_not_after_a_rollback() {
     let mut w = World::new(full(), 100);
     w.load(1);
     w.settings = append("id");
-    w.answer = Some(Answer::Replace);
+    w.answer(Choice::Replace);
     assert_eq!(w.start(2), Some(2));
     assert_eq!(w.answer, None);
     assert_eq!(w.load(3), Some(2));
     w.table.current = Some(1);
-    assert_eq!(w.next(4), Step::SettingsChanged { loaded: full() });
+    assert_eq!(w.why(4), Some(Why::SettingsChanged { loaded: full() }));
+}
+
+#[test]
+fn an_unused_answer_does_not_agree_to_a_later_replacement() {
+    let mut w = World::new(append("id"), 100);
+    w.load(1);
+    w.settings = full();
+    w.answer(Choice::Replace);
+    // The change is taken back before a run used the answer, and the stream goes on.
+    w.settings = append("id");
+    w.highest = Some(Number(150));
+    assert_eq!(w.load(2), Some(2));
+    assert!(w.answer.is_some());
+    // The same change again is a new question: the table has more rows now.
+    w.settings = full();
+    let loaded = append("id");
+    assert_eq!(w.why(3), Some(Why::SettingsChanged { loaded }));
+    w.answer(Choice::Replace);
+    assert_eq!(w.load(3), Some(3));
+}
+
+#[test]
+fn an_answer_is_only_for_its_settings_and_its_newest_load() {
+    let mut w = World::new(append("id"), 100);
+    w.load(1);
+    w.highest = Some(Number(150));
+    w.load(2);
+    w.settings = append("nr");
+    w.answer(Choice::Replace);
+    let loaded = append("id");
+    let changed = Some(Why::SettingsChanged { loaded });
+    // Another change than the one the user saw.
+    w.settings = full();
+    assert_eq!(w.why(3), changed);
+    // A rollback under the answer.
+    w.settings = append("nr");
+    w.table.current = Some(1);
+    assert_eq!(w.why(3), changed);
+    // The state that the user saw.
+    w.table.current = Some(2);
+    assert_eq!(w.load(3), Some(3));
+}
+
+#[test]
+fn a_start_value_of_another_type_leaves_the_question() {
+    let mut w = World::new(append("id"), 100);
+    w.load(1);
+    w.settings = append("at");
+    w.highest = Some(Time(900));
+    w.answer(Choice::StartAfter(Number(100)));
+    let loaded = append("id");
+    assert_eq!(w.why(2), Some(Why::SettingsChanged { loaded }));
+    w.answer(Choice::StartAfter(Time(500)));
+    assert_eq!(w.load(2), Some(2));
+}
+
+#[test]
+fn a_rollback_of_other_commits_only_keeps_the_uncommitted_full_load() {
+    let mut w = World::new(full(), 0);
+    w.load(1);
+    w.other();
+    assert_eq!(w.start(2), Some(2));
+    w.table.current = Some(1);
+    assert_eq!(w.start(3), Some(2));
+}
+
+#[test]
+fn a_used_highest_number_stops_the_stream() {
+    let mut w = World::new(append("id"), 100);
+    w.commit(u64::MAX);
+    assert_eq!(w.next(1), Step::NoNumberLeft);
 }
 
 #[test]
@@ -369,12 +457,12 @@ fn an_uncommitted_load_of_other_settings_is_given_up() {
     assert_eq!(w.start(2), Some(2));
     w.settings = append("nr");
     assert_eq!(
-        w.next(3),
-        Step::SettingsChanged {
+        w.why(3),
+        Some(Why::SettingsChanged {
             loaded: append("id")
-        }
+        })
     );
-    w.answer = Some(Answer::Replace);
+    w.answer(Choice::Replace);
     assert_eq!(w.load(3), Some(3));
 
     // Nothing was ever committed: there are no rows to ask about.
@@ -392,8 +480,8 @@ fn expired_history_is_no_position_until_the_user_chooses() {
     w.other();
     w.highest = Some(Number(150));
     w.expire(&[1]);
-    assert_eq!(w.next(2), Step::NoPosition(Lost::HistoryCut));
-    w.answer = Some(Answer::StartAfter(Number(100)));
+    assert_eq!(w.why(2), Some(Why::HistoryCut));
+    w.answer(Choice::StartAfter(Number(100)));
     assert_eq!(w.start(2), Some(2));
     assert_eq!(w.start(3), Some(2));
     assert!(w.commit(2));
@@ -413,7 +501,7 @@ fn the_base_of_a_later_load_does_not_make_the_stream_new() {
     w.expire(&[1]);
     assert_eq!(w.start(3), Some(2));
     w.settings = append("nr");
-    assert_eq!(w.next(4), Step::NoPosition(Lost::HistoryCut));
+    assert_eq!(w.why(4), Some(Why::HistoryCut));
 }
 
 #[test]
@@ -421,8 +509,8 @@ fn a_load_without_a_row_is_no_position_and_its_number_is_not_used_again() {
     let mut w = World::new(append("id"), 100);
     w.load(1);
     w.issued.clear();
-    assert_eq!(w.next(2), Step::NoPosition(Lost::UnknownLoad(1)));
-    w.answer = Some(Answer::Replace);
+    assert_eq!(w.why(2), Some(Why::UnknownLoad(1)));
+    w.answer(Choice::Replace);
     assert_eq!(w.start(2), Some(2));
     assert_eq!(w.start(3), Some(2));
     assert!(w.commit(2));
@@ -433,8 +521,8 @@ fn a_cursor_of_another_type_is_no_position() {
     let mut w = World::new(append("id"), 100);
     w.load(1);
     w.highest = Some(Time(900));
-    assert_eq!(w.next(2), Step::NoPosition(Lost::CursorType));
-    w.answer = Some(Answer::Replace);
+    assert_eq!(w.why(2), Some(Why::CursorType));
+    w.answer(Choice::Replace);
     assert_eq!(w.load(2), Some(2));
 }
 
@@ -472,5 +560,5 @@ fn damaged_metadata_with_a_circle_ends() {
             write_key: None,
         },
     ];
-    assert_eq!(w.next(2), Step::NoPosition(Lost::HistoryCut));
+    assert_eq!(w.why(2), Some(Why::HistoryCut));
 }
