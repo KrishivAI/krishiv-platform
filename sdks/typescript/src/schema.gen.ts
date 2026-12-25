@@ -14981,6 +14981,8 @@ export interface operations {
                 page_size?: number;
                 /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
                 page_token?: string;
+                /** @description `deleting`: only the deleted workspaces, for an organization admin; anyone else gets an empty page. Absent: only the ones that are not deleted. */
+                state?: "deleting";
             };
             header?: never;
             path?: never;
