@@ -456,6 +456,18 @@ pub static COMPUTE_GROUP_ERRORS: MetricDef = MetricDef {
            `timeout`, `unavailable`, `invalid`, `not_found`, `not_supported` or `foreign_ref`.",
 };
 
+/// Orphans the last sweep left.
+pub static COMPUTE_ORPHANS: MetricDef = MetricDef {
+    name: "krishiv_platform_compute_orphan_objects",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Objects of compute members that are over, or that no member knows, which the compute backend still \
+           held after this copy's last sweep (every 5 minutes; each is left for 10 minutes, then removed), \
+           and users of `compute.local_users` held back with them. Every copy reports the same objects: take \
+           the highest, not the sum. Above 0 for a day means a removal keeps failing: the log's \
+           `compute_orphan_failed` lines say why. Absent until the first sweep.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -491,6 +503,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &JOBS_LEASES_TAKEN_OVER,
     &STATEMENT_EXCHANGES_LIMITED,
     &COMPUTE_GROUP_ERRORS,
+    &COMPUTE_ORPHANS,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -599,6 +612,8 @@ pub struct Metrics {
     exchanges_limited: Mutex<BTreeMap<&'static str, u64>>,
     /// By step and reason.
     group_errors: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
+    /// `None` until a sweep ended.
+    orphans: Mutex<Option<u64>>,
     /// By reason.
     access_refused: Mutex<BTreeMap<&'static str, u64>>,
 }
@@ -753,6 +768,11 @@ impl Metrics {
             .unwrap_or_else(PoisonError::into_inner)
             .entry((step, reason))
             .or_default() += 1;
+    }
+
+    /// Sets how many orphans the last sweep left.
+    pub fn compute_orphans(&self, left: u64) {
+        *self.orphans.lock().unwrap_or_else(PoisonError::into_inner) = Some(left);
     }
 
     fn jobs(&self) -> MutexGuard<'_, JobSeries> {
@@ -936,6 +956,12 @@ impl Metrics {
                 let labels = label_text(def.labels, &[step, reason]);
                 line(&mut out, def.name, &labels, &count.to_string());
             }
+        }
+        let orphans = *self.orphans.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = orphans {
+            let def = &COMPUTE_ORPHANS;
+            header(&mut out, def);
+            line(&mut out, def.name, "", &n.to_string());
         }
         out
     }
@@ -1467,6 +1493,21 @@ mod tests {
             "# TYPE krishiv_platform_compute_group_errors_total counter",
             "krishiv_platform_compute_group_errors_total{step=\"read\",reason=\"unavailable\"} 1",
             "krishiv_platform_compute_group_errors_total{step=\"write\",reason=\"timeout\"} 2",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_orphans_render_once_a_sweep_ended_zero_included() {
+        let metrics = Metrics::new();
+        assert!(!metrics.render().contains(COMPUTE_ORPHANS.name));
+        metrics.compute_orphans(2);
+        metrics.compute_orphans(0);
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_compute_orphan_objects gauge",
+            "krishiv_platform_compute_orphan_objects 0",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

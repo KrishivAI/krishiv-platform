@@ -1358,6 +1358,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/system/backup-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Self-hosted installs only: when backups of the install are taken, how many are kept, and the targets the host's settings name. */
+        get: operations["get_backup_schedule"];
+        /** Self-hosted installs only: replaces the schedule. `If-Match` is required. `409` `backup_not_set_up` when it is turned on before the host made the backup keys; `422` `invalid_schedule` or `backup_target_unknown` for a value that cannot be used. */
+        put: operations["update_backup_schedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/system/backups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Self-hosted installs only: the backups of the install, newest first. */
+        get: operations["list_backups"];
+        put?: never;
+        /** Self-hosted installs only: asks for a backup now, to the schedule's target. The worker on the host takes it; read the list for its progress. `409` `backup_running` with the open one's id in `details.backup_id`, or `backup_not_set_up`. */
+        post: operations["create_backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/system/health": {
         parameters: {
             query?: never;
@@ -1365,7 +1401,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
+        /** Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, collector, disk, backup), with a `fix` line on each part that is not `ok`, and the version. The pool, authority and collector figures are those of the `platformd` process that answered: with more than one behind a balancer, two calls may differ. A database that does not answer cannot reach this route (`/readyz` and `platformd status` say so), and the database's own disk is not read. */
         get: operations["get_system_health"];
         put?: never;
         post?: never;
@@ -3899,6 +3935,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The securables whose name holds a text: the exact name first, then the names that start with it. */
+        get: operations["search_names"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/settings/agents": {
         parameters: {
             query?: never;
@@ -5208,6 +5261,92 @@ export interface components {
              */
             succeeded: number;
         };
+        /** @description One backup of the install. */
+        Backup: {
+            /** @description When it was complete or failed. */
+            finished_at?: string | null;
+            /** @description Its id. */
+            id: components["schemas"]["BackupId"];
+            /** @description The release that took it. */
+            platform_version?: string | null;
+            reason?: components["schemas"]["BackupReason"] | null;
+            /** @description When it was asked for (RFC 3339, UTC). */
+            requested_at: string;
+            /**
+             * Format: int64
+             * @description Its size in the target, encrypted.
+             */
+            size_bytes?: number | null;
+            /** @description When the worker started it. */
+            started_at?: string | null;
+            /** @description Where it is on its way. */
+            state: components["schemas"]["BackupState"];
+            /** @description The name of the target it went to. */
+            target: string;
+            /** @description What asked for it. */
+            trigger: components["schemas"]["BackupTrigger"];
+            /** @description When a restore was last tried with it on the host. */
+            verified_at?: string | null;
+        };
+        /**
+         * @description A backup id.
+         * @example bkp_01jde6x3rgf8xsrbaebxn7q34x
+         */
+        BackupId: string;
+        /** @description Why a backup failed. */
+        BackupReason: ("target_unreachable" | "target_refused" | "dump_failed" | "disk_full" | "interrupted" | "timeout") | string;
+        /** @description When backups are taken, how many are kept and where they go. */
+        BackupSchedule: {
+            /** @description The five-field cron expression. */
+            cron: string;
+            /** @description Whether scheduled backups are taken. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description How many good backups are kept, 1 to 90. The one before an upgrade is not counted.
+             */
+            keep: number;
+            /** @description When the next one is due (RFC 3339, UTC); `null` while `enabled` is false. */
+            next_at?: string | null;
+            /** @description The name of the target backups go to. */
+            target: string;
+            /** @description Every target the host's settings name. */
+            targets: components["schemas"]["BackupTarget"][];
+            /** @description The IANA time zone `cron` is read in. */
+            timezone: string;
+            /**
+             * Format: int64
+             * @description The version, which is also the `ETag`.
+             */
+            version: number;
+        };
+        /** @description The new schedule, whole. */
+        BackupScheduleUpdate: {
+            /** @description A five-field cron expression that fires at most once an hour. */
+            cron: string;
+            /** @description Whether scheduled backups are taken. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description How many good backups to keep.
+             */
+            keep: number;
+            /** @description The name of one of `targets`. */
+            target: string;
+            /** @description An IANA time zone, such as `Asia/Kolkata`. */
+            timezone: string;
+        };
+        /** @description Where a backup is on its way. */
+        BackupState: ("queued" | "running" | "complete" | "failed") | string;
+        /** @description Where backups can go, by the name the host's settings give it. */
+        BackupTarget: {
+            /** @description Its name: `install` is the install's own object store. */
+            name: string;
+            /** @description Whether losing the install's machine loses these backups as well, as the host's settings say. */
+            same_machine: boolean;
+        };
+        /** @description What asked for a backup. */
+        BackupTrigger: ("schedule" | "manual" | "upgrade") | string;
         /** @description The console's events. */
         BeaconBatch: {
             /** @description At most 100. */
@@ -8640,7 +8779,7 @@ export interface components {
          */
         ParameterType: "string" | "long" | "double" | "boolean" | "date" | "timestamp";
         /** @description Why a part is in its state (a closed list; adding one is an API change). */
-        PartReason: ("timeout" | "error" | "diagnosis_behind" | "failures" | "compute_failed" | "pool_full" | "slow" | "migrations_behind" | "binary_too_old" | "not_configured" | "not_writable" | "not_a_folder" | "replaced" | "full" | "not_installed" | "renewal_due" | "expired" | "not_running" | "low" | "very_low") | string;
+        PartReason: ("timeout" | "error" | "diagnosis_behind" | "failures" | "compute_failed" | "pool_full" | "slow" | "migrations_behind" | "binary_too_old" | "not_configured" | "not_writable" | "not_a_folder" | "replaced" | "full" | "not_installed" | "renewal_due" | "expired" | "not_running" | "low" | "very_low" | "overdue" | "kit_outdated") | string;
         /** @description One part of the page. */
         PartReport: {
             /** @description Its counts, by name; absent when it is `unavailable`. */
@@ -9382,7 +9521,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -9805,6 +9944,16 @@ export interface components {
         };
         /** @description Whether what the budget counts is still there. */
         ScopeState: ("active" | "deleted" | "not_declared") | string;
+        /**
+         * @description `GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+         *     an empty list, whether or not there is one the caller may not see.
+         */
+        SearchAnswer: {
+            /** @description The matches: the exact name first, then the names that start with the text, then the others, each by name. */
+            items: components["schemas"]["LookupItem"][];
+            /** @description Whether the caller may see more matches than these. A longer text finds them. */
+            more: boolean;
+        };
         /** @description A second step a person can take at sign-in; an open value. */
         SecondStepKind: ("totp" | "passkey") | string;
         /** Format: password */
@@ -15246,6 +15395,202 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Setting"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_backup_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The schedule. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupSchedule"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_backup_schedule: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`). */
+                "If-Match": string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupScheduleUpdate"];
+            };
+        };
+        responses: {
+            /** @description The schedule. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupSchedule"];
+                };
+            };
+            /** @description The host has not made the backup keys (`backup_not_set_up`). */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_schedule` or `backup_target_unknown`. */
+            422: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_backups: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order requested_at, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backups. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Backup"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_backup: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backup, queued. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Backup"];
+                };
+            };
+            /** @description `backup_running` or `backup_not_set_up`. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `backup_target_unknown`: the host's settings no longer name the schedule's target. */
+            422: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -24911,6 +25256,67 @@ export interface operations {
             };
             /** @description `conflict`: a live securable has the name (send `as_name`). `not_ready`: its schema or catalog is still in the trash (undrop that first). */
             409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    search_names: {
+        parameters: {
+            query: {
+                /** @description A part of a name, upper and lower case alike. With dots, one to three parts: the last is looked for in the name itself and the ones before it in the names of its schema and catalog. A last part that is empty (`sales.`) finds everything directly in what the others match. */
+                q: string;
+                /** @description Only securables of this kind. */
+                kind?: "catalog" | "schema" | "table" | "view" | "metric_view" | "materialized_view" | "streaming_table" | "function" | "volume" | "registered_model" | "index" | "model" | "mcp_service" | "space" | "secret";
+                /** @description The most securables to answer. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matches. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchAnswer"];
+                };
+            };
+            /** @description `q` is empty, too long or more than three dotted parts, or another value is not valid. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;

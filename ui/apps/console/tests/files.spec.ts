@@ -181,7 +181,8 @@ test("a volume that keeps no versions asks before a delete here too", async ({ p
     ...FILES_PAGE,
     [object]: { json: { ...volume, details: { kind: "managed", versions: false } } },
   });
-  await page.getByRole("button", { name: "Delete readme.txt" }).click();
+  await page.getByRole("button", { name: "More actions: readme.txt" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await expect(page.getByRole("dialog", { name: "Delete readme.txt?" })).toContainText("keeps no versions");
   expect(stubs.sent.filter((s) => s.method === "DELETE")).toEqual([]);

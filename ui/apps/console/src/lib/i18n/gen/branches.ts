@@ -7,8 +7,9 @@ import { msg, plural, register } from "../runtime.svelte";
 register("branches", { "en-XA": () => import("./branches.en-XA.json") });
 
 export const title = (): string => msg("branches", "title", "Branches");
-export const intro = (): string => msg("branches", "intro", "A branch is a copy of this workspace's tables to try changes on. Creating one copies no data, and what you write on it does not reach the tables themselves.");
-export const introTable = (): string => msg("branches", "introTable", "A branch is a copy of this table to try changes on. Creating one copies no data, and what you write on it does not reach the table itself.");
+export const intro = (): string => msg("branches", "intro", "Copies of this workspace's tables to try changes on.");
+export const introTable = (): string => msg("branches", "introTable", "Copies of this table to try changes on.");
+export const rules = (): string => msg("branches", "rules", "Creating a branch copies no data, and what you write on it does not reach the tables themselves.");
 export const limits = (): string => msg("branches", "limits", "A branch holds managed Iceberg tables only. Column changes and new tables cannot be made on a branch, and a branch cannot be merged back.");
 export const newHeading = (): string => msg("branches", "newHeading", "New branch");
 export const name = (): string => msg("branches", "name", "Branch name");
@@ -30,12 +31,10 @@ export const createFailed = (): string => msg("branches", "createFailed", "The b
 export const none = (): string => msg("branches", "none", "No branches yet");
 export const scopeWorkspace = (): string => msg("branches", "scopeWorkspace", "All tables");
 export const scopeTable = (): string => msg("branches", "scopeTable", "One table");
-export const ends = (values: { when: string | number }): string => msg("branches", "ends", "Ends {when}", values);
-export const ended = (values: { when: string | number }): string => msg("branches", "ended", "Ended {when}. It is removed soon.", values);
+export const ended = (values: { when: string | number }): string => msg("branches", "ended", "Ended {when}, removed soon", values);
 export const warehouse = (): string => msg("branches", "warehouse", "Connect with warehouse");
 export const discarding = (): string => msg("branches", "discarding", "Discarding");
 export const discard = (): string => msg("branches", "discard", "Discard…");
-export const discardNamed = (values: { name: string | number }): string => msg("branches", "discardNamed", "Discard {name}…", values);
 export const discardTitle = (values: { name: string | number }): string => msg("branches", "discardTitle", "Discard branch {name}?", values);
 export const discardWorkspace = (): string => msg("branches", "discardWorkspace", "This is a branch of all tables in this workspace. It ends for every one of them.");
 export const discardBody = (): string => msg("branches", "discardBody", "Reads and writes through it stop at once, and what was written on it is lost. The tables themselves do not change.");
@@ -45,3 +44,12 @@ export const discardForbidden = (values: { name: string | number }): string => m
 export const discardGone = (values: { name: string | number }): string => msg("branches", "discardGone", "Branch {name} is no longer here.", values);
 export const discardFailed = (): string => msg("branches", "discardFailed", "The branch was not discarded");
 export const more = (): string => msg("branches", "more", "Show more branches");
+export const colName = (): string => msg("branches", "colName", "Name");
+export const colTables = (): string => msg("branches", "colTables", "Tables");
+export const colState = (): string => msg("branches", "colState", "State");
+export const colEnds = (): string => msg("branches", "colEnds", "Ends");
+export const colActions = (): string => msg("branches", "colActions", "Actions");
+export const live = (): string => msg("branches", "live", "Live");
+export const copyWarehouse = (): string => msg("branches", "copyWarehouse", "Copy warehouse name");
+export const copiedWarehouse = (values: { warehouse: string | number }): string => msg("branches", "copiedWarehouse", "{warehouse} is copied.", values);
+export const copyFailed = (values: { warehouse: string | number }): string => msg("branches", "copyFailed", "Your browser did not allow the copy. The warehouse is {warehouse}.", values);

@@ -40,9 +40,7 @@ export const filesDownloadFolderStore = (): string => msg("files", "filesDownloa
 export const filesDownloadFailed = (values: { reason: string | number }): string => msg("files", "filesDownloadFailed", "The download could not start. {reason}", values);
 export const filesDownloadBadUrl = (): string => msg("files", "filesDownloadBadUrl", "The server gave a download address the console does not open.");
 export const filesToTable = (): string => msg("files", "filesToTable", "Load into a table");
-export const filesToTableOf = (values: { name: string | number }): string => msg("files", "filesToTableOf", "Load {name} into a table", values);
 export const filesRename = (): string => msg("files", "filesRename", "Rename or move");
-export const filesRenameOf = (values: { name: string | number }): string => msg("files", "filesRenameOf", "Rename or move {name}", values);
 export const filesMoveTitle = (values: { name: string | number }): string => msg("files", "filesMoveTitle", "Rename or move {name}", values);
 export const filesMove = (): string => msg("files", "filesMove", "Move");
 export const filesMoveTo = (): string => msg("files", "filesMoveTo", "New path in this volume");
@@ -62,7 +60,6 @@ export const filesPathReserved = (): string => msg("files", "filesPathReserved",
 export const filesPathLong = (): string => msg("files", "filesPathLong", "The path is longer than 512 bytes.");
 export const filesAsItIs = (values: { size: string | number; when: string | number }): string => msg("files", "filesAsItIs", "{size}, modified {when}", values);
 export const filesDelete = (): string => msg("files", "filesDelete", "Delete");
-export const filesDeleteOf = (values: { name: string | number }): string => msg("files", "filesDeleteOf", "Delete {name}", values);
 export const filesDeleteTitle = (values: { name: string | number }): string => msg("files", "filesDeleteTitle", "Delete {name}?", values);
 export const filesDeleteForGood = (): string => msg("files", "filesDeleteForGood", "This volume keeps no versions, so the file cannot be brought back.");
 export const filesDeleted = (values: { name: string | number }): string => msg("files", "filesDeleted", "{name} is deleted", values);
@@ -75,7 +72,6 @@ export const filesUndoVersions = (): string => msg("files", "filesUndoVersions",
 export const filesBroughtBack = (values: { path: string | number }): string => msg("files", "filesBroughtBack", "{path} is back", values);
 export const filesNothingHeld = (values: { name: string | number }): string => msg("files", "filesNothingHeld", "{name} cannot come back: this volume holds no version of it.", values);
 export const filesVersions = (): string => msg("files", "filesVersions", "Versions");
-export const filesVersionsShow = (values: { name: string | number }): string => msg("files", "filesVersionsShow", "Show versions of {name}", values);
 export const filesVersionsOf = (values: { name: string | number }): string => msg("files", "filesVersionsOf", "Versions of {name}", values);
 export const filesVersionsBody = (): string => msg("files", "filesVersionsBody", "Restoring a version makes it the current one. The present one stays in this list while the volume holds it.");
 export const filesVersionsNone = (): string => msg("files", "filesVersionsNone", "This volume holds no versions of the file.");

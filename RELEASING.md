@@ -138,7 +138,9 @@ operator and the router:
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
   digest, no compiler, no Docker daemon; until distroless publishes a base with them, the Debian security updates in
-  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
+  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); a layer with `pg_dump` for the backup worker, from the
+  postgres image and the packages `deploy/images/pg-dump-packages.txt` names, of the major version our postgres image has
+  (`deploy/images/pg-dump-layer.sh`; move both when postgres moves); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
   container ships in it at `/usr/share/krishiv/samples`: `deploy/samples/check.sh` checks it and only its listed
   files are copied; the binary archives carry no samples yet), pushes `<version>-amd64`, `<version>-arm64` and the
   index `<version>`, and `sign` signs the index digest with cosign keyless and pushes a build-provenance
