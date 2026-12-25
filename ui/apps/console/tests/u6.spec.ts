@@ -216,7 +216,7 @@ const PAGES: {
         {
           path: "/w/acme/files/access-requests",
           ready: "Access requests",
-          controls: 25,
+          controls: 26,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]
