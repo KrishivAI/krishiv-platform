@@ -112,7 +112,7 @@ runner's disk and time limits. Rehearse with a `release-bundle` dispatch and an 
 2. The dry run (above) passed on the commit to tag, **with the version to tag** (`0.2.0`): only that run checks the
    results of the manual test journeys in `release/uat.toml`, walked on the release candidate. A dry run with a `-` in
    its version (`0.2.0-rc.1`, a `-dev` one) skips them, so it is a rehearsal and no go. The journeys are
-   J1 to J10, whose steps are in the maintainers' test plan, and those of
+   J1 to J10, whose steps the maintainers keep outside this repository, and those of
    `crates/platformd/tests/journeys/README.md`.
 3. One explicit line from the owner: the tag may be signed on the release runner as it is
    ("Not yet isolated" above), or it waits for the separate OS user.

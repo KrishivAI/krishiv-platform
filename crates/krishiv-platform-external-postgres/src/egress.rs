@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Which addresses a customer's database may be at, and the only way a socket is opened to one. Private ranges are
 //! where such a database is, so they are allowed; this machine, link-local, multicast and the cloud metadata
 //! addresses never are, and the deployment adds its own ranges, its internal addresses among them.
