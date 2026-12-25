@@ -4,4 +4,4 @@
 // page that keeps its state in the address with a shallow step reads it here, and builds the next address from it.
 import { page } from "$app/state";
 
-export const shownUrl = (): URL => page.shallow?.url ?? page.url;
+export const shownUrl = (): typeof page.url => page.shallow?.url ?? page.url;
