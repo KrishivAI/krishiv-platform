@@ -286,7 +286,7 @@ const PAGES: Screen[] = [
   { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
   {
     name: "dashboard-history",
-    path: HISTORY_PAGE,
+    path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     at: NOW,
     part: "#db-history .k-diff >> nth=0",

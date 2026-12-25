@@ -355,7 +355,7 @@ const PAGES: {
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 21, overrides: salesPage() },
   { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 38, overrides: salesPage() },
   {
-    path: HISTORY_PAGE,
+    path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     longReady: "Sales",
     controls: 48,
