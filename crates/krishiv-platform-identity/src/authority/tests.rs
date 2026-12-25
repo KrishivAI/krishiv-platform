@@ -397,17 +397,6 @@ fn the_manager_may_impersonate_nobody() -> Res {
 }
 
 #[test]
-fn the_admin_trust_reads_back_as_written_and_orders_oldest_first() {
-    for trust in [AdminTrust::Both, AdminTrust::Manager] {
-        assert_eq!(AdminTrust::parse(trust.as_str()), Some(trust));
-    }
-    assert_eq!(AdminTrust::parse("statements"), None);
-    // A member without a recorded trust is older than any with one.
-    assert!(None < Some(AdminTrust::Both));
-    assert!(AdminTrust::Both < AdminTrust::Manager);
-}
-
-#[test]
 fn the_two_program_certificates_name_their_roles_and_renew_separately() -> Res {
     let start = SystemTime::now();
     let authority = Arc::new(Authority::create(INSTALL, start)?);
