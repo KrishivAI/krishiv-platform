@@ -935,8 +935,9 @@ message! {
     }
 }
 
-/// The first `admin_v1_revision` whose `GetVersionResponse` carries `member_id` (CM-E1).
-pub const MEMBER_ID_REVISION: i64 = 5;
+/// The first `admin_v1_revision` whose `GetVersionResponse` carries `member_id` (CM-E1). Revision 5 adds other calls
+/// and has no member id.
+pub const MEMBER_ID_REVISION: i64 = 6;
 
 message! {
     /// `krishiv.admin.v1.GetReadinessRequest`.

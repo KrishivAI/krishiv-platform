@@ -2469,9 +2469,16 @@ dependencies = [
 name = "krishiv-platform-collector"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "http",
+ "krishiv-platform-outbound",
+ "rustls",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -3075,6 +3082,7 @@ dependencies = [
  "krishiv-platform-api",
  "krishiv-platform-catalog",
  "krishiv-platform-identity",
+ "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
  "krishiv-platform-types",

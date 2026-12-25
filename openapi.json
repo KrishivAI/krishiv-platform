@@ -4729,6 +4729,83 @@
         ],
         "type": "object"
       },
+      "CredentialsAnswer": {
+        "description": "A short-lived key of the object store. It works until `expires_at`, also when the caller's access is taken away\nbefore.",
+        "properties": {
+          "access_key_id": {
+            "description": "The access key's id.",
+            "type": "string"
+          },
+          "bucket": {
+            "description": "The bucket.",
+            "type": "string"
+          },
+          "endpoint": {
+            "description": "The object store's address.",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the key stops working.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "prefix": {
+            "description": "The prefix in the bucket the key covers: everything below it when it ends in `/`, one exact key otherwise.",
+            "type": "string"
+          },
+          "region": {
+            "description": "The region to sign for.",
+            "type": "string"
+          },
+          "secret_access_key": {
+            "description": "The secret key.",
+            "type": "string"
+          },
+          "session_token": {
+            "description": "The session token, sent with every request.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "region",
+          "bucket",
+          "prefix",
+          "access_key_id",
+          "secret_access_key",
+          "session_token",
+          "expires_at"
+        ],
+        "type": "object"
+      },
+      "CredentialsMode": {
+        "description": "What a key of a volume may do.",
+        "enum": [
+          "read",
+          "write_files",
+          "delete_files"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "CredentialsRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}:credentials`.",
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/CredentialsMode",
+            "description": "What the key may do."
+          },
+          "prefix": {
+            "description": "The place in the volume: a folder when it ends in `/`, one exact file otherwise; empty or absent for the whole\nvolume.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
       "Dashboard": {
         "additionalProperties": false,
         "description": "A dashboard definition.",
@@ -7310,6 +7387,41 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "LimitsBody": {
+        "description": "The body of `GET /api/v1/limits`.",
+        "properties": {
+          "enabled": {
+            "description": "Whether this install limits requests. When it does not, there are no limits to show.",
+            "type": "boolean"
+          },
+          "organization": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PointsBody",
+                "description": "The points of the caller's organization, over everyone in it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "principal": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PointsBody",
+                "description": "The caller's own points, over all their sessions and tokens."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled"
+        ],
         "type": "object"
       },
       "LineKind": {
@@ -10203,6 +10315,35 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "PointsBody": {
+        "description": "One holder's limit and what is left of it.",
+        "properties": {
+          "burst": {
+            "description": "The most points there can be at once.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "per_minute": {
+            "description": "The points that come back each minute.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "remaining": {
+            "description": "The points left now.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "per_minute",
+          "burst",
+          "remaining"
+        ],
         "type": "object"
       },
       "PrincipalChoice": {
@@ -16236,6 +16377,56 @@
           }
         },
         "summary": "Redeems an approved device code or a browser flow's code for the CLI's token, or exchanges a service principal's outside token (RFC 8693) for a short `kxat_` token under one of its trust rules; a device code not redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or `KRISHIV_UNSUPPORTED_GRANT_TYPE`; an exchange not accepted answers `400` `invalid_request` with `KRISHIV_INVALID_SUBJECT_TOKEN` (one answer for every reason), `KRISHIV_INVALID_SCOPE` for a scope wider than the rule's, and `503` when the issuer's keys could not be fetched and no other rule matched."
+      }
+    },
+    "/api/v1/limits": {
+      "get": {
+        "operationId": "get_limits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsBody"
+                }
+              }
+            },
+            "description": "The limits of the caller and of their organization.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's request limits and how much of them is left. This call costs no points.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
       }
     },
     "/api/v1/me": {
@@ -43886,6 +44077,119 @@
         "x-krishiv-needs": {
           "resource_kind": "volume",
           "verb": "write"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}:credentials": {
+      "post": {
+        "operationId": "get_volume_credentials",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialsAnswer"
+                }
+              }
+            },
+            "description": "The key.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This install's object store gives no keys to clients.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a short-lived key of the object store for one folder or file of a volume. A key that writes or deletes needs `write` on the volume.",
+        "x-krishiv-needs": {
+          "resource_kind": "volume",
+          "verb": "read"
         }
       }
     },

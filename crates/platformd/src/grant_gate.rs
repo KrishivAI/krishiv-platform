@@ -26,10 +26,10 @@
 
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as AccessVerb};
 use krishiv_platform_access::policy::read::applied;
-use krishiv_platform_access::read::{Read, read_workspace};
+use krishiv_platform_access::read::{Children as Held, Read, read_workspace};
 use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::gate::{
-    Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
+    Children, Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
 };
 use krishiv_platform_catalog::iceberg::store::CatalogRow;
 use krishiv_platform_store::{Store, TenantTx};
@@ -178,6 +178,24 @@ impl View for GrantView {
             == Outcome::Allowed
     }
 
+    fn children(&self, parent: Object<'_>) -> Children {
+        let kind = match parent {
+            Object::Catalog(_) => NodeKind::Schema,
+            Object::Schema { .. } => NodeKind::Table,
+            Object::Table { .. } => return Children::None,
+        };
+        let path = path(self.workspace, parent);
+        match self.read.children(self.workspace, &path, kind) {
+            Held::All => Children::All,
+            Held::None => Children::None,
+            // An id that is not a uuid names no row of these lists.
+            Held::Only { ids, owner } => Children::Only {
+                ids: ids.iter().filter_map(|id| id.parse().ok()).collect(),
+                owner,
+            },
+        }
+    }
+
     fn permission_version(&self) -> i64 {
         self.read.stamp.permissions
     }
@@ -322,6 +340,65 @@ mod tests {
         };
         assert!(!v.sees(hidden));
         assert!(!v.may(Verb::Read, hidden));
+    }
+
+    #[test]
+    fn a_list_reads_the_granted_rows_or_all_or_none() {
+        let me = Uuid::new_v4();
+        let r = rows("managed");
+        let catalog = || Object::Catalog(&r.catalog);
+        let schema = || Object::Schema {
+            catalog: &r.catalog,
+            schema: &r.schema,
+        };
+        let used = (
+            NodeKind::Schema,
+            r.schema.id.to_string(),
+            AccessVerb::Use,
+            me,
+        );
+        let read = |id: String| (NodeKind::Table, id, AccessVerb::Read, me);
+
+        // A row on the table, and one whose id names no row of the list.
+        let v = view(
+            me,
+            vec![(Role::Viewer, me)],
+            vec![
+                used.clone(),
+                read(r.table.id.to_string()),
+                read("not a uuid".to_owned()),
+            ],
+        );
+        assert_eq!(
+            v.children(schema()),
+            Children::Only {
+                ids: vec![r.table.id],
+                owner: me,
+            }
+        );
+        assert!(
+            matches!(v.children(catalog()), Children::Only { ids, .. } if ids == [r.schema.id])
+        );
+        assert_eq!(
+            v.children(Object::Table {
+                catalog: &r.catalog,
+                schema: &r.schema,
+                table: &r.table,
+            }),
+            Children::None
+        );
+
+        // A right that flows down reads every row; no access to the workspace reads none.
+        let flows = (
+            NodeKind::Schema,
+            r.schema.id.to_string(),
+            AccessVerb::Read,
+            me,
+        );
+        let v = view(me, vec![(Role::Viewer, me)], vec![used, flows]);
+        assert_eq!(v.children(schema()), Children::All);
+        let v = view(me, Vec::new(), Vec::new());
+        assert_eq!(v.children(schema()), Children::None);
     }
 
     #[test]
