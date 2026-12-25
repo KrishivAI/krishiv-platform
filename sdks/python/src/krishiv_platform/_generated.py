@@ -3164,6 +3164,14 @@ class SchemaItem(TypedDict):
     version: Required[int]
 
 
+class SearchAnswer(TypedDict):
+    """`GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+    an empty list, whether or not there is one the caller may not see."""
+
+    items: Required[list["LookupItem"]]
+    more: Required[bool]
+
+
 class ServicePrincipal(TypedDict):
     """A service principal."""
 
@@ -4493,6 +4501,7 @@ __all__ = [
     "SchemaCreate",
     "SchemaItem",
     "ScopeState",
+    "SearchAnswer",
     "SecondStepKind",
     "Secret",
     "SecurableKind",
@@ -4913,6 +4922,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_install_audit": ("GET", "/api/v1/org/system/audit"),
+    "search_names": ("GET", "/api/v1/w/{ws}/search"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_certification": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/certification"),

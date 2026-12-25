@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The palette (UI9): `Ctrl K` or `/`. It lists the commands and filters them as the person types. In a
-     workspace it also lists the person's latest queries and, once something is typed, the objects this tab has already
-     read (`palette.ts`): the server has no search over a workspace, so none is asked for.
+     workspace it also lists the person's latest queries and, once something is typed, the catalog's names that hold it
+     and what this tab has already read (`palette.ts`).
      Arrows move, Enter opens, Escape closes. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   // Types only for the query client, and no router: every file this imports is named in the code each page loads.
   import type { QueryClient } from "@tanstack/svelte-query";
   import { commandsPlaceholder, signOut as signOutLabel } from "#lib/i18n/gen/frame.ts";
@@ -12,15 +13,15 @@
   import Icon from "#lib/ui/Icon.svelte";
 
   import { type Theme, THEMES } from "#lib/theme.ts";
-  import type { Command, MenuEntry, NewEntry } from "./menu";
-  import type { Entry } from "./palette";
+  import type { Command, MenuEntry } from "./menu";
+  import { newEntries, newLabel } from "./new";
+  import type { Entry, Found } from "./palette";
   import type { QueryRecord } from "#lib/queries/model.ts";
 
   let {
     menu,
-    creatable,
+    kinds,
     label,
-    newLabel,
     themeLabel,
     setTheme,
     signOut,
@@ -31,11 +32,10 @@
     go,
     open = $bindable(false),
   }: {
-    /** The menu's entries and what may be created, each with its path under `base`. */
+    /** The menu's entries, each with its path under `base`, and the kinds that may be created. */
     menu: readonly MenuEntry[];
-    creatable: readonly NewEntry[];
+    kinds: readonly string[];
     label: (id: string) => string;
-    newLabel: (create: string) => string;
     themeLabel: (theme: Theme) => string;
     setTheme: (theme: Theme) => unknown;
     signOut: (everywhere: boolean) => unknown;
@@ -52,7 +52,11 @@
 
   const commands = $derived<Command[]>([
     ...menu.map((e) => ({ id: `go:${e.id}`, label: m.paletteGo({ page: label(e.id) }), run: () => go(base + e.path) })),
-    ...creatable.map((e) => ({ id: `new:${e.create}`, label: newLabel(e.create), run: () => go(base + e.path) })),
+    ...newEntries(kinds).map((e) => ({
+      id: `new:${e.create}`,
+      label: newLabel(e.create),
+      run: () => go(base + e.path),
+    })),
     ...THEMES.map((t) => ({
       id: `theme:${t}`,
       label: m.paletteTheme({ theme: themeLabel(t) }),
@@ -87,6 +91,30 @@
 
   let dialog: HTMLDialogElement | undefined = $state();
   let q = $state("");
+  // The catalog's names, asked for once the typing rests, for a person who has the catalog.
+  const typed = $derived(q.trim());
+  const searches = $derived(menu.some((e) => e.id === "catalog"));
+  let found: Found | undefined = $state.raw();
+  $effect(() => {
+    const loaded = more;
+    if (!loaded || !open || ws === undefined || !searches || typed === "") {
+      found = undefined;
+      return;
+    }
+    const [space, text] = [ws, typed];
+    // The rows of the text before stay, narrowed, until this one's are here.
+    if (untrack(() => found) === undefined) found = { q: text, items: [], more: false, state: "asking" };
+    let stop: (() => void) | undefined;
+    const timer = setTimeout(() => {
+      stop = loaded.watchFound(client, space, text, (now) => {
+        if (now.state !== "asking") found = now;
+      });
+    }, loaded.REST_MS);
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+    };
+  });
   /** The entry an arrow or the mouse chose, kept when rows arrive above it (the recent queries come late). */
   let chosen: string | undefined = $state();
   const listId = $props.id();
@@ -100,12 +128,16 @@
     } else if (!open && dialog.open) dialog.close();
   });
 
+  const from = $derived({
+    commands,
+    recent: more && ws !== undefined ? more.recentItems(ws, recent) : [],
+    objects,
+    found,
+  });
+  const note = $derived(more?.noteFor(q, from));
   const items = $derived.by((): Entry[] => {
     const loaded = more;
-    if (loaded && ws !== undefined)
-      return loaded.entriesFor(q, { commands, recent: loaded.recentItems(ws, recent), objects }, (path) =>
-        go(loaded.consolePath(path)),
-      );
+    if (loaded && ws !== undefined) return loaded.entriesFor(q, from, (path) => go(loaded.consolePath(path)));
     const needle = q.trim().toLowerCase();
     return commands
       .filter((c) => c.label.toLowerCase().includes(needle))
@@ -197,8 +229,9 @@
         {/if}
       </li>
     {:else}
-      <li class="grp" role="presentation">{m.paletteEmpty({ q: q.trim() })}</li>
+      {#if !note}<li class="grp" role="presentation">{m.paletteEmpty({ q: typed })}</li>{/if}
     {/each}
   </ul>
+  <p class="note" role="status">{note ?? ""}</p>
   <footer><span>{m.paletteHint()}</span></footer>
 </dialog>

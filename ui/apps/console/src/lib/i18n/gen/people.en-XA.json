@@ -89,10 +89,6 @@
   "addWorkspace": "[Wörkšpáçé ··]",
   "addWorkspaceNone": "[Ñö wörkšpáçé ···]",
   "addRole": "[Rölé théré ··]",
-  "roleMember": "[Mémbér, ñö rölé ····]",
-  "roleViewer": "[Vîéwér ·]",
-  "roleOperator": "[Öpérátör ··]",
-  "roleAdmin": "[Ådmîñ ·]",
   "joinFailed": {
     "one": "[{count} péršöñ wáš áddéd büt dîd ñöt jöîñ évérýthîñg çhöšéñ: ······················]",
     "other": "[{count} péöplé wéré áddéd büt dîd ñöt jöîñ évérýthîñg çhöšéñ: ·······················]"

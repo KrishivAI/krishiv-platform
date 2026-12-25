@@ -4,6 +4,7 @@
      tab, where a workspace branch that holds the table is listed too). A discarding row stays until the server has
      removed the branch. The server decides who may create and discard; a refusal says why. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as b from "#lib/i18n/gen/branches.ts";
@@ -13,6 +14,10 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import {
     branchesQuery,
     branchRefusal,
@@ -27,7 +32,16 @@
     type Branch,
   } from "./branches.ts";
 
-  let { ws, table }: { ws: string; table?: { id: string; name: string } } = $props();
+  let {
+    ws,
+    table,
+    creating = $bindable(false),
+  }: {
+    ws: string;
+    table?: { id: string; name: string };
+    /** Opens the create form: the workspace page has its button in the title row. */
+    creating?: boolean;
+  } = $props();
 
   const client = useQueryClient();
   const list = createInfiniteQuery(() => branchesQuery(ws, table?.id));
@@ -50,6 +64,20 @@
   let discarding = $state<Branch | undefined>();
   let discardOpen = $state(false);
 
+  $effect(() => {
+    if (creating) untrack(clear);
+  });
+
+  async function copyWarehouse({ warehouse }: Branch) {
+    clear();
+    try {
+      await navigator.clipboard.writeText(warehouse);
+      done = b.copiedWarehouse({ warehouse });
+    } catch {
+      done = b.copyFailed({ warehouse });
+    }
+  }
+
   function clear() {
     nameError = daysError = refused = done = undefined;
     failed = undefined;
@@ -70,8 +98,9 @@
     busy = true;
     try {
       const made = await createBranch(ws, createBody(wanted, life, table?.id));
-      done = b.created({ name: made.name });
       if (name.trim() === wanted) name = "";
+      creating = false;
+      done = b.created({ name: made.name });
       await reread();
     } catch (error) {
       const why = branchRefusal(error);
@@ -111,88 +140,111 @@
   }
 </script>
 
-<p>{table ? b.introTable() : b.intro()}</p>
-<p>{b.limits()}</p>
+{#if table}
+  <div class="b-lead">
+    <p>{b.introTable()}</p>
+    <HelpTip topic={b.title()}>
+      {#snippet help()}
+        <p>{b.rules()}</p>
+        <p>{b.limits()}</p>
+      {/snippet}
+    </HelpTip>
+    <button class="k-btn k-btn--primary" type="button" onclick={() => (creating = true)}>{b.newHeading()}</button>
+  </div>
+{/if}
 
-<h2 id="{id}-new">{b.newHeading()}</h2>
-<form
-  class="b-new"
-  novalidate
-  aria-labelledby="{id}-new"
-  onsubmit={(e) => {
-    e.preventDefault();
-    void create();
-  }}
->
-  <div class="k-field" class:k-field--error={nameError}>
-    <label for="{id}-name">{b.name()}</label>
-    <input
-      id="{id}-name"
-      class="k-input mono"
-      autocomplete="off"
-      spellcheck="false"
-      aria-invalid={nameError ? "true" : undefined}
-      aria-describedby={nameError ? `${id}-name-h ${id}-name-e` : `${id}-name-h`}
-      bind:value={name}
-    />
-    <p class="help" id="{id}-name-h">{b.nameHelp()}</p>
-    {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
-  </div>
-  <div class="k-field" class:k-field--error={daysError}>
-    <label for="{id}-days">{b.days()}</label>
-    <input
-      id="{id}-days"
-      class="k-input"
-      type="number"
-      min="1"
-      max={MAX_LIFE_DAYS}
-      aria-invalid={daysError ? "true" : undefined}
-      aria-describedby={daysError ? `${id}-days-h ${id}-days-e` : `${id}-days-h`}
-      bind:value={days}
-    />
-    <p class="help" id="{id}-days-h">{b.daysHelp()}</p>
-    {#if daysError}<p class="k-field-msg" id="{id}-days-e">{daysError}</p>{/if}
-  </div>
-  <button class="k-btn k-btn--primary" type="submit" disabled={busy}>{b.create()}</button>
-</form>
+{#snippet problems()}
+  {#if refused}<p role="alert">{refused}</p>{/if}
+  {#if failed}<ErrorState error={failed.error} title={failed.title} />{/if}
+{/snippet}
+
+<FormDialog bind:open={creating} title={b.newHeading()} action={b.create()} {busy} onsubmit={create}>
+  <Field label={b.name()} id="{id}-name" help={b.nameHelp()} error={nameError}>
+    {#snippet control(at)}
+      <input class="k-input mono" autocomplete="off" spellcheck="false" {...at} bind:value={name} />
+    {/snippet}
+  </Field>
+  <Field label={b.days()} id="{id}-days" help={b.daysHelp()} error={daysError}>
+    {#snippet control(at)}
+      <input class="k-input" type="number" min="1" max={MAX_LIFE_DAYS} {...at} bind:value={days} />
+    {/snippet}
+  </Field>
+  {#if creating}{@render problems()}{/if}
+</FormDialog>
 
 <p role="status">{done ?? ""}</p>
-{#if refused}<p role="alert">{refused}</p>{/if}
-{#if failed}<ErrorState error={failed.error} title={failed.title} />{/if}
+{#if !creating}{@render problems()}{/if}
 
 {#if list.isPending}
   <Loading />
 {:else if list.isError && !list.isFetchNextPageError}
   <ErrorState read error={list.error} onRetry={() => list.refetch()} />
 {:else if items.length === 0 && !list.hasNextPage}
-  <Empty title={b.none()} body="" icon="db" />
+  <Empty title={b.none()} icon="db" heading={table ? 3 : 2} />
 {:else}
-  <ul class="b-list" aria-label={b.title()}>
-    {#each items as branch (branch.id)}
-      <li>
-        <strong>{branch.name}</strong>
-        <span>{branch.scope === "workspace" ? b.scopeWorkspace() : (branch.table_name ?? b.scopeTable())}</span>
-        {#if branch.state === "discarding"}
-          <span class="k-badge k-badge--warn">{b.discarding()}</span>
-        {:else}
-          <span>{(ended(branch) ? b.ended : b.ends)({ when: when.format(new Date(branch.expires_at)) })}</span>
-          <span>{b.warehouse()} <code>{branch.warehouse}</code></span>
-          <button
-            class="k-btn k-btn--sm"
-            type="button"
-            aria-label={b.discardNamed({ name: branch.name })}
-            disabled={busy}
-            onclick={() => {
-              discarding = branch;
-              discardOpen = true;
-            }}
-          >
-            {b.discard()}
-          </button>
-        {/if}
-      </li>
-    {/each}
-  </ul>
+  <div class="k-grid-wrap">
+    <table class="k-grid k-grid--rows" aria-label={b.title()}>
+      <thead>
+        <tr>
+          <th scope="col">{b.colName()}</th>
+          <th scope="col">{b.colState()}</th>
+          <th scope="col">{b.colTables()}</th>
+          <th scope="col">{b.colEnds()}</th>
+          <th scope="col">{b.warehouse()}</th>
+          <th scope="col" class="acts"><span class="sr-only">{b.colActions()}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each items as branch (branch.id)}
+          {@const live = branch.state !== "discarding"}
+          {@const over = ended(branch)}
+          {@const at = when.format(new Date(branch.expires_at))}
+          <tr>
+            <td class="lead">{branch.name}</td>
+            <td class="state">
+              <span class="k-badge {live ? 'k-badge--ok' : 'k-badge--warn'}">{live ? b.live() : b.discarding()}</span>
+            </td>
+            <td>{branch.scope === "workspace" ? b.scopeWorkspace() : (branch.table_name ?? b.scopeTable())}</td>
+            <td data-label={live && !over ? b.colEnds() : undefined}>
+              {#if live}{over ? b.ended({ when: at }) : at}{/if}
+            </td>
+            <td class="wide">
+              {#if live}<code>{branch.warehouse}</code>{/if}
+            </td>
+            <td class="acts">
+              {#if live}
+                <MoreMenu name={branch.name}>
+                  {#snippet items(close)}
+                    <button
+                      role="menuitem"
+                      onclick={() => {
+                        close();
+                        void copyWarehouse(branch);
+                      }}
+                    >
+                      {b.copyWarehouse()}
+                    </button>
+                    <button
+                      role="menuitem"
+                      class="danger"
+                      disabled={busy}
+                      onclick={() => {
+                        close();
+                        discarding = branch;
+                        discardOpen = true;
+                      }}
+                    >
+                      {b.discard()}
+                    </button>
+                  {/snippet}
+                </MoreMenu>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
   <More {list} label={b.more()} />
 {/if}
 
@@ -212,38 +264,14 @@
 {/if}
 
 <style>
-  p + h2 {
-    margin-top: var(--space-6);
-  }
-  .b-new {
+  .b-lead {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-4);
-    align-items: start;
-    margin-block: var(--space-4);
-  }
-  .b-new .k-btn {
-    /* Level with the inputs, under their labels. */
-    margin-top: calc(var(--space-6) + var(--space-1));
-  }
-  @media (max-width: 767px) {
-    .b-new .k-btn {
-      margin-top: 0;
-    }
-  }
-  .b-list {
-    display: grid;
-    gap: var(--space-3);
-    padding: 0;
-    list-style: none;
-  }
-  .b-list li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
     align-items: center;
+    gap: var(--space-1);
+    margin-bottom: var(--space-4);
+    color: var(--muted);
   }
-  .b-list code {
-    overflow-wrap: anywhere;
+  .b-lead > button {
+    margin-left: auto;
   }
 </style>
