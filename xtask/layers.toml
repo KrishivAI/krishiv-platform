@@ -34,6 +34,8 @@ krishiv-platform-api = 2
 krishiv-platform-http = 1
 # The one client for an address taken from data: the address rule, the checked resolution, the request.
 krishiv-platform-outbound = 1
+# The one client for a customer's Postgres: the driver behind its guard. No store, never our own database.
+krishiv-platform-external-postgres = 1
 # Module crates (O3, O4): shapes and handlers; they meet only through krishiv-platform-api.
 krishiv-platform-identity = 3
 krishiv-platform-access = 3
@@ -158,6 +160,8 @@ in = [
   "krishiv-platform-sandbox-agent-sandbox",
   # the statement path's engine client (it reaches members, never Postgres)
   "krishiv-platform-engine-client",
+  # the client for a customer's Postgres: it never reaches ours
+  "krishiv-platform-external-postgres",
   # programs that never connect to Postgres
   "krishiv-router",
   "krishiv-operator",
@@ -204,3 +208,10 @@ packages = ["reqwest"]
 only_in = ["krishiv-platform-outbound"]
 applies_to = ["layer:0", "layer:1", "layer:2", "layer:3", "platformd", "krishiv-dataplane"]
 direct = true
+
+[[forbidden]]
+ta = "decision 0069"
+# The driver answers any sign-in the server asks for, the password in cleartext included. Only the crate with the
+# guard holds it; the member's code gets the client from there.
+packages = ["tokio-postgres", "postgres-protocol", "postgres-types", "postgres"]
+only_in = ["krishiv-platform-external-postgres"]

@@ -55,5 +55,9 @@
   "menuApprovals": "Approvals",
   "menuAudit": "Audit",
   "menuUsage": "Usage",
-  "menuSettings": "Settings"
+  "menuSettings": "Settings",
+  "homeMorning": "Good morning, {name}",
+  "homeAfternoon": "Good afternoon, {name}",
+  "homeEvening": "Good evening, {name}",
+  "homeNewQuery": "New query"
 }
