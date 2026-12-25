@@ -177,6 +177,21 @@ class AlertEvaluation(TypedDict):
     statement_id: NotRequired[Union[str, None]]
 
 
+class AlertEventItem(TypedDict):
+    """`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules."""
+
+    figures: NotRequired[Union[dict[str, Any], None]]
+    fired_at: Required[str]
+    id: Required[int]
+    kind: Required[str]
+    resolved_at: NotRequired[Union[str, None]]
+    rule_id: NotRequired[Union[str, None]]
+    rule_name: NotRequired[Union[str, None]]
+    subject_hidden: Required[bool]
+    subject_id: NotRequired[Union[str, None]]
+    subject_kind: Required[str]
+
+
 class AlertObject(TypedDict):
     """An alert with its current document and state."""
 
@@ -1743,6 +1758,14 @@ class HealthBody(TypedDict):
     state: Required["HealthState"]
 
 
+class HealthCheck(TypedDict):
+    """One check of a [`TableHealth`]."""
+
+    cause: NotRequired[Union["HealthUnknown", None]]
+    check: Required["HealthCheckKind"]
+    level: Required["HealthLevel"]
+
+
 class HomeBody(TypedDict):
     """The answer of `GET /api/v1/w/{ws}/home`."""
 
@@ -1923,6 +1946,53 @@ class ListedKernel(Kernel):
     session_id: Required[str]
 
 
+class LoadColumn(TypedDict):
+    """One column to load."""
+
+    misfit: NotRequired["LoadMisfit"]
+    name: Required[str]
+    type: Required[str]
+
+
+class LoadFormatCsv(TypedDict):
+    """Text with a separator."""
+
+    encoding: NotRequired["LoadEncoding"]
+    header: NotRequired[bool]
+    multi_line: NotRequired[bool]
+    separator: NotRequired[str]
+    type: Required[Literal["csv"]]
+
+
+class LoadFormatJson(TypedDict):
+    """JSON: one object a line, or one document."""
+
+    multi_line: NotRequired[bool]
+    type: Required[Literal["json"]]
+
+
+class LoadFormatParquet(TypedDict):
+    """Parquet."""
+
+    type: Required[Literal["parquet"]]
+
+
+class LoadSourceFile(TypedDict):
+    """One version of one file of a volume."""
+
+    path: Required[str]
+    version: Required[str]
+    volume: Required[str]
+
+
+class LoadTarget(TypedDict):
+    """The table a load writes, by name."""
+
+    catalog: Required[str]
+    schema: Required[str]
+    table: Required[str]
+
+
 class LogLine(TypedDict):
     """One line of a log."""
 
@@ -1954,6 +2024,72 @@ class LookupItem(TypedDict):
     full_name: Required[str]
     id: Required[str]
     kind: Required["SecurableKind"]
+
+
+class Maintenance(TypedDict):
+    """`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply."""
+
+    applies: Required[bool]
+    can_change: Required[bool]
+    orphans: Required["MaintenanceOrphans"]
+    snapshot_expiry: Required["MaintenanceExpiry"]
+    version: Required[int]
+
+
+class MaintenanceExpiry(TypedDict):
+    """How long a table's old snapshots stay."""
+
+    enabled: Required["MaintenanceFlag"]
+    keep_days: Required["MaintenanceNumber"]
+    keep_last: Required["MaintenanceNumber"]
+
+
+class MaintenanceExpiryUpdate(TypedDict):
+    """`snapshot_expiry` of a [`MaintenanceUpdate`]."""
+
+    enabled: NotRequired[Union[bool, None]]
+    keep_days: NotRequired[Union[int, None]]
+    keep_last: NotRequired[Union[int, None]]
+
+
+class MaintenanceFlag(TypedDict):
+    """A maintenance setting that is on or off."""
+
+    inherited: Required[bool]
+    source: Required["MaintenanceSource"]
+    value: Required[bool]
+
+
+class MaintenanceNumber(TypedDict):
+    """A maintenance setting that is a number."""
+
+    ceiling: Required[int]
+    floor: Required[int]
+    inherited: Required[int]
+    source: Required["MaintenanceSource"]
+    value: Required[int]
+
+
+class MaintenanceOrphans(TypedDict):
+    """What happens to files no snapshot refers to."""
+
+    enabled: Required["MaintenanceFlag"]
+    older_than_days: Required["MaintenanceNumber"]
+
+
+class MaintenanceOrphansUpdate(TypedDict):
+    """`orphans` of a [`MaintenanceUpdate`]."""
+
+    enabled: NotRequired[Union[bool, None]]
+    older_than_days: NotRequired[Union[int, None]]
+
+
+class MaintenanceUpdate(TypedDict):
+    """`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
+    `null`, is inherited. Takes `If-Match`."""
+
+    orphans: NotRequired["MaintenanceOrphansUpdate"]
+    snapshot_expiry: NotRequired["MaintenanceExpiryUpdate"]
 
 
 class McpToken(TypedDict):
@@ -3455,6 +3591,8 @@ class StatsItem(TypedDict):
     operation: NotRequired[Union[str, None]]
     snapshot_id: Required[str]
     total_bytes: NotRequired[Union[int, None]]
+    total_data_files: NotRequired[Union[int, None]]
+    total_delete_files: NotRequired[Union[int, None]]
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
@@ -3503,6 +3641,33 @@ class SystemHealthBody(TypedDict):
     parts: Required[list["PartReport"]]
     state: Required["HealthState"]
     version: Required["VersionFacts"]
+
+
+class TableHealth(TypedDict):
+    """`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
+    file and its manifest list. No data file is read."""
+
+    checks: Required[list["HealthCheck"]]
+    committed_at: NotRequired[Union[str, None]]
+    data_files: NotRequired[Union[int, None]]
+    delete_files: NotRequired[Union[int, None]]
+    grade: NotRequired[Union["HealthGrade", None]]
+    manifests: NotRequired[Union[int, None]]
+    score: NotRequired[Union[int, None]]
+    snapshot_id: NotRequired[Union[str, None]]
+    snapshots: NotRequired[Union[int, None]]
+    total_bytes: NotRequired[Union[int, None]]
+
+
+class TableLoadRequest(TypedDict):
+    """What to load, and where to."""
+
+    columns: NotRequired[Union[list["LoadColumn"], None]]
+    compute: Required[str]
+    format: Required["LoadFormat"]
+    mode: Required["LoadMode"]
+    source: Required["LoadSourceFile"]
+    target: NotRequired[Union["LoadTarget", None]]
 
 
 class TableStats(TypedDict):
@@ -4061,7 +4226,15 @@ GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inher
 
 HandoverState: TypeAlias = Union[Literal["handing_over"], str]
 
+HealthCheckKind: TypeAlias = Union[Literal["small_files", "many_files", "delete_files", "snapshots", "manifests", "orphan_files"], str]
+
+HealthGrade: TypeAlias = Union[Literal["A", "B", "C", "D", "F"], str]
+
+HealthLevel: TypeAlias = Union[Literal["ok", "warning", "critical", "unknown"], str]
+
 HealthState: TypeAlias = Union[Literal["ok", "attention", "failing", "unavailable"], str]
+
+HealthUnknown: TypeAlias = Union[Literal["not_recorded", "inconsistent", "unreadable", "not_measured"], str]
 
 IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
@@ -4078,6 +4251,16 @@ KernelStopped: TypeAlias = Union[Literal["user", "idle", "lifetime", "admin", "c
 Kind: TypeAlias = Union[Literal["value", "none", "other", "idle", "not_attributed"], str]
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
+
+LoadEncoding: TypeAlias = Literal["utf8", "latin1", "utf16"]
+
+LoadFormat: TypeAlias = Union["LoadFormatCsv", "LoadFormatJson", "LoadFormatParquet"]
+
+LoadMisfit: TypeAlias = Literal["fail", "empty"]
+
+LoadMode: TypeAlias = Literal["preview", "create", "append"]
+
+MaintenanceSource: TypeAlias = Union[Literal["default", "workspace", "table"], str]
 
 McpClientId: TypeAlias = str
 
@@ -4233,6 +4416,7 @@ __all__ = [
     "AgentState",
     "Alert",
     "AlertEvaluation",
+    "AlertEventItem",
     "AlertKind",
     "AlertObject",
     "AlertRule",
@@ -4428,7 +4612,12 @@ __all__ = [
     "HandleRequest",
     "HandoverState",
     "HealthBody",
+    "HealthCheck",
+    "HealthCheckKind",
+    "HealthGrade",
+    "HealthLevel",
     "HealthState",
+    "HealthUnknown",
     "HomeBody",
     "HomeCompute",
     "IdleBasis",
@@ -4455,10 +4644,29 @@ __all__ = [
     "LimitsBody",
     "LineKind",
     "ListedKernel",
+    "LoadColumn",
+    "LoadEncoding",
+    "LoadFormat",
+    "LoadFormatCsv",
+    "LoadFormatJson",
+    "LoadFormatParquet",
+    "LoadMisfit",
+    "LoadMode",
+    "LoadSourceFile",
+    "LoadTarget",
     "LogLine",
     "LogPage",
     "LookupAnswer",
     "LookupItem",
+    "Maintenance",
+    "MaintenanceExpiry",
+    "MaintenanceExpiryUpdate",
+    "MaintenanceFlag",
+    "MaintenanceNumber",
+    "MaintenanceOrphans",
+    "MaintenanceOrphansUpdate",
+    "MaintenanceSource",
+    "MaintenanceUpdate",
     "McpClientId",
     "McpDataTools",
     "McpToken",
@@ -4666,7 +4874,9 @@ __all__ = [
     "SuspendAgent",
     "SwitchNotebookCompute",
     "SystemHealthBody",
+    "TableHealth",
     "TableId",
+    "TableLoadRequest",
     "TableStats",
     "Tag",
     "TagAssignment",
@@ -4920,6 +5130,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_storage_credential": ("GET", "/api/v1/w/{ws}/storage-credentials/{scr}"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
+    "get_table_health": ("GET", "/api/v1/w/{ws}/tables/{id}/health"),
+    "get_table_load_preview": ("GET", "/api/v1/w/{ws}/table-loads/{operation}/preview"),
+    "get_table_maintenance": ("GET", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
@@ -4931,6 +5144,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
     "get_workspace_health": ("GET", "/api/v1/w/{ws}/health"),
+    "get_workspace_maintenance": ("GET", "/api/v1/w/{ws}/maintenance"),
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
@@ -4939,6 +5153,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
+    "list_alert_events": ("GET", "/api/v1/w/{ws}/alert-events"),
     "list_alert_rules": ("GET", "/api/v1/w/{ws}/alert-rules"),
     "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
@@ -5010,6 +5225,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspace_quotas": ("GET", "/api/v1/w/{ws}/quotas"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
+    "load_table": ("POST", "/api/v1/w/{ws}/table-loads"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "make_project_suffix": ("POST", "/api/v1/w/{ws}/projects:suffix"),
     "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),
@@ -5068,6 +5284,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
+    "set_table_maintenance": ("PUT", "/api/v1/w/{ws}/tables/{id}/maintenance"),
+    "set_workspace_maintenance": ("PUT", "/api/v1/w/{ws}/maintenance"),
     "set_workspace_quota": ("PUT", "/api/v1/w/{ws}/quotas/{quota}/{holder}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),

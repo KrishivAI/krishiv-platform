@@ -13,13 +13,16 @@ pub mod context;
 pub mod fold_version;
 pub mod iceberg;
 pub mod location;
+pub mod maintenance;
 pub mod names;
 pub mod paths;
 pub mod proposals;
+pub mod quality;
 pub mod quota;
 pub mod samples;
 pub mod slots;
 pub mod storage;
+pub mod table_loads;
 pub mod trash;
 pub mod vended_keys;
 pub mod volumes;
@@ -31,8 +34,8 @@ pub use names::{
 };
 pub use trash::{
     FolderPurge, Held, HeldPurges, HeldReport, Level, Limits, PURGE_MARGIN, PurgeHook,
-    PurgeRefused, Purger, Requested, Trash, TrashError, TrashPurge, Undropped, held_for_files,
-    held_purges,
+    PurgeRefused, Purged, Purger, Requested, Stopped, Trash, TrashError, TrashPurge, Undropped,
+    held_for_files, held_purges,
 };
 
 use krishiv_platform_store::owned::OwnedKind;

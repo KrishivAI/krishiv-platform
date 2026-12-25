@@ -99,8 +99,6 @@ export const restoreBody = (): string => msg("catalog", "restoreBody", "This sta
 export const restoreCopy = (): string => msg("catalog", "restoreCopy", "Copy statement");
 export const restoreCopied = (): string => msg("catalog", "restoreCopied", "Statement copied.");
 export const explorerCatalogs = (): string => msg("catalog", "explorerCatalogs", "Catalogs");
-export const browse = (): string => msg("catalog", "browse", "Browse");
-export const browseClose = (): string => msg("catalog", "browseClose", "Close");
 export const listName = (): string => msg("catalog", "listName", "Name");
 export const listType = (): string => msg("catalog", "listType", "Type");
 export const listComment = (): string => msg("catalog", "listComment", "Comment");

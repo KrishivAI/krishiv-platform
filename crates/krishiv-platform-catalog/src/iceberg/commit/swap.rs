@@ -9,7 +9,8 @@
 //! to their byte totals, and two commits that both held `FOR SHARE` would deadlock on that write), the caller's
 //! rows ([`Recheck`]), the live tables' `objects` rows in id order (`FOR SHARE`), then the staged tables' rows and
 //! the swaps in id order. A branch create takes the `tables` rows `FOR SHARE` in the same order
-//! (`crate::branches::store`); a swap that removes snapshots reads the table's branches after it has the row.
+//! (`crate::branches::store`); a swap that removes snapshots reads the table's branches after it has the row. After a
+//! table's swap, what its rules read (`crate::quality`).
 //!
 //! A commit refused here leaves the metadata file of step 6a behind, so the refusal is recorded in
 //! `refused_commits` in a transaction of its own. A failure of the database is not: before `COMMIT` the insert
@@ -35,6 +36,7 @@ use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::trace::{self, Act, Subject};
+use crate::quality;
 use crate::quota::{ByteSource, add_bytes, lock_holders, of_schema};
 
 /// Step 7 begins within this of the metadata write's start.
@@ -377,6 +379,12 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
         audit(&mut tx, commit, table, &swapped).await?;
         if let Some(stats) = &table.stats {
             record_stats(&mut tx, commit, table.table_id, swapped.seq, stats).await?;
+            let key = quality::Key {
+                org: commit.org_id,
+                workspace: commit.workspace_id,
+                table: table.table_id,
+            };
+            quality::apply(&mut tx, key, stats, None).await?;
         }
         let total = added.entry(table.schema_id).or_default();
         *total = total.saturating_add(table.added_bytes);
@@ -683,7 +691,8 @@ async fn record_stats(
     sqlx::query(
         "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, moved, format_version, \
          operation, total_records, added_records, deleted_records, total_position_deletes, total_equality_deletes, \
-         total_bytes, inconsistent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+         total_bytes, inconsistent, total_data_files, total_delete_files) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(commit.org_id)
     .bind(commit.workspace_id)
@@ -700,6 +709,8 @@ async fn record_stats(
     .bind(stats.total_equality_deletes)
     .bind(stats.total_bytes)
     .bind(stats.inconsistent)
+    .bind(stats.total_data_files)
+    .bind(stats.total_delete_files)
     .execute(&mut **tx)
     .await?;
     Ok(())

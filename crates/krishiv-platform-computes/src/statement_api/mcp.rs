@@ -33,15 +33,14 @@ use super::engine::{
     Submission, Submitted, Target,
 };
 use super::read::release;
-use super::run::{gate_error, refusal_message};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
+use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_before};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
-use crate::start::{AskError, Outside};
+use crate::start::Outside;
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NOT_RUN, NewStatement, NotRun,
-    OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting,
-    Unsubmitted, Waiting,
+    self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NewStatement, NotRun, OUTCOME_UNKNOWN,
+    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting, Waiting,
 };
 
 /// What a page call may take past the statement's time: the engine answers with the rows it has at that time, and
@@ -396,54 +395,18 @@ impl Work {
 
     /// Asks for the compute's start. A row whose start is refused ends here.
     async fn ask_start(&self) -> Result<(), McpRefused> {
-        match statements::start_for_statement(
-            &self.api.store,
+        ask_start(
+            &self.api,
+            &self.owner,
             &self.compute,
+            self.id,
             &self.statement.outside,
-            &self.api.admission,
         )
         .await
-        {
-            Ok(_) => Ok(()),
-            Err(AskError::Refused(refusal)) => {
-                self.end_unsubmitted(&End::Failed {
-                    class: refusal.error_class().to_owned(),
-                    error: Some(ErrorDetail::Platform(refusal_message(refusal))),
-                })
-                .await;
-                Err(McpRefused::api(gate_error(refusal)))
-            }
-            Err(AskError::Quota(over)) => {
-                self.end_unsubmitted(&End::Failed {
-                    class: crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED.to_owned(),
-                    error: Some(ErrorDetail::Platform(
-                        "the organization's vCPU quota is full: it did not run and is safe to run again",
-                    )),
-                })
-                .await;
-                Err(McpRefused::api(over.error()))
-            }
-            Err(AskError::Full(full)) => {
-                full.count(
-                    &self.api.metrics,
-                    crate::start::AskedStart::Statement.class(),
-                );
-                self.not_run_with(NotRun::QueueFull).await;
-                Err(McpRefused::api(full.statement_error()))
-            }
-            Err(AskError::NotFound) => {
-                self.not_run().await;
-                Err(McpRefused::api(ApiError::not_found()))
-            }
-            Err(AskError::NotRunning) => {
-                self.not_run().await;
-                Err(McpRefused::api(internal(crate::start::STOPPED).0))
-            }
-            Err(AskError::Store(e)) => {
-                self.not_run().await;
-                Err(McpRefused::store(e))
-            }
-        }
+        .map_err(|e| match e {
+            NotAsked::Refused(error) => McpRefused::api(error),
+            NotAsked::Store(e) => McpRefused::store(e),
+        })
     }
 
     /// Waits for a member until the statement's time, or until the client hangs up.
@@ -451,17 +414,11 @@ impl Work {
         loop {
             let waiting = self.waiting().await;
             if matches!(waiting, Ok(Waiting::Off(_))) {
-                self.not_run().await;
-                return Err(McpRefused::api(
-                    ApiError::new(
-                        ErrorCode::NotReady,
-                        "The compute was stopped before the statement was submitted: it did not run.",
-                    )
-                    .with_class(NOT_RUN, None),
-                ));
+                not_run(&self.api, &self.owner, self.id, NotRun::NoMember).await;
+                return Err(McpRefused::api(stopped_before()));
             }
             if answer.is_closed() || Instant::now() >= self.until {
-                self.end_unsubmitted(&End::NotStarted).await;
+                end_unsubmitted(&self.api, &self.owner, self.id, &End::NotStarted).await;
                 return Err(McpRefused::Starting);
             }
             if let Ok(Waiting::Serving {
@@ -491,7 +448,7 @@ impl Work {
             Ok(Waiting::Starting | Waiting::Queued | Waiting::Off(_)) => McpRefused::NotServing,
             Err(e) => McpRefused::store(e),
         };
-        self.end_unsubmitted(&End::NotStarted).await;
+        end_unsubmitted(&self.api, &self.owner, self.id, &End::NotStarted).await;
         Err(refused)
     }
 
@@ -681,27 +638,6 @@ impl Work {
         let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
     }
 
-    async fn not_run(&self) {
-        self.not_run_with(NotRun::NoMember).await;
-    }
-
-    async fn not_run_with(&self, why: NotRun) {
-        let now = self.api.clock.now();
-        let _ = statements::not_run(&self.api.store, &self.owner, self.id, why, now).await;
-    }
-
-    async fn end_unsubmitted(&self, end: &End) {
-        let _ = statements::end_pending(
-            &self.api.store,
-            &self.owner,
-            self.id,
-            end,
-            self.api.clock.now(),
-            Unsubmitted::Only,
-        )
-        .await;
-    }
-
     const fn nothing_in_time(&self) -> McpRows {
         McpRows {
             query_id: self.id,
@@ -723,7 +659,7 @@ fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
     (Err(McpRefused::engine(failure)), Stopped::Ended(end))
 }
 
-fn outcome_unknown() -> End {
+pub(super) fn outcome_unknown() -> End {
     End::Failed {
         class: OUTCOME_UNKNOWN.to_owned(),
         error: Some(ErrorDetail::Platform(OUTCOME_UNKNOWN_MESSAGE)),

@@ -33,6 +33,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".cross_organization()",
     ),
+    // At the start, the table loads a stopped process left open are found in every organization; each is then ended in
+    // its own workspace.
+    (
+        "crates/krishiv-platform-catalog/src/table_loads/recover.rs",
+        ".cross_organization()",
+    ),
     (
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".position()",
@@ -222,6 +228,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // that belongs to no organization, read in a transaction of the cross-organization role; no tenant row.
     (
         "crates/platformd/src/serve/events.rs",
+        ".cross_organization()",
+    ),
+    // `platformd purge held | release` counts the dropped tables and volumes of the whole install that the safety stop
+    // holds, and writes the install-wide setting that releases them; it changes no tenant row.
+    (
+        "crates/platformd/src/purge_release.rs",
         ".cross_organization()",
     ),
     // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
@@ -634,10 +646,21 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         // It may read any path its member may, so nobody but the load itself may ask for one.
         "SessionMode::Load",
         &[
+            "crates/krishiv-platform-computes/src/statement_api/load.rs",
+            // The rows of a preview, read back by the person who asked for it.
+            "crates/krishiv-platform-computes/src/statement_api/read.rs",
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
             // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
             "crates/krishiv-platform-computes/src/statements.rs",
             "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    (
+        // The one way from a load route to the statements that run a load.
+        "run_load(",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/load.rs",
+            "crates/platformd/src/table_loads.rs",
         ],
     ),
     // A mode named without its type would pass the lines above.
