@@ -185,7 +185,6 @@
     {/if}
     <p class="jb-quiet jc-rule">
       {f.tasks === 0 ? cm.noneDiffer() : cm.differCount({ n: f.tasks, total: c.tasks.length })}
-      {cm.sameRule()}
     </p>
   {/if}
 </section>
@@ -196,4 +195,3 @@
     <DefinitionDiff differences={c.definition} />
   </section>
 {/if}
-{#if c.tasks.some((t) => (t.a ?? t.b)?.task_kind === "python")}<p class="jb-quiet">{cm.pythonNote()}</p>{/if}

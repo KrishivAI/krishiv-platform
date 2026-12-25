@@ -108,5 +108,6 @@ export const formDayShort = (): string => msg("jobs-edit", "formDayShort", "Shor
 export const computeAuto = (): string => msg("jobs-edit", "computeAuto", "Automatic");
 export const computeShared = (): string => msg("jobs-edit", "computeShared", "Computes of this workspace");
 export const computeSizes = (): string => msg("jobs-edit", "computeSizes", "Made for each run");
+export const computePerRun = (values: { size: string | number }): string => msg("jobs-edit", "computePerRun", "{size}, made for each run", values);
 export const computeUnread = (): string => msg("jobs-edit", "computeUnread", "Some computes could not be read.");
 export const previewNext = (values: { time: string | number }): string => msg("jobs-edit", "previewNext", "Next run: {time}", values);

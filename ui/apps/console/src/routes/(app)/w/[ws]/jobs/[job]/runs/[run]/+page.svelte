@@ -27,6 +27,9 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import RunTasks from "#lib/jobs/RunTasks.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   // Only a finished run needs it.
   const rerun = () => import("#lib/jobs/Rerun.svelte");
@@ -67,6 +70,21 @@
     return Number.isFinite(ms) ? durationText(Math.max(0, ms), loc) : m.noValue();
   };
 
+  function facts(r: Run) {
+    const took = runTook(r, now);
+    const trigger = triggerKindText(r.trigger_kind);
+    return [
+      { label: m.factStartedBy(), value: r.actor ? `${trigger}, ${principalText(r.actor)}` : trigger },
+      { label: m.colVersion(), value: r.job_version == null ? m.factJobDeleted() : String(r.job_version) },
+      { label: m.factStarted(), value: time(r.started_at) },
+      { label: m.colTook(), value: took === undefined ? m.noValue() : durationText(took, loc) },
+      // The server does not send a run's cost yet; null means a size that ran has no rate.
+      ...(r.cost == null
+        ? []
+        : [{ label: m.factCost(), value: new Intl.NumberFormat(loc).format(r.cost), help: m.factCostHelp() }]),
+    ];
+  }
+
   // What the last action on this run did, said in the status line; another run's page starts without one.
   type Said = { run: string; what: "cancel" } | { run: string; what: "repair"; pass: number } | Replayed;
   type Replayed = { run: string; what: "replay"; started: string };
@@ -98,14 +116,62 @@
 <svelte:head>
   <title>{m.runPageTitle({ run: runId })} · {r?.job_name ?? jobName} · {ws} · {frame.productName()}</title>
 </svelte:head>
+{#snippet badge()}
+  {#if r}
+    {@const v = runStateView(r.state)}
+    <span class={badgeClass(v.tone)}>{v.word}</span>
+  {/if}
+{/snippet}
+{#snippet actions()}
+  {#if r}
+    {@const v = runStateView(r.state)}
+    {#if v.busy && v.state !== "cancelling"}
+      <button class="k-btn k-btn--danger" disabled={cancel.isPending} onclick={() => cancel.mutate()}>
+        {m.cancelRun()}
+      </button>
+    {/if}
+    {#if r.job_version != null}
+      {#if !v.busy}
+        <Lazy load={rerun}>
+          {#snippet children(Rerun)}
+            {#key r.id}
+              <Rerun
+                {ws}
+                run={r}
+                attempts={tasks.data}
+                onrepaired={(done) => say({ run: done.id, what: "repair", pass: done.repair_pass })}
+                onreplayed={(next) => say({ run: runId, what: "replay", started: next.id })}
+              />
+            {/key}
+          {/snippet}
+        </Lazy>
+      {/if}
+      <MoreMenu name={m.runPageTitle({ run: r.id })}>
+        {#snippet items(close)}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
+          <a
+            role="menuitem"
+            href={resolve("/(app)/w/[ws]/jobs/[job]/compare", { ws, job: jobName }) + pairSearch(undefined, r.id)}
+            onclick={close}
+          >
+            {m.compareRun()}
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        {/snippet}
+      </MoreMenu>
+    {/if}
+  {/if}
+{/snippet}
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobName })}>{r?.job_name ?? jobName}</a>
-    <span aria-hidden="true">/</span>
-    <span>{runId}</span>
-  </nav>
+  <PageHead
+    title={missing ? m.runNotFoundTitle() : m.runPageTitle({ run: r?.id ?? runId })}
+    crumbs={[
+      { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() },
+      { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobName }), label: r?.job_name ?? jobName },
+    ]}
+    badge={r ? badge : undefined}
+    actions={r ? actions : undefined}
+  />
 
   {#if run.isPending}
     <Loading lines={6} />
@@ -118,54 +184,8 @@
   {:else if run.isError}
     <ErrorState read error={run.error} onRetry={() => run.refetch()} />
   {:else if r}
-    {@const v = runStateView(r.state)}
-    {@const took = runTook(r, now)}
-    <div class="k-page-head">
-      <div>
-        <h1>{m.runPageTitle({ run: r.id })}</h1>
-        <p class="sub qy-head-line">
-          <span class={badgeClass(v.tone)}>{v.word}</span>
-          <span>
-            {r.job_version == null
-              ? m.runHeadDeleted({ job: r.job_name, trigger: triggerKindText(r.trigger_kind) })
-              : m.runHead({ job: r.job_name, n: r.job_version, trigger: triggerKindText(r.trigger_kind) })}
-          </span>
-          {#if r.repair_pass > 0}<span>{m.runRepairPass({ n: r.repair_pass })}</span>{/if}
-        </p>
-      </div>
-      <div class="actions">
-        {#if v.busy && v.state !== "cancelling"}
-          <button class="k-btn k-btn--danger" disabled={cancel.isPending} onclick={() => cancel.mutate()}>
-            {m.cancelRun()}
-          </button>
-        {/if}
-        {#if r.job_version != null}
-          <!-- eslint-disable svelte/no-navigation-without-resolve -- a resolved path with a query string -->
-          <a
-            class="k-btn"
-            href={resolve("/(app)/w/[ws]/jobs/[job]/compare", { ws, job: jobName }) + pairSearch(undefined, r.id)}
-          >
-            {m.compareRun()}
-          </a>
-          <!-- eslint-enable svelte/no-navigation-without-resolve -->
-        {/if}
-        {#if !v.busy && r.job_version != null}
-          <Lazy load={rerun}>
-            {#snippet children(Rerun)}
-              {#key r.id}
-                <Rerun
-                  {ws}
-                  run={r}
-                  attempts={tasks.data}
-                  onrepaired={(done) => say({ run: done.id, what: "repair", pass: done.repair_pass })}
-                  onreplayed={(next) => say({ run: runId, what: "replay", started: next.id })}
-                />
-              {/key}
-            {/snippet}
-          </Lazy>
-        {/if}
-      </div>
-    </div>
+    {@const waiting =
+      r.wait_reason && runStateView(r.state).state === "waiting" ? waitReasonText(r.wait_reason) : undefined}
     <div role="status" tabindex="-1" bind:this={statusLine}>
       {#if said?.what === "cancel"}
         <p class="k-callout">{m.cancelAsked()}</p>
@@ -182,28 +202,23 @@
     </div>
     {#if cancel.isError}<ErrorState error={cancel.error} title={m.cancelFailed()} />{/if}
 
-    <ul class="jb-facts">
-      {#if r.wait_reason && v.state === "waiting"}<li>
-          {m.runWaiting({ reason: waitReasonText(r.wait_reason) })}
-        </li>{/if}
-      {#if r.replay_of}
-        <li>
-          {m.replayOf()}
-          <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run: r.replay_of })}>
-            {r.replay_of}
-          </a>
-        </li>
-      {/if}
-      {#if r.actor}<li>{m.runActor({ who: principalText(r.actor) })}</li>{/if}
-      {#if r.fire_time}<li>{m.runFireTime({ time: time(r.fire_time) })}</li>{/if}
-      {#if r.started_at}<li>{m.runStarted({ time: time(r.started_at) })}</li>{/if}
-      {#if r.ended_at}<li>{m.runEnded({ time: time(r.ended_at) })}</li>{/if}
-      {#if took !== undefined}<li>{m.runTookLine({ took: durationText(took, loc) })}</li>{/if}
-      <!-- The server does not send a run's cost yet; null means a size that ran has no rate. -->
-      {#if r.cost != null}
-        <li>{m.runCostLine({ cost: new Intl.NumberFormat(loc).format(r.cost) })}</li>
-      {/if}
-    </ul>
+    <Facts items={facts(r)} />
+    {#if waiting || r.repair_pass > 0 || r.replay_of || r.fire_time || r.ended_at}
+      <ul class="jb-facts">
+        {#if waiting}<li>{m.runWaiting({ reason: waiting })}</li>{/if}
+        {#if r.repair_pass > 0}<li>{m.runRepairPass({ n: r.repair_pass })}</li>{/if}
+        {#if r.replay_of}
+          <li>
+            {m.replayOf()}
+            <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run: r.replay_of })}>
+              {r.replay_of}
+            </a>
+          </li>
+        {/if}
+        {#if r.fire_time}<li>{m.runFireTime({ time: time(r.fire_time) })}</li>{/if}
+        {#if r.ended_at}<li>{m.runEnded({ time: time(r.ended_at) })}</li>{/if}
+      </ul>
+    {/if}
 
     <section aria-labelledby="jb-attempts-title">
       <h2 id="jb-attempts-title">{m.attemptsTitle()}</h2>

@@ -28,6 +28,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const name = $derived(page.params.job ?? "");
@@ -98,21 +99,14 @@
 
 <svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{shown}</a>
-    <span aria-hidden="true">/</span>
-    <span>{em.editJob()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{missing ? em.notFoundTitle() : title}</h1>
-      {#if base && !isManaged(base)}
-        <p class="sub">{em.editSub({ next: base.current_version + 1 })}</p>
-      {/if}
-    </div>
-  </div>
+  <PageHead
+    title={missing ? em.notFoundTitle() : title}
+    crumbs={[
+      { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() },
+      { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }), label: shown },
+    ]}
+    lead={base && !isManaged(base) ? em.editSub({ next: base.current_version + 1 }) : undefined}
+  />
   {#if missing}
     <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
   {:else if job.isError}

@@ -63,12 +63,6 @@
   overflow: auto;
   padding: var(--space-2);
 }
-/* Five tabs: longer words wrap to a second row on a phone instead of scrolling out of sight. */
-@media (max-width: 767px) {
-  .jb-tabs {
-    flex-wrap: wrap;
-  }
-}
 .jb-failure {
   border: 1px solid var(--err);
   border-radius: 8px;
@@ -161,34 +155,8 @@
   color: var(--muted);
 }
 
-/* On a phone each row is two lines: the name with its state, then the rest, small. */
 @media (max-width: 767px) {
-  .jb-rows tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px 12px;
-    align-items: center;
-  }
-  .jb-rows td.lead {
-    padding: 0;
-    overflow-wrap: anywhere;
-  }
-  .jb-rows td {
-    width: auto;
-    padding: 0;
-    font-size: 13px;
-  }
-  .jb-rows td[data-label]::before {
-    font-size: 13px;
-  }
-  .jb-rows td:nth-child(2)::before {
-    display: none;
-  }
-  .jb-rows td:nth-child(3) {
-    justify-content: start;
-  }
-  .jb-rows .jb-wide,
-  .jb-rows td.c-opt {
+  .jb-wide {
     display: none;
   }
 }
@@ -264,17 +232,10 @@
   font-size: 15px;
   margin: 0 0 var(--space-2);
 }
-/* A day without runs is one line. */
-.jb-day--none {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0 var(--space-3);
-}
-.jb-day--none h2,
-.jb-day--none p {
-  margin: 0;
+.jb-pick-day {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
 }
 .jb-cut {
   align-items: center;
@@ -456,4 +417,12 @@
 .jb-counts dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.jb-definition {
+  margin-top: var(--space-6);
+}
+.jb-definition summary {
+  cursor: pointer;
+  font-weight: 600;
 }

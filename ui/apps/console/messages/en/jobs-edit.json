@@ -107,6 +107,7 @@
   "computeAuto": "Automatic",
   "computeShared": "Computes of this workspace",
   "computeSizes": "Made for each run",
+  "computePerRun": "{size}, made for each run",
   "computeUnread": "Some computes could not be read.",
   "previewNext": "Next run: {time}"
 }

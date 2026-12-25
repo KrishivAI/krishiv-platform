@@ -107,6 +107,7 @@
   "computeAuto": "[Åütömátîç ··]",
   "computeShared": "[Çömpütéš öf thîš wörkšpáçé ·········]",
   "computeSizes": "[Mádé för éáçh rüñ ·····]",
+  "computePerRun": "[{size}, mádé för éáçh rüñ ········]",
   "computeUnread": "[Šömé çömpütéš çöüld ñöt bé réád. ···········]",
   "previewNext": "[Ñéxt rüñ: {time} ·····]"
 }

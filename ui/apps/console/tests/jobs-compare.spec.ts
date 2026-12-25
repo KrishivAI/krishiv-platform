@@ -52,12 +52,14 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(diff.locator(".del")).toHaveText("  try_divide(sum(temp_c), count(*)) AS avg_temp");
   await expect(diff.locator(".add")).toHaveText("  sum(temp_c) / count(*) AS avg_temp");
   await expect(diff.locator(".ctx")).toHaveCount(2);
+  await page.getByRole("button", { name: "Help: Compare runs" }).click();
   await expect(page.getByText("A change inside the file is not shown.")).toBeVisible();
 });
 
 test("the run page opens Compare runs with its run on the right", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", { ...COMPARE_PAGE });
-  await page.getByRole("link", { name: "Compare with another run" }).click();
+  await page.getByRole("button", { name: "More actions: Run run_212" }).click();
+  await page.getByRole("menuitem", { name: "Compare with another run" }).click();
   await expect(page).toHaveURL(/\/compare\?a=run_211&b=run_212$/);
   await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
 });

@@ -474,7 +474,7 @@ code {
   .k-page:has(.s-form) {
     max-width: calc(44rem + 2 * var(--space-6));
   }
-  .k-page:has(.jb-form):not(:has(.jb-tabs)) {
+  .k-page:has(.jb-form):not(:has(.k-page-tabs)) {
     max-width: calc(880px + 2 * var(--space-6));
   }
   .k-page:has(.si-page) {
