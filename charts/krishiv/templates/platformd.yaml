@@ -82,7 +82,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: platformd
-          image: {{ .Values.platformd.image | quote }}
+          image: {{ include "krishiv.platformdImage" . | quote }}
           args: ["serve"]
           env:
             # platformd has no listen form for a pod yet: these listeners are plain HTTP on the pod's address,
