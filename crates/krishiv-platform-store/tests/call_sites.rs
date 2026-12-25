@@ -182,6 +182,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/claims.rs",
         ".cross_organization()",
     ),
+    // The sweep of pipeline deploys lists the pipelines with a live version or a deploy that stopped, in every
+    // organization: three ids a row, no content; each is then settled in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/sweeper.rs",
+        ".cross_organization()",
+    ),
     // The sample sweep at start (AO1-5) lists the installs a stopped `platformd` left `installing` in every
     // organization: three ids a row, no content; each is then ended in its own workspace's transaction.
     (

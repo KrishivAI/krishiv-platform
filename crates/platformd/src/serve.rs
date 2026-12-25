@@ -758,6 +758,8 @@ pub struct Started {
     job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.
     view_lineage: ViewLineage,
+    /// The pipelines whose deploys the sweep finishes.
+    pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -1151,6 +1153,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         admission: config.admission,
         job_loops,
         view_lineage,
+        pipelines,
         run_logs,
     })
 }
@@ -1598,6 +1601,10 @@ impl Started {
             }
         });
         let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
+        let mut pipeline_deploys = tokio::spawn(crate::pipelines_mount::sweep_deploys(
+            self.pipelines,
+            at(staged.clone(), 1),
+        ));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1667,6 +1674,9 @@ impl Started {
         }
         if let Err(e) = (&mut view_lineage).await {
             log("view_lineage_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut pipeline_deploys).await {
+            log("pipeline_deploys_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
