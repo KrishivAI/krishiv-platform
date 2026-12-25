@@ -111,9 +111,9 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 19 },
-  { path: "/w/acme/access", ready: "Access", controls: 29 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 24 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 18 },
+  { path: "/w/acme/access", ready: "Access", controls: 26 },
+  { path: "/w/acme/access?tab=reach&object=table/main.ops.readings", ready: "Access", controls: 23 },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: 18 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 18 : 17 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),

@@ -2563,7 +2563,20 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return p ? teamMember(p, NOW) : undefined;
   }
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members") {
-    if (method === "GET") return WS_MEMBERS;
+    if (method === "GET") {
+      // As the server: `q` is the start of a name or address, `kind` one kind.
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const kind = url.searchParams.get("kind");
+      const starts = (x: object, key: string) =>
+        String((x as Record<string, unknown>)[key] ?? "")
+          .toLowerCase()
+          .startsWith(q);
+      return {
+        items: WS_MEMBERS.items.filter(
+          (x) => (kind === null || x.principal.kind === kind) && (starts(x, "name") || starts(x, "email")),
+        ),
+      };
+    }
     const sent = (request.postDataJSON() as { principal: string }).principal;
     const p = PEOPLE.items.find((x) => x.id === sent);
     const t = TEAMS.items.find((x) => x.id === sent);

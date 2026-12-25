@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Workspace access, `/w/{ws}/access` (wireframe access.html): tabs Members
-     (membership and the role here), Grants (of one object, all or one principal's) and Explain (may this principal do
-     this, and by which chain). Workspace admins only: anyone else has no menu entry and reads "not found" (X8). -->
+<!-- Workspace access, `/w/{ws}/access` (wireframe access.html): People and Groups (membership and the role here) and
+     Who can reach what (may this principal do this, by which chain, and the grants of the object). Workspace admins
+     only: anyone else has no menu entry and reads "not found" (X8). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { getLive } from "#lib/api/live.svelte.ts";
   import "#lib/access/access.css";
   import MembersTab from "#lib/access/MembersTab.svelte";
-  import { ACCESS_TABS, type AccessTab, membersQuery } from "#lib/access/model.ts";
+  import { ACCESS_TABS, type AccessTab, accessTab, listRows, memberPagesQuery, rolesQuery } from "#lib/access/model.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as st from "#lib/i18n/gen/states.ts";
@@ -20,16 +20,31 @@
   import Empty from "#lib/states/Empty.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
-  // Loaded when opened: the first view is Members (U5's budget).
-  const grantsTab = () => import("#lib/access/GrantsTab.svelte");
-  const explainTab = () => import("#lib/access/ExplainTab.svelte");
+  // Loaded when opened: the first view is People (U5's budget).
+  const reachTab = () => import("#lib/access/ReachTab.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
   // A server that does not serve the report (404) names nothing: the page asks for itself.
   const allowed = $derived(isNotServed(caps.error) || (caps.data?.menu.includes("access") ?? false));
-  const members = createQuery(() => ({ ...membersQuery(ws), enabled: allowed }));
+  // The first pages of the two lists, which their tabs read too. A tab says its number once all of it is read.
+  const people = createInfiniteQuery(() => ({ ...memberPagesQuery(ws, "people", ""), enabled: allowed }));
+  const groups = createInfiniteQuery(() => ({ ...memberPagesQuery(ws, "groups", ""), enabled: allowed }));
+  const roles = createQuery(() => ({ ...rolesQuery(ws), enabled: allowed }));
+  function count(t: AccessTab): number | undefined {
+    if (t === "reach") return undefined;
+    const list = t === "groups" ? groups : people;
+    if (!list.isSuccess || list.hasNextPage || !roles.isSuccess) return undefined;
+    return listRows(
+      t,
+      list.data.pages.flatMap((p) => p.items),
+      roles.data,
+      true,
+      "",
+    ).length;
+  }
 
   $effect(() => {
     if (!allowed) return;
@@ -43,24 +58,20 @@
   });
 
   const q = page.url.searchParams;
-  const asked = q.get("tab");
-  let tab = $state<AccessTab>(ACCESS_TABS.find((t) => t === asked) ?? "members");
+  let tab = $state<AccessTab>(accessTab(q.get("tab")));
   let object = $state(q.get("object") ?? "");
-  // What Explain asked for and a "Grant" button hands to Grants: the object, who and the verb.
-  let prefill = $state<{ grantee: string; verb: string } | undefined>();
 
   /** The tab and the object stay in the address, so a link or a reload opens the same view. */
   function remember() {
     const url = new URL(page.url.href);
-    if (tab === "members") url.searchParams.delete("tab");
+    if (tab === "people") url.searchParams.delete("tab");
     else url.searchParams.set("tab", tab);
-    if (tab === "grants" && object) url.searchParams.set("object", object);
+    if (tab === "reach" && object) url.searchParams.set("object", object);
     else url.searchParams.delete("object");
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
   }
   function choose(t: AccessTab) {
-    if (t !== "grants") prefill = undefined;
     tab = t;
     remember();
   }
@@ -70,17 +81,11 @@
     const to = e.key === "ArrowRight" ? (at + 1) % n : e.key === "ArrowLeft" ? (at + n - 1) % n : -1;
     if (to < 0) return;
     e.preventDefault();
-    const t = ACCESS_TABS[to] ?? "members";
+    const t = ACCESS_TABS[to] ?? "people";
     choose(t);
     document.getElementById(`tab-${t}`)?.focus();
   }
-  const tabLabel = (t: AccessTab) =>
-    t === "members" ? m.tabMembers() : t === "grants" ? m.tabGrants() : m.tabExplain();
-  function grantFromExplain(g: { object: string; grantee: string; verb: string }) {
-    object = g.object;
-    prefill = { grantee: g.grantee, verb: g.verb };
-    choose("grants");
-  }
+  const tabLabel = (t: AccessTab) => (t === "people" ? m.tabPeople() : t === "groups" ? m.tabGroups() : m.tabReach());
 </script>
 
 <svelte:head>
@@ -95,13 +100,8 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{m.title()}</h1>
-        <p class="sub">{m.intro({ ws })}</p>
-      </div>
-    </div>
-    <div class="k-tabs" role="tablist" aria-label={m.tabsLabel()}>
+    <PageHead title={m.title()} lead={m.lead({ ws })} help={m.help()} />
+    <div class="k-tabs a-tabs" role="tablist" aria-label={m.tabsLabel()}>
       {#each ACCESS_TABS as t (t)}
         <button
           class="k-tab"
@@ -114,20 +114,17 @@
           onkeydown={tabKey}
         >
           {tabLabel(t)}
-          {#if t === "members" && members.data}<span class="count">{members.data.length}</span>{/if}
+          {#if count(t) !== undefined}<span class="count">{count(t)}</span>{/if}
         </button>
       {/each}
     </div>
     <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="a-panel">
-      {#if tab === "members"}
-        <MembersTab {ws} />
-      {:else if tab === "grants"}
-        <Lazy load={grantsTab}>
-          {#snippet children(GrantsTab)}
-            <GrantsTab
+      {#if tab === "reach"}
+        <Lazy load={reachTab}>
+          {#snippet children(ReachTab)}
+            <ReachTab
               {ws}
               {object}
-              {prefill}
               onobject={(o) => {
                 object = o;
                 remember();
@@ -136,11 +133,7 @@
           {/snippet}
         </Lazy>
       {:else}
-        <Lazy load={explainTab}>
-          {#snippet children(ExplainTab)}
-            <ExplainTab {ws} ongrant={grantFromExplain} />
-          {/snippet}
-        </Lazy>
+        {#key `${ws} ${tab}`}<MembersTab {ws} who={tab} />{/key}
       {/if}
     </div>
   {/if}

@@ -18,6 +18,10 @@
   align-items: center;
   justify-content: space-between;
 }
+/* The panel's gap is the space below the row, so the search box lines up with the button beside it. */
+.a-bar > .k-filters {
+  margin-block-end: 0;
+}
 /* A grant's end and the button that changes it: side by side, or the button below where the table is narrow. */
 .a-ends {
   display: flex;
@@ -26,13 +30,13 @@
   gap: 4px var(--space-2);
 }
 @media (max-width: 767px) {
+  /* Three long names: on two lines, since a strip that scrolls hides the last one. */
+  .a-tabs {
+    flex-wrap: wrap;
+  }
   .a-ends {
     justify-content: flex-end;
   }
-}
-.a-bar input {
-  width: 16rem;
-  max-width: 100%;
 }
 .a-form-row {
   align-items: start;
@@ -41,6 +45,20 @@
 .a-form-row > .k-field {
   flex: 1 1 14rem;
   min-width: 0;
+}
+.a-actions {
+  align-items: center;
+}
+/* The question; from 1600 its answer stands beside it. */
+.a-ask {
+  display: grid;
+  gap: var(--space-4);
+}
+@media (min-width: 1600px) {
+  .a-ask {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
 }
 .a-choices {
   display: grid;

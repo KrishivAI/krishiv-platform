@@ -72,15 +72,16 @@ it gives nothing.
 
 Workspace admins also have the **Access** page:
 
-- **Members**: who is in the workspace and their role. You can add and remove members here.
-- **Grants**: who holds which verb on an object, and whether it comes from the object itself, from something above it
-  or from a role.
-- **Explain**: why someone can or cannot do something. The answer names the grant that allows it, or what is missing.
-  Asking about someone else is recorded in the audit log.
+- **People**: who is in the workspace, people and agents, and their role. You can find somebody by name or address, add
+  people, and remove them.
+- **Groups**: the groups of your organization that have access here, and their role.
+- **Who can reach what**: choose an object to see who holds which verb on it, and whether it comes from the object
+  itself, from something above it or from a role. You can also check one person, one action and one object: the answer
+  names the grant that allows it, or what is missing. Asking about someone else is recorded in the audit log.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
-  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
+  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its People tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
 </picture>
 
 ## Branches

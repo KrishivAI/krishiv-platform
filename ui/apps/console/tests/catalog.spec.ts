@@ -949,7 +949,7 @@ test.describe("Catalog explorer and object pages", () => {
     ]);
     await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Object" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Give access|Change end/ })).toHaveCount(0);
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["table/tbl_order"]);
     // MANAGE is asked about the caller itself: no principal, so nothing is recorded.
@@ -966,16 +966,18 @@ test.describe("Catalog explorer and object pages", () => {
       [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
     });
     await expect(page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row")).toHaveCount(4);
-    await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Give access|Change end/ })).toHaveCount(0);
   });
 
   test("Grants: grant READ to a team, then remove a direct grant after asking", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, { ...LOOKUP, ...MANAGER, [`GET ${GRANTS_API}`]: { json: GRANTS } });
     await page.getByRole("tab", { name: "Grants" }).click();
     await expect(page).toHaveURL(/\?tab=grants$/);
-    await page.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
-    await page.getByRole("combobox", { name: "Verb" }).selectOption("READ");
-    await page.getByRole("button", { name: "Grant", exact: true }).click();
+    await page.getByRole("button", { name: "Give access" }).click();
+    const dialog = page.getByRole("dialog", { name: "Give access to table/tbl_order" });
+    await dialog.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
+    await dialog.getByRole("combobox", { name: "Verb" }).selectOption("READ");
+    await dialog.getByRole("button", { name: "Give access" }).click();
     await expect(page.getByRole("status").getByText("Granted READ to analytics.")).toBeVisible();
     expect(sentAt(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
       { object: "table/tbl_order", grantee: memberId("analytics"), verbs: ["READ"] },

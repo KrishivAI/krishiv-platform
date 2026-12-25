@@ -15,8 +15,14 @@ export type ObjectGrants = components["schemas"]["ObjectGrants"];
 export type ChainLink = components["schemas"]["ChainLink"];
 
 export const VERBS = ["USE", "READ", "WRITE", "RUN", "CREATE", "MANAGE"] as const;
-export const ACCESS_TABS = ["members", "grants", "explain"] as const;
+export const ACCESS_TABS = ["people", "groups", "reach"] as const;
 export type AccessTab = (typeof ACCESS_TABS)[number];
+
+/** The tab an address asks for; the names the page had before (`members`, `grants`, `explain`) still open theirs. */
+export function accessTab(asked: string | null): AccessTab {
+  if (asked === "grants" || asked === "explain") return "reach";
+  return ACCESS_TABS.find((t) => t === asked) ?? "people";
+}
 
 /** The workspace roles a member may be given here, weakest first. */
 export const ROLES = ["viewer", "operator", "admin"] as const;
@@ -70,11 +76,26 @@ export function rows(members: readonly Member[], bindings: readonly RoleBinding[
   ];
 }
 
-/** The rows whose name or address holds the search text (any case, spaces at the ends ignored). */
-export function filterRows(all: readonly Row[], search: string): Row[] {
+/** The lists of members: groups are the teams, people everyone else (service principals and agents too). */
+export type Who = "people" | "groups";
+
+/**
+ * The rows of one list from the pages read so far. Who holds a role here without a membership comes last, and only
+ * once every page is read (`complete`): before that a member of a later page would be shown as not being one. The
+ * server searches the members; those rows come from the roles, so the same search (a prefix) is done on them here.
+ */
+export function listRows(
+  who: Who,
+  members: readonly Member[],
+  bindings: readonly RoleBinding[],
+  complete: boolean,
+  search: string,
+): Row[] {
   const q = search.trim().toLocaleLowerCase();
-  if (q === "") return [...all];
-  return all.filter((r) => r.name.toLocaleLowerCase().includes(q) || (r.email ?? "").toLocaleLowerCase().includes(q));
+  const wanted = (r: Row) => (r.kind === "team") === (who === "groups");
+  return rows(members, bindings).filter(
+    (r) => wanted(r) && (r.member || (complete && r.name.toLocaleLowerCase().startsWith(q))),
+  );
 }
 
 /** The most the principal picker answers; it has no further pages. */
@@ -151,7 +172,7 @@ function heldText({ verb, object, held_by, through }: ChainLink): string {
   return m.chainOther({ verb, object, how: held_by });
 }
 
-/** Every member of the workspace: the search and the pickers need the whole list. */
+/** Every member of the workspace: the pickers need the whole list. */
 export const membersQuery = (ws: string) => ({
   queryKey: keys.accessMembers(ws),
   queryFn: async () => {
@@ -168,6 +189,28 @@ export const membersQuery = (ws: string) => ({
     } while (page_token);
     return items;
   },
+});
+
+/** One list's members, a page at a time, found by the start of a name or an address. Under the members' key, so a
+ * change of a membership reads it again. */
+export const memberPagesQuery = (ws: string, who: Who, search: string) => ({
+  queryKey: [...keys.accessMembers(ws), who, search.trim()] as const,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+    body(
+      await api.GET("/api/v1/w/{ws}/members", {
+        params: {
+          path: { ws },
+          query: {
+            page_size: 100,
+            page_token: pageParam,
+            ...(search.trim() ? { q: search.trim() } : {}),
+            ...(who === "groups" ? { kind: "team" as const } : {}),
+          },
+        },
+      }),
+    ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
 
 /** Every role bound in the workspace. */
