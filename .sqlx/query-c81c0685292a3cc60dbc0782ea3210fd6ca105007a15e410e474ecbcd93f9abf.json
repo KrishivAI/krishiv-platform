@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, address, backend_ref, engine_version, accepts_new FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state IN ('running', 'draining') ORDER BY accepts_new DESC, id DESC",
+  "query": "SELECT id, address, backend_ref, admin_trust, engine_version, accepts_new FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state IN ('running', 'draining') ORDER BY accepts_new DESC, id DESC",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "admin_trust",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "admin_trust"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "engine_version",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "accepts_new",
         "type_info": "Bool",
         "origin": {
@@ -71,8 +82,9 @@
       true,
       true,
       true,
+      true,
       false
     ]
   },
-  "hash": "0a91f68b07f28dd97a6adbac2c91550c391491c8501127ae29a50b3be11079cd"
+  "hash": "c81c0685292a3cc60dbc0782ea3210fd6ca105007a15e410e474ecbcd93f9abf"
 }

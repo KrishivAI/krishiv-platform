@@ -8,6 +8,7 @@
 pub mod access_check;
 mod access_mount;
 mod act_as;
+mod admin_trust;
 pub mod agent_sessions;
 pub mod backup;
 mod capability_lists;
