@@ -79,7 +79,7 @@ impl fmt::Debug for Refusal {
     }
 }
 
-/// Why [`crate::connect()`] gave no connection, or why its [`crate::Driver`] ended.
+/// Why [`fn@crate::connect`] gave no connection, or why its [`crate::Driver`] ended.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConnectError {
     /// The server asked for a sign-in other than SCRAM-SHA-256; nothing was sent to it.

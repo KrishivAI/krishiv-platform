@@ -498,6 +498,12 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-sandboxes/src/agents.rs",
         "::connect(",
     ),
+    // The socket to a workspace's external PostgreSQL server (`TcpStream::connect` to an address `egress` checked),
+    // not the platform's database (CR2-2).
+    (
+        "crates/krishiv-platform-external-postgres/src/egress.rs",
+        "::connect(",
+    ),
 ];
 
 /// Rule 1.1.1: module code never sees a pool or opens a connection of its own. Module crates depend on `sqlx` for
