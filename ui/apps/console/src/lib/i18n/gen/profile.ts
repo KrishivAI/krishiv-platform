@@ -45,6 +45,7 @@ export const removeBody = (): string => msg("profile", "removeBody", "You can no
 export const removed = (values: { name: string | number }): string => msg("profile", "removed", "{name} removed.", values);
 export const removeFailed = (values: { name: string | number; reason: string | number }): string => msg("profile", "removeFailed", "{name} was not removed: {reason}", values);
 export const lastSecondStep = (): string => msg("profile", "lastSecondStep", "This is your last second step. Add another passkey or an authenticator app first, then remove this one.");
+export const lastPasskey = (): string => msg("profile", "lastPasskey", "This is your last passkey. Add another one first, then remove this one.");
 export const removeTotpName = (): string => msg("profile", "removeTotpName", "Remove the authenticator app");
 export const totpName = (): string => msg("profile", "totpName", "the authenticator app");
 export const totpTitle = (): string => msg("profile", "totpTitle", "Set up an authenticator app");
@@ -96,6 +97,7 @@ export const changePassword = (): string => msg("profile", "changePassword", "Ch
 export const passwordTitle = (): string => msg("profile", "passwordTitle", "Change your password");
 export const passwordBody = (): string => msg("profile", "passwordBody", "Your other sessions and command-line tokens are signed out; this one stays.");
 export const passwordCurrent = (): string => msg("profile", "passwordCurrent", "Current password");
+export const passwordCurrentNeeded = (): string => msg("profile", "passwordCurrentNeeded", "Type your current password.");
 export const passwordNew = (): string => msg("profile", "passwordNew", "New password");
 export const passwordRepeat = (): string => msg("profile", "passwordRepeat", "New password again");
 export const passwordShort = (values: { count: number }): string => msg("profile", "passwordShort", "At least {count} characters.", values);

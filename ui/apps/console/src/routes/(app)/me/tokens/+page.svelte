@@ -9,6 +9,7 @@
   import { MY_TOKENS, TOKEN_EVENTS } from "#lib/tokens/model.ts";
   import Tokens from "#lib/tokens/Tokens.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   $effect(() => getLive()?.watch(TOKEN_EVENTS));
 </script>
@@ -25,20 +26,18 @@
       listLabel: m.listLabel(),
     }}
   >
-    {#snippet head({ open, formOpen, ready })}
-      <div class="k-page-head">
-        <div>
-          <h1>{m.title()}</h1>
-          <p class="sub">{m.intro()}</p>
-        </div>
-        {#if !formOpen}
-          <div class="actions">
-            <button class="k-btn k-btn--primary" disabled={!ready} onclick={open}>
-              <Icon name="plus" />{m.newToken()}
-            </button>
-          </div>
-        {/if}
-      </div>
+    {#snippet head({ open, ready, limit })}
+      {#snippet help()}
+        <p>{m.helpLogin()}</p>
+        {#if limit}<p>{limit}</p>{/if}
+      {/snippet}
+      <PageHead title={m.title()} lead={m.intro()} {help}>
+        {#snippet actions()}
+          <button class="k-btn k-btn--primary" disabled={!ready} onclick={open}>
+            <Icon name="plus" />{m.newToken()}
+          </button>
+        {/snippet}
+      </PageHead>
     {/snippet}
   </Tokens>
 </div>

@@ -32,7 +32,6 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
-  import Tokens from "#lib/tokens/Tokens.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const spId = $derived(page.params.service_principal ?? "");
@@ -268,30 +267,34 @@
     {/if}
 
     <section class="p-section" aria-labelledby="{id}-t">
-      {#key s.id}
-        <Tokens
-          source={serviceTokens(s.id)}
-          texts={{
-            scopeHelp: m.tokenScopeHelp(),
-            allWorkspaces: m.tokenAllWorkspaces(),
-            emptyTitle: m.tokensEmptyTitle(),
-            emptyBody: m.tokensEmptyBody(),
-            listLabel: m.tokensLabel({ name: s.name }),
-          }}
-          level={3}
-        >
-          {#snippet head({ open, formOpen, ready })}
-            <div class="t-head">
-              <h2 id="{id}-t">{m.tokens()}</h2>
-              {#if !formOpen}
+      <!-- Loaded on its own, like the trust rules: the page keeps its size budget. -->
+      {#await import("#lib/tokens/Tokens.svelte")}
+        <Loading lines={3} />
+      {:then { default: Tokens }}
+        {#key s.id}
+          <Tokens
+            source={serviceTokens(s.id)}
+            texts={{
+              scopeHelp: m.tokenScopeHelp(),
+              allWorkspaces: m.tokenAllWorkspaces(),
+              emptyTitle: m.tokensEmptyTitle(),
+              emptyBody: m.tokensEmptyBody(),
+              listLabel: m.tokensLabel({ name: s.name }),
+            }}
+          >
+            {#snippet head({ open, ready })}
+              <div class="t-head">
+                <h2 id="{id}-t">{m.tokens()}</h2>
                 <button class="k-btn k-btn--sm" disabled={!ready} onclick={open}>
                   <Icon name="plus" />{tk.newToken()}
                 </button>
-              {/if}
-            </div>
-          {/snippet}
-        </Tokens>
-      {/key}
+              </div>
+            {/snippet}
+          </Tokens>
+        {/key}
+      {:catch error}
+        <ErrorState {error} />
+      {/await}
     </section>
 
     {#await import("#lib/trustrules/TrustRules.svelte")}

@@ -1,6 +1,7 @@
 {
   "title": "[Mý tökéñš ··]",
-  "intro": "[För töölš thát çáññöt šîgñ îñ. Öñ ýöür láptöp, krîšhîv lögîñ ñéédš ñö tökéñ. ·····························]",
+  "intro": "[För töölš thát çáññöt šîgñ îñ. ··········]",
+  "helpLogin": "[Yöür öwñ çömpütér ñéédš ñö tökéñ: rüñ krîšhîv lögîñ théré. ······················]",
   "newToken": "[Ñéw tökéñ ··]",
   "formTitle": "[Ñéw tökéñ ··]",
   "name": "[Ñámé ·]",
@@ -57,5 +58,5 @@
   "revokeFailed": "[{name} wáš ñöt révökéd: {reason} ···········]",
   "revoked": "[{name} îš révökéd. ······]",
   "emptyTitle": "[Ñö tökéñš ··]",
-  "emptyBody": "[Máké öñé för á BÎ tööl, á šçhédülér ör áñ ágéñt. Yöür láptöp ñéédš ñöñé: rüñ krîšhîv lögîñ. ···································]"
+  "emptyBody": "[Máké öñé för á BÎ tööl, á šçhédülér ör áñ ágéñt. ··················]"
 }
