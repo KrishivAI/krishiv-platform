@@ -8,7 +8,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { endText } from "#lib/access/ends.ts";
-  import { nameOf } from "#lib/access/model.ts";
+  import { nameOf } from "#lib/access/objects.ts";
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";

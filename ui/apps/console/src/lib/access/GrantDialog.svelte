@@ -16,7 +16,8 @@
   import EndField from "./EndField.svelte";
   import { endText } from "./ends.ts";
   import { directRow, type Ending, writeGrant } from "./grants.ts";
-  import { membersQuery, type ObjectGrants, objectRef, objectWord, VERBS, verbWord } from "./model.ts";
+  import { membersQuery, type ObjectGrants, VERBS } from "./model.ts";
+  import { objectRef, objectWord, verbWord } from "./objects.ts";
 
   let {
     open = $bindable(false),
