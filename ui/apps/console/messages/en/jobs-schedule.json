@@ -1,6 +1,6 @@
 {
   "title": "Schedule",
-  "intro": "Scheduled runs of the jobs in {ws} that you can see, for the next 7 days. Times are in {zone}.",
+  "range": "Next 7 days, times in {zone}",
   "calendarLabel": "Scheduled runs by day and hour",
   "colHour": "Hour",
   "today": "Today",
