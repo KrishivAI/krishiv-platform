@@ -248,7 +248,7 @@ servedTest("a request somebody else answered says so in its row, and the list is
 servedTest("an answer that fails keeps the row and its buttons", async ({ page }) => {
   await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
-    [`POST ${REQUESTS}/arq_1:decline`]: { status: 500, json: ERROR("KRISHIV_INTERNAL") },
+    [`POST ${REQUESTS}/arq_1:decline`]: { status: 500, json: ERROR("INTERNAL_ERROR") },
   });
   await button(page, "Decline", "fleet-health").click();
   await expect(answers(page).first()).toContainText("The request of Ravi Shah for fleet-health was not answered");
