@@ -1,5 +1,5 @@
 ---
-description: "Which tool to use to build on Krishiv Platform: the HTTP API, the Python and TypeScript SDKs, an orchestrator, projects as code or the platform MCP."
+description: "Which tool to use to build on Krishiv Platform: the HTTP API, the Python and TypeScript SDKs, an orchestrator, projects as code, OpenTofu or Terraform, webhooks or the platform MCP."
 ---
 
 # Developers
@@ -19,6 +19,8 @@ what you are building.
 | Call Krishiv from another language | The [HTTP API](../reference/api/index.md) |
 | Start a job from Airflow, Dagster or Prefect | [Run jobs from an orchestrator](orchestrators.md) |
 | Keep queries, dashboards and alerts in git | [Projects as code](projects.md) |
+| Manage workspaces, teams and computes as code | [OpenTofu and Terraform](terraform.md) |
+| Receive a workspace's events in your own service | [Webhooks](webhooks.md) |
 | Let an assistant or an agent work with Krishiv | The [platform MCP](../agents/connect-an-agent.md) |
 | Query data from a BI tool or a driver | [Connecting BI tools and drivers](../reference/identity/tokens.md#connecting-bi-tools-and-drivers) |
 
