@@ -385,6 +385,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             ],
         )
     },
+    action("backfill.cancel", &["cancel_backfill"]),
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),
@@ -471,6 +472,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
+    action("job.backfill", &["backfill_job"]),
     action("job.create", &["create_job"]),
     action("job.delete", &["delete_job"]),
     action("job.pause", &["pause_job"]),
@@ -626,6 +628,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("volume.credentials", &["get_volume_credentials"])
+    },
     changing("webhook.create", &["create_webhook"], WEBHOOK),
     action("webhook.delete", &["delete_webhook"]),
     changing("webhook.update", &["update_webhook"], WEBHOOK),
