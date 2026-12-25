@@ -3,7 +3,7 @@
 // The parts every page is built from (src/lib/ui): the page head with its help, a field's help, and the filters above
 // a list, each on a page that uses it. Dialogs and row menus are in branches.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_COMPUTE, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PHONE = { width: 360, height: 780 };
@@ -73,4 +73,38 @@ test("filters stand in the row, and behind one button on a phone that counts tho
   await status.selectOption("");
   await expect(group.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
   await fitsEverywhere(page, group);
+});
+
+const CAN_CREATE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+};
+
+test("an error in a form's closed section opens it and takes the focus, clear of the buttons", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await open(page, "/w/acme/computes/new", CAN_CREATE);
+  await page.getByLabel("Name", { exact: true }).fill("reports-s");
+  const more = page.getByRole("heading", { name: "Engine, limits and where it runs" });
+  const field = page.getByLabel("Queries at once", { exact: true });
+  await expect(field).toBeHidden();
+  await more.click();
+  await field.fill("0");
+  await more.click();
+  await expect(field).toBeHidden();
+  const save = page.getByRole("button", { name: "Create compute" });
+  await save.click();
+  await expect(field).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  const [input, button] = [await field.boundingBox(), await save.boundingBox()];
+  expect(input && button && input.y + input.height <= button.y).toBe(true);
+});
+
+test("a form's buttons stay in the window, and the page fits every screen", async ({ page }) => {
+  await open(page, "/w/acme/computes/new", CAN_CREATE);
+  await page.getByRole("heading", { name: "Engine, limits and where it runs" }).click();
+  await page.setViewportSize(PHONE);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.getByRole("button", { name: "Create compute" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("link", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+  await fitsEverywhere(page, page.locator("form.k-formpage"));
 });

@@ -6,14 +6,16 @@
      and the most a day). An edit keeps name, size and backend. "Who may use
      it" is the Share dialog's people list, which comes with UI-F (UI1-4); until then grants are set on Access. -->
 <script lang="ts">
-  import { tick, type Snippet } from "svelte";
+  import type { Snippet } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { CHANNELS, fieldOfError, validate, type FieldErrors, type FormValues } from "#lib/computes/form.ts";
   import { IDLE_CHOICES, minutesText, price, sizeLine, type ComputeSize } from "#lib/computes/model.ts";
   import * as shared from "#lib/i18n/gen/compute-state.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import FormPage from "#lib/ui/FormPage.svelte";
+  import Radios from "#lib/ui/Radios.svelte";
 
   let {
     values = $bindable(),
@@ -23,6 +25,7 @@
     initial,
     busy,
     error,
+    notice,
     cancel,
     onsubmit,
   }: {
@@ -34,6 +37,8 @@
     initial?: FormValues;
     busy: boolean;
     error: unknown;
+    /** What changed while the form was open, as an alert above the fields. */
+    notice?: Snippet;
     /** The Cancel link, the page's (it resolves its own route). */
     cancel: Snippet;
     /** The page's save: its promise ends with the answer (a refusal is the page's to show). */
@@ -52,53 +57,9 @@
     return { [field]: error.message };
   });
   const errors = $derived<FieldErrors>({ ...(tried ? checked : {}), ...server });
-  const general = $derived(error !== null && error !== undefined && Object.keys(server).length === 0);
   const usable = $derived(sizes.filter((s) => s.available || s.name === values.size));
   const chosen = $derived(sizes.find((s) => s.name === values.size));
   const perHour = $derived(price(chosen));
-
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
-    tried = true;
-    const current = e.currentTarget as HTMLFormElement;
-    if (Object.keys(validate(values, editing, initial)).length > 0) {
-      await tick(); // the errors are drawn first, so the first invalid field can take focus
-      current.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-      return;
-    }
-    answered = false;
-    // Where focus was when the save went: the button, or the field Enter was pressed in.
-    sentFrom = [document.activeElement, e.submitter];
-    await onsubmit().catch(() => undefined);
-    answered = true;
-  }
-
-  // While a save is pending the fields and the button are disabled, so focus falls to the body, or stays where the
-  // save was sent from when the answer comes before they are drawn disabled (`sentFrom`). Once the answer is
-  // in, a field error or an alert (a 412 the page shows above the form) takes focus, as after a check. The error
-  // reaches this form a task after the save's promise ends, so this runs again when it does.
-  let form = $state<HTMLFormElement>();
-  let answered = $state(false);
-  let sentFrom: (Element | null)[] = [];
-  $effect(() => {
-    if (!answered || !form || (Object.keys(errors).length === 0 && !general && !document.querySelector("[role=alert]")))
-      return;
-    const root = form;
-    void tick().then(() => {
-      const at = document.activeElement;
-      if (at && at !== document.body && !sentFrom.includes(at)) {
-        answered = false; // the person moved on: leave their focus, and do not move it on a later change
-        return;
-      }
-      const target =
-        root.querySelector<HTMLElement>("[aria-invalid=true]") ??
-        (root.closest(".c-form")?.parentElement ?? root).querySelector<HTMLElement>("[role=alert]");
-      if (!target) return;
-      if (!target.matches("input, select, textarea, button")) target.tabIndex = -1;
-      target.focus();
-      answered = false;
-    });
-  });
 
   const idleLabel = (s: number | null) => (s === null ? m.idleNeverOption() : minutesText(s / 60, true));
   const channelLabel = (c: string) =>
@@ -119,156 +80,114 @@
       backend: values.backend === "docker" ? m.backendDockerShort() : m.backendLocalShort(),
     }),
   );
-  const described = (field: keyof FieldErrors, help?: string) =>
-    [errors[field] ? `${id}-${field}-e` : "", help ? `${id}-${field}-h` : ""].filter(Boolean).join(" ") || undefined;
 </script>
 
-<div class="c-form">
-  <form class="stack" novalidate onsubmit={submit} bind:this={form}>
-    {#if general}<ErrorState {error} />{/if}
-    <!-- Disabled while a save is pending: a value typed then would be lost to the answer (a 412 merges the snapshot). -->
-    <fieldset class="stack" disabled={busy}>
-      <section class="k-panel" aria-labelledby="{id}-basics">
-        <div class="k-panel-head"><h2 id="{id}-basics">{m.basics()}</h2></div>
-        <div class="k-panel-body stack">
-          {#if !editing}
-            <div class="k-field" class:k-field--error={errors.name}>
-              <label for="{id}-name">{m.name()}</label>
-              <input
-                id="{id}-name"
-                class="k-input mono"
-                bind:value={values.name}
-                autocomplete="off"
-                spellcheck="false"
-                maxlength="63"
-                aria-invalid={errors.name ? "true" : undefined}
-                aria-describedby={described("name", "h")}
-              />
-              <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-              {#if errors.name}<p class="k-field-msg" id="{id}-name-e">{errors.name}</p>{/if}
-            </div>
-          {/if}
-          <div class="k-field" class:k-field--error={errors.size}>
-            <label for="{id}-size">{m.size()}</label>
-            {#if usable.length === 0}
-              <p class="k-field-msg">{m.noSizes()}</p>
-            {:else}
-              <select
-                id="{id}-size"
-                class="k-select"
-                bind:value={values.size}
-                disabled={editing}
-                aria-invalid={errors.size ? "true" : undefined}
-                aria-describedby={described("size", "h")}
-              >
-                {#each usable as s (s.name)}
-                  {@const line = sizeLine(s.name, sizes, locale())}
-                  {@const p = price(s)}
-                  <option value={s.name}>{p ? m.sizeOptionPrice({ line, price: p }) : m.sizeOption({ line })}</option>
-                {/each}
-              </select>
-            {/if}
-            <p class="help" id="{id}-size-h">{editing ? m.sizeHelpEdit() : m.sizeHelp({ ws })}</p>
-            {#if errors.size}<p class="k-field-msg" id="{id}-size-e">{errors.size}</p>{/if}
-          </div>
-          <fieldset class="k-field">
-            <legend class="k-label">{m.idleStop()}</legend>
-            <div class="c-radios">
-              {#each IDLE_CHOICES as s (s)}
-                <label class="k-check">
-                  <input type="radio" name="{id}-idle" value={s} bind:group={values.idle} />{idleLabel(s)}
-                </label>
-              {/each}
-            </div>
-          </fieldset>
-        </div>
-      </section>
-
-      <details class="k-panel c-more">
-        <summary class="k-panel-head">
-          <h2>{m.more()}</h2>
-          <span class="muted">{summary}</span>
-        </summary>
-        <div class="k-panel-body stack">
-          <fieldset class="k-field">
-            <legend class="k-label">{m.engineChannel()}</legend>
-            <div class="c-radios">
-              {#each [...CHANNELS, "pin"] as c (c)}
-                <label class="k-check">
-                  <input type="radio" name="{id}-ch" value={c} bind:group={values.channel} />{channelLabel(c)}
-                </label>
-              {/each}
-            </div>
-            <p class="help">{m.engineHelp()}</p>
-          </fieldset>
-          {#if values.channel === "pin"}
-            <div class="k-field" class:k-field--error={errors.pin}>
-              <label for="{id}-pin">{m.pinLabel()}</label>
-              <input
-                id="{id}-pin"
-                class="k-input mono"
-                bind:value={values.pin}
-                autocomplete="off"
-                aria-invalid={errors.pin ? "true" : undefined}
-                aria-describedby={described("pin", "h")}
-              />
-              <p class="help" id="{id}-pin-h">{m.pinHelp()}</p>
-              {#if errors.pin}<p class="k-field-msg" id="{id}-pin-e">{errors.pin}</p>{/if}
-            </div>
-          {/if}
-          {#each [["concurrency", m.concurrency()], ["memoryGib", m.memoryPerQuery()], ["timeLimitMin", m.timeLimit()]] as const as [field, label] (field)}
-            <div class="k-field" class:k-field--error={errors[field]}>
-              <label for="{id}-{field}">{label}</label>
-              <input
-                id="{id}-{field}"
-                class="k-input c-num"
-                inputmode={field === "concurrency" ? "numeric" : "decimal"}
-                bind:value={values[field]}
-                aria-invalid={errors[field] ? "true" : undefined}
-                aria-describedby={described(field, "h")}
-              />
-              <p class="help" id="{id}-{field}-h">{m.limitHelp()}</p>
-              {#if errors[field]}<p class="k-field-msg" id="{id}-{field}-e">{errors[field]}</p>{/if}
-            </div>
-          {/each}
-          <fieldset class="k-field">
-            <legend class="k-label">{m.runsAs()}</legend>
-            <div class="c-radios">
-              {#each ["local", "docker"] as b (b)}
-                <label class="k-check">
-                  <input type="radio" name="{id}-be" value={b} bind:group={values.backend} disabled={editing} />
-                  {b === "docker" ? m.backendDocker() : m.backendLocal()}
-                </label>
-              {/each}
-            </div>
-          </fieldset>
-        </div>
-      </details>
-    </fieldset>
-
-    <div class="row">
-      {@render cancel()}
-      <button class="k-btn k-btn--primary" disabled={busy || usable.length === 0}>
-        {busy ? (editing ? m.saving() : m.creating()) : editing ? m.save() : m.create()}
-      </button>
-    </div>
-  </form>
-
-  <aside class="k-panel c-cost" aria-labelledby="{id}-cost">
-    <div class="k-panel-head"><h2 id="{id}-cost">{m.costTitle()}</h2></div>
-    <div class="k-panel-body">
-      {#if perHour && chosen?.credits_per_hour != null}
-        <dl class="kv">
-          <dt>{m.costRunning()}</dt>
-          <dd>{m.perHour({ price: perHour })}</dd>
-          <dt>{m.costStopped()}</dt>
-          <dd>{m.costNothing()}</dd>
-          <dt>{m.costMost()}</dt>
-          <dd>{m.costMostValue({ price: shared.credits({ count: chosen.credits_per_hour * 24 }) })}</dd>
-        </dl>
-      {:else}
-        <p>{m.costOpen()}</p>
+<FormPage
+  check={() => {
+    tried = true;
+    return Object.keys(checked).length === 0;
+  }}
+  {errors}
+  error={Object.keys(server).length === 0 ? error : null}
+  {notice}
+  {busy}
+  disabled={usable.length === 0}
+  action={busy ? (editing ? m.saving() : m.creating()) : editing ? m.save() : m.create()}
+  moreTitle={m.more()}
+  moreSummary={summary}
+  asideTitle={m.costTitle()}
+  {cancel}
+  {onsubmit}
+>
+  <section class="k-panel" aria-labelledby="{id}-basics">
+    <div class="k-panel-head"><h2 id="{id}-basics">{m.basics()}</h2></div>
+    <div class="k-panel-body stack">
+      {#if !editing}
+        <Field label={m.name()} help={m.nameHelp()} error={errors.name}>
+          {#snippet control(at)}
+            <input
+              class="k-input mono"
+              {...at}
+              bind:value={values.name}
+              autocomplete="off"
+              spellcheck="false"
+              maxlength="63"
+            />
+          {/snippet}
+        </Field>
       {/if}
+      <Field
+        label={m.size()}
+        help={editing ? m.sizeHelpEdit() : m.sizeHelp({ ws })}
+        error={usable.length === 0 ? m.noSizes() : errors.size}
+      >
+        {#snippet control(at)}
+          <select class="k-select" {...at} bind:value={values.size} disabled={editing || usable.length === 0}>
+            {#each usable as s (s.name)}
+              {@const line = sizeLine(s.name, sizes, locale())}
+              {@const p = price(s)}
+              <option value={s.name}>{p ? m.sizeOptionPrice({ line, price: p }) : m.sizeOption({ line })}</option>
+            {/each}
+          </select>
+        {/snippet}
+      </Field>
+      <Radios
+        label={m.idleStop()}
+        options={IDLE_CHOICES.map((s) => ({ value: s, label: idleLabel(s) }))}
+        bind:value={values.idle}
+      />
     </div>
-  </aside>
-</div>
+  </section>
+
+  {#snippet more()}
+    <Radios
+      label={m.engineChannel()}
+      help={m.engineHelp()}
+      options={[...CHANNELS, "pin" as const].map((c) => ({ value: c, label: channelLabel(c) }))}
+      bind:value={values.channel}
+    />
+    {#if values.channel === "pin"}
+      <Field label={m.pinLabel()} help={m.pinHelp()} error={errors.pin}>
+        {#snippet control(at)}
+          <input class="k-input mono" {...at} bind:value={values.pin} autocomplete="off" />
+        {/snippet}
+      </Field>
+    {/if}
+    {#each [["concurrency", m.concurrency()], ["memoryGib", m.memoryPerQuery()], ["timeLimitMin", m.timeLimit()]] as const as [field, label] (field)}
+      <Field {label} help={m.limitHelp()} error={errors[field]}>
+        {#snippet control(at)}
+          <input
+            class="k-input c-num"
+            {...at}
+            inputmode={field === "concurrency" ? "numeric" : "decimal"}
+            bind:value={values[field]}
+          />
+        {/snippet}
+      </Field>
+    {/each}
+    <Radios
+      label={m.runsAs()}
+      options={[
+        { value: "local", label: m.backendLocal() },
+        { value: "docker", label: m.backendDocker() },
+      ]}
+      bind:value={values.backend}
+      disabled={editing}
+    />
+  {/snippet}
+
+  {#snippet aside()}
+    {#if perHour && chosen?.credits_per_hour != null}
+      <dl class="kv">
+        <dt>{m.costRunning()}</dt>
+        <dd>{m.perHour({ price: perHour })}</dd>
+        <dt>{m.costStopped()}</dt>
+        <dd>{m.costNothing()}</dd>
+        <dt>{m.costMost()}</dt>
+        <dd>{m.costMostValue({ price: shared.credits({ count: chosen.credits_per_hour * 24 }) })}</dd>
+      </dl>
+    {:else}
+      <p>{m.costOpen()}</p>
+    {/if}
+  {/snippet}
+</FormPage>
