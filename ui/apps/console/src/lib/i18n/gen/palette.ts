@@ -8,8 +8,14 @@ register("palette", { "en-XA": () => import("./palette.en-XA.json") });
 
 export const paletteRecent = (): string => msg("palette", "paletteRecent", "Recent");
 export const palettePages = (): string => msg("palette", "palettePages", "Pages");
-export const paletteObjects = (): string => msg("palette", "paletteObjects", "Objects opened or listed in this tab");
+export const paletteObjects = (): string => msg("palette", "paletteObjects", "Objects");
 export const palettePlaceholder = (): string => msg("palette", "palettePlaceholder", "Find a recent query, a page, an object or a command");
+export const paletteSearching = (): string => msg("palette", "paletteSearching", "Searching…");
+export const paletteMore = (): string => msg("palette", "paletteMore", "More names match. Type more to narrow the list.");
+export const paletteSearchFailed = (): string => msg("palette", "paletteSearchFailed", "Names could not be searched. Type again to retry.");
+export const nameSearchPlaceholder = (): string => msg("palette", "nameSearchPlaceholder", "Part of a name, or catalog.schema.table");
+export const nameSearchNone = (values: { q: string | number }): string => msg("palette", "nameSearchNone", "Nothing you can see matches “{q}”.", values);
+export const nameSearchList = (): string => msg("palette", "nameSearchList", "Matching names");
 export const paletteKindQuery = (): string => msg("palette", "paletteKindQuery", "Query");
 export const paletteKindCatalog = (): string => msg("palette", "paletteKindCatalog", "Catalog");
 export const paletteKindDatabase = (): string => msg("palette", "paletteKindDatabase", "External database");

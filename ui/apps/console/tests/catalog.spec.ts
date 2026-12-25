@@ -15,6 +15,7 @@ import {
   METRIC_VIEW_PAGE,
   NOW,
   OBJECT_ORDER,
+  searched,
   stubApi,
   WS_MEMBERS,
   type Overrides,
@@ -128,6 +129,13 @@ async function rowAction(page: Page, name: string, action: string) {
   await page.getByRole("menuitem", { name: action, exact: true }).click();
 }
 const facts = (page: Page) => page.locator(".k-facts");
+/** The value of one fact under the page's title. */
+const factOf = (page: Page, label: string) =>
+  facts(page)
+    .first()
+    .locator("div")
+    .filter({ has: page.locator("dt", { hasText: label }) })
+    .locator("dd");
 
 test.describe("recover a dropped schema", () => {
   test("find it in Recently deleted: the schema with its table under it, days left", async ({ page }) => {
@@ -565,7 +573,7 @@ test.describe("Catalog explorer and object pages", () => {
     await open(page, `${ORDER_PAGE}?tab=details`, LOOKUP);
     await expect(tab(page, "Details")).toHaveAttribute("aria-current", "page");
     const panel = shownPart(page);
-    await expect(panel.locator("dt")).toHaveText(["format", "managed", "location", "size_bytes"]);
+    await expect(panel.locator("dt")).toHaveText(["format", "managed", "location", "size_bytes", "Created", "Updated"]);
     await expect(panel.locator("dd").first()).toHaveText("iceberg");
     await expect(panel.locator("dd").nth(3)).toContainText("2.4 MiB");
   });
@@ -581,10 +589,10 @@ test.describe("Catalog explorer and object pages", () => {
     });
     await tab(page, "History").click();
     await expect(page).toHaveURL(/\?tab=history$/);
-    const items = page.getByRole("list", { name: "History" }).getByRole("listitem");
+    const items = page.getByRole("table", { name: "History" }).locator("tbody tr");
     await expect(items).toHaveCount(2);
     await expect(items.first()).toContainText("overwrite by usr_asha");
-    await expect(items.first()).toContainText("Snapshot 9223372036854775001");
+    await expect(items.first()).toContainText("9223372036854775001");
     await expect(items.nth(1)).toContainText("No snapshot");
     await expect(items.nth(1).getByRole("button")).toHaveCount(0);
     await items.first().getByRole("button", { name: "Restore…" }).click();
@@ -625,13 +633,14 @@ test.describe("Catalog explorer and object pages", () => {
     const items = [stat(12, { operation: "replace", added_records: 0, deleted_records: 0 }), stat(11)];
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
     const facts = page.getByRole("region", { name: "Freshness and size" });
-    await expect(facts.locator("dt")).toHaveText(["Last data change", "Rows", "Data files"]);
+    await expect(facts.locator("dt")).toHaveText(["Last data change"]);
     // The compaction is newer and brought no data.
-    const commits = page.getByRole("list", { name: "History" }).getByRole("listitem");
-    const loaded = await commits.nth(1).locator("span").first().innerText();
+    const commits = page.getByRole("table", { name: "History" }).locator("tbody tr");
+    const loaded = await commits.nth(1).locator("td").first().innerText();
     await expect(facts.locator("dd").first()).toHaveText(loaded);
-    await expect(facts.locator("dd").nth(1)).toHaveText("1,200,000");
-    await expect(facts.locator("dd").nth(2)).toHaveText("2.4 MiB");
+    // How many rows and bytes there are now is above the tabs.
+    await expect(factOf(page, "Rows")).toHaveText("1,200,000");
+    await expect(factOf(page, "Size")).toHaveText("2.4 MiB");
     await expect(facts.locator(".db-plot svg")).toBeVisible();
     await expect(facts.getByText("A gap is a commit")).toHaveCount(0);
     await expect(commits.nth(1)).toContainText("1,500 rows written");
@@ -643,17 +652,20 @@ test.describe("Catalog explorer and object pages", () => {
     const items = [stat(12, { total_position_deletes: 4, total_bytes: null }), stat(11, { moved: "rollback" })];
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items } }));
     const facts = page.getByRole("region", { name: "Freshness and size" });
-    await expect(facts.locator("dd").nth(1)).toContainText("Unknown: the table has delete files");
-    await expect(facts.locator("dd").nth(2)).toContainText("Unknown");
+    await expect(factOf(page, "Rows")).toHaveText("Unknown");
+    await expect(factOf(page, "Size")).toHaveText("Unknown");
+    await page.getByRole("button", { name: "Help: Rows" }).click();
+    await expect(page.getByRole("dialog", { name: "Help: Rows" })).toContainText("Unknown: the table has delete files");
+    await page.keyboard.press("Escape");
     await expect(facts.getByText("A gap is a commit whose row count is not known.")).toBeVisible();
-    await expect(page.getByRole("listitem").filter({ hasText: "Rolled back to this snapshot" })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: "Rolled back to this snapshot" })).toHaveCount(1);
   });
 
   test("History: without the right to the numbers, the commits still list", async ({ page }) => {
     const error = { error: { code: "KRISHIV_FORBIDDEN", class: "forbidden", message: "READ is needed on the table" } };
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ status: 403, json: error }));
     await expect(page.getByRole("region", { name: "Freshness and size" })).toContainText("READ is needed on the table");
-    await expect(page.getByRole("list", { name: "History" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("table", { name: "History" }).locator("tbody tr")).toHaveCount(2);
   });
 
   test("History: a table with no statistics yet says when they start", async ({ page }) => {
@@ -673,7 +685,7 @@ test.describe("Catalog explorer and object pages", () => {
     const facts = page.getByRole("region", { name: "Freshness and size" });
     await expect(facts.locator("dd").first()).toHaveText("None in the statistics read so far");
     // The commit without a row in the statistics is listed, with no counts.
-    const second = page.getByRole("list", { name: "History" }).getByRole("listitem").nth(1);
+    const second = page.getByRole("table", { name: "History" }).locator("tbody tr").nth(1);
     await expect(second).not.toContainText("rows");
     let fail = true;
     await page.route(`**${TABLE_API}/stats?*page_token=s2*`, (route) =>
@@ -683,7 +695,7 @@ test.describe("Catalog explorer and object pages", () => {
     );
     await facts.getByRole("button", { name: "Show older statistics" }).click();
     await expect(facts).toContainText("The page is no longer kept.");
-    await expect(facts.locator("dd").nth(1)).toHaveText("1,200,000");
+    await expect(factOf(page, "Rows")).toHaveText("1,200,000");
     fail = false;
     await facts.getByRole("button", { name: "Try again" }).click();
     await expect(second).toContainText("88 rows written");
@@ -706,7 +718,7 @@ test.describe("Catalog explorer and object pages", () => {
     );
     await page.reload();
     await page.getByRole("button", { name: "Show older commits" }).click();
-    await expect(page.getByRole("listitem").filter({ hasText: "77 rows written" })).toHaveCount(1);
+    await expect(page.getByRole("row").filter({ hasText: "77 rows written" })).toHaveCount(1);
   });
 
   test("comment: PATCH with If-Match on the version shown", async ({ page }) => {
@@ -822,6 +834,33 @@ test.describe("Catalog explorer and object pages", () => {
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);
   });
 
+  test("part of a name lists what holds it: arrows choose, Enter opens, no lookup is asked", async ({ page }) => {
+    const names = searched(true, ["tbl_1", "table", "main.sales.orders_old"], ["tbl_o", "table", "main.sales.order"]);
+    const stubs = await open(page, "/w/acme/catalog", { ...LOOKUP, ...names });
+    const field = page.getByLabel("Go to", { exact: true });
+    await field.fill("ord");
+    const list = page.getByRole("listbox", { name: "Matching names" });
+    await expect(list.getByRole("option")).toHaveText([
+      /main\.sales\.orders_old\s*Table/,
+      /main\.sales\.order\s*Table/,
+    ]);
+    await expect(page.getByText("More names match. Type more to narrow the list.")).toBeVisible();
+    await field.press("Escape");
+    await expect(list).toBeHidden();
+    await field.press("ArrowDown");
+    await field.press("ArrowDown");
+    await expect(list.getByRole("option", { selected: true })).toContainText("main.sales.order");
+    expect(stubs.sent.filter((s) => s.path.endsWith("/lookup"))).toEqual([]);
+    await field.press("Enter");
+    await expect(page).toHaveURL("/w/acme/catalog/main/sales/order");
+  });
+
+  test("a text that matches nothing visible says only that", async ({ page }) => {
+    await open(page, "/w/acme/catalog", searched(false));
+    await page.getByLabel("Go to", { exact: true }).fill("zzz");
+    await expect(page.getByText("Nothing you can see matches “zzz”.")).toBeVisible();
+  });
+
   test("Go to a name nobody can see says so and stays on the explorer", async ({ page }) => {
     await open(page, "/w/acme/catalog", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": refusal(404, "not_found"),
@@ -857,7 +896,7 @@ test.describe("Catalog explorer and object pages", () => {
       "/w/acme/catalog/main/sales",
     );
     expect(stubs.sent.filter((s) => s.path.endsWith("/statements"))).toHaveLength(0);
-    await connected.getByRole("link", { name: "Permissions" }).click();
+    await connected.getByRole("link", { name: "Who has access" }).click();
     await expect(page).toHaveURL(/\?tab=grants$/);
     await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
   });
@@ -2778,7 +2817,13 @@ test.describe("A metric view's page", () => {
 
   test("Details leaves the definition to its own tab", async ({ page }) => {
     await open(page, `${PAGE}?tab=details`, METRIC_VIEW_PAGE);
-    await expect(shownPart(page).locator("dt")).toHaveText(["dimension_count", "measure_count", "spec_version"]);
+    await expect(shownPart(page).locator("dt")).toHaveText([
+      "dimension_count",
+      "measure_count",
+      "spec_version",
+      "Created",
+      "Updated",
+    ]);
   });
 
   test("a source the person may not see is its name, not a link", async ({ page }) => {

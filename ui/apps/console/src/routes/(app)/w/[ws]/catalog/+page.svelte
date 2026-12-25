@@ -48,7 +48,7 @@
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canConnect = $derived(caps.data?.create.includes("connection") ?? false);
   const phone = new MediaQuery("(max-width: 767px)");
-  const search = () => import("#lib/catalog/CatalogSearch.svelte");
+  const search = () => import("#lib/catalog/NameSearch.svelte");
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 </script>
 
@@ -76,7 +76,7 @@
 
   {#if phone.current}
     <div class="find">
-      <Lazy load={search}>{#snippet children(CatalogSearch)}<CatalogSearch {ws} />{/snippet}</Lazy>
+      <Lazy load={search}>{#snippet children(NameSearch)}<NameSearch {ws} />{/snippet}</Lazy>
     </div>
   {/if}
 

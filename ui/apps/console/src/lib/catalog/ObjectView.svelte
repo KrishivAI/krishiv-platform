@@ -5,6 +5,7 @@
      sample, run only when asked, and what the object is connected to. The other views are a chunk each. The tab is
      kept in the address (`?tab=`). -->
 <script lang="ts">
+  import { ago } from "#lib/ago.ts";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -20,6 +21,7 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Facts from "#lib/ui/Facts.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import { addressOf } from "./address.ts";
@@ -77,6 +79,12 @@
     const t = Date.parse(iso);
     return Number.isFinite(t) ? when.format(t) : iso;
   };
+  // "2 minutes ago" stays true while the page is open.
+  let now = $state(Date.now());
+  $effect(() => {
+    const tick = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(tick);
+  });
 
   // Rows and size as the last commit recorded them; a table whose statistics cannot be read shows neither.
   const stats = createInfiniteQuery(() => ({ ...statsQuery(ws, id), enabled: isTable, retry: false }));
@@ -96,13 +104,16 @@
         : { label: m.factSize(), value: dataBytes(last.total_bytes, locale()) },
     ];
   });
+  // A commit changes the data without changing the object: the later of the two is when the table last changed.
+  const updated = $derived(
+    o && last && Date.parse(last.committed_at) > Date.parse(o.updated_at) ? last.committed_at : (o?.updated_at ?? ""),
+  );
   const facts = $derived(
     o
       ? [
           ...measured,
-          { label: m.factUpdated(), value: dateText(o.updated_at) },
+          { label: m.factUpdated(), value: updatedAgo },
           { label: m.factOwner(), value: ownerText(owner, o.owner) },
-          { label: m.factCreated(), value: dateText(o.created_at) },
         ]
       : [],
   );
@@ -140,9 +151,9 @@
   }
   const changed = $derived(commentError instanceof ApiError && commentError.status === 412);
   async function reload() {
-    const now = await object.refetch();
-    if (!now.isSuccess) return;
-    editVersion = now.data.version;
+    const read = await object.refetch();
+    if (!read.isSuccess) return;
+    editVersion = read.data.version;
     commentError = undefined;
   }
 
@@ -158,6 +169,11 @@
   const branchesView = () => import("./BranchesView.svelte");
   const grantsView = () => import("./GrantsView.svelte");
 </script>
+
+{#snippet timeAgo(iso: string)}
+  <time datetime={iso} title={dateText(iso)}>{ago(iso, locale(), now)}</time>
+{/snippet}
+{#snippet updatedAgo()}{@render timeAgo(updated)}{/snippet}
 
 {#if object.isPending}
   <Loading />
@@ -175,7 +191,7 @@
             <div class="k-panel-head">
               <h2 id="o-about">{m.about()}</h2>
               {#if !editing}
-                <button class="k-btn k-btn--sm k-btn--ghost o-end" type="button" onclick={startEdit}>
+                <button class="k-btn k-btn--sm o-end" type="button" onclick={startEdit}>
                   {m.commentEdit()}
                 </button>
               {/if}
@@ -210,7 +226,7 @@
             </div>
           </section>
           {#if shown.sample}
-            <section class="k-panel" aria-labelledby="o-sample">
+            <section class="k-panel k-panel--flush" aria-labelledby="o-sample">
               <div class="k-panel-head"><h2 id="o-sample">{m.tabSample()}</h2></div>
               <div class="k-panel-body">
                 <Lazy load={sampleView} loading={Loading}>
@@ -225,10 +241,10 @@
         <section class="k-panel" aria-labelledby="o-connected">
           <div class="k-panel-head"><h2 id="o-connected">{m.connected()}</h2></div>
           <!-- eslint-disable svelte/no-navigation-without-resolve -- this page's own tabs -->
-          <dl class="k-panel-body o-links">
+          <ul class="k-rows o-rows">
             {#if schemaParts.length > 0}
-              <dt>{m.connectedSchema()}</dt>
-              <dd>
+              <li>
+                <Icon name="layers" small />
                 <a
                   href={resolve("/(app)/w/[ws]/catalog/[...path]", {
                     ws,
@@ -237,21 +253,28 @@
                 >
                   {schemaParts.join(".")}
                 </a>
-              </dd>
+                <span class="meta">{m.connectedSchema()}</span>
+              </li>
             {/if}
-            {#if sources.length > 0}
-              <dt>{m.mvReadsFrom()}</dt>
-              {#each sources as from (from.id)}
-                <dd><a href={addressOf(ws, ...nameParts(from.full_name))}>{from.full_name}</a></dd>
-              {/each}
-            {/if}
+            {#each sources as from (from.id)}
+              <li>
+                <Icon name="table" small />
+                <a href={addressOf(ws, ...nameParts(from.full_name))}>{from.full_name}</a>
+                <span class="meta">{m.mvReadsFrom()}</span>
+              </li>
+            {/each}
             {#if last}
-              <dt>{m.connectedChange()}</dt>
-              <dd><a href={toTab("history")}>{dateText(last.committed_at)}</a></dd>
+              <li>
+                <Icon name="hist" small />
+                <a href={toTab("history")}>{m.connectedChange()}</a>
+                <span class="meta">{@render timeAgo(last.committed_at)}</span>
+              </li>
             {/if}
-            <dt>{m.connectedAccess()}</dt>
-            <dd><a href={toTab("grants")}>{m.connectedAccessOpen()}</a></dd>
-          </dl>
+            <li>
+              <Icon name="shield" small />
+              <a href={toTab("grants")}>{m.connectedAccess()}</a>
+            </li>
+          </ul>
           <!-- eslint-enable svelte/no-navigation-without-resolve -->
         </section>
       </div>
@@ -292,14 +315,16 @@
         </div>
       {/if}
     {:else if tab === "details"}
-      {#if details.length === 0}
-        <Empty title={m.detailsNone()} body="" icon="db" />
-      {:else}
-        <dl class="o-details">
+      <section class="k-panel">
+        <dl class="k-panel-body o-details">
           {#each details as d (d.key)}<dt>{d.key}</dt>
             <dd>{d.value}</dd>{/each}
+          <dt>{m.factCreated()}</dt>
+          <dd>{dateText(o.created_at)}</dd>
+          <dt>{m.factUpdated()}</dt>
+          <dd>{dateText(o.updated_at)}</dd>
         </dl>
-      {/if}
+      </section>
     {:else if tab === "history"}
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
@@ -348,17 +373,15 @@
   .o-end {
     margin-left: auto;
   }
-  .o-links {
+  .o-rows > li {
     display: grid;
-    gap: var(--space-1);
-    margin: 0;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-inline: 16px;
   }
-  .o-links dt {
-    color: var(--muted);
-    font-size: 13px;
+  .o-rows > li:last-child {
+    border-bottom: 0;
   }
-  .o-links dd {
-    margin: 0 0 var(--space-2);
+  .o-rows a {
     overflow-wrap: anywhere;
   }
   .o-comment-text {
@@ -380,7 +403,11 @@
   .o-details {
     display: grid;
     grid-template-columns: max-content 1fr;
-    gap: var(--space-1) var(--space-4);
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+  .o-details dt {
+    color: var(--muted);
   }
   .o-details dd {
     margin: 0;

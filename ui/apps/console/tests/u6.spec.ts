@@ -120,19 +120,19 @@ const PAGES: {
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 23 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 20 },
-  { path: "/w/acme/approvals", ready: "Access", controls: 19, overrides: APPROVALS_OVERRIDES },
+  { path: "/w/acme/approvals", ready: "Access", controls: 25, overrides: APPROVALS_OVERRIDES },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
     longReady: "update_context_item",
-    controls: 17,
+    controls: 18,
   },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 28 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 23 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 30, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 16, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 12 },
   { path: "/me", ready: "My profile", controls: 20 },
@@ -461,7 +461,12 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if (r.width === 0) continue;
       // Hidden (a closed drawer) or visually hidden for screen readers only (1 px, `sr-only`): not laid out text.
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
-      if (r.right > doc.clientWidth + 0.5 || r.left < -0.5) out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
+      // A page's tabs stay in one row that scrolls sideways where they do not fit: the row must be on the screen, and
+      // the open tab in it; the others are a swipe or a Tab away.
+      const strip = el.parentElement?.closest(".k-page-tabs");
+      const open = el.closest('.k-page-tabs [aria-current="page"]');
+      if ((!strip || open) && (r.right > doc.clientWidth + 0.5 || r.left < -0.5))
+        out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);
       // `hidden` and `clip` both clip, on either axis.
       const clips = (o: string) => o === "hidden" || o === "clip";
