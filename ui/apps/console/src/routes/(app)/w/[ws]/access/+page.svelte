@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Workspace access, `/w/{ws}/access` (wireframe access.html): tabs Members
-     (membership and the role here), Grants (of one object, all or one principal's) and Explain (may this principal do
+     (membership and the role here), Grants (of one object, all or one principal's) and Check access (may this principal do
      this, and by which chain). Workspace admins only: anyone else has no menu entry and reads "not found" (X8). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
@@ -14,7 +14,6 @@
   import { ACCESS_TABS } from "#lib/access/tabs.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import AreaHead from "#lib/frame/AreaHead.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -44,8 +43,8 @@
   });
 
   const tab = $derived(openTab(page.url, ACCESS_TABS));
-  let object = $state(page.url.searchParams.get("object") ?? "");
-  // What Explain asked for and a "Grant" button hands to Grants: the object, who and the verb.
+  const object = $derived(page.url.searchParams.get("object") ?? "");
+  // What Check access asked for and a "Grant" button hands to Grants: the object, who and the verb.
   let prefill = $state<{ grantee: string; verb: string } | undefined>();
   $effect(() => {
     if (tab !== "grants") prefill = undefined;
@@ -53,7 +52,6 @@
 
   /** Opens Grants on `of`, which stays in the address, so a link or a reload opens the same view. */
   function openGrants(of: string) {
-    object = of;
     const at = resolve("/(app)/w/[ws]/access", { ws });
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with its query string
     void goto(`${at}?tab=grants${of ? `&object=${encodeURIComponent(of)}` : ""}`, {
@@ -68,14 +66,14 @@
 </script>
 
 <svelte:head>
-  <title>{caps.isSuccess && !allowed ? st.notFoundTitle() : m.title()} · {frame.productName()}</title>
+  <title>{caps.isSuccess && !allowed ? frame.notFoundTitle() : m.title()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
   {#if caps.isPending}
     <Loading lines={5} />
   {:else if !allowed}
-    <div class="k-page-head"><h1>{st.notFoundTitle()}</h1></div>
-    <Empty title={st.notFoundTitle()} body={st.notFoundBody()} icon="shield">
+    <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}

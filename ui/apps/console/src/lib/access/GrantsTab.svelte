@@ -24,6 +24,8 @@
     grantsQuery,
     membersQuery,
     objectRef,
+    objectWord,
+    parentRef,
     sourceWord,
     VERBS,
     verbWord,
@@ -51,7 +53,8 @@
   const members = createQuery(() => membersQuery(ws));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
-  let typed = $state(untrack(() => object));
+  // What is typed, until another object is shown.
+  let typed = $derived(object);
   let objectError = $state("");
   let objectInput: HTMLInputElement | undefined = $state();
   let filter = $state("");
@@ -64,6 +67,17 @@
     objectError = ref === undefined ? m.objectRequired() : "";
     if (ref === undefined) objectInput?.focus();
     else onobject?.(ref);
+  }
+
+  /** The missing grant on what the object is in, ready in the form below: it is given with Grant, not here. */
+  function toParent(grantee: string, parent: string) {
+    who = grantee;
+    verb = "USE";
+    typed = parent;
+    objectError = "";
+    unsay();
+    onobject?.(parent);
+    objectInput?.focus();
   }
 
   let done = $state("");
@@ -287,19 +301,32 @@
 {:else if grants.isPending}
   <Loading lines={3} />
 {:else if missing}
-  <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.grantNotFound({ object })}</div>
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />{m.grantNotFound({ object: objectWord(object) })}
+  </div>
 {:else if grants.isError}
   <ErrorState read error={grants.error} onRetry={() => grants.refetch()} />
 {:else}
   {#if grants.data.owner}<p>{m.owner({ name: nameOf(grants.data.owner) })}</p>{/if}
   {#each grants.data.warnings as w (`${w.code} ${w.grantee.id}`)}
-    <div class="k-callout k-callout--warn"><Icon name="warn" />{warningText(w)}</div>
+    {@const parent = w.code === "parent_not_visible" ? parentRef(object) : undefined}
+    <div class="k-callout k-callout--warn">
+      <Icon name="warn" />
+      <div class="a-warn">
+        {warningText(w, object)}
+        {#if parent && manage && !fixed && members.data?.some((mb) => mb.id === w.grantee.id)}
+          <button class="k-btn k-btn--sm" onclick={() => toParent(w.grantee.id, parent)}>
+            {m.warnParentGrant({ parent: objectWord(parent) })}
+          </button>
+        {/if}
+      </div>
+    </div>
   {/each}
   {#if grants.data.items.length === 0}
     <p class="muted">{m.noGrants()}</p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.grantsLabel({ object })}>
+    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.grantsLabel({ object: objectWord(object) })}>
       <table class="k-grid k-grid--cards">
         <thead>
           <tr>
@@ -362,7 +389,7 @@
 
   {#if manage}
     <form class="k-card stack" onsubmit={submitGrant} aria-labelledby="{id}-g" novalidate>
-      <h2 id="{id}-g">{m.grantTitle({ object })}</h2>
+      <h2 id="{id}-g">{m.grantTitle({ object: objectWord(object) })}</h2>
       {#if give.isError && give.variables}
         <ErrorState
           error={give.error}
@@ -438,7 +465,7 @@
     busy={revoke.isPending}
     onconfirm={() => revoke.mutate(r)}
   >
-    <p>{m.revokeBody({ name: r.name, verb: word, object })}</p>
+    <p>{m.revokeBody({ name: r.name, verb: word, object: objectWord(object) })}</p>
   </Confirm>
 {/if}
 
@@ -452,7 +479,7 @@
     busy={setEnd.isPending}
     onconfirm={() => submitEnd(c)}
   >
-    <p>{m.endChangeBody({ name: c.name, verb: word, object })}</p>
+    <p>{m.endChangeBody({ name: c.name, verb: word, object: objectWord(object) })}</p>
     {#key ending}<EndField bind:this={rowEnd} initial={end} help={m.endHelp} />{/key}
   </Confirm>
 {/if}

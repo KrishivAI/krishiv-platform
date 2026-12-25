@@ -93,8 +93,8 @@ async function open(
   await page.route(
     (url) => url.pathname === `${W}/access:explain`,
     async (route, request) => {
-      const { object } = request.postDataJSON() as { object: string };
-      await route.fulfill({ json: { allowed: manages(object), chain: [] } });
+      const { object, verb } = request.postDataJSON() as { object: string; verb: string };
+      await route.fulfill({ json: { allowed: verb === "READ" || manages(object), chain: [] } });
     },
   );
   await page.route(

@@ -249,14 +249,14 @@ fn not_found() -> HttpError {
 /// A start asked of a stopped compute: the wake paths never ask one, so it is `500 internal`.
 fn stopped() -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(crate::start::STOPPED),
     )
 }
 
 fn internal(error: impl Into<StoreError>) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(krishiv_platform_api::store_cause(&error.into())),
     )
 }
@@ -714,9 +714,10 @@ pub fn name_names(name: &str, compute_label: &str, parent_label: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{WAKE, name_names};
+    use super::{HttpError, StoreError, WAKE, internal, name_names, stopped};
     use krishiv_platform_api::Listener;
     use krishiv_platform_api::internal::Object;
+    use krishiv_platform_types::ErrorCode;
 
     const C: &str = "abcdefghijklmnopqrstuvwxyz";
     const W: &str = "234567abcdefghijklmnopqrst";
@@ -784,5 +785,20 @@ mod tests {
         assert_eq!(WAKE.listener, Listener::ProgramInternal);
         assert!(matches!(WAKE.object, Some(Object::CheckedByHandler(_))));
         assert_eq!(WAKE.callers.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_wake_says_what_to_do_and_keeps_its_cause() {
+        for HttpError(error) in [
+            stopped(),
+            internal(StoreError::Database(sqlx::Error::RowNotFound)),
+        ] {
+            assert_eq!(error.code(), ErrorCode::Internal);
+            assert_eq!(
+                error.message(),
+                "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+            );
+            assert!(error.cause().is_some());
+        }
     }
 }

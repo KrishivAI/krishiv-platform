@@ -50,6 +50,8 @@
     return methods.passkey ? ("passkey" as const) : undefined;
   });
   const provider = $derived(inv?.methods.oidc[0]?.name);
+  // A reset of someone's sign-in uses the same link and is never worded as "you were added".
+  const reset = $derived(inv?.purpose === "reset");
   const until = $derived(
     inv?.expires_at
       ? new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }).format(
@@ -153,12 +155,12 @@
     <p>{m.notFoundBody()}</p>
   {:else if invitation.isError}
     <h1>{m.titleNoOrg()}</h1>
-    <ErrorState plain error={invitation.error} onRetry={() => invitation.refetch()} />
+    <ErrorState error={invitation.error} onRetry={() => invitation.refetch()} />
   {:else if inv && mode}
-    <AuthHead title={m.title({ organization: inv.organization })}>
+    <AuthHead title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}>
       <p class="muted">
-        {m.by({ inviter: inv.inviter, email: inv.email })}
-        {#if until}{m.until({ date: until })}{/if}
+        {reset ? m.resetBy({ inviter: inv.inviter, organization: inv.organization }) : m.by({ inviter: inv.inviter })}
+        {#if until}{reset ? m.resetUntil({ date: until }) : m.until({ date: until })}{/if}
       </p>
     </AuthHead>
     {#if mode === "oidc"}
@@ -179,7 +181,8 @@
       <form class="stack" onsubmit={withPassword}>
         <Field label={auth.email()} id="email">
           {#snippet control(at)}
-            <input {...at} class="k-input" type="email" autocomplete="username" value={inv.email} readonly />
+            <!-- Masked, so not a user name for a password manager to save. -->
+            <input {...at} class="k-input" type="email" autocomplete="off" value={inv.email} readonly />
           {/snippet}
         </Field>
         <Field label={auth.newPassword()} id="password" help={auth.passwordHelp()} error={passwordMsg}>
@@ -196,10 +199,10 @@
         <p>{m.timedOut()}</p>
       </div>
     {/if}
-    {#if error !== undefined}<FormError {error} invalid={m.invalid()} />{/if}
+    {#if error !== undefined}<FormError {error} invalid={m.invalid()} taken={m.taken()} />{/if}
   {:else}
     <h1>{m.titleNoOrg()}</h1>
     <p role="alert">{auth.unknownStep()}</p>
   {/if}
-  {#snippet foot()}<p>{m.notYou()}</p>{/snippet}
+  {#snippet foot()}<p>{reset && inv ? m.resetNotYou({ inviter: inv.inviter }) : m.notYou()}</p>{/snippet}
 </AuthCard>

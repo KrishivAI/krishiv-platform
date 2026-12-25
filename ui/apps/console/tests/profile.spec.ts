@@ -31,7 +31,12 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
   const signIn = page.getByRole("region", { name: "Sign-in" });
   await expect(signIn.getByRole("definition")).toHaveText([
     /^Set Sep 1, 2026\s*Change password$/,
-    ...(ONE_TIME_CODES_SERVED ? [/^On, added Sep 1, 2026\s*Remove$/, "8 codes left"] : []),
+    ...(ONE_TIME_CODES_SERVED
+      ? [
+          /^On, added Sep 1, 2026\s*Remove$/,
+          /^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/,
+        ]
+      : []),
   ]);
   const passkeys = page.getByRole("region", { name: "Your passkeys" }).getByRole("row");
   await expect(passkeys).toHaveCount(3);
@@ -39,7 +44,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
     "MacBook Touch ID",
     "Sep 1, 2026",
     /^Nov 28, 2026, /,
-    "Remove",
+    /^Rename\s*Remove$/,
   ]);
   await expect(passkeys.nth(2).getByRole("cell").nth(2)).toHaveText("Never");
   const sessions = page.getByRole("region", { name: "Your sessions" }).getByRole("row");
@@ -61,6 +66,45 @@ test("Remove asks once, naming the passkey, then deletes it and reads the list a
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("YubiKey 5C removed.");
   expect(sent(stubs, "DELETE", "/api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34c")).toHaveLength(1);
+  await expect.poll(() => sent(stubs, "GET", "/api/v1/me/credentials").length).toBeGreaterThan(reads);
+});
+
+test("Rename sends the passkey's new name, and the list shows it", async ({ page }) => {
+  const stubs = await open(page);
+  const path = "/api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34c:rename";
+  await answerWith(
+    page,
+    "POST",
+    path,
+    { status: 503, json: ERROR("unavailable") },
+    { json: { id: "cred_01jde6x3rgf8xsrbaebxn7q34c", kind: "passkey", name: "Desk key", created_at: NOW } },
+  );
+  const opener = page.getByRole("button", { name: "Rename YubiKey 5C" });
+  await opener.click();
+  const dialog = page.getByRole("dialog", { name: "Rename YubiKey 5C" });
+  const name = dialog.getByRole("textbox");
+  const save = dialog.getByRole("button", { name: "Save" });
+  await expect(name).toHaveValue("YubiKey 5C");
+  await fitsEverywhere(page, dialog, { modal: true });
+  // An empty name is refused at its field, and saving the name it has closes the dialog without a call.
+  await name.fill("  ");
+  await save.click();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toBeFocused();
+  await name.fill("YubiKey 5C");
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(sent(stubs, "POST", path)).toEqual([]);
+  await opener.click();
+  await name.fill("  Desk key ");
+  // A refusal keeps the dialog and what was typed.
+  await save.click();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue("  Desk key ");
+  const reads = sent(stubs, "GET", "/api/v1/me/credentials").length;
+  expect(await bodyOf(page, path, () => save.click())).toEqual({ name: "Desk key" });
+  await expect(dialog).toHaveCount(0);
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me/credentials").length).toBeGreaterThan(reads);
 });
 
@@ -162,7 +206,7 @@ test("a name changed elsewhere meanwhile is said, the profile read again and the
   const dialog = page.getByRole("dialog", { name: "Change your name" });
   await dialog.getByLabel("Name").fill("Asha Two");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByText(/changed since this page read it/)).toBeVisible();
+  await expect(dialog.getByText(/was changed elsewhere and is shown as it is now/)).toBeVisible();
   await expect(dialog.getByLabel("Name")).toBeFocused();
   await expect(dialog.getByLabel("Name")).toHaveValue("Asha Two");
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me").length).toBeGreaterThan(reads);
@@ -197,7 +241,7 @@ test("a password change checks the new one twice, says a wrong current one, then
   await expect(dialog.getByLabel("New password", { exact: true })).toBeFocused();
   await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByText("The two new passwords differ.")).toBeVisible();
+  await expect(dialog.getByText("The new passwords do not match.")).toBeVisible();
   await expect(dialog.getByLabel("New password again")).toBeFocused();
   await dialog.getByLabel("New password again").fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
@@ -214,7 +258,9 @@ test("a password change checks the new one twice, says a wrong current one, then
   ]);
   // Never keyed: the server would keep a fast hash of a body that holds passwords.
   for (const p of posts) expect(p.request.headers()["idempotency-key"]).toBeUndefined();
-  await expect(page.getByText("Your password is changed; your other sessions are signed out.")).toBeVisible();
+  await expect(
+    page.getByText("Your password is changed. Your other browsers and “krishiv login” are signed out."),
+  ).toBeVisible();
   // Closing emptied the fields: opened again, the dialog asks afresh.
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(dialog.getByLabel("Current password")).toHaveValue("");
@@ -249,7 +295,7 @@ test("a theme the server refuses goes back, and says why", async ({ page }) => {
   await page.getByRole("radio", { name: "Light" }).click();
   await expect.poll(() => sent(stubs, "PATCH", "/api/v1/me").length).toBe(1);
   expect(sent(stubs, "PATCH", "/api/v1/me")[0]?.request.postDataJSON()).toEqual({ theme: "light" });
-  await expect(page.getByText("Your theme was not saved: refused")).toBeVisible();
+  await expect(page.getByText("Your theme was not saved. refused")).toBeVisible();
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
 });
@@ -268,7 +314,7 @@ test("Sign out everywhere asks once, then lands on the sign-in page", async ({ p
     .getByRole("button", { name: "Sign out everywhere" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Sign out everywhere?" });
-  await expect(dialog).toContainText("Your personal tokens keep working.");
+  await expect(dialog).toContainText("The tokens under My tokens keep working.");
   expect(sent(stubs, "POST", "/api/v1/me/sessions:revoke-all")).toHaveLength(0);
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await page.waitForURL("**/login");

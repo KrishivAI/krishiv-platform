@@ -1643,7 +1643,7 @@ async fn a_list_reads_only_what_the_view_says_it_may_hold() -> TestResult {
     let only = |ids| {
         Some(Children::Only {
             ids,
-            owner: Uuid::new_v4(),
+            owner: Some(Uuid::new_v4()),
         })
     };
     for (children, listed, counted) in [
@@ -1914,6 +1914,125 @@ fn readers(permission_version: i64) -> Fixed {
         permission_version,
         ..Fixed::default()
     }
+}
+
+/// A scan's report with values that no refusal may repeat.
+fn scan_report(files: i64) -> Value {
+    json!({
+        "report-type": "scan-report", "table-name": "acme.n.t", "snapshot-id": 5, "schema-id": 0,
+        "filter": {"type": "eq", "term": "a", "value": "secret77"},
+        "projected-field-ids": [1], "projected-field-names": ["a"],
+        "metadata": {"engine-name": "spark"},
+        "metrics": {
+            "total-planning-duration": {"count": 1, "time-unit": "nanoseconds", "total-duration": 1500},
+            "result-data-files": {"unit": "count", "value": files},
+            "result-delete-files": {"unit": "count", "value": 2},
+            "total-file-size-in-bytes": {"unit": "bytes", "value": 4096},
+            "skipped-data-files": {"unit": "count", "value": 7}
+        }
+    })
+}
+
+/// The one `table_scan_stats` row's numbers, or none.
+async fn scan_stats(w: &Ws) -> Result<Option<(i64, i64, i64, i64, i64, i64)>, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    Ok(sqlx::query_as(
+        "SELECT scans, result_data_files, result_delete_files, total_file_bytes, skipped_data_files, planning_ns \
+         FROM table_scan_stats",
+    )
+    .fetch_optional(&mut *tx)
+    .await?)
+}
+
+#[tokio::test]
+async fn scan_reports_add_up_for_the_day() -> TestResult {
+    let t = Table::new().await?;
+    let mut state = t.w.state(readers(0));
+    // Noon, so the two reports are of one day.
+    state.clock = Arc::new(ManualClock::at("2026-12-24T12:00:00Z".parse()?));
+    let app = router(state).layer(Extension(t.w.caller));
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t/metrics", t.w.prefix());
+    for files in [3, 4] {
+        let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(files))).await?;
+        assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+    }
+    assert_eq!(scan_stats(&t.w).await?, Some((2, 7, 4, 8192, 14, 3000)));
+
+    // A sum stops at the largest number.
+    let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(i64::MAX))).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        scan_stats(&t.w).await?,
+        Some((3, i64::MAX, 6, 12288, 21, 4500))
+    );
+
+    // Neither is stored.
+    for other in [
+        json!({"report-type": "commit-report", "metrics": {"attempts": {"unit": "count", "value": 1}}}),
+        json!({"report-type": "a-later-report"}),
+    ] {
+        let (status, body) = call(&app, Method::POST, &uri, Some(other)).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    assert_eq!(scan_stats(&t.w).await?.map(|row| row.0), Some(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_needs_what_a_load_needs_before_it_is_read() -> TestResult {
+    let t = Table::new().await?;
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t/metrics", t.w.prefix());
+    let hidden = Fixed {
+        hidden: BTreeSet::from(["t".to_owned()]),
+        ..readers(0)
+    };
+    let seen_only = Fixed {
+        verbs: vec![Verb::Use],
+        ..Fixed::default()
+    };
+    // The body is refused in itself, so an answer about it would show that the right was not decided first.
+    for (gate, expected) in [
+        (hidden, StatusCode::NOT_FOUND),
+        (seen_only, StatusCode::FORBIDDEN),
+        (readers(0), StatusCode::BAD_REQUEST),
+    ] {
+        let mut bad = scan_report(1);
+        bad["metrics"]["result-data-files"]["value"] = json!(-77);
+        let (status, body) = call(&t.w.app(gate), Method::POST, &uri, Some(bad)).await?;
+        assert_eq!(status, expected, "{body}");
+        assert!(
+            !body["error"]["message"].to_string().contains("77"),
+            "{body}"
+        );
+    }
+    let app = t.w.app(readers(0));
+    let missing = uri.replace("/t/metrics", "/none/metrics");
+    let (status, body) = call(&app, Method::POST, &missing, Some(scan_report(1))).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let mut long = scan_report(1);
+    long["filter"] = json!("x".repeat(1024 * 1024));
+    let (status, body) = call(&app, Method::POST, &uri, Some(long)).await?;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert_eq!(scan_stats(&t.w).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_that_waits_on_another_is_dropped() -> TestResult {
+    let t = Table::new().await?;
+    let app = t.w.app(readers(0));
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t/metrics", t.w.prefix());
+    let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(1))).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let mut held = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+    sqlx::query("LOCK TABLE table_scan_stats IN SHARE MODE")
+        .execute(&mut *held)
+        .await?;
+    let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(1))).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    drop(held);
+    assert_eq!(scan_stats(&t.w).await?.map(|row| row.0), Some(1));
+    Ok(())
 }
 
 #[tokio::test]

@@ -459,8 +459,8 @@ test("a recovery link with an address someone has says so, and a used one names 
       json: {
         error: {
           code: "conflict",
-          message: "The address is already a person's.",
-          hint: "Sign in as that person, or use another address.",
+          message: "Someone already uses this email address.",
+          hint: "Sign in with it, or use another address.",
           support_id: "stub-409",
         },
       },

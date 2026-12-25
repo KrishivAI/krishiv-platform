@@ -18,7 +18,7 @@
   import Facts from "#lib/ui/Facts.svelte";
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab } from "#lib/ui/tabs.ts";
-  import { kindName } from "./kinds.ts";
+  import { kindName } from "./kindnames.ts";
   import { catalogQuery, schemaQuery } from "./objects.ts";
   import { objectsQuery, ownerQuery, ownerText, schemasQuery } from "./queries.ts";
 

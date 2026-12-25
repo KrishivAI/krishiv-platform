@@ -95,7 +95,7 @@ const PAGES: Screen[] = [
     ready: "Let a program use a workspace as you?",
     reads: ["/api/v1/me/client-consent"],
   },
-  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
+  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
   ...(ONBOARDING_SERVED
     ? [{ name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" }]

@@ -53,7 +53,7 @@ describe("filterAgents", () => {
 
 describe("what is typed", () => {
   it("a name and a purpose are required; software and a reason are not", () => {
-    expect(nameProblem("  ")).toBe("Give the agent a name.");
+    expect(nameProblem("  ")).toBe("Enter a name.");
     expect(purposeProblem("")).toBe("Say what the agent is for.");
     expect(softwareProblem("")).toBeUndefined();
     expect(reasonProblem(" ")).toBeUndefined();

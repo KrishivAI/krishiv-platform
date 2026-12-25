@@ -43,6 +43,7 @@ export const groupRun = (): string => msg("frame", "groupRun", "Run");
 export const workspaceChoose = (values: { ws: string | number }): string => msg("frame", "workspaceChoose", "{ws}. Change workspace", values);
 export const waiting = (values: { count: number }): string => plural("frame", "waiting", {"one":"{count} request waiting","other":"{count} requests waiting"} as { other: string }, values);
 export const help = (): string => msg("frame", "help", "Help");
+export const helpNotices = (): string => msg("frame", "helpNotices", "Open source notices");
 export const helpSetup = (): string => msg("frame", "helpSetup", "Set up with your agent");
 export const helpVersions = (values: { platform: string | number; api: string | number }): string => msg("frame", "helpVersions", "Krishiv Platform {platform}, API {api}", values);
 export const theme = (): string => msg("frame", "theme", "Theme");
@@ -70,7 +71,7 @@ export const menuActivity = (): string => msg("frame", "menuActivity", "Activity
 export const menuAccess = (): string => msg("frame", "menuAccess", "Access");
 export const viewMembers = (): string => msg("frame", "viewMembers", "Members");
 export const viewGrants = (): string => msg("frame", "viewGrants", "Grants");
-export const viewExplain = (): string => msg("frame", "viewExplain", "Explain");
+export const viewExplain = (): string => msg("frame", "viewExplain", "Check access");
 export const menuApprovals = (): string => msg("frame", "menuApprovals", "Requests");
 export const menuAudit = (): string => msg("frame", "menuAudit", "Audit");
 export const menuUsage = (): string => msg("frame", "menuUsage", "Usage");

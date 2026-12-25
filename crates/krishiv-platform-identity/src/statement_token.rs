@@ -241,7 +241,7 @@ fn no_signer() -> HttpError {
             ErrorCode::Unavailable,
             "This server cannot sign tokens for a compute now.",
         )
-        .with_hint("Retry later. If it stays so, computes are not set up on this install."),
+        .with_hint("Try again in a minute. If it keeps happening, computes are not set up on this install."),
     )
 }
 

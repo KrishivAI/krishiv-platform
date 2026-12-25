@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# A release's files (the 0.1 security CI row, owner approved 2026-11-28 06:05): on a pushed tag `v*`, the build on the release runner `vps2-release` (decision B: org billing stopped
+# A release's files (the 0.1 security CI row, owner approved 2026-11-28 06:05): on a pushed tag `v*`, the build on a GitHub-hosted runner (the vps2-release runner was shut down on 2026-12-15; decision B, when org billing stopped
 # GitHub-hosted jobs; tag push only, never a pull request; each job empties its workspace and temp folder before and after; the build runs in a pinned Rust container, not with the runner
 # user's toolchain or the runners' PR target folders, and so is the image's sample bundle (tpchgen-cli.github/scripts/sample-bundle.sh) (the tag check's `cargo metadata --no-deps` uses the
 # runner user's rustup, with its own CARGO_HOME); that runner takes no other job, RELEASING.md "The release runner"), a Syft SBOM (SPDX JSON) of the source tree and of each file, a keyless
@@ -44,7 +44,7 @@ jobs:
       packages: read
 
   build:
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     outputs:
       files: ${{ steps.digests.outputs.files }}
     permissions:
@@ -210,7 +210,7 @@ jobs:
     # when the draft is made: a new GHCR package stays private until the owner makes it public, after publishing the
     # release. No OIDC token here.
     needs: build
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -423,7 +423,7 @@ jobs:
     # compose.yml and install.sh of this release (`cargo xtask install-bundle`): every image by digest, the archives'
     # addresses and SHA-256. In the pinned Rust container, as `build` does, with the workspace mounted read-only.
     needs: [build, images]
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     outputs:
       files: ${{ steps.digests.outputs.files }}
     permissions:
@@ -507,7 +507,7 @@ jobs:
     # postgres images (`packages: write` to push both beside each in GHCR);
     # the engine image the compute image is made from keeps the engine release's own attestation.
     needs: [build, images, render, scans]
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     outputs:
       files: ${{ steps.digests.outputs.files }}
     permissions:
@@ -703,7 +703,7 @@ jobs:
 
   draft:
     needs: [images, sign]
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     timeout-minutes: 10

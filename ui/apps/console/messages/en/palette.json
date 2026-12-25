@@ -1,4 +1,10 @@
 {
+  "paletteLabel": "Search and commands",
+  "paletteCommands": "Commands",
+  "paletteEmpty": "Nothing you can see matches “{q}”.",
+  "paletteHint": "↑ ↓ to move, Enter to open, Esc to close",
+  "paletteGo": "Go to {page}",
+  "paletteTheme": "Theme: {theme}",
   "paletteRecent": "Recent",
   "palettePages": "Pages",
   "paletteObjects": "Objects",

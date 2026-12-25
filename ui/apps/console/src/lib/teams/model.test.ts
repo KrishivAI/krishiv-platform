@@ -62,7 +62,7 @@ describe("workspaceRoles", () => {
       { id: "ws_2", name: "prod", role: "operator" },
       { id: "ws_1", name: "dev", role: "admin" },
     ]);
-    expect(workspaceRoles(t)).toEqual(["dev: admin", "prod: operator"]);
+    expect(workspaceRoles(t)).toEqual(["dev: Admin", "prod: Operator"]);
   });
   it("is empty for a team in no workspace", () => {
     expect(workspaceRoles(team("x"))).toEqual([]);
@@ -96,7 +96,7 @@ describe("addable", () => {
 
 describe("nameProblem and nameRefusal", () => {
   it("asks for a name that is blank", () => {
-    expect(nameProblem("  ")).toBe("Give the team a name.");
+    expect(nameProblem("  ")).toBe("Enter a name for the team.");
     expect(nameProblem(" ok ")).toBeUndefined();
   });
   it("reads a 409 as a name another team has, and nothing else", () => {

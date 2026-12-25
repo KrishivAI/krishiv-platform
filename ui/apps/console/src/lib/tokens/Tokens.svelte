@@ -57,7 +57,7 @@
   const me = createQuery(meQuery);
   // The organization's longest lifetime (`token.max_days`); 365 until `/me` answers.
   const max = $derived(me.data?.max_token_lifetime_days ?? 365);
-  const limit = $derived(me.data && m.maxLine({ count: max }));
+  const limit = $derived(me.data && texts.maxLine({ count: max }));
   const choices = $derived(lifetimeChoices(max));
   const client = useQueryClient();
   const id = $props.id();
