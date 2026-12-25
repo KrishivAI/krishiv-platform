@@ -1020,6 +1020,27 @@ class Credentials(TypedDict):
     items: Required[list["Credential"]]
 
 
+class CredentialsAnswer(TypedDict):
+    """A short-lived key of the object store. It works until `expires_at`, also when the caller's access is taken away
+    before."""
+
+    access_key_id: Required[str]
+    bucket: Required[str]
+    endpoint: Required[str]
+    expires_at: Required[str]
+    prefix: Required[str]
+    region: Required[str]
+    secret_access_key: Required[str]
+    session_token: Required[str]
+
+
+class CredentialsRequest(TypedDict):
+    """`POST /volumes/{vol}:credentials`."""
+
+    mode: Required["CredentialsMode"]
+    prefix: NotRequired[str]
+
+
 class Dashboard(TypedDict):
     """A dashboard definition."""
 
@@ -1621,6 +1642,14 @@ class Limits(TypedDict):
     tool_calls_per_minute: NotRequired[Union[int, None]]
 
 
+class LimitsBody(TypedDict):
+    """The body of `GET /api/v1/limits`."""
+
+    enabled: Required[bool]
+    organization: NotRequired[Union["PointsBody", None]]
+    principal: NotRequired[Union["PointsBody", None]]
+
+
 class ListedKernel(Kernel):
     """A kernel of the workspace's list."""
 
@@ -1930,6 +1959,13 @@ ObjectDiff = TypedDict(
         "to": "Required[int]",
     },
 )
+
+
+class ObjectExport(TypedDict):
+    """An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
 
 
 class ObjectGrants(TypedDict):
@@ -2250,6 +2286,14 @@ class PlanRequest(TypedDict):
     resources: NotRequired[Union[list["ResourceBody"], None]]
     rollback: NotRequired[Union[dict[str, Any], None]]
     run_as: NotRequired[Union[str, None]]
+
+
+class PointsBody(TypedDict):
+    """One holder's limit and what is left of it."""
+
+    burst: Required[int]
+    per_minute: Required[int]
+    remaining: Required[int]
 
 
 class PrincipalChoice(TypedDict):
@@ -3361,6 +3405,8 @@ CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
 
+CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
+
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
 
 Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "not_applicable"], str]
@@ -3648,6 +3694,9 @@ __all__ = [
     "CredentialKind",
     "CredentialRename",
     "Credentials",
+    "CredentialsAnswer",
+    "CredentialsMode",
+    "CredentialsRequest",
     "Dashboard",
     "DashboardObject",
     "DashboardRun",
@@ -3731,6 +3780,7 @@ __all__ = [
     "LastFailure",
     "LimitEnforcement",
     "Limits",
+    "LimitsBody",
     "LineKind",
     "ListedKernel",
     "LogLine",
@@ -3770,6 +3820,7 @@ __all__ = [
     "NotebookTicketRequest",
     "ObjectAuthor",
     "ObjectDiff",
+    "ObjectExport",
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
@@ -3819,6 +3870,7 @@ __all__ = [
     "PlanDrift",
     "PlanIdentity",
     "PlanRequest",
+    "PointsBody",
     "PrincipalChoice",
     "PrincipalChoices",
     "PrincipalKind",
@@ -4067,6 +4119,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "export_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}/export"),
+    "export_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/export"),
+    "export_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/export"),
     "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_agent_limits": ("GET", "/api/v1/w/{ws}/agents/{agent}/limits"),
@@ -4092,6 +4147,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
+    "get_limits": ("GET", "/api/v1/limits"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
@@ -4128,6 +4184,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
+    "get_volume_credentials": ("POST", "/api/v1/w/{ws}/volumes/{vol}:credentials"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
     "get_workspace_flags": ("GET", "/api/v1/w/{ws}/flags"),
