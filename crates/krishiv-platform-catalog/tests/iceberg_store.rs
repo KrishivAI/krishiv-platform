@@ -934,7 +934,26 @@ async fn a_filtered_list_reads_by_id_and_by_owner() -> TestResult {
     .bind(Uuid::new_v4())
     .fetch_all(&mut *tx)
     .await?;
-    for (index, plan) in [("schemas_owner", schemas), ("objects_owner", tables)] {
+    let mut plans = vec![("schemas_owner", schemas), ("objects_owner", tables)];
+    // The lists of the browse API.
+    for (index, sql, parent) in [
+        ("schemas_owner", browse::LIST_ONLY_SCHEMAS, w.catalog),
+        ("objects_owner", browse::LIST_ONLY_OBJECTS, schema),
+    ] {
+        let plan = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+            .bind(parent)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<Uuid>)
+            .bind(1_001_i64)
+            .bind(&ids)
+            .bind(Uuid::new_v4())
+            .bind(Vec::<String>::new())
+            .fetch_all(&mut *tx)
+            .await?;
+        plans.push((index, plan));
+    }
+    for (index, plan) in plans {
         let plan = plan.join("\n");
         assert!(plan.contains(index), "{index} is not used:\n{plan}");
     }
