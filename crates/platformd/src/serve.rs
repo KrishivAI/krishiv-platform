@@ -45,9 +45,11 @@
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
-//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
-//! ([`crate::catalog_objects::with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
-//! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
+//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags, the catalog's securables
+//! ([`crate::catalog_objects::with_catalog_objects`]), connections
+//! ([`crate::connection_access::with_connections`]), storage credentials and external locations
+//! ([`crate::storage_access::with_storage`]); a kind without a resolver is `404`). **The gate honours less
+//! than these routes write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
 //! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
 //! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
 //! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
@@ -139,7 +141,7 @@ use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
-use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
+use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
@@ -158,8 +160,8 @@ mod sizes;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
-    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
-    proposal_routes, with_console,
+    api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
+    managed_storage, proposal_routes, with_console,
 };
 
 use crate::access_check::SessionAccess;
@@ -272,7 +274,7 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
 /// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
-/// `LISTEN` hold one each for the life of the process.
+/// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -655,6 +657,8 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
+    entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
@@ -1056,6 +1060,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
+    let router = connection_routes(router, config, &store)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes,
         queries,
@@ -1364,7 +1369,8 @@ impl Started {
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
-        for work in store_work()
+        // The file events a Trigger loop has still to read stay in the outbox.
+        for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain([Arc::new(diagnoses) as _])

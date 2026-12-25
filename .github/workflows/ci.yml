@@ -712,6 +712,8 @@ jobs:
         run: .github/scripts/check-identity.sh "$BASE_SHA" "$HEAD_SHA"
       - name: commit identity check cases
         run: .github/scripts/check-identity-test.sh
+      - name: commit hook cases
+        run: .github/scripts/pre-commit-test.sh
       - name: private terms check cases
         run: .github/scripts/private-terms-test.sh
       - name: PR base check cases

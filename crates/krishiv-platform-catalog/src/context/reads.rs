@@ -218,7 +218,7 @@ async fn readable(
 }
 
 /// The three parts of `catalog.schema.table`. A part in backticks may hold any character, a backtick doubled.
-fn parts(name: &str) -> Option<[String; 3]> {
+pub(crate) fn parts(name: &str) -> Option<[String; 3]> {
     let mut found = Vec::with_capacity(3);
     let mut chars = name.trim().chars().peekable();
     loop {
@@ -259,7 +259,8 @@ fn name_of(placed: &PlacedTable) -> String {
     .join(".")
 }
 
-fn quoted(part: &str) -> String {
+/// One part of a name, in backticks when SQL needs them.
+pub(crate) fn quoted(part: &str) -> String {
     let plain = part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && part.chars().next().is_some_and(|c| !c.is_ascii_digit());
     if plain {
