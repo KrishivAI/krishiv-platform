@@ -11862,7 +11862,7 @@
             }
           },
           {
-            "description": "Runs of one backfill (`bf_…`). Not served yet: the server refuses it until the backfill routes land.",
+            "description": "Runs of one backfill (`bf_…`).",
             "in": "query",
             "name": "backfill",
             "required": false,
@@ -12511,7 +12511,7 @@
             }
           }
         },
-        "summary": "Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. Not yet served.",
+        "summary": "Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -12601,7 +12601,7 @@
             }
           }
         },
-        "summary": "The job's backfills, newest first. Not yet served.",
+        "summary": "The job's backfills, newest first.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -12636,6 +12636,18 @@
             "name": "X-Krishiv-Csrf",
             "required": false,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           }
@@ -12690,7 +12702,7 @@
             }
           }
         },
-        "summary": "Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. Not yet served.",
+        "summary": "Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

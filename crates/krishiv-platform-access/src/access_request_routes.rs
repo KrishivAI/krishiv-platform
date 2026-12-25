@@ -434,7 +434,7 @@ impl GrantRoutes {
             return Err(hidden_from(kind, wire_id, verb.columns().0));
         }
         let live = matches!(
-            write::lock_securable(&mut tx, kind, &object.node.id)
+            write::lock_securable(&mut tx, (caller.org_id, workspace), kind, &object.node.id)
                 .await
                 .map_err(|e| failure(&e))?,
             Securable::Live | Securable::NoTrash
@@ -757,9 +757,14 @@ impl Deciding<'_> {
         // object's row). Only the lock is wanted here, so what it found is dropped: `grant_write` reads the state again
         // under the same lock, and it is what refuses an object that is in the trash or gone.
         if matches!(decide, Decide::Approve(_)) {
-            write::lock_securable(tx, self.kind, &self.object.node.id)
-                .await
-                .map_err(|e| failure(&e))?;
+            write::lock_securable(
+                tx,
+                (self.caller.org_id, self.workspace),
+                self.kind,
+                &self.object.node.id,
+            )
+            .await
+            .map_err(|e| failure(&e))?;
         }
         let row = one(tx, self.workspace, self.request, true)
             .await?
@@ -852,6 +857,7 @@ impl Deciding<'_> {
         let written = write::grant_write(
             tx,
             &GrantWrite {
+                org: self.caller.org_id,
                 workspace: self.workspace,
                 kind: self.kind,
                 object_id: &self.object.node.id,

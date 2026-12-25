@@ -2236,7 +2236,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. Not yet served. */
+    /** Starts one run of the job for each step between `start` and `end` (RUN on the job), or with `dry_run` only says what would start. */
     post: operations["backfill_job"];
     delete?: never;
     options?: never;
@@ -2251,7 +2251,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** The job's backfills, newest first. Not yet served. */
+    /** The job's backfills, newest first. */
     get: operations["list_backfills"];
     put?: never;
     post?: never;
@@ -2270,7 +2270,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. Not yet served. */
+    /** Cancels the backfill's queued runs; running ones finish, unless `force`. One that is over is answered unchanged. */
     post: operations["cancel_backfill"];
     delete?: never;
     options?: never;
@@ -15991,7 +15991,7 @@ export interface operations {
         state?: string;
         /** @description Runs of one trigger kind. Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet. */
         trigger?: string;
-        /** @description Runs of one backfill (`bf_…`). Not served yet: the server refuses it until the backfill routes land. */
+        /** @description Runs of one backfill (`bf_…`). */
         backfill?: string;
       };
       header?: never;
@@ -16362,6 +16362,8 @@ export interface operations {
       header?: {
         /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
         "X-Krishiv-Csrf"?: string;
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
       };
       path: {
         /** @description The workspace's id or its name. */
