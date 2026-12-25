@@ -1459,6 +1459,10 @@ code {
     line-height: 22px;
     font-weight: 600;
   }
+  /* The link keeps its 44 px target; part of it lies in the row's padding, so the row stays short. */
+  .k-grid--rows tbody .k-row-link {
+    margin-block: -4px;
+  }
   .k-grid--rows tbody td.state {
     order: 1;
   }

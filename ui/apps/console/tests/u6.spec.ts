@@ -102,11 +102,11 @@ const PAGES: {
       ]
     : []),
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
-  { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
+  { path: "/w/acme/usage", ready: "Usage", controls: 31, part: ".k-stats" },
   {
     path: "/w/acme/usage/budgets",
     ready: "Budgets",
-    controls: 28,
+    controls: 30,
     part: ".bu-grid tbody:nth-of-type(2) .bu-state",
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS } },
   },
@@ -126,7 +126,7 @@ const PAGES: {
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 25 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 25 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 22 },
-  { path: "/w/acme/approvals", ready: "Approvals", controls: 21 },
+  { path: "/w/acme/approvals", ready: "Approvals", controls: 25 },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
@@ -138,8 +138,8 @@ const PAGES: {
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 25 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
-  { path: "/w/acme/monitoring", ready: "Activity", controls: 18, overrides: MONITORING_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 31 },
@@ -162,7 +162,7 @@ const PAGES: {
   { path: "/org/quotas", ready: "Quotas", controls: 17 },
   { path: "/org/flags", ready: "Feature flags", controls: 26 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
-  { path: "/org/audit", ready: "Audit", controls: 29 },
+  { path: "/org/audit", ready: "Audit", controls: 30 },
   { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 18 : 17 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
@@ -352,7 +352,7 @@ const PAGES: {
     controls: 49,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
-  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 21, overrides: salesPage() },
+  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 23, overrides: salesPage() },
   { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 38, overrides: salesPage() },
   {
     path: `${HISTORY_PAGE}&version=5`,
@@ -363,20 +363,20 @@ const PAGES: {
     overrides: historyPage(),
   },
   { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 50, overrides: editPage() },
-  { path: "/w/acme/alerts", ready: "Activity", controls: 25, overrides: alertPages() },
-  { path: "/w/acme/alerts/new", ready: "New alert", controls: 30, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: 28, overrides: alertPages() },
+  { path: "/w/acme/alerts/new", ready: "New alert", controls: 27, overrides: alertPages() },
   {
     path: LATE_PAGE,
     ready: "Late orders",
     longReady: /Late orders/,
-    controls: 45,
+    controls: 36,
     overrides: alertPages({ query_changed: true }, 3),
   },
   {
     path: `${LATE_PAGE}/edit`,
     ready: "Edit Late orders",
     longReady: /Late orders/,
-    controls: 33,
+    controls: 30,
     overrides: alertPages(),
   },
   { path: "/w/acme/projects", ready: "Projects", controls: 19 },
@@ -401,7 +401,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/queries", ready: "Activity", controls: 27 },
+  { path: "/w/acme/queries", ready: "Activity", controls: 29 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
