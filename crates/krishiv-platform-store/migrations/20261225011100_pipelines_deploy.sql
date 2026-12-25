@@ -3,9 +3,9 @@
 -- Deploys of pipelines (design/platform-0.3-pipelines.md section 5.1) and what each dataset reads
 -- (design/platform-0.3-mv-streaming-tables.md section 5).
 --
--- A deploy is a `pending` version that takes five steps. `deploy_id` names it to the engine and `deploy_step` is the
--- last step that is known to be done, so that the sweeper continues from there. `step_error` is why it stands still:
--- the deploy is in the engine, but its sources or its tables were refused, and someone must decide.
+-- A deploy is a `pending` version that goes through five steps. `deploy_id` names it to the engine and
+-- `deploy_step` is the last step that is known to be done, so that the sweeper continues from there. `step_error` is
+-- why it stands still: the deploy is in the engine, but its sources or its tables were refused, and someone must decide.
 
 SET lock_timeout = '5s';
 
