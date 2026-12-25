@@ -4,7 +4,7 @@
 //! what a grant on one job opens, the check of a definition, and the tasks of several runs.
 
 use std::error::Error;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+#[expect(dead_code, reason = "helpers shared by the test binaries")]
 mod common;
 use common::{TestResult, Workspace, exec_with, workspace};
 
@@ -71,7 +72,7 @@ impl JobGrants for Grants {
         let jobs = self
             .rows
             .lock()
-            .expect("grants")
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .filter(|(who, what, _)| *who == caller.principal_id && *what == verb)
             .map(|(_, _, job)| *job)
@@ -80,7 +81,10 @@ impl JobGrants for Grants {
     }
 
     fn forget<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Uuid, job: Uuid) -> ForgetFuture<'a> {
-        self.forgotten.lock().expect("forgotten").push(job);
+        self.forgotten
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(job);
         Box::pin(async { Ok(()) })
     }
 }
@@ -136,7 +140,7 @@ impl Fixture {
         self.grants
             .rows
             .lock()
-            .expect("grants")
+            .unwrap_or_else(PoisonError::into_inner)
             .push((who, verb, job));
     }
 
@@ -358,7 +362,13 @@ async fn a_grant_opens_one_job_and_only_for_its_verb() -> TestResult {
         .send("DELETE", "/jobs/renamed?cancel_runs=true", None)
         .await?;
     assert!(status.is_success(), "{status}: {body}");
-    assert_eq!(*f.grants.forgotten.lock().expect("forgotten"), [shared]);
+    assert_eq!(
+        *f.grants
+            .forgotten
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+        [shared]
+    );
     Ok(())
 }
 
