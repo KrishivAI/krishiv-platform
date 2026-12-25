@@ -8560,6 +8560,182 @@
         ],
         "description": "A kernel of the workspace's list."
       },
+      "LoadColumn": {
+        "additionalProperties": false,
+        "description": "One column to load.",
+        "properties": {
+          "misfit": {
+            "$ref": "#/components/schemas/LoadMisfit",
+            "description": "What a value that does not fit the type does."
+          },
+          "name": {
+            "description": "The column's name, in the file and in the table.",
+            "type": "string"
+          },
+          "type": {
+            "description": "`string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` or `decimal(precision, scale)`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "type": "object"
+      },
+      "LoadEncoding": {
+        "description": "A CSV file's encoding.",
+        "enum": [
+          "utf8",
+          "latin1",
+          "utf16"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "LoadFormat": {
+        "description": "How a file is read. A variant has braces so that an unknown option is refused.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Text with a separator.",
+            "properties": {
+              "encoding": {
+                "$ref": "#/components/schemas/LoadEncoding",
+                "description": "The text's encoding."
+              },
+              "header": {
+                "description": "Whether the first line holds the columns' names.",
+                "type": "boolean"
+              },
+              "multi_line": {
+                "description": "Whether a quoted value may hold a line break.",
+                "type": "boolean"
+              },
+              "separator": {
+                "description": "The one character between two values.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "csv"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "JSON: one object a line, or one document.",
+            "properties": {
+              "multi_line": {
+                "description": "Whether the file is one document and not one object a line.",
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "json"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Parquet.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "parquet"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "LoadMisfit": {
+        "description": "What a value that does not fit its column's type does.",
+        "enum": [
+          "fail",
+          "empty"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "LoadMode": {
+        "description": "What a load does with the rows.",
+        "enum": [
+          "preview",
+          "create",
+          "append"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "LoadSourceFile": {
+        "additionalProperties": false,
+        "description": "One version of one file of a volume.",
+        "properties": {
+          "path": {
+            "description": "The file's path in the volume.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version to load, as the volume's version list names it. A load of a file that has a newer version is\nrefused with `KRISHIV_FILE_CHANGED`.",
+            "type": "string"
+          },
+          "volume": {
+            "description": "The volume's id (`vol_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "volume",
+          "path",
+          "version"
+        ],
+        "type": "object"
+      },
+      "LoadTarget": {
+        "additionalProperties": false,
+        "description": "The table a load writes, by name.",
+        "properties": {
+          "catalog": {
+            "description": "The catalog.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "The schema.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalog",
+          "schema",
+          "table"
+        ],
+        "type": "object"
+      },
       "LogLine": {
         "description": "One line of a log.",
         "properties": {
@@ -15575,6 +15751,56 @@
         ],
         "pattern": "^tbl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
+      },
+      "TableLoadRequest": {
+        "additionalProperties": false,
+        "description": "What to load, and where to.",
+        "properties": {
+          "columns": {
+            "description": "The columns to load, matched to the file and to the table by name; required by `create` and `append`, refused\nfor `preview`.",
+            "items": {
+              "$ref": "#/components/schemas/LoadColumn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "compute": {
+            "description": "The compute that reads the file, by name. The caller needs `RUN` on it.",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/LoadFormat",
+            "description": "How to read the file."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/LoadMode",
+            "description": "What to do with its rows."
+          },
+          "source": {
+            "$ref": "#/components/schemas/LoadSourceFile",
+            "description": "The file."
+          },
+          "target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LoadTarget",
+                "description": "The table; required by `create` and `append`, refused for `preview`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "compute",
+          "source",
+          "format",
+          "mode"
+        ],
+        "type": "object"
       },
       "TableStats": {
         "description": "`GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted.",
@@ -47710,6 +47936,191 @@
           "resource_kind": "storage_credential",
           "verb": "manage"
         }
+      }
+    },
+    "/api/v1/w/{ws}/table-loads": {
+      "post": {
+        "operationId": "load_table",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableLoadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The load's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The schema already has a table of that name.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Previews a CSV, JSON or Parquet file of a volume, creates a managed table from it, or appends it to a table.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        },
+        "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/table-loads/{operation}/preview": {
+      "get": {
+        "operationId": "get_table_load_preview",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "operation",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`; none for the first page.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResultPage"
+                }
+              }
+            },
+            "description": "The page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One page of the rows of the caller's own table-load preview, read from its compute and never kept.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        },
+        "x-krishiv-stability": "preview"
       }
     },
     "/api/v1/w/{ws}/tables/{id}/commits": {

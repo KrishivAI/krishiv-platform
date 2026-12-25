@@ -40,6 +40,7 @@ use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
     ROW_TOO_LARGE, Sqlstate, Submitting,
 };
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -156,6 +157,14 @@ impl StatementEngine for Engine {
             }
             Ok(answer)
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(

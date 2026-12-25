@@ -1885,6 +1885,53 @@ class ListedKernel(Kernel):
     session_id: Required[str]
 
 
+class LoadColumn(TypedDict):
+    """One column to load."""
+
+    misfit: NotRequired["LoadMisfit"]
+    name: Required[str]
+    type: Required[str]
+
+
+class LoadFormatCsv(TypedDict):
+    """Text with a separator."""
+
+    encoding: NotRequired["LoadEncoding"]
+    header: NotRequired[bool]
+    multi_line: NotRequired[bool]
+    separator: NotRequired[str]
+    type: Required[Literal["csv"]]
+
+
+class LoadFormatJson(TypedDict):
+    """JSON: one object a line, or one document."""
+
+    multi_line: NotRequired[bool]
+    type: Required[Literal["json"]]
+
+
+class LoadFormatParquet(TypedDict):
+    """Parquet."""
+
+    type: Required[Literal["parquet"]]
+
+
+class LoadSourceFile(TypedDict):
+    """One version of one file of a volume."""
+
+    path: Required[str]
+    version: Required[str]
+    volume: Required[str]
+
+
+class LoadTarget(TypedDict):
+    """The table a load writes, by name."""
+
+    catalog: Required[str]
+    schema: Required[str]
+    table: Required[str]
+
+
 class LogLine(TypedDict):
     """One line of a log."""
 
@@ -3460,6 +3507,17 @@ class TableHealth(TypedDict):
     total_bytes: NotRequired[Union[int, None]]
 
 
+class TableLoadRequest(TypedDict):
+    """What to load, and where to."""
+
+    columns: NotRequired[Union[list["LoadColumn"], None]]
+    compute: Required[str]
+    format: Required["LoadFormat"]
+    mode: Required["LoadMode"]
+    source: Required["LoadSourceFile"]
+    target: NotRequired[Union["LoadTarget", None]]
+
+
 class TableStats(TypedDict):
     """`GET /tables/{id}/stats` answer: the table's statistics trend, newest commit first, and whether it is muted."""
 
@@ -4003,6 +4061,14 @@ Kind: TypeAlias = Union[Literal["value", "none", "other", "idle", "not_attribute
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
+LoadEncoding: TypeAlias = Literal["utf8", "latin1", "utf16"]
+
+LoadFormat: TypeAlias = Union["LoadFormatCsv", "LoadFormatJson", "LoadFormatParquet"]
+
+LoadMisfit: TypeAlias = Literal["fail", "empty"]
+
+LoadMode: TypeAlias = Literal["preview", "create", "append"]
+
 MaintenanceSource: TypeAlias = Union[Literal["default", "workspace", "table"], str]
 
 McpClientId: TypeAlias = str
@@ -4375,6 +4441,16 @@ __all__ = [
     "LimitsBody",
     "LineKind",
     "ListedKernel",
+    "LoadColumn",
+    "LoadEncoding",
+    "LoadFormat",
+    "LoadFormatCsv",
+    "LoadFormatJson",
+    "LoadFormatParquet",
+    "LoadMisfit",
+    "LoadMode",
+    "LoadSourceFile",
+    "LoadTarget",
     "LogLine",
     "LogPage",
     "LookupAnswer",
@@ -4586,6 +4662,7 @@ __all__ = [
     "SystemHealthBody",
     "TableHealth",
     "TableId",
+    "TableLoadRequest",
     "TableStats",
     "Tag",
     "TagAssignment",
@@ -4829,6 +4906,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_storage_credential": ("GET", "/api/v1/w/{ws}/storage-credentials/{scr}"),
     "get_system_health": ("GET", "/api/v1/org/system/health"),
     "get_table_health": ("GET", "/api/v1/w/{ws}/tables/{id}/health"),
+    "get_table_load_preview": ("GET", "/api/v1/w/{ws}/table-loads/{operation}/preview"),
     "get_table_maintenance": ("GET", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
@@ -4919,6 +4997,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
+    "load_table": ("POST", "/api/v1/w/{ws}/table-loads"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "make_project_suffix": ("POST", "/api/v1/w/{ws}/projects:suffix"),
     "move_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move"),

@@ -20679,7 +20679,7 @@
     "/api/v1/w/{ws}/table-loads": {
       "post": {
         "operationId": "load_table",
-        "summary": "Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json.",
+        "summary": "Reads a volume's file for a preview, or loads it into a table.",
         "parameters": [
           {
             "name": "ws",
@@ -20735,7 +20735,7 @@
     "/api/v1/w/{ws}/table-loads/{operation}/preview": {
       "get": {
         "operationId": "get_table_load_preview",
-        "summary": "A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json.",
+        "summary": "A page of a preview's rows, for the person who asked for it.",
         "parameters": [
           {
             "name": "ws",
@@ -33849,7 +33849,7 @@
             }
           }
         ],
-        "description": "How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json."
+        "description": "How the file is read."
       },
       "TableLoadColumn": {
         "type": "object",

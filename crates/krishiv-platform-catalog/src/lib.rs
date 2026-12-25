@@ -22,6 +22,7 @@ pub mod quota;
 pub mod samples;
 pub mod slots;
 pub mod storage;
+pub mod table_loads;
 pub mod trash;
 pub mod vended_keys;
 pub mod volumes;

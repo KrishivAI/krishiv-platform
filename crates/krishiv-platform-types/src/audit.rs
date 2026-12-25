@@ -661,6 +661,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         STORAGE_CREDENTIAL,
     ),
     action("table.commit", &[]),
+    starting("table.load", &["load_table"], "table.load"),
     changing(
         "table.maintenance.update",
         &["set_table_maintenance"],
@@ -847,7 +848,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 8);
+        assert_eq!(starts, 9);
     }
 
     #[test]
