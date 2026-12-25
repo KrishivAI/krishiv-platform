@@ -19,6 +19,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { loadableName } from "./newtable.ts";
   import { TABLE_LOADS_SERVED } from "./served.ts";
   import {
@@ -227,25 +228,25 @@
   ondragleave={left}
   ondrop={dropped}
 >
-  <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
-    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
-    {#each crumbs(prefix) as c (c.prefix)}
-      <span aria-hidden="true">/</span>
-      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(c.prefix)}>{c.name}</button>
-    {/each}
-  </nav>
-
-  <div class="f-actions">
-    <label class="k-btn k-btn--sm">
-      {m.filesUpload()}
-      <input class="f-input" type="file" multiple onchange={chosen} />
-    </label>
-    <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
-    <span class="f-muted f-drop">{m.filesDrop()}</span>
-    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
-      {m.filesDeletedOpen()}
-    </button>
+  <div class="f-bar">
+    <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
+      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
+      {#each crumbs(prefix) as c (c.prefix)}
+        <span aria-hidden="true">/</span>
+        <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(c.prefix)}>{c.name}</button>
+      {/each}
+    </nav>
+    <div class="f-actions">
+      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
+        {m.filesDeletedOpen()}
+      </button>
+      <label class="k-btn k-btn--sm k-btn--primary" title={m.filesDrop()}>
+        {m.filesUpload()}
+        <input class="f-input" type="file" multiple onchange={chosen} />
+      </label>
+    </div>
   </div>
+  {#if over}<p class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</p>{/if}
   {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
   {#if folders}<p role="alert">{m.filesNoFolders()}</p>{/if}
 
@@ -283,34 +284,38 @@
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
-      <table class="k-grid k-grid--cards" aria-label={tabFiles()}>
+      <table class="k-grid k-grid--rows f-table" aria-label={tabFiles()}>
         <thead>
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
               {m.filesModified()}
-            </th><th scope="col"><span class="f-sr">{m.filesActions()}</span></th>
+            </th><th scope="col"><span class="sr-only">{m.filesActions()}</span></th>
           </tr>
         </thead>
         <tbody>
           {#each level.folders as f (f)}
             <tr>
               <td class="lead">
-                <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(`${prefix}${f}/`)}>
-                  {f}/
-                </button>
+                <button class="f-folder" type="button" onclick={() => open(`${prefix}${f}/`)}>{f}/</button>
               </td>
-              <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
-              <td class="f-none"></td>
-              <td>
+              <td class="f-muted">{m.filesFolder()}</td>
+              <td></td>
+              <td class="acts">
                 <div class="f-row">
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesRenameOf({ name: f })}
-                    onclick={() => changes?.move(`${prefix}${f}/`)}
-                  >
-                    {m.filesRename()}
-                  </button>
+                  <MoreMenu name={f}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          changes?.move(`${prefix}${f}/`);
+                        }}
+                      >
+                        {m.filesRename()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </div>
               </td>
             </tr>
@@ -319,9 +324,9 @@
             {@const name = f.path.slice(prefix.length)}
             <tr>
               <td class="lead">{name}</td>
-              <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
-              <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
-              <td>
+              <td>{dataBytes(f.size, locale())}</td>
+              <td>{dateText(f.modified_at)}</td>
+              <td class="acts">
                 <div class="f-row">
                   <button
                     class="k-btn k-btn--sm k-btn--ghost"
@@ -332,41 +337,45 @@
                   >
                     {m.filesDownloadShort()}
                   </button>
-                  {#if TABLE_LOADS_SERVED && loadableName(name)}
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- the page's address, built above -->
-                    <a
-                      class="k-btn k-btn--sm k-btn--ghost"
-                      href={tablePage(f.path)}
-                      aria-label={m.filesToTableOf({ name })}
-                    >
-                      {m.filesToTable()}
-                    </a>
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                  {/if}
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesRenameOf({ name })}
-                    onclick={() => changes?.move(f.path, f)}
-                  >
-                    {m.filesRename()}
-                  </button>
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesVersionsShow({ name })}
-                    onclick={() => changes?.versions(f)}
-                  >
-                    {m.filesVersions()}
-                  </button>
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesDeleteOf({ name })}
-                    onclick={() => changes?.remove(f)}
-                  >
-                    {m.filesDelete()}
-                  </button>
+                  <MoreMenu {name}>
+                    {#snippet items(close)}
+                      {#if TABLE_LOADS_SERVED && loadableName(name)}
+                        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's address, built above -->
+                        <a role="menuitem" href={tablePage(f.path)}>{m.filesToTable()}</a>
+                      {/if}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          changes?.move(f.path, f);
+                        }}
+                      >
+                        {m.filesRename()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          changes?.versions(f);
+                        }}
+                      >
+                        {m.filesVersions()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          changes?.remove(f);
+                        }}
+                      >
+                        {m.filesDelete()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </div>
               </td>
             </tr>
@@ -387,18 +396,16 @@
     outline: 2px dashed var(--focus);
     outline-offset: var(--space-2);
   }
-  /* Nothing can be dragged into the page with a finger. */
-  @media not all and (any-hover: hover) {
-    .f-drop {
-      display: none;
-    }
-  }
+  .f-bar,
   .f-crumbs,
   .f-actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
+  }
+  .f-actions {
+    margin-left: auto;
   }
   .f-input {
     position: absolute;
@@ -428,24 +435,33 @@
   .f-muted {
     color: var(--muted);
   }
-  /* A row's actions take a second line when they do not fit: nothing runs off the side. */
   .f-row {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
   }
-  /* A folder has no time: no empty line on its card on a phone. */
-  @media (max-width: 767px) {
-    .k-grid--cards td.f-none {
-      display: none;
-    }
+  .f-folder {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
   }
-  .f-sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .f-folder:hover {
+    text-decoration: underline;
+  }
+  @media (max-width: 767px) {
+    /* Download and the menu stand at the end of the row. */
+    .f-table tbody tr {
+      padding-right: 144px;
+    }
+    .f-folder {
+      min-width: 40px;
+      min-height: 40px;
+    }
   }
 </style>

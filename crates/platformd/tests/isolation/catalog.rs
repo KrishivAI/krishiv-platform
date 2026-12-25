@@ -53,6 +53,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/schemas/{sch}/objects", Class::Securable),
     ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
     ("/api/v1/w/{ws}/lookup", Class::Securable),
+    ("/api/v1/w/{ws}/search", Class::Securable),
     ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
     ("/api/v1/w/{ws}/context", Class::Workspace),
     ("/api/v1/w/{ws}/tables/{id}/stats", Class::Securable),
@@ -230,7 +231,7 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
         .map(|e| e.path)
         .filter(|p| classes().any(|(q, c)| p == q && *c == Class::Securable))
         .collect();
-    assert_eq!(paths.len(), 14, "the securables' GETs served");
+    assert_eq!(paths.len(), 15, "the securables' GETs served");
     let uri = |path: &str,
                ws: &str,
                [
@@ -259,6 +260,8 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             );
         if path.ends_with("/lookup") {
             format!("{uri}?name=main.sales.orders")
+        } else if path.ends_with("/search") {
+            format!("{uri}?q=main.sales.orders")
         } else {
             uri
         }
@@ -290,8 +293,8 @@ async fn the_other_organizations_securables_are_absent() -> TestResult {
             let (status, gone) = w.send(me, "GET", &uri(path, &absent, none), None).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "GET {path} absent: {gone}");
             let mut theirs = vec![uri(path, &other.ws_id(), ids(other))];
-            // A lookup names no id: in the caller's workspace the name is the caller's own.
-            if !path.ends_with("/lookup") {
+            // A lookup and a search name no id: in the caller's workspace the name is the caller's own.
+            if !path.ends_with("/lookup") && !path.ends_with("/search") {
                 theirs.push(uri(path, &me.ws_id(), ids(other)));
                 theirs.push(uri(path, &me.ws_id(), none));
             }

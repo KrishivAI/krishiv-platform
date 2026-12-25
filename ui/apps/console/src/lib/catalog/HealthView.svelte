@@ -87,7 +87,7 @@
       </div>
     </dl>
 
-    <h3 class="h-title" id="h-reasons">{m.reasons()}</h3>
+    <h2 class="h-title" id="h-reasons">{m.reasons()}</h2>
     {#if !rows.some((r) => r.level !== "unknown") && h.score != null}
       <Empty title={m.none()} body={m.noneBody()} icon="db" />
     {/if}

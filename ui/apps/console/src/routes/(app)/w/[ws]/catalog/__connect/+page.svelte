@@ -12,7 +12,6 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import ConnectionCheck from "#lib/catalog/ConnectionCheck.svelte";
   import {
     catalogNameOk,
     connectionBody,
@@ -25,14 +24,20 @@
     type ConnectionForm,
   } from "#lib/catalog/external.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+
+  const check = () => import("#lib/catalog/ConnectionCheck.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const uid = $props.id();
@@ -132,6 +137,9 @@
     if (badCatalog || badDatabase) await focusFirst();
     else register.mutate();
   }
+
+  /** Fields that belong together share a row where there is room. */
+  const ROWS: ConnectionField[][] = [["name"], ["host", "port"], ["database", "user"], ["secret"]];
 </script>
 
 <svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
@@ -143,33 +151,26 @@
   value: string,
   set: (v: string) => void,
   problem: string | undefined,
+  short = false,
 )}
-  <div class="k-field" class:k-field--error={problem}>
-    <label for="{uid}-{id}">{label}</label>
-    <input
-      id="{uid}-{id}"
-      class="k-input"
-      type="text"
-      autocomplete="off"
-      autocapitalize="none"
-      spellcheck="false"
-      {value}
-      oninput={(e) => set(e.currentTarget.value)}
-      aria-invalid={problem ? "true" : undefined}
-      aria-describedby={problem ? `${uid}-${id}-h ${uid}-${id}-e` : `${uid}-${id}-h`}
-    />
-    <p class="help" id="{uid}-{id}-h">{help}</p>
-    {#if problem}<p class="k-field-msg" id="{uid}-{id}-e">{problem}</p>{/if}
-  </div>
+  <Field id="{uid}-{id}" {label} {help} error={problem} {short}>
+    {#snippet control(at)}
+      <input
+        class="k-input"
+        type="text"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        {...at}
+        {value}
+        oninput={(e) => set(e.currentTarget.value)}
+      />
+    {/snippet}
+  </Field>
 {/snippet}
 
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{title}</h1>
-      <p class="sub">{intro}</p>
-    </div>
-  </div>
+  <PageHead {title} lead={intro} back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.title() }} />
 
   {#if chosen === ""}
     {#if list.isPending || caps.isPending}
@@ -184,30 +185,38 @@
     {:else}
       <form class="stack x-form" novalidate onsubmit={first} bind:this={element} aria-label={title}>
         {#if existing.length > 0}
-          <div class="k-field">
-            <label for="{uid}-pick">{m.connectPick()}</label>
-            <select id="{uid}-pick" class="k-input" bind:value={picked}>
-              <option value="" disabled={!canCreate}>{canCreate ? m.connectNew() : m.connectChoose()}</option>
-              {#each existing as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-            </select>
+          <div class="k-form-row">
+            <Field id="{uid}-pick" label={m.connectPick()}>
+              {#snippet control(at)}
+                <select class="k-input" {...at} bind:value={picked}>
+                  <option value="" disabled={!canCreate}>{canCreate ? m.connectNew() : m.connectChoose()}</option>
+                  {#each existing as known (known.id)}<option value={known.id}>{known.name}</option>{/each}
+                </select>
+              {/snippet}
+            </Field>
           </div>
         {/if}
         <More {list} label={m.dbMore()} />
         {#if making}
           <fieldset class="stack" disabled={create.isPending}>
-            {#each Object.entries(FIELDS) as [name, text] (name)}
-              {@const key = name as ConnectionField}
-              {@render field(
-                key,
-                text.label(),
-                text.help(),
-                form[key],
-                (v) => {
-                  form[key] = v;
-                  problems = problems.filter((p) => p !== key);
-                },
-                problems.includes(key) ? text.need() : undefined,
-              )}
+            {#each ROWS as row (row[0])}
+              <div class="k-form-row">
+                {#each row as key (key)}
+                  {@const text = FIELDS[key]}
+                  {@render field(
+                    key,
+                    text.label(),
+                    text.help(),
+                    form[key],
+                    (v) => {
+                      form[key] = v;
+                      problems = problems.filter((p) => p !== key);
+                    },
+                    problems.includes(key) ? text.need() : undefined,
+                    key === "port",
+                  )}
+                {/each}
+              </div>
             {/each}
           </fieldset>
           {#if taken(create.error)}
@@ -230,32 +239,38 @@
   {:else}
     <div class="stack x-form">
       <p><strong>{connection.data.name}</strong></p>
-      {#if CONNECTION_TEST_SERVED}{#key chosen}<ConnectionCheck {ws} id={chosen} />{/key}{/if}
+      {#if CONNECTION_TEST_SERVED}{#key chosen}<Lazy load={check}>
+            {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} id={chosen} />{/snippet}
+          </Lazy>{/key}{/if}
       <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
         <fieldset class="stack" disabled={register.isPending}>
-          {@render field(
-            "catalog",
-            m.catalogName(),
-            m.catalogNameHelp(),
-            catalog,
-            (v) => {
-              catalog = v;
-              badCatalog = false;
-            },
-            badCatalog ? m.needCatalog() : undefined,
-          )}
-          {@render field(
-            "db",
-            m.fieldDatabase(),
-            m.fieldDatabaseHelp(),
-            databaseShown,
-            (v) => {
-              database = v;
-              badDatabase = false;
-            },
-            badDatabase ? m.needDatabase() : undefined,
-          )}
-          {@render field("schemas", m.schemas(), m.schemasHelp(), schemas, (v) => (schemas = v), undefined)}
+          <div class="k-form-row">
+            {@render field(
+              "catalog",
+              m.catalogName(),
+              m.catalogNameHelp(),
+              catalog,
+              (v) => {
+                catalog = v;
+                badCatalog = false;
+              },
+              badCatalog ? m.needCatalog() : undefined,
+            )}
+            {@render field(
+              "db",
+              m.fieldDatabase(),
+              m.fieldDatabaseHelp(),
+              databaseShown,
+              (v) => {
+                database = v;
+                badDatabase = false;
+              },
+              badDatabase ? m.needDatabase() : undefined,
+            )}
+          </div>
+          <div class="k-form-row">
+            {@render field("schemas", m.schemas(), m.schemasHelp(), schemas, (v) => (schemas = v), undefined)}
+          </div>
         </fieldset>
         {#if taken(register.error)}
           <p class="k-field-msg" role="alert">{m.nameTaken()}</p>

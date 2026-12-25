@@ -25,8 +25,8 @@ use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, Ve
 use super::wire::{
     AlertEventItem, BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer,
     DroppedList, LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch,
-    PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, TableHealth, TableStats, UndropAnswer,
-    UndropRequest,
+    PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, SearchAnswer, TableHealth, TableStats,
+    UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -100,6 +100,22 @@ const LOOKUP_QUERY: &[QueryParam] = &[
         "kind",
         "Only a securable of this kind; without it, every one of that name.",
         LOOKUP_KINDS,
+    ),
+];
+const SEARCH_QUERY: &[QueryParam] = &[
+    QueryParam::required(
+        "q",
+        "A part of a name, upper and lower case alike. With dots, one to three parts: the last is looked for in the \
+         name itself and the ones before it in the names of its schema and catalog. A last part that is empty \
+         (`sales.`) finds everything directly in what the others match.",
+    ),
+    QueryParam::one_of("kind", "Only securables of this kind.", LOOKUP_KINDS),
+    QueryParam::integer(
+        "page_size",
+        "The most securables to answer.",
+        1,
+        krishiv_platform_types::MAX_PAGE_SIZE,
+        krishiv_platform_types::DEFAULT_PAGE_SIZE,
     ),
 ];
 /// The filters of `GET /dropped` combine with AND. Without `within`, `parent` and `name` the list is the roots: the
@@ -363,6 +379,29 @@ pub static LOOKUP: RouteEntry = RouteEntry::new(
     answers: &[
         Answer::json(200, "The securables.", schema::<LookupAnswer>),
         Answer::empty(400, "`name` is not one to three dotted parts."),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/search?q=&kind=&page_size=`.
+pub static SEARCH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/search",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.query(SEARCH_QUERY)
+.doc(Doc {
+    operation_id: "search_names",
+    summary: "The securables whose name holds a text: the exact name first, then the names that start with it.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The matches.", schema::<SearchAnswer>),
+        Answer::empty(
+            400,
+            "`q` is empty, too long or more than three dotted parts, or another value is not valid.",
+        ),
         NOT_VISIBLE,
     ],
 });

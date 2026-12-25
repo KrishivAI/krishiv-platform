@@ -8,7 +8,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
-  import { catalogKeys } from "#lib/catalog/keys.ts";
+  import { maintenanceKeys } from "./keys.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/maintenance.ts";
@@ -95,7 +95,7 @@
     onSuccess: async (next) => {
       client.setQueryData(maintenanceQuery(ws, table).queryKey, next);
       // The tables inherit from the workspace: those that were read are read again.
-      if (table === undefined) void client.invalidateQueries({ queryKey: catalogKeys.maintenanceAll(ws) });
+      if (table === undefined) void client.invalidateQueries({ queryKey: maintenanceKeys.all(ws) });
       reset();
       asking = false;
       done = m.saved();
@@ -197,7 +197,7 @@
 {#if !hidden}
   <section class="k-panel mt-panel" aria-labelledby="{id}-t">
     <div class="k-panel-head">
-      {#if level === "table"}<h3 id="{id}-t">{m.title()}</h3>{:else}<h2 id="{id}-t">{m.title()}</h2>{/if}
+      <h2 id="{id}-t">{m.title()}</h2>
     </div>
     <div class="k-panel-body stack">
       {#if s && !s.applies}
@@ -269,10 +269,6 @@
     margin: 0;
     padding: 0;
     border: 0;
-  }
-  h3 {
-    margin: 0;
-    font-size: 14px;
   }
   .mt-facts {
     display: grid;

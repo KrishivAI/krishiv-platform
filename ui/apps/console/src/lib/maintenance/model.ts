@@ -4,7 +4,7 @@
 // "not set here", so the level above decides. A save replaces all of a level's settings.
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { catalogKeys } from "#lib/catalog/keys.ts";
+import { maintenanceKeys } from "./keys.ts";
 
 export type Maintenance = components["schemas"]["Maintenance"];
 type Update = components["schemas"]["MaintenanceUpdate"];
@@ -27,7 +27,7 @@ export const numberOf = (s: Maintenance, key: NumberKey) =>
 
 /** The settings of a table, or of the workspace when no table is named. */
 export const maintenanceQuery = (ws: string, table?: string) => ({
-  queryKey: catalogKeys.maintenance(ws, table),
+  queryKey: maintenanceKeys.one(ws, table),
   queryFn: async (): Promise<Maintenance> =>
     table === undefined
       ? body(await api.GET("/api/v1/w/{ws}/maintenance", { params: { path: { ws } } }))

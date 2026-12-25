@@ -267,6 +267,16 @@ pub struct LookupItem {
     pub full_name: String,
 }
 
+/// `GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+/// an empty list, whether or not there is one the caller may not see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SearchAnswer {
+    /// The matches: the exact name first, then the names that start with the text, then the others, each by name.
+    pub items: Vec<LookupItem>,
+    /// Whether the caller may see more matches than these. A longer text finds them.
+    pub more: bool,
+}
+
 /// `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CommitItem {
