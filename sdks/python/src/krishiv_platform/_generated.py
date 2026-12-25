@@ -636,6 +636,12 @@ class ChangeAgent(TypedDict):
     software: NotRequired[str]
 
 
+class ChangedDataset(TypedDict):
+    """A dataset that changed."""
+
+    name: Required[str]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -1292,6 +1298,15 @@ class DeletedFile(TypedDict):
     more_versions: Required[bool]
     version: Required[str]
     versions: Required[list["FileVersionEntry"]]
+
+
+class DeployPipeline(TypedDict):
+    """What to deploy, and what happens to the data of the datasets that changed."""
+
+    accept_diverged: NotRequired[bool]
+    decisions: NotRequired[dict[str, Literal["keep", "full_refresh"]]]
+    fingerprint: NotRequired[Union[str, None]]
+    reason: NotRequired[Union[str, None]]
 
 
 class Deprecated(TypedDict):
@@ -2505,11 +2520,29 @@ class Pipeline(TypedDict):
     version: Required[int]
 
 
+class PipelineChanges(TypedDict):
+    """What differs between the newest version and the live one, for someone who may only read the pipeline."""
+
+    checked: Required[bool]
+    datasets: Required[list["ChangedDataset"]]
+    up_to_date: Required[bool]
+    version: Required[int]
+
+
 class PipelineFile(TypedDict):
     """One file of a pipeline."""
 
     content: Required[str]
     path: Required[str]
+
+
+class PipelinePlan(TypedDict):
+    """What a deploy of the newest version would do."""
+
+    compared_with: NotRequired[int]
+    datasets: Required[list["PlannedDataset"]]
+    fingerprint: Required[str]
+    version: Required[int]
 
 
 class PipelinePrincipal(TypedDict):
@@ -2567,6 +2600,20 @@ class PlanRequest(TypedDict):
     resources: NotRequired[Union[list["ResourceBody"], None]]
     rollback: NotRequired[Union[dict[str, Any], None]]
     run_as: NotRequired[Union[str, None]]
+
+
+class PlannedDataset(TypedDict):
+    """One dataset of a plan."""
+
+    change: Required["DatasetClass"]
+    decisions: Required[list["Decision"]]
+    full_refresh_may_lose_data: Required[bool]
+    kind: Required["DatasetKind"]
+    name: Required[str]
+    reads: Required[list[str]]
+    reasons: Required[list[str]]
+    user_code: Required[bool]
+    warnings: Required[list[str]]
 
 
 class PointsBody(TypedDict):
@@ -3844,6 +3891,12 @@ CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recove
 
 CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
 
+DatasetClass: TypeAlias = Union[Literal["unchanged", "options_changed", "format_changed", "added", "removed", "definition_changed", "key_changed"], str]
+
+DatasetKind: TypeAlias = Union[Literal["materialized_view", "streaming_table", "sink", "temporary_view"], str]
+
+Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
+
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
 
 Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "not_applicable"], str]
@@ -4094,6 +4147,7 @@ __all__ = [
     "Change",
     "ChangeAgent",
     "ChangeKind",
+    "ChangedDataset",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -4168,9 +4222,13 @@ __all__ = [
     "DashboardObject",
     "DashboardRun",
     "DashboardVersion",
+    "DatasetClass",
+    "DatasetKind",
     "Deactivate",
+    "Decision",
     "DeleteAnswer",
     "DeletedFile",
+    "DeployPipeline",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
@@ -4342,13 +4400,16 @@ __all__ = [
     "PersonState",
     "PinnedField",
     "Pipeline",
+    "PipelineChanges",
     "PipelineFile",
+    "PipelinePlan",
     "PipelinePrincipal",
     "PipelineVersion",
     "PlanChange",
     "PlanDrift",
     "PlanIdentity",
     "PlanRequest",
+    "PlannedDataset",
     "PointsBody",
     "PrincipalChoice",
     "PrincipalChoices",
@@ -4617,6 +4678,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "deploy_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:deploy"),
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
@@ -4675,6 +4737,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
+    "get_pipeline_plan": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/plan"),
     "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
@@ -4823,6 +4886,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "resume_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:resume"),
+    "resume_pipeline_deploy": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
@@ -4890,5 +4954,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
+    "validate_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:validate"),
     "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }
