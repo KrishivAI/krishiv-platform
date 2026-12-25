@@ -75,13 +75,13 @@ pageTest("a first run opens the setup page from Home, once per sign-in", async (
   await expect(page).toHaveURL(/\/w\/acme$/);
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
 
   // A new tab of the same sign-in stays on Home too.
   const tab = await page.context().newPage();
   const tabStubs = await stubApi(tab, { [READ]: { json: onboarding(2) } });
   await tab.goto("/w/acme");
-  await expect(tab.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(tab.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   await tabStubs.idle();
   await expect(tab).toHaveURL(/\/w\/acme$/);
 });
@@ -424,7 +424,9 @@ pageTest("Hide holds on Home even when the re-read after it fails", async ({ pag
   // Opened directly, so Home's one redirect is still unused.
   await page.goto("/w/acme/onboarding");
   await page.getByRole("button", { name: "Hide this page" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home", { timeout: 20_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/, {
+    timeout: 20_000,
+  });
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
@@ -440,7 +442,7 @@ pageTest("each workspace opens its own setup page once, also after a switch of w
   await page.goto("/w/acme");
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
   await page.getByRole("link", { name: "Go to Home" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   // acme's opening is spent, beta's is not.
   await switchTo("acme", "beta");
   await expect(page).toHaveURL(/\/w\/beta\/onboarding$/);
