@@ -21,6 +21,8 @@ use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, Metrics, Protocol, 
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::{BrowseRoutes, mount_browse};
 use krishiv_platform_catalog::api::trash_routes::mount_trash;
+use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::Commits;
@@ -28,10 +30,14 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState,
     ROOT as ICEBERG_ROOT, frame_error,
 };
+use krishiv_platform_catalog::location::Location;
 use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
+use krishiv_platform_catalog::storage::Storage;
+use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
+use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -56,11 +62,13 @@ use super::{
 };
 use crate::access_mount::access_routes;
 use crate::computes_mount::SetupComputes;
+use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
 use crate::managed::{ManagedCommits, STORAGE_ROOT};
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
+use crate::storage_access::StorageGrants;
 use crate::system_health::{
     CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
 };
@@ -171,7 +179,8 @@ pub(super) fn job_routes(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
-    );
+    )
+    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
@@ -286,6 +295,27 @@ pub(super) fn proposal_routes(
     // The inbox of what agents proposed.
     let proposals = Proposals::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
     Ok((mount_proposals(router, &proposals)?, context))
+}
+
+/// Mounts the connections', the storage credentials' and the external locations' routes.
+pub(super) fn connection_routes(
+    router: ApiRouter<PublicState>,
+    config: &ServeConfig,
+    store: &Store,
+) -> Result<ApiRouter<PublicState>, ServeError> {
+    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants));
+    let router = mount_connections(router, &connections)?;
+    // An external location never lies in the platform's own bucket. The storage folder needs no such check: a location
+    // is on S3, and the folder is not.
+    let lake = config
+        .object_store
+        .as_ref()
+        .map(|o| Location::parse(&format!("s3://{}", o.bucket)))
+        .transpose()
+        .map_err(|e| ServeError::Config(format!("{}: {e}", crate::object_store::BUCKET)))?;
+    let storage = Storage::new(store.clone(), Arc::new(StorageGrants), lake);
+    let router = mount_storage_credentials(router, &storage)?;
+    Ok(mount_external_locations(router, &storage)?)
 }
 
 /// Mounts the last routes and the Iceberg protocol root, and ends the public router.
