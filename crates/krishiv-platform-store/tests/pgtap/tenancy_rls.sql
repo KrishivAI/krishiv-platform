@@ -285,6 +285,13 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'd, workspace_id, run_id, task_key, name, value, attempt) SELECT {org}, {ws}, id, ''a'', ''n'', ''1'','
          ' 1 FROM r',
          'value = ''2''', false, NULL, false, NULL),
+        ('backfills', 'org_id', 'workspace',
+         'INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal, '
+         'run_as_principal, operation_id, state, start_at, end_at, step, time_zone, max_concurrency, skip_succeeded, '
+         'succeeded_steps, parameters) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', '
+         'gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ''running'', now(), now(), '
+         '''1d'', ''UTC'', 1, false, 0, ''{}'')',
+         'force = true', false, NULL, false, NULL),
         ('job_run_events', 'org_id', 'workspace',
          'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
          'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
@@ -958,6 +965,13 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 1, 'run.state'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal,
+                           run_as_principal, operation_id, state, start_at, end_at, step, time_zone,
+                           max_concurrency, skip_succeeded, succeeded_steps, parameters)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('job_' || w), w,
+           tap_tests.id('jobv_' || w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'running', now(), now(),
+           '1d', 'UTC', 1, false, 0, '{}'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO idempotency_keys (org_id, principal_id, key, request_hash, state, reservation_id, lease_until)
     SELECT tap_tests.id(o), gen_random_uuid(), o, decode(repeat('00', 32), 'hex'), 'reserved', gen_random_uuid(),

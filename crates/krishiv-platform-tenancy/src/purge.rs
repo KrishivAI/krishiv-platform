@@ -73,6 +73,7 @@ const ROWS: [(&str, &str); 75] = tables![
     "budgets" whole,
     "webhook_deliveries",
     "webhook_endpoints",
+    "backfills",
     "job_run_events",
     "task_attempts",
     "task_values",

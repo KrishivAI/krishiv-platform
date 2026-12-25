@@ -1532,32 +1532,29 @@ async fn a_written_token_answers_about_no_row_of_another_list() -> TestResult {
     let object = w.object(schema, "view", "relation", "secret").await?;
     let own = w.object(w.schema, "view", "relation", "v").await?;
     let now = krishiv_platform_types::clock::Clock::now(&SystemClock);
-    for (list, id, status) in [
-        (format!("schemas/{}/objects", w.schema), object, 400),
-        (format!("schemas/{}/objects", w.schema), Uuid::new_v4(), 400),
-        (format!("schemas/{}/objects", w.schema), own, 200),
-        (format!("catalogs/{}/schemas", w.catalog), schema, 400),
-        (
-            format!("catalogs/{}/schemas", w.catalog),
-            Uuid::new_v4(),
-            400,
-        ),
-        (format!("catalogs/{}/schemas", w.catalog), w.schema, 200),
-    ] {
-        let filters = krishiv_platform_api::page::filters_of(None);
-        let key = vec!["bytes".into(), Value::Null, id.to_string().into()];
-        let token = krishiv_platform_api::page::encode(key, &filters, now);
-        let path = format!("{list}?page_token={}", token.as_str());
-        assert_eq!(w.get(w.reader, &path).await?.0, status, "{path}");
-    }
-    // A token from before the lists went by the bytes of the names.
-    let old = vec![Value::Null, own.to_string().into()];
     let filters = krishiv_platform_api::page::filters_of(None);
-    let token = krishiv_platform_api::page::encode(old, &filters, now);
-    let path = format!("schemas/{}/objects?page_token={}", w.schema, token.as_str());
-    let (status, _, body) = w.get(w.reader, &path).await?;
-    assert_eq!(status, 400, "{body}");
-    assert!(body.to_string().contains("no longer valid"), "{body}");
+    let objects = format!("schemas/{}/objects", w.schema);
+    let schemas = format!("catalogs/{}/schemas", w.catalog);
+    // A token without a name, or from before the lists went by the bytes of the names, says the same whatever its id is.
+    for (list, id) in [
+        (&objects, object),
+        (&objects, Uuid::new_v4()),
+        (&objects, own),
+        (&schemas, schema),
+        (&schemas, Uuid::new_v4()),
+        (&schemas, w.schema),
+    ] {
+        for key in [
+            vec!["bytes".into(), Value::Null, id.to_string().into()],
+            vec![Value::Null, id.to_string().into()],
+        ] {
+            let token = krishiv_platform_api::page::encode(key, &filters, now);
+            let path = format!("{list}?page_token={}", token.as_str());
+            let (status, _, body) = w.get(w.reader, &path).await?;
+            assert_eq!(status, 400, "{path}: {body}");
+            assert!(body.to_string().contains("no longer valid"), "{body}");
+        }
+    }
     Ok(())
 }
 
@@ -1631,33 +1628,46 @@ async fn a_list_goes_on_past_more_hidden_rows_than_one_page_reads() -> TestResul
     let first = w.ok(w.reader, &path).await?;
     assert_eq!(names(&first), ["a", "b"]);
     let token = first["next_page_token"].as_str().ok_or("no token")?;
+    // The next page has the row behind them all, and nothing points at those between.
     let second = w
         .ok(w.reader, &format!("{path}&page_token={token}"))
         .await?;
-    assert!(names(&second).is_empty());
-    let token = second["next_page_token"].as_str().ok_or("no token")?;
-    // The hidden row it ended at is not named in the token (its JSON is hex).
-    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
-    assert!(!token.contains(&hex("h10")), "{token}");
-    let last = w
-        .ok(w.reader, &format!("{path}&page_token={token}"))
-        .await?;
-    assert_eq!(names(&last), ["z"]);
-    assert!(last.get("next_page_token").is_none());
+    assert_eq!(names(&second), ["z"]);
+    assert!(second.get("next_page_token").is_none());
 
-    // The row is gone for good: the list starts again.
-    w.run(
-        "DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND schema_id = $3 AND starts_with(name, 'h')",
-        w.schema,
-    )
-    .await?;
-    let ended = w
-        .get(w.reader, &format!("{path}&page_token={token}"))
-        .await?;
-    assert_eq!(ended.0, 400);
     // Filters and lists do not share tokens.
     let other = format!("schemas/{}/objects?kind=view&page_token={token}", w.schema);
     assert_eq!(w.get(w.reader, &other).await?.0, 400);
+    Ok(())
+}
+
+/// `READ` on a schema shows every view of it, and an index only to who manages the schema.
+#[tokio::test]
+async fn a_list_mixes_kinds_seen_whole_with_single_rows() -> TestResult {
+    let w = world().await?;
+    w.enter().await?;
+    for (kind, class, name) in [
+        ("view", "relation", "a"),
+        ("index", "index", "b"),
+        ("view", "relation", "c"),
+    ] {
+        w.object(w.schema, kind, class, name).await?;
+    }
+    let path = format!("schemas/{}/objects", w.schema);
+    assert!(names(&w.ok(w.reader, &path).await?).is_empty());
+    w.grant(w.reader, "READ", "schema", w.schema).await?;
+    assert_eq!(names(&w.ok(w.reader, &path).await?), ["a", "c"]);
+    let first = w.ok(w.reader, &format!("{path}?page_size=1")).await?;
+    assert_eq!(names(&first), ["a"]);
+    let token = first["next_page_token"].as_str().ok_or("no token")?;
+    let last = w
+        .ok(w.reader, &format!("{path}?page_size=1&page_token={token}"))
+        .await?;
+    assert_eq!(names(&last), ["c"]);
+    assert!(last.get("next_page_token").is_none());
+    let indexes = w.ok(w.reader, &format!("{path}?kind=index")).await?;
+    assert!(names(&indexes).is_empty());
+    assert_eq!(names(&w.ok(w.boss, &path).await?), ["a", "b", "c"]);
     Ok(())
 }
 
