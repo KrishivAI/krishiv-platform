@@ -408,8 +408,9 @@ test.describe("Recently deleted filters", () => {
   test("a failed Show more keeps the rows, and Retry reads only the next page", async ({ page }) => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
-    await open(page, "/w/acme/catalog/__deleted");
-    // The first load's reads have landed before the route counts reads, so only the reload's reads are counted.
+    const stubs = await open(page, "/w/acme/catalog/__deleted");
+    // The first load's read is sent and has landed before the route counts reads: only the reload's are counted.
+    await expect.poll(() => droppedCalls(stubs).length).toBe(1);
     await page.waitForLoadState("networkidle");
     const tokens: (string | null)[] = [];
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
@@ -885,6 +886,16 @@ test.describe("Catalog explorer and object pages", () => {
     await axe(page);
   });
 
+  test("a table the reader may see but not read has no Query button", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...LOOKUP,
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: false, chain: [] } },
+    });
+    await stubs.settled();
+    await expect(page.getByRole("button", { name: "More actions: main.sales.order" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveCount(0);
+  });
+
   test("Overview: what it is, a sample that waits to be asked, and what it is connected to", async ({ page }) => {
     const stubs = await open(page, ORDER_PAGE, LOOKUP);
     await expect(tab(page, "Overview")).toHaveAttribute("aria-current", "page");
@@ -1063,7 +1074,7 @@ test.describe("Catalog explorer and object pages", () => {
 
   test("Grants: who holds which verb and where it comes from; a viewer sees no Grants actions", async ({ page }) => {
     const stubs = await open(page, `${ORDER_PAGE}?tab=grants`, { ...LOOKUP, [`GET ${GRANTS_API}`]: { json: GRANTS } });
-    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
     await expect(rows).toHaveCount(4);
     await expect(rows.nth(1).getByRole("cell")).toHaveText([
       "data-eng",
@@ -1074,7 +1085,7 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(rows.nth(2).getByRole("cell")).toHaveText([
       "analytics",
       "READ",
-      "Inherited from schema/main.ops",
+      "Inherited from schema main.ops",
       "No end",
     ]);
     await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
@@ -1083,8 +1094,11 @@ test.describe("Catalog explorer and object pages", () => {
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["table/tbl_order"]);
     // MANAGE is asked about the caller itself: no principal, so nothing is recorded.
-    expect(sentAt(stubs, "POST", EXPLAIN_API).map((s) => s.request.postDataJSON())).toEqual([
+    // So is READ, for the Query button.
+    const asked = sentAt(stubs, "POST", EXPLAIN_API).map((s) => s.request.postDataJSON() as { verb: string });
+    expect(asked.sort((a, b) => a.verb.localeCompare(b.verb))).toEqual([
       { verb: "MANAGE", object: "table/tbl_order" },
+      { verb: "READ", object: "table/tbl_order" },
     ]);
     await expect(tab(page, "Permissions")).toHaveAttribute("aria-current", "page");
   });
@@ -1095,7 +1109,7 @@ test.describe("Catalog explorer and object pages", () => {
       [`GET ${GRANTS_API}`]: { json: GRANTS },
       [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
     });
-    await expect(page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row")).toHaveCount(4);
+    await expect(page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row")).toHaveCount(4);
     await expect(page.getByRole("button", { name: /Remove|Give access|Change end/ })).toHaveCount(0);
   });
 
@@ -1135,7 +1149,7 @@ test.describe("Catalog explorer and object pages", () => {
     const stubs = await stubApi(page, overrides);
     await page.goto(`${ORDER_PAGE}?tab=grants`);
     await stubs.settled();
-    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    const rows = page.getByRole("region", { name: "Grants on table tbl_order" }).getByRole("row");
     const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
     await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM\s*Change end$/);
     await expect(change).toBeVisible();
@@ -1958,7 +1972,7 @@ test.describe("data in", () => {
     await page.getByRole("dialog").getByRole("button", { name: "Move" }).click();
     await expect(page.getByText("Moved 3 files to archive/")).toBeVisible();
     await rowAction(page, "readme.txt", "Delete");
-    await expect(page.getByRole("alert")).toHaveText("readme.txt was not deleted: Try again.");
+    await expect(page.getByRole("alert")).toHaveText("readme.txt was not deleted. Try again.");
     await expect(page.getByText("Moved 3 files to archive/")).toHaveCount(0);
   });
 
@@ -2005,7 +2019,7 @@ test.describe("data in", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByRole("button", { name: "Restoring…" })).toBeDisabled();
     await expect(page.getByRole("alert")).toHaveText(
-      "readme.txt could not come back: The file changed since you read it. Read it again.",
+      "readme.txt could not come back. The file changed since you read it. Read it again.",
     );
     expect(sentTo(stubs, `${AT}:restore`)).toHaveLength(3);
     await page.getByRole("button", { name: "Show its deleted versions" }).click();

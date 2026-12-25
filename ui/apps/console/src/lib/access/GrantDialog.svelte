@@ -16,7 +16,7 @@
   import EndField from "./EndField.svelte";
   import { endText } from "./ends.ts";
   import { directRow, type Ending, writeGrant } from "./grants.ts";
-  import { membersQuery, type ObjectGrants, objectRef, VERBS, verbWord } from "./model.ts";
+  import { membersQuery, type ObjectGrants, objectRef, objectWord, VERBS, verbWord } from "./model.ts";
 
   let {
     open = $bindable(false),
@@ -88,7 +88,7 @@
 
 <FormDialog
   bind:open
-  title={person ? m.giveTo({ name: person.name }) : m.giveTitle({ object })}
+  title={person ? m.giveTo({ name: person.name }) : m.giveTitle({ object: objectWord(object) })}
   action={give.isPending ? m.giving() : m.give()}
   busy={give.isPending || !members.isSuccess}
   onsubmit={submit}
@@ -147,7 +147,7 @@
         {/snippet}
       </Field>
     {:else if person}
-      <p class="muted">{m.explainOn()} <span class="mono">{object}</span></p>
+      <p class="muted">{m.explainOn()} <span class="mono">{objectWord(object)}</span></p>
     {/if}
     {#if verb !== "MANAGE"}<EndField bind:this={end} help={m.endHelpGrant} />{/if}
   {/if}

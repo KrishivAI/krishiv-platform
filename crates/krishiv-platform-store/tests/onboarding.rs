@@ -8,7 +8,10 @@ use std::error::Error;
 
 use jiff::Timestamp;
 use krishiv_platform_store::install::init_identity;
-use krishiv_platform_store::onboarding::{OnboardingState, StepName, onboarding_state, setup_done};
+use krishiv_platform_store::onboarding::{
+    self as steps, OnboardingState, PersonStep, Sample, SampleState, StepName, onboarding_state,
+    setup_done,
+};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
@@ -400,5 +403,158 @@ async fn setup_is_done_only_once_the_installs_organization_row_exists() -> TestR
         .await?;
     tx.commit().await?;
     assert!(!setup_done(&db.store).await?, "a deleted organization");
+    Ok(())
+}
+
+/// The workspace's sample as the setup page reads it.
+async fn read_sample(store: &Store, (org, ws): (Uuid, Uuid)) -> Result<Sample, Box<dyn Error>> {
+    let mut tx = store.workspace(org, ws).await?;
+    let sample = steps::sample(&mut tx).await?;
+    tx.rollback().await?;
+    Ok(sample)
+}
+
+#[tokio::test]
+async fn the_sample_names_its_operation_only_while_it_runs_or_after_it_failed() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, a, b) = organization(&db.store).await?;
+    let absent = Sample {
+        state: SampleState::Absent,
+        operation: None,
+    };
+    assert_eq!(read_sample(&db.store, (org, a)).await?, absent);
+    for (written, read) in [
+        ("installing", SampleState::Installing),
+        ("failed", SampleState::Failed),
+    ] {
+        sample(&db.store, (org, a), written).await?;
+        let s = read_sample(&db.store, (org, a)).await?;
+        assert_eq!(s.state, read);
+        assert!(s.operation.is_some(), "{written} names its operation");
+    }
+    sample(&db.store, (org, a), "installed").await?;
+    assert_eq!(
+        read_sample(&db.store, (org, a)).await?,
+        Sample {
+            state: SampleState::Installed,
+            operation: None
+        }
+    );
+    assert_eq!(
+        read_sample(&db.store, (org, b)).await?,
+        absent,
+        "another workspace's"
+    );
+
+    // Every table dropped: absent, so the page offers the install again.
+    let mut tx = db.store.workspace(org, a).await?;
+    sqlx::query("UPDATE objects SET deleted_at = now(), purge_after = now()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(read_sample(&db.store, (org, a)).await?, absent);
+    Ok(())
+}
+
+#[tokio::test]
+async fn hiding_the_setup_page_is_one_members_and_can_be_undone() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, a, b) = organization(&db.store).await?;
+    let (me, other, outsider) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    for who in [me, other, outsider] {
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com')",
+        )
+        .bind(org)
+        .bind(who)
+        .bind(who.to_string())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    for (ws, who) in [(a, me), (a, other), (b, me)] {
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             VALUES ($1, $2, $3, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(who)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+
+    let mut tx = db.store.workspace(org, a).await?;
+    assert!(!steps::dismissed(&mut tx, me).await?);
+    assert!(steps::dismiss(&mut tx, me).await?);
+    assert!(steps::dismiss(&mut tx, me).await?, "twice is no error");
+    assert!(steps::dismissed(&mut tx, me).await?);
+    assert!(!steps::dismissed(&mut tx, other).await?, "one person's");
+    assert!(
+        !steps::dismiss(&mut tx, outsider).await?,
+        "who is no member of the workspace has nothing to keep it on"
+    );
+    assert!(!steps::dismissed(&mut tx, outsider).await?);
+    tx.commit().await?;
+
+    let mut tx = db.store.workspace(org, b).await?;
+    assert!(!steps::dismissed(&mut tx, me).await?, "one workspace's");
+    tx.rollback().await?;
+
+    let mut tx = db.store.workspace(org, a).await?;
+    steps::restore(&mut tx, me).await?;
+    assert!(!steps::dismissed(&mut tx, me).await?);
+    steps::restore(&mut tx, me).await?;
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_step_turns_at_a_persons_first_record_only() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, a, _) = organization(&db.store).await?;
+    let ws = (org, a);
+    record(&db.store, ws, OTHER, "mcp_token.issue", "allowed", None).await?;
+    record(&db.store, ws, ME, "mcp_token.issue", "denied", None).await?;
+    record(
+        &db.store,
+        ws,
+        ME,
+        "mcp_statement.run",
+        "allowed",
+        Some("cancelled"),
+    )
+    .await?;
+    let mut tx = db.store.workspace(org, a).await?;
+    for step in [PersonStep::McpConnected, PersonStep::FirstQuery] {
+        assert!(steps::turns_done(&mut tx, ME, step).await?, "{step:?}");
+    }
+    assert!(!steps::turns_done(&mut tx, OTHER, PersonStep::McpConnected).await?);
+    tx.rollback().await?;
+
+    record(&db.store, ws, ME, "mcp_token.issue", "allowed", None).await?;
+    let mut tx = db.store.workspace(org, a).await?;
+    assert!(!steps::turns_done(&mut tx, ME, PersonStep::McpConnected).await?);
+    assert!(
+        steps::turns_done(&mut tx, ME, PersonStep::FirstQuery).await?,
+        "one step's record does not turn the other"
+    );
+    tx.rollback().await?;
+    record(
+        &db.store,
+        ws,
+        ME,
+        "mcp_statement.run",
+        "allowed",
+        Some("finished"),
+    )
+    .await?;
+    let mut tx = db.store.workspace(org, a).await?;
+    assert!(!steps::turns_done(&mut tx, ME, PersonStep::FirstQuery).await?);
+    tx.rollback().await?;
     Ok(())
 }

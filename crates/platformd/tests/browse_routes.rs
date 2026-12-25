@@ -1304,7 +1304,7 @@ async fn a_functions_signature_takes_run_and_its_body_manage() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_list_goes_on_past_more_hidden_rows_than_one_page_reads() -> TestResult {
+async fn a_list_finds_what_lies_behind_ten_thousand_hidden_rows() -> TestResult {
     let w = world().await?;
     w.run(
         "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \

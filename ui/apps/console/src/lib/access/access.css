@@ -119,3 +119,11 @@
   padding: 0;
   list-style: none;
 }
+/* A warning about a grant and the button that answers it. */
+.a-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  min-width: 0;
+}

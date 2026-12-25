@@ -17,7 +17,6 @@
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as rq from "#lib/i18n/gen/requests.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import AreaHead from "#lib/frame/AreaHead.svelte";
   import { waitingCount } from "#lib/requests/list.ts";
@@ -90,14 +89,14 @@
 </script>
 
 <svelte:head>
-  <title>{caps.isSuccess && !mayOpen ? st.notFoundTitle() : title} · {frame.productName()}</title>
+  <title>{caps.isSuccess && !mayOpen ? frame.notFoundTitle() : title} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
   {#if caps.isPending}
     <Loading lines={5} />
   {:else if !mayOpen}
-    <div class="k-page-head"><h1>{st.notFoundTitle()}</h1></div>
-    <Empty title={st.notFoundTitle()} body={st.notFoundBody()} icon="shield">
+    <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}

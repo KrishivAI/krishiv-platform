@@ -524,6 +524,13 @@ class CatalogItem(TypedDict):
     version: Required[int]
 
 
+class CauseCount(TypedDict):
+    """How many failures had a cause."""
+
+    cause: Required[str]
+    count: Required[int]
+
+
 class Certification(TypedDict):
     """The certification of one object."""
 
@@ -997,6 +1004,20 @@ class CostTags(TypedDict):
     built_in: Required[list[str]]
     keys: Required[list["CostTagKey"]]
     version: Required[int]
+
+
+class CoverageWeek(TypedDict):
+    """One week's failures."""
+
+    causes: Required[list["CauseCount"]]
+    current: Required[bool]
+    ends_at: Required[str]
+    explained: Required[int]
+    failures: Required[int]
+    partly_kept: Required[bool]
+    starts_at: Required[str]
+    undiagnosed: Required[int]
+    unexplained: Required[int]
 
 
 class CreateAgent(TypedDict):
@@ -2192,6 +2213,33 @@ class OidcProviderPatch(TypedDict):
     owns_email_domains: NotRequired[bool]
 
 
+class Onboarding(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/onboarding`."""
+
+    dismissed: Required[bool]
+    sample: Required["OnboardingSample"]
+    steps: Required[list["OnboardingStep"]]
+    workspace_id: Required[str]
+
+
+class OnboardingSample(TypedDict):
+    """The workspace's sample."""
+
+    operation: Required[Union[str, None]]
+    state: Required["OnboardingSampleState"]
+
+
+OnboardingStep = TypedDict(
+    "OnboardingStep",
+    {
+        "at": "Required[Union[str, None]]",
+        "done": "Required[bool]",
+        "from": "Required[str]",
+        "step": "Required[\"OnboardingStepName\"]",
+    },
+)
+
+
 class OneUseCode(TypedDict):
     """A one-use code shown once to the admin: an invitation or a reset."""
 
@@ -2772,6 +2820,15 @@ class Roles(TypedDict):
     """The body of `PUT …/role-bindings/{principal}`."""
 
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
+
+
+class RuleCoverage(TypedDict):
+    """How many failures the rules explained, by week."""
+
+    checked_at: Required[str]
+    kept_days: NotRequired[Union[int, None]]
+    unexplained_classes: Required[list["FailureCount"]]
+    weeks: Required[list["CoverageWeek"]]
 
 
 class Run(TypedDict):
@@ -3663,6 +3720,10 @@ OidcProviderId: TypeAlias = str
 
 OnNoData: TypeAlias = Literal["no_data", "ok", "triggered"]
 
+OnboardingSampleState: TypeAlias = Union[Literal["absent", "installing", "installed", "failed"], str]
+
+OnboardingStepName: TypeAlias = Union[Literal["installed", "organization", "mcp_connected", "data_connected", "first_query"], str]
+
 OperationId: TypeAlias = str
 
 OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
@@ -3838,6 +3899,7 @@ __all__ = [
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
+    "CauseCount",
     "Certification",
     "CertificationBody",
     "CertificationPage",
@@ -3893,6 +3955,7 @@ __all__ = [
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
+    "CoverageWeek",
     "CreateAgent",
     "CreateAlert",
     "CreateConnection",
@@ -4052,6 +4115,11 @@ __all__ = [
     "OidcProviderId",
     "OidcProviderPatch",
     "OnNoData",
+    "Onboarding",
+    "OnboardingSample",
+    "OnboardingSampleState",
+    "OnboardingStep",
+    "OnboardingStepName",
     "OneUseCode",
     "Operation",
     "OperationId",
@@ -4136,6 +4204,7 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "RuleCoverage",
     "Run",
     "RunBrief",
     "RunDashboard",
@@ -4350,6 +4419,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
+    "dismiss_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:dismiss"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
     "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
@@ -4381,6 +4451,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_external_location": ("GET", "/api/v1/w/{ws}/external-locations/{xlc}"),
+    "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
@@ -4393,6 +4464,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
+    "get_onboarding": ("GET", "/api/v1/w/{ws}/onboarding"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
@@ -4537,6 +4609,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
     "restore_file": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore"),
+    "restore_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:restore"),
     "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),

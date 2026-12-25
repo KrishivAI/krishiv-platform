@@ -29,18 +29,18 @@ const plus = (page: Page) => page.getByRole("button", { name: "New", exact: true
 test("the menu holds its groups, and says how many requests wait", async ({ page }) => {
   await open(page);
   await expect(menu(page).getByRole("link")).toHaveText([
-    /^Home$/,
-    /^Catalog$/,
-    /^SQL$/,
-    /^Dashboards$/,
-    /^Activity$/,
-    /^Computes$/,
-    /^Access/,
-    /^Usage$/,
-    /^Audit$/,
-    /^Settings$/,
+    "Home",
+    "Catalog",
+    "SQL",
+    "Dashboards",
+    "Activity",
+    "Computes",
+    "Access 2",
+    "Usage",
+    "Audit",
+    "Settings",
   ]);
-  await expect(menu(page).getByRole("link", { name: "Access, 2 waiting" })).toBeVisible();
+  await expect(menu(page).getByRole("link", { name: "Access, 2 requests waiting" })).toBeVisible();
 });
 
 test("Activity opens its first page, and the entry stays marked on each of its tabs", async ({ page }) => {

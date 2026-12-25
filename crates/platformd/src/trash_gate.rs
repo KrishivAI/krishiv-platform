@@ -259,7 +259,8 @@ impl TrashRights for Rights {
             Children::Only {
                 kinds: whole,
                 ids,
-                owner: self.read.subject.id,
+                // What an agent owns gives it nothing (rule 8 of the decision), so those rows are not read.
+                owner: (!self.read.subject.agent).then_some(self.read.subject.id),
             }
         } else {
             Children::None
@@ -332,7 +333,7 @@ mod tests {
         Children::Only {
             kinds,
             ids,
-            owner: Uuid::from_u128(1),
+            owner: Some(Uuid::from_u128(1)),
         }
     }
 
@@ -371,6 +372,27 @@ mod tests {
             ]
         });
         assert_eq!(manages.children(&path, false, &VIEWS), Children::All);
+    }
+
+    #[test]
+    fn a_list_for_an_agent_does_not_read_what_it_owns() {
+        let view = Uuid::from_u128(6);
+        let (mut agent, path) = rights(|_, schema| {
+            vec![
+                (NodeKind::Schema, schema, Verb::Use),
+                (NodeKind::View, view, Verb::Read),
+            ]
+        });
+        agent.read.subject.agent = true;
+        agent.read.subject.person = false;
+        assert_eq!(
+            agent.children(&path, false, &VIEWS),
+            Children::Only {
+                kinds: vec![],
+                ids: vec![view],
+                owner: None,
+            }
+        );
     }
 
     #[test]
