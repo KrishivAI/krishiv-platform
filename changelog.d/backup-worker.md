@@ -8,5 +8,5 @@
   is deleted, and only backups with a valid signature count, so a break-in at the console or the API cannot make the
   worker delete backups. The worker keeps the time of the change in its own folder, which
   `KRISHIV_BACKUP_STATE_DIR` names.
-- Changed: the platformd image holds `pg_dump` 16 (about 5 MB compressed).
+- Changed: the platformd image holds `pg_dump` and `pg_restore` 16 (about 5 MB compressed).
 - Upgrade: a migration lets the backup worker write its own records to the install's audit log.
