@@ -3,8 +3,9 @@
 //! The TLS versions of the outbound client: 1.3 only, and 1.2 as well in the configuration for the listed endpoints.
 
 use std::error::Error;
-use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::{fs, io};
 
 use krishiv_platform_outbound::client::{tls_config, tls_config_with_tls12};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
@@ -78,5 +79,56 @@ async fn a_listed_endpoint_may_have_tls_1_2_only() -> TestResult {
     assert_eq!(version, Some(ProtocolVersion::TLSv1_2));
     let version = agreed(tls_config_with_tls12(roots()?)?, &[&TLS13, &TLS12]).await??;
     assert_eq!(version, Some(ProtocolVersion::TLSv1_3));
+    Ok(())
+}
+
+/// The product sources that may accept TLS 1.2, relative to `crates/`: the definitions and one file for each kind of
+/// endpoint in the list on `tls_config_with_tls12`.
+const TLS12_SOURCES: [&str; 4] = [
+    "krishiv-platform-identity/src/exchange_keys.rs",
+    "krishiv-platform-identity/src/oidc_client.rs",
+    "krishiv-platform-outbound/src/client.rs",
+    "platformd/src/s3_transport.rs",
+];
+
+/// Adds every `.rs` file under `dir` to `out`.
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            rust_files(&path, out)?;
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// A new caller of the TLS 1.2 configuration fails here until it is added to [`TLS12_SOURCES`] and to the list on
+/// `tls_config_with_tls12`; a listed file that stopped using it fails too.
+#[test]
+fn only_the_listed_sources_accept_tls_1_2() -> TestResult {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("the crate has no parent folder")?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(crates)? {
+        let src = entry?.path().join("src");
+        if src.is_dir() {
+            rust_files(&src, &mut files)?;
+        }
+    }
+    let mut found = Vec::new();
+    for file in files {
+        let uses = fs::read_to_string(&file)?
+            .lines()
+            .any(|l| !l.trim_start().starts_with("//") && l.contains("with_tls12"));
+        if uses {
+            let name = file.strip_prefix(crates)?.to_string_lossy();
+            found.push(name.replace('\\', "/"));
+        }
+    }
+    found.sort();
+    assert_eq!(found, TLS12_SOURCES);
     Ok(())
 }

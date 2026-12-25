@@ -243,7 +243,8 @@ and `gates-ready` does not ask for it; their review is the normal one. The list 
   ```
 
   The first line may be `Reviewed-by: Fable` instead, alone on its line. The second line is the whole line (`Diff
-  review passed (<full head sha>)` is accepted too). The full review stays in the internal review file; the comment carries its verdict. A new push needs a new record, with one exception:
+  review passed (<full head sha>)` is accepted too). The full review stays in the internal review file; the comment
+  carries its verdict. A new push needs a new record, with one exception:
 - **Carry-over across a clean merge of the base:** a pass of an earlier commit R also covers the head when the head is
   only merges of the base branch away from R: each commit from R to the head (first parents) is a two-parent merge
   whose second parent is on the base, git resolved each one alone (`git show --remerge-diff` is empty, so no conflict

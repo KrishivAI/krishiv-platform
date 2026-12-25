@@ -130,11 +130,18 @@ pub(crate) fn names_head(body: &str, head: &str) -> bool {
             .any(|t| is_head(t, head))
 }
 
+/// The first line of `body` that is exactly one of [`REVIEWER_LINES`], trimmed.
+pub(crate) fn reviewer_line(body: &str) -> Option<&str> {
+    body.lines()
+        .map(str::trim)
+        .find(|l| REVIEWER_LINES.contains(l))
+}
+
 /// Whether `body` is a passed diff review of `head`: a line that is exactly one of [`REVIEWER_LINES`], and a line that
 /// is, trimmed and in any case, `diff review passed at <head>` or `diff review passed (<head>)`, with an optional
 /// final `.`.
 pub(crate) fn passes(body: &str, head: &str) -> bool {
-    let reviewer = body.lines().any(|l| REVIEWER_LINES.contains(&l.trim()));
+    let reviewer = reviewer_line(body).is_some();
     let verdict = body.lines().any(|l| {
         let line = l.trim().trim_end_matches('.').to_ascii_lowercase();
         line.strip_prefix(VERDICT).is_some_and(|rest| {
