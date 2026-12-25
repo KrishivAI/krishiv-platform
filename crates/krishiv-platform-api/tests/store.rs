@@ -613,7 +613,7 @@ async fn the_authentication_layer_answers_inside_the_frame() -> TestResult {
         } else {
             HttpError(ApiError::new(
                 ErrorCode::Unauthenticated,
-                "The request has no valid credential.",
+                "Sign in to continue.",
             ))
             .into_response()
         }

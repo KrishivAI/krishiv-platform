@@ -148,7 +148,7 @@ test("one call makes the first person, then a passkey and Home, each page naming
   });
   // The server's ten codes are not shown: nothing in 0.1 takes them.
   await expect(page).toHaveURL(/\/w\/acme$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   // What the old install's sign-in left here is forgotten: Home may open the setup page again.
   expect(await page.evaluate(() => localStorage.getItem("krishiv.setupShown"))).toBeNull();
 });
@@ -449,8 +449,8 @@ test("a recovery link with an address someone has says so, and a used one names 
       json: {
         error: {
           code: "conflict",
-          message: "The address is already a person's.",
-          hint: "Sign in as that person, or use another address.",
+          message: "Someone already uses this email address.",
+          hint: "Sign in with it, or use another address.",
           support_id: "stub-409",
         },
       },

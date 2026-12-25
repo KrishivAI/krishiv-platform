@@ -761,6 +761,31 @@ async fn each_outcome_is_one_record_and_only_success_is_finished() -> TestResult
             ),
         ]
     );
+
+    // Only the first finished statement turned the setup step: a second one appends no event.
+    audit
+        .record(StatementRecord {
+            org_id: request.org_id.clone(),
+            workspace_id: request.workspace_id.clone(),
+            principal: request.principal.clone(),
+            client_id: request.client_id.clone(),
+            jti: request.jti.clone(),
+            compute_id: Some(f.compute.to_string()),
+            query_id: None,
+            outcome: StatementOutcome::Succeeded,
+            reason_class: None,
+            chain: None,
+        })
+        .await?;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE type = 'onboarding.changed' AND subject_id = $1",
+    )
+    .bind(f.person)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(events, 1);
     Ok(())
 }
 
@@ -913,6 +938,8 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         forwarded: None,
         programs_socket: Some(socket.to_owned()),
         compute_internal: None,
+        programs_tls: None,
+        sandboxes: None,
         authority_dir: None,
         computes: None,
         storage_root: None,

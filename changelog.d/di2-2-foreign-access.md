@@ -1,0 +1,1 @@
+- Added: the `CREATE FOREIGN CATALOG` privilege on a connection is defined. Granting it needs connections, which are not served yet.

@@ -7,7 +7,7 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
+import { ME, nextPoll, type Overrides, runningClock, stubApi, WORKSPACE, WORKSPACES, WS_MEMBERS } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
@@ -26,6 +26,8 @@ test("the menu shows only what the capability report names and this build has a 
     "Settings",
   ]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  // The switcher cuts a long name; its title holds the whole one.
+  await expect(page.locator(".k-switch .lbl").first()).toHaveAttribute("title", "acme");
   await page.getByRole("button", { name: "New" }).click();
   await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
 });
@@ -35,10 +37,69 @@ test("/ opens the workspace used last", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
   await page.goto("/");
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   await expect
     .poll(() => stubs.sent.map((s) => s.path))
     .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
+});
+
+test.describe("/ and workspaces that cannot be opened yet", () => {
+  const LIST = "GET /api/v1/org/workspaces";
+  const RETRY = `/api/v1/org/workspaces/${WORKSPACE.id}:retry`;
+  const [acme, beta] = WORKSPACES.items;
+  const CREATING = { json: { items: [{ ...acme, state: "creating" }] } };
+  const MEMBER: Overrides = { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } };
+
+  test("a workspace that is ready is opened, not the one used last that is still being created", async ({ page }) => {
+    await stubApi(page, { [LIST]: { json: { items: [{ ...acme, state: "creating" }, beta] } } });
+    await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "acme"));
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/w\/beta$/);
+  });
+
+  test("the only one is waited for and opened once it is ready", async ({ page }) => {
+    await runningClock(page);
+    const overrides: Overrides = { ...MEMBER, [LIST]: CREATING };
+    await stubApi(page, overrides);
+    await page.goto("/");
+    await expect(page.getByText("acme is still being created")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Start again" })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    overrides[LIST] = { json: { items: [acme] } };
+    await nextPoll(page);
+    await expect(page).toHaveURL(/\/w\/acme$/);
+  });
+
+  test("an organization admin starts the creation again, and is told when it is still running", async ({ page }) => {
+    const overrides: Overrides = {
+      [LIST]: CREATING,
+      [`POST ${RETRY}`]: {
+        status: 409,
+        json: { error: { code: "not_ready", message: "The workspace is still being created.", request_id: "r" } },
+      },
+    };
+    const stubs = await stubApi(page, overrides);
+    await page.goto("/");
+    const again = page.getByRole("button", { name: "Start again" });
+    await again.click();
+    await expect(page.getByRole("status")).toHaveText("The creation is still running. Wait a little longer.");
+    overrides[`POST ${RETRY}`] = { status: 202, json: { operation_id: "op_01jde6x3rgf8xsrbaebxn7q37z" } };
+    await again.click();
+    await expect(page.getByRole("status")).toHaveText("Started again.");
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path === RETRY)).toHaveLength(2);
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+
+  test("with none, an organization admin is sent to Workspaces and a member to their admin", async ({ page }) => {
+    const overrides: Overrides = { [LIST]: { json: { items: [] } } };
+    await stubApi(page, overrides);
+    await page.goto("/");
+    await expect(page.getByRole("link", { name: "Open Workspaces" })).toHaveAttribute("href", "/org/workspaces");
+    Object.assign(overrides, MEMBER);
+    await page.reload();
+    await expect(page.getByText("Ask your Krishiv admin to add you to one.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open Workspaces" })).toHaveCount(0);
+  });
 });
 
 test("a workspace the person cannot see is not found", async ({ page }) => {
@@ -238,13 +299,13 @@ test.describe("palette", () => {
     const top = await page.getByRole("banner").boundingBox();
     const said = await main.getByRole("heading", NOT_LOADED).boundingBox();
     expect(said?.y ?? 0).toBeGreaterThanOrEqual((top?.y ?? 0) + (top?.height ?? Infinity));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
     await main.getByRole("button", { name: "Reload" }).click();
     await expect(main.getByRole("heading", NOT_LOADED)).toHaveCount(0);
     // The page is back: before that, nothing listens for the key.
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search and commands" });
     await expect(palette.getByRole("combobox")).toBeFocused();
@@ -256,7 +317,7 @@ test.describe("palette", () => {
     await page.goto("/w/acme/computes");
     await stubs.settled();
     await page.goto("/w/acme");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
@@ -358,7 +419,7 @@ test.describe("what the palette lists in a workspace", () => {
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
     await page.goBack();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect.poll(() => chunks.refused).toBeGreaterThan(0);
@@ -559,9 +620,32 @@ async function replaceRelease(page: Page, fixed: boolean) {
   return documents;
 }
 
+test("resting the pointer on a link whose page is missing leaves the open page as it is", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const documents: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
+  });
+  chunks.failing = true;
+  const link = page.getByRole("main").getByRole("link", { name: "New query" });
+  await link.hover();
+  await expect.poll(() => chunks.refused).toBeGreaterThan(0);
+  await stubs.idle();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  expect(documents).toEqual([]);
+  // The new files are there: the click asks for them again and opens the page.
+  chunks.failing = false;
+  await link.click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Something went wrong");
+});
+
 test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
   const documents = await replaceRelease(page, true);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm krishiv login");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
   expect(documents).toEqual(["/device"]);
 });
 
@@ -580,7 +664,7 @@ test("a chunk still missing after that one load shows the error page, with no de
 });
 
 // A server that does not serve the capability report or a page's read (it answers 404): the workspace list decides
-// whether the workspace exists, and a read it does not serve says "coming in a later release", never "Not found".
+// whether the workspace exists, and a read it does not serve says "Not available yet", never "Not found".
 const NOT_SERVED = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } };
 
 test("a listed workspace whose capability read answers 404 shows the frame with the whole menu", async ({ page }) => {
@@ -598,19 +682,40 @@ test("a workspace the list does not name is still Not found when its capability 
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({ timeout: 15_000 });
 });
 
-test("a page read the server does not serve says it is coming in a later release", async ({ page }) => {
+test("a page read the server does not serve says it is not available yet, with a way back", async ({ page }) => {
   await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED,
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": NOT_SERVED,
   });
   await page.goto("/w/acme/access");
-  await expect(page.getByText("Coming in a later release").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Not available yet", { exact: true }).first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
+  const state = page.getByRole("alert").filter({ hasText: "Not available yet" }).first();
+  await expect(state.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(state.getByRole("link", { name: "Go to the start page" })).toBeVisible();
 });
 
-test("organization and /me reads the server does not serve say coming in a later release (rc.1 audit)", async ({
-  page,
-}) => {
+test("a read that got no answer says to check the connection; a long wait is in minutes", async ({ page }) => {
+  await stubApi(page);
+  await page.route(/\/api\/v1\/org\/teams/, (route) => route.abort());
+  await page.goto("/org/teams");
+  const state = page.getByRole("alert").filter({ hasText: "Something went wrong" });
+  await expect(state).toContainText("This could not load. Check your connection, then try again.", { timeout: 30_000 });
+  await expect(state.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.route(/\/api\/v1\/org\/people/, (route) =>
+    route.fulfill({
+      status: 429,
+      headers: { "Retry-After": "600" },
+      json: { error: { code: "rate_limited", class: "KRISHIV_RATE_LIMITED", message: "Too many requests." } },
+    }),
+  );
+  await page.goto("/org/people");
+  const limited = page.getByRole("alert").filter({ hasText: "Too many requests" });
+  await expect(limited).toContainText("Try again in 10 minutes.", { timeout: 30_000 });
+  await expect(limited).not.toContainText("KRISHIV_RATE_LIMITED");
+});
+
+test("organization and /me reads the server does not serve say not available yet (rc.1 audit)", async ({ page }) => {
   await stubApi(page, {
     "GET /api/v1/org/people": NOT_SERVED,
     "GET /api/v1/org/teams": NOT_SERVED,
@@ -644,7 +749,7 @@ test("organization and /me reads the server does not serve say coming in a later
     "/me",
   ]) {
     await page.goto(path);
-    await expect(page.getByText("Coming in a later release").first(), path).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Not available yet", { exact: true }).first(), path).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Something went wrong"), path).toHaveCount(0);
   }
 });
@@ -657,7 +762,7 @@ test("no page asks for an events stream, and none says it is reconnecting", asyn
   await expect(page.getByText(/Reconnecting/)).toHaveCount(0);
 });
 
-test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {
+test("an action that answers 404 keeps its own words, not the not-available-yet text", async ({ page }) => {
   await stubApi(page, {
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]:
       NOT_SERVED,
@@ -665,7 +770,7 @@ test("an action that answers 404 keeps its own words, not the later-release text
   await page.goto("/w/acme/access");
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("viewer", { timeout: 15_000 });
   await expect(page.getByText(/The role of data-eng was not changed/)).toBeVisible();
-  await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+  await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);
 });
 
 test("Access, Settings and Queries render and ask the server for themselves when the capability read answers 404", async ({
@@ -678,7 +783,7 @@ test("Access, Settings and Queries render and ask the server for themselves when
       timeout: 15_000,
     });
     await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
-    await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+    await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);
   }
 });
 

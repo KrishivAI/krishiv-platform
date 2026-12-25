@@ -86,12 +86,12 @@ use axum::http::HeaderValue;
 use events::product_events;
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::console::ConsoleError;
 use krishiv_platform_api::forwarded::Forwarded;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
-use krishiv_platform_api::internal::{PeerPrograms, Program};
+use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
 use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
@@ -100,8 +100,7 @@ use krishiv_platform_api::serve::{
 use krishiv_platform_api::system_health::system_health_entries;
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, FrameConfig, Listener, Metrics, MountError, RouteEntry, RouteProblem, RouteTable,
-    VERSION, frame_entries,
+    ApiRouter, FrameConfig, Metrics, RouteEntry, RouteTable, frame_entries,
 };
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::admission::Admission;
@@ -117,14 +116,13 @@ use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
-use krishiv_platform_identity::authority::{AuthorityError, StatementsCertificate};
+use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_jobs::logs::RunLogs;
-use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
-use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
-use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_mcp::internal::MCP_ROLE;
+use krishiv_platform_mcp::reads::McpReads;
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
@@ -137,7 +135,10 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
-use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_records::rule_coverage::{
+    RuleCoverageReport, mount_rule_coverage, rule_coverage_entries,
+};
+use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -147,9 +148,10 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use reports::{log_diagnoses_failure, memory_of_size};
+use reports::{log_diagnoses_failure, memory_of_size, records_totals};
 use routes::identity_entries;
 use sizes::{size_cores, size_rates};
+use storage::ManagedStorage;
 
 mod events;
 mod listeners;
@@ -157,11 +159,12 @@ mod parts;
 mod reports;
 mod routes;
 mod sizes;
+mod storage;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
     api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
-    managed_storage, proposal_routes, with_console,
+    proposal_routes, with_console,
 };
 
 use crate::access_check::SessionAccess;
@@ -176,7 +179,7 @@ use krishiv_platform_catalog::branches::cleanup::BranchCleanup;
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::branches::strays::StrayRefs;
 use krishiv_platform_catalog::samples::route::Samples;
-use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::samples::sweep::sweep;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
@@ -191,19 +194,25 @@ use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
-use crate::mcp_proposals::StoreProposals;
 use crate::mcp_reads::StoreReads;
-use crate::mcp_statements;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
+use crate::programs_tls::{ProgramsTls, ProgramsTlsConfig};
+use crate::sandbox_loop::{self, LocalSandboxSettings};
 use crate::settings_file::{JobSettings, Settings};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
 use crate::view_lineage::ViewLineage;
 use crate::volume_files::{self, VolumeCopies, VolumeStore};
 use crate::webhook_routes;
+use programs::programs_router;
+
+pub use error::ServeError;
+
+mod error;
+mod programs;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -241,6 +250,15 @@ pub const LISTEN_PROGRAMS: &str = "KRISHIV_LISTEN_PROGRAMS";
 /// loopback address only ([`check_compute_internal`]): the listener is plain HTTP until it presents TA4.20's
 /// server certificate.
 pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
+/// The program-internal TLS listener's address ([`crate::programs_tls`]); unset or empty: no such listener. Any
+/// address but an IPv4-mapped one or one another listener has; needs [`AUTHORITY_DIR`].
+pub const LISTEN_PROGRAMS_TLS: &str = "KRISHIV_LISTEN_PROGRAMS_TLS";
+/// The program TLS listener's server-certificate names: comma-separated DNS names, at least one.
+pub const LISTEN_PROGRAMS_TLS_NAMES: &str = "KRISHIV_LISTEN_PROGRAMS_TLS_NAMES";
+/// An absolute path `platformd` writes the install root's PEM to (mode 0444, by a rename) each time it reads or
+/// makes the install authority, for the router to trust the program TLS listener with; optional, and only with
+/// [`LISTEN_PROGRAMS_TLS`].
+pub const INSTALL_ROOT_FILE: &str = "KRISHIV_INSTALL_ROOT_FILE";
 /// The install authority's directory (`computes.md` section 6.8), under `platformd`'s data directory and
 /// readable by its user only; optional (unset or empty: no authority, and no program certificate for the engine
 /// calls). The first start or first use after `init` that finds no authority and no record of one makes it, with
@@ -306,104 +324,10 @@ const fn parse_u32(text: &str) -> u32 {
     value
 }
 
-/// Why `serve` could not start or stopped.
-#[derive(Debug, thiserror::Error)]
-pub enum ServeError {
-    /// A setting is missing or malformed; the message names the variable, never a URL.
-    #[error("{0}")]
-    Config(String),
-    /// The store refused a role or could not be reached.
-    #[error("the store: {0}")]
-    Store(#[from] StoreError),
-    /// The stored name keys were made by another fold version: names would be found and compared wrongly.
-    #[error("the name keys: {0}")]
-    Names(#[from] FoldVersionError),
-    /// The start's sweep of stopped sample installs failed (the store, not a setting).
-    #[error("the samples sweep: {0}")]
-    Sweep(#[from] SweepError),
-    /// The route table is inconsistent.
-    #[error("the route table: {0:?}")]
-    Table(Vec<RouteProblem>),
-    /// A router could not be built.
-    #[error("the router: {0}")]
-    Router(#[from] MountError),
-    /// The console's files are not a whole build.
-    #[error("the console: {0}")]
-    Console(#[from] ConsoleError),
-    /// An address could not be bound.
-    #[error("bind {addr}: {source}")]
-    Bind {
-        /// The address.
-        addr: SocketAddr,
-        /// The bind's error.
-        source: io::Error,
-    },
-    /// The program-internal socket could not be bound.
-    #[error("bind {}: {source}", .path.display())]
-    BindSocket {
-        /// The socket's path.
-        path: PathBuf,
-        /// The bind's error.
-        source: io::Error,
-    },
-    /// The schema is not one this release may run on, or has no compatibility row.
-    #[error("this binary is release {release}; the schema {}", describe(*.schema))]
-    Schema {
-        /// This binary's release.
-        release: Release,
-        /// The schema's compatibility row, `None` when the schema has none (not migrated).
-        schema: Option<SchemaCompat>,
-    },
-    /// A database step of the start did not finish within [`START_STEP_TIMEOUT`].
-    #[error("{0} did not finish within {START_STEP_TIMEOUT:?}")]
-    Timeout(&'static str),
-    /// A listener failed while serving, or ended before shutdown.
-    #[error("serve: {0}")]
-    Serve(io::Error),
-    /// The install authority could not be made or read ([`AUTHORITY_DIR`]); the start stops (never a new one).
-    #[error("{0}")]
-    Authority(#[from] AuthorityError),
-    /// The install authority is due for a renewal and this machine's clock is too far from the database's to sign it;
-    /// nothing was written.
-    #[error(
-        "this machine's clock is {} s from the database's; correct the one that is wrong",
-        .off.as_secs()
-    )]
-    AuthorityClock {
-        /// How far apart the two are.
-        off: Duration,
-    },
-    /// The install authority was renewed, but the renewal's record could not be written.
-    #[error("the certificates are renewed, their record is not written: {0}")]
-    AuthorityRecord(Box<ServeError>),
-    /// The directory holds another authority than the install recorded.
-    #[error("{}: {}: root {found}, recorded {recorded}", crate::install_authority::MISMATCH, dir.display())]
-    AuthorityMismatch {
-        /// The directory.
-        dir: PathBuf,
-        /// The recorded root fingerprint.
-        recorded: String,
-        /// The directory's root fingerprint.
-        found: String,
-    },
-}
-
-fn describe(schema: Option<SchemaCompat>) -> String {
-    schema.map_or_else(
-        || "has no compatibility row (not migrated)".to_owned(),
-        |s| {
-            format!(
-                "is release {} and admits releases from {}",
-                s.schema_release, s.oldest_release
-            )
-        },
-    )
-}
-
 /// What `serve` needs: the four roles' connections, the two addresses and the object store.
 ///
-/// The listener rule is checked by [`ServeConfig::from_vars`], which `platformd serve` goes through; a config
-/// built by hand, as in the tests, is not checked.
+/// The rule for the public and ops listeners is checked by [`ServeConfig::from_vars`], which `platformd serve` goes
+/// through; for a config built by hand, as in the tests, [`start`] checks the compute-internal rules only.
 #[derive(Clone)]
 pub struct ServeConfig {
     /// The application role.
@@ -431,10 +355,15 @@ pub struct ServeConfig {
     pub programs_socket: Option<PathBuf>,
     /// The compute-internal listener's address ([`LISTEN_COMPUTE_INTERNAL`]); `None`: no compute-internal listener.
     pub compute_internal: Option<SocketAddr>,
+    /// The program TLS listener ([`LISTEN_PROGRAMS_TLS`]); `None`: no such listener.
+    pub programs_tls: Option<ProgramsTlsConfig>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
+    /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
+    /// sandbox asked to start stays starting.
+    pub sandboxes: Option<LocalSandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -465,6 +394,7 @@ impl fmt::Debug for ServeConfig {
             .field("console_url", &self.console_url)
             .field("programs_socket", &self.programs_socket)
             .field("compute_internal", &self.compute_internal)
+            .field("programs_tls", &self.programs_tls)
             .field("authority_dir", &self.authority_dir)
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
@@ -499,6 +429,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
+        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -507,16 +438,37 @@ impl ServeConfig {
                 computes.selector()
             )));
         }
+        let listening = var(LISTEN_COMPUTE_INTERNAL).is_some_and(|a| !a.is_empty());
+        Computes::check_access_check(computes.as_ref(), listening)?;
         let published = published_on_loopback(&var)?;
+        let public = check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?;
+        let ops = check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?;
+        let compute_internal = match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
+            Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
+            None => None,
+        };
+        let mut others = vec![(LISTEN_PUBLIC, public), (LISTEN_OPS, ops)];
+        others.extend(compute_internal.map(|a| (LISTEN_COMPUTE_INTERNAL, a)));
+        let programs_tls = ProgramsTlsConfig::from_vars(&var, &others, authority_dir.is_some())?;
+        let object_store = ObjectStoreConfig::from_vars(&var)?;
+        let bad_root = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
+        let storage_root = var(STORAGE_ROOT)
+            .filter(|root| !root.is_empty())
+            .map(|root| StorageRoot::parse(&root))
+            .transpose()
+            .map_err(bad_root)?;
+        if let Some(root) = &storage_root {
+            root.check_store(object_store.as_ref()).map_err(bad_root)?;
+        }
         let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
             position: url(POSITION_URL_FILE)?,
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
-            public: check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?,
-            ops: check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?,
-            object_store: ObjectStoreConfig::from_vars(&var)?,
+            public,
+            ops,
+            object_store,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
                 .filter(|dir| !dir.is_empty())
@@ -526,17 +478,12 @@ impl ServeConfig {
             programs_socket: var(LISTEN_PROGRAMS)
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
-            compute_internal: match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
-                Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
-                None => None,
-            },
+            compute_internal,
+            programs_tls,
             authority_dir,
+            sandboxes,
             computes,
-            storage_root: var(STORAGE_ROOT)
-                .filter(|root| !root.is_empty())
-                .map(|root| StorageRoot::parse(&root))
-                .transpose()
-                .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+            storage_root,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
@@ -593,6 +540,8 @@ struct Ready {
     store: Store,
     /// The answers the public and ops listeners' frames counted.
     metrics: Arc<Metrics>,
+    /// What this process's records ingest counted.
+    records: Arc<IngestCounters>,
 }
 
 impl OpsProbe for Ready {
@@ -633,6 +582,8 @@ impl OpsProbe for Ready {
                     None
                 }
             };
+            self.metrics
+                .records_ingest(records_totals(self.records.snapshot()));
             self.metrics.render_with(queue)
         })
     }
@@ -661,11 +612,13 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
+    entries.extend(rule_coverage_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
@@ -738,6 +691,8 @@ pub struct Started {
     /// The platform's keys, which the compute-internal verifier and the MCP token check read: loaded while the
     /// process serves.
     keys: PlatformKeys,
+    /// The program TLS listener, its router (the socket's routes, callers proven by certificate) and its state.
+    programs_tls: Option<(TcpListener, Router, Arc<ProgramsTls>)>,
     ops_router: Router,
     pub(crate) public_router: Router,
     ready: Arc<Ready>,
@@ -755,6 +710,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
+    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
+    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -785,6 +742,13 @@ impl fmt::Debug for Started {
                     .compute_internal
                     .as_ref()
                     .and_then(|(l, _)| l.local_addr().ok()),
+            )
+            .field(
+                "programs_tls",
+                &self
+                    .programs_tls
+                    .as_ref()
+                    .and_then(|(l, _, _)| l.local_addr().ok()),
             )
             .finish_non_exhaustive()
     }
@@ -839,6 +803,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
     }
+    Computes::check_access_check(config.computes.as_ref(), config.compute_internal.is_some())?;
     // Before the store is written to: a wrong secrets directory stops the start with nothing changed.
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
@@ -865,11 +830,14 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
     let metrics = Arc::new(Metrics::new());
     let authority = config.authority_dir.as_ref().map(|dir| {
-        Arc::new(InstallAuthority::new(
-            store.clone(),
-            dir.clone(),
-            Arc::clone(&metrics),
-        ))
+        Arc::new(
+            InstallAuthority::new(store.clone(), dir.clone(), Arc::clone(&metrics)).with_root_file(
+                config
+                    .programs_tls
+                    .as_ref()
+                    .and_then(|tls| tls.root_file.clone()),
+            ),
+        )
     });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
@@ -896,10 +864,12 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
     });
 
+    let records = Arc::new(IngestCounters::default());
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
         store: store.clone(),
         metrics: Arc::clone(&metrics),
+        records: Arc::clone(&records),
     });
     let ops_table = RouteTable::new(ops_entries()).map_err(ServeError::Table)?;
     let ops_router = ops_router(
@@ -916,8 +886,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         volume_files::leave_out(&mut entries);
     }
     let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
-    // which the housekeeping loop's runner ends (see `Started::run`).
+    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
+    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
     let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
@@ -939,10 +909,15 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
     computes.metrics = Arc::clone(&metrics);
     computes.engine = authority
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
+    let sandbox_manager = config
+        .sandboxes
+        .clone()
+        .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
@@ -965,6 +940,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         recorder,
         ext,
     )?;
+    // The sandbox routes: one's own sandboxes, and every one of a workspace for its admin (see `sandboxes_mount`).
+    let router = krishiv_platform_sandboxes::sandbox_api::mount(router)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -983,6 +960,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         store.clone(),
         auth,
         computes.clone(),
+        sandboxes,
         Arc::clone(&engine),
         webhooks,
     );
@@ -1009,7 +987,11 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    let (kept_root, commits, bundle) = managed_storage(config)?;
+    let ManagedStorage {
+        commits,
+        bundle,
+        health: storage_health,
+    } = ManagedStorage::open(config, &store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work: Vec<Arc<dyn Work>> = vec![
@@ -1037,7 +1019,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         router,
         config,
         &store,
-        kept_root,
+        storage_health,
         authority.as_ref(),
         &samples,
         &browse,
@@ -1075,14 +1057,27 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         frame.clone(),
     )?;
     let keys = PlatformKeys::new();
-    let exchange_metrics = Arc::clone(&metrics);
-    let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
+    let install_id = install_id(&store).await?;
+    let own_uid = rustix::process::geteuid().as_raw();
+    let peers = PeerPrograms::new(
+        install_id,
+        [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
+    );
+    let tls_reads: Arc<dyn McpReads> = mcp_reads.clone();
+    let tls_metrics = Arc::clone(&metrics);
+    let program_routes = programs_router(
+        &store,
+        Arc::clone(&engine),
+        mcp_reads,
+        Arc::clone(&metrics),
+        Arc::new(peers),
+    )?;
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
         store.clone(),
         clock,
-        programs_router.clone(),
+        program_routes.clone(),
         frame,
     ) {
         Some(mcp) => public_router.merge(mcp),
@@ -1090,8 +1085,24 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     };
     let public_router = with_console(config, public_router)?;
 
+    let programs_tls_router = match (&config.programs_tls, &authority) {
+        (Some(_), Some(authority)) => Some(programs_router(
+            &store,
+            Arc::clone(&engine),
+            tls_reads,
+            tls_metrics,
+            Arc::new(CertPrograms::new(authority.install_id())),
+        )?),
+        (Some(_), None) => {
+            return Err(ServeError::Config(format!(
+                "{LISTEN_PROGRAMS_TLS} is set but {AUTHORITY_DIR} is not"
+            )));
+        }
+        (None, _) => None,
+    };
+
     // One records ingest for the members that post over HTTP and the collectors this process runs.
-    let ingest = IngestService::new(store.clone(), Arc::default());
+    let ingest = IngestService::new(store.clone(), records);
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
     let compute_internal = match config.compute_internal {
@@ -1101,18 +1112,34 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             log("compute_internal", &bound.to_string());
             let parts = compute_internal::Parts {
                 state: iceberg_state,
-                access: SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
+                access: SessionAccess::new(
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    authority.clone(),
+                    Arc::clone(&metrics),
+                ),
                 ingest: &ingest,
                 store: store.clone(),
                 keys: keys.clone(),
                 signer: signer.clone(),
                 assertions: &assertions,
-                metrics: exchange_metrics,
+                metrics,
             };
             let router = compute_internal::router_at(bound, parts)?;
             Some((listener, router))
         }
         None => None,
+    };
+    let programs_tls = match (&config.programs_tls, programs_tls_router) {
+        (Some(tls), Some(router)) => {
+            let listener = bind(tls.addr).await?;
+            log(
+                "programs_tls",
+                &listener.local_addr().unwrap_or(tls.addr).to_string(),
+            );
+            Some((listener, router, ProgramsTls::new(tls.names.clone())))
+        }
+        _ => None,
     };
     let programs = match &config.programs_socket {
         Some(path) => {
@@ -1122,7 +1149,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, programs_router, path.clone()))
+            Some((listener, program_routes, path.clone()))
         }
         None => None,
     };
@@ -1138,6 +1165,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         programs,
         compute_internal,
         keys,
+        programs_tls,
         ops_router,
         public_router,
         ready,
@@ -1147,8 +1175,12 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
-        storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        storage_folder: config
+            .storage_root
+            .as_ref()
+            .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         signer,
+        sandbox_manager,
         ingest,
         admission: config.admission,
         job_loops,
@@ -1179,8 +1211,8 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
-/// notebooks.
+/// Mounts a workspace's own pages: home, setup, health, queries, alert rules, audit, usage, budgets, dashboards,
+/// alerts and notebooks.
 fn workspace_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
@@ -1190,7 +1222,7 @@ fn workspace_routes(
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
-    let router = mount_home(router, &home)?;
+    let router = mount_onboarding(mount_home(router, &home)?, store)?;
     // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
     let health = Health::new(store.clone())
         .part(Arc::new(ComputesHealth))
@@ -1198,6 +1230,8 @@ fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // How many of its failures the diagnosis rules explained, by week (FD-2).
+    let router = mount_rule_coverage(router, &RuleCoverageReport::new(store.clone()))?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),
@@ -1246,46 +1280,14 @@ fn workspace_routes(
     Ok(router)
 }
 
-/// The program-internal router: the MCP statement and read routes over the store, their callers proven by their socket peer's
-/// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
-async fn programs_router(
-    store: &Store,
-    engine: Arc<dyn StatementEngine>,
-    reads: Arc<dyn McpReads>,
-    metrics: Arc<Metrics>,
-) -> Result<Router, ServeError> {
-    // The install's organization names the install; before `platformd init` there is none, and no token row exists
-    // either, so every statement is refused at the token check. Read once: a `serve` started before `init` keeps
-    // the nil id until a restart. No check of this socket's routes reads it (the object of both is
-    // `CheckedByHandler`); read it per request once a route here does.
-    let install_id = step("the install identity read", store.install_identity())
+/// The install's id: its organization's. Before `platformd init` there is none, and no token row exists either, so
+/// every statement is refused at the token check. Read once: a `serve` started before `init` keeps the nil id until a
+/// restart. No check of the program socket's routes reads it (the object of both is `CheckedByHandler`); read it per
+/// request once a route there does.
+async fn install_id(store: &Store) -> Result<Uuid, ServeError> {
+    Ok(step("the install identity read", store.install_identity())
         .await?
-        .map_or(Uuid::nil(), |identity| identity.org_id);
-    let own_uid = rustix::process::geteuid().as_raw();
-    let peers = PeerPrograms::new(
-        install_id,
-        [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
-    );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS])
-        .map_err(ServeError::Table)?;
-    Ok(
-        ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
-            .mount(&STATEMENTS, run_statement)?
-            .mount(&READS, run_read)?
-            .mount(&PROPOSALS, run_propose)?
-            .finish(
-                mcp_statements::backends(store, engine)
-                    .with_reads(reads)
-                    .with_proposals(Arc::new(StoreProposals::new(
-                        store.clone(),
-                        Arc::new(SystemClock),
-                    ))),
-                FrameConfig {
-                    metrics,
-                    ..FrameConfig::default()
-                },
-            )?,
-    )
+        .map_or(Uuid::nil(), |identity| identity.org_id))
 }
 
 async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
@@ -1319,6 +1321,17 @@ impl Started {
         self.compute_internal
             .as_ref()
             .map(|(l, _)| l.local_addr())
+            .transpose()
+    }
+
+    /// The program TLS listener's bound address; `None` when it is not served.
+    ///
+    /// # Errors
+    /// The socket's error.
+    pub fn programs_tls_addr(&self) -> io::Result<Option<SocketAddr>> {
+        self.programs_tls
+            .as_ref()
+            .map(|(l, _, _)| l.local_addr())
             .transpose()
     }
 
@@ -1476,6 +1489,29 @@ impl Started {
                 }
             }
         });
+        // Taken before the listener's task takes the listener.
+        let listener_names = self
+            .programs_tls
+            .as_ref()
+            .map(|(_, _, tls)| tls.names().clone())
+            .unwrap_or_default();
+        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's.
+        let mut programs_tls = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let served = self.programs_tls.zip(self.authority.clone());
+            let metrics = Arc::clone(&self.ready.metrics);
+            async move {
+                match served {
+                    Some(((listener, router, tls), authority)) => {
+                        tls.serve(listener, router, authority, metrics, stop).await
+                    }
+                    None => {
+                        stop.await;
+                        Ok(())
+                    }
+                }
+            }
+        });
         let compute_internal_addr = self
             .compute_internal
             .as_ref()
@@ -1535,6 +1571,15 @@ impl Started {
                 }
             }
         });
+        // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
+        let mut manager = sandbox_loop::spawn(
+            self.sandbox_manager,
+            self.authority.clone(),
+            self.store.clone(),
+            self.signer.clone(),
+            Arc::clone(&self.ready.metrics),
+            at(staged.clone(), 1),
+        );
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -1579,6 +1624,7 @@ impl Started {
                         admission,
                         metrics,
                         ingest,
+                        listener_names,
                         stop,
                     )
                     .await;
@@ -1606,6 +1652,7 @@ impl Started {
 
         let mut public_ended = None;
         let mut programs_ended = None;
+        let mut programs_tls_ended = None;
         let mut compute_internal_ended = None;
         let mut ops_ended = None;
         let mut loop_ended = None;
@@ -1613,6 +1660,7 @@ impl Started {
             () = shutdown => log("stopping", "shutdown"),
             ended = &mut public => public_ended = Some(ended),
             ended = &mut programs => programs_ended = Some(ended),
+            ended = &mut programs_tls => programs_tls_ended = Some(ended),
             ended = &mut compute_internal => compute_internal_ended = Some(ended),
             ended = &mut ops => ops_ended = Some(ended),
             ended = &mut housekeeping => loop_ended = Some(ended),
@@ -1621,6 +1669,8 @@ impl Started {
             Some("the public listener")
         } else if programs_ended.is_some() {
             Some("the program-internal listener")
+        } else if programs_tls_ended.is_some() {
+            Some("the program TLS listener")
         } else if compute_internal_ended.is_some() {
             Some("the compute-internal listener")
         } else if ops_ended.is_some() {
@@ -1647,6 +1697,10 @@ impl Started {
             Some(ended) => ended,
             None => programs.await,
         };
+        let programs_tls_ended = match programs_tls_ended {
+            Some(ended) => ended,
+            None => programs_tls.await,
+        };
         let compute_internal_ended = match compute_internal_ended {
             Some(ended) => ended,
             None => compute_internal.await,
@@ -1664,6 +1718,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut manager).await {
+            log("sandbox_manager_failed", &e.to_string());
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());
@@ -1683,6 +1740,7 @@ impl Started {
         for ended in [
             public_ended,
             programs_ended,
+            programs_tls_ended,
             compute_internal_ended,
             ops_ended,
         ] {

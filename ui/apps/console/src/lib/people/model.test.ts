@@ -154,7 +154,7 @@ describe("the row's teams, workspaces and last sign-in", () => {
 
   it("names the teams and the workspaces with the role, by name", () => {
     expect(teamsText(p)).toBe("analytics, data-eng");
-    expect(workspaceRoles(p)).toEqual(["acme-prod: operator", "samples: viewer"]);
+    expect(workspaceRoles(p)).toEqual(["acme-prod: Operator", "samples: Viewer"]);
     expect(teamsText(person("A", "a@x.io", "active"))).toBe("");
     expect(workspaceRoles(person("A", "a@x.io", "active"))).toEqual([]);
   });
@@ -198,7 +198,7 @@ describe("refusal", () => {
 
   it("says a refused reset of sign-in: the caller's own, or one the identity provider holds", () => {
     expect(refusal(error(400, "reset_self"), "Asha")).toMatch(/your own sign-in/);
-    expect(refusal(error(409, "reset_oidc_only"), "Priya")).toMatch(/^Priya signs in with the identity provider/);
+    expect(refusal(error(409, "reset_oidc_only"), "Priya")).toMatch(/^Priya signs in with single sign-on/);
   });
 
   it("says why Suspend's new owner was refused, naming the workspaces a 409 lists", () => {
@@ -206,23 +206,25 @@ describe("refusal", () => {
       new ApiError(409, { code: "reassign_not_member", message: "m", support_id: "s", details } as never);
     const wsName = (id: string) => (id === "ws_1" ? "acme" : undefined);
     expect(refusal(notMember({ workspaces: ["ws_1", "ws_2"] }), "Priya", { target: "Dana", wsName })).toBe(
-      "Dana is not a member of acme, ws_2, where Priya owns things, so nothing was moved and Priya is not suspended. Add them to those workspaces first, or pick someone else.",
+      "Priya is not suspended. Dana is not a member of acme, ws_2. Add them there, or choose someone else.",
     );
     expect(refusal(notMember({ workspaces: ["ws_1"] }), "Priya", { target: "Dana", wsName })).toBe(
-      "Dana is not a member of acme, where Priya owns things, so nothing was moved and Priya is not suspended. Add them to it first, or pick someone else.",
+      "Priya is not suspended. Dana is not a member of acme. Add them there, or choose someone else.",
     );
     expect(
       notMemberOf(notMember({ workspaces: [{ id: "ws_2", name: "samples" }, { id: "ws_1" }, 7] }), wsName),
     ).toEqual(["samples", "acme"]);
     expect(refusal(notMember([{ field: "reassign_to", problem: "x" }]), "Priya")).toMatch(
-      /^The new owner is not a member of every workspace where Priya owns things/,
+      /^Priya is not suspended. The new owner is not a member of every workspace where Priya owns things/,
     );
     expect(refusal(error(400, "reassign_inactive"), "Priya", { target: "Lena" })).toMatch(
-      /^Lena is invited or suspended, so cannot take over what Priya owns/,
+      /^Priya is not suspended. Lena is invited or suspended/,
     );
-    expect(refusal(error(400, "reassign_kind"), "Priya")).toMatch(/^Only a person can take over what Priya owns/);
+    expect(refusal(error(400, "reassign_kind"), "Priya")).toMatch(
+      /^Priya is not suspended. Only a person can be the new owner/,
+    );
     expect(refusal(error(400, "reassign_unknown"), "Priya")).toMatch(/no longer in the organization/);
-    expect(refusal(error(400, "reassign_self"), "Priya")).toMatch(/^Priya cannot take over what they own themself/);
+    expect(refusal(error(400, "reassign_self"), "Priya")).toMatch(/^Choose someone other than Priya/);
   });
 
   it("leaves any other error to the page", () => {
@@ -245,7 +247,7 @@ describe("the person page", () => {
   });
 
   it("refuses an empty name, spaces included", () => {
-    expect(nameProblem("  ")).toBe("Give a name.");
+    expect(nameProblem("  ")).toBe("Enter a name.");
     expect(nameProblem(" Priya ")).toBeUndefined();
   });
 });
