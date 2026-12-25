@@ -3024,6 +3024,23 @@ export interface paths {
         patch: operations["update_pipeline"];
         trace?: never;
     };
+    "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compare the newest version with the deployed one, without asking the engine */
+        get: operations["get_pipeline_plan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/pipelines/{pipeline}/versions": {
         parameters: {
             query?: never;
@@ -3058,6 +3075,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/pipelines/{pipeline}:deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deploy the newest version of a pipeline */
+        post: operations["deploy_pipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish a deploy that the engine has and that stopped after it */
+        post: operations["resume_pipeline_deploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/pipelines/{pipeline}:undelete": {
         parameters: {
             query?: never;
@@ -3069,6 +3120,23 @@ export interface paths {
         put?: never;
         /** Bring a deleted pipeline back, by its id */
         post: operations["undelete_pipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/pipelines/{pipeline}:validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the newest version against the engine, without changing a table */
+        post: operations["validate_pipeline"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5289,6 +5357,11 @@ export interface components {
         };
         /** @description What a change did. */
         ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
+        /** @description A dataset that changed. */
+        ChangedDataset: {
+            /** @description Its name. */
+            name: string;
+        };
         /** @description What the consent page shows before the person answers. */
         ClientConsent: {
             /** @description The client's name, as it states it: nobody verified it. */
@@ -6234,6 +6307,10 @@ export interface components {
             /** @description When (RFC 3339). */
             saved_at: string;
         };
+        /** @description How a dataset differs from the engine's live version, as the engine's dry run says. */
+        DatasetClass: ("unchanged" | "options_changed" | "format_changed" | "added" | "removed" | "definition_changed" | "key_changed") | string;
+        /** @description What a dataset is. */
+        DatasetKind: ("materialized_view" | "streaming_table" | "sink" | "temporary_view") | string;
         /**
          * @description `POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
          *     `reassign_to`).
@@ -6245,6 +6322,8 @@ export interface components {
              */
             reassign_to?: string;
         };
+        /** @description What happens to the data of a changed dataset. */
+        Decision: ("keep" | "full_refresh") | string;
         /**
          * @description The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
          *     an undelete (`:restore` with `file_id`) names.
@@ -6270,6 +6349,22 @@ export interface components {
             version: string;
             /** @description Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back. */
             versions: components["schemas"]["FileVersionEntry"][];
+        };
+        /** @description What to deploy, and what happens to the data of the datasets that changed. */
+        DeployPipeline: {
+            /** @description Deploys over a version that the platform did not make, or for which the engine lost its record. */
+            accept_diverged?: boolean;
+            /** @description A decision for each dataset that needs one, by its name. The plan of `:validate` lists what each may take. */
+            decisions?: {
+                [key: string]: "keep" | "full_refresh";
+            };
+            /**
+             * @description The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one
+             *     by now.
+             */
+            fingerprint?: string | null;
+            /** @description Why, for the audit log: at most 1,024 characters. */
+            reason?: string | null;
         };
         /** @description A deprecated operation. */
         Deprecated: {
@@ -8261,6 +8356,20 @@ export interface components {
              */
             version: number;
         };
+        /** @description What differs between the newest version and the live one, for someone who may only read the pipeline. */
+        PipelineChanges: {
+            /** @description Whether it was ever checked. Without a check nothing is known about its datasets. */
+            checked: boolean;
+            /** @description The changed datasets that the caller may see. */
+            datasets: components["schemas"]["ChangedDataset"][];
+            /** @description Whether the check compared it with the version that is live now. */
+            up_to_date: boolean;
+            /**
+             * Format: int32
+             * @description The number of the newest version.
+             */
+            version: number;
+        };
         /** @description One file of a pipeline. */
         PipelineFile: {
             /** @description Its text. */
@@ -8270,6 +8379,23 @@ export interface components {
              *     `.yaml`.
              */
             path: string;
+        };
+        /** @description What a deploy of the newest version would do. */
+        PipelinePlan: {
+            /**
+             * Format: int64
+             * @description The engine's version that it was compared with; absent before the first deploy.
+             */
+            compared_with?: number;
+            /** @description Every dataset. */
+            datasets: components["schemas"]["PlannedDataset"][];
+            /** @description Names the graph that was checked. Send it with the deploy. */
+            fingerprint: string;
+            /**
+             * Format: int32
+             * @description The number of the version that was checked.
+             */
+            version: number;
         };
         /** @description A person, service principal or agent. */
         PipelinePrincipal: {
@@ -8297,7 +8423,11 @@ export interface components {
             number: number;
             /** @description What saved it: `console`, `api`, or `rath:<project>@<version>`. */
             source: string;
-            /** @description `saved` for a version that was not deployed. */
+            /**
+             * @description `saved` for a version that was not deployed, `pending` while its deploy runs, `needs_decision` or `failed` when
+             *     the deploy ended without it, `live`, `superseded` by a later one, or `diverged` when the engine has another
+             *     version than the one deployed here.
+             */
             state: string;
         };
         /** @description One change of a plan. */
@@ -8343,6 +8473,25 @@ export interface components {
             rollback?: Record<string, never> | null;
             /** @description The identity the target's jobs run as: the caller's own id or a service principal's. Absent, the deployer. */
             run_as?: string | null;
+        };
+        /** @description One dataset of a plan. */
+        PlannedDataset: {
+            /** @description How it differs from the live version. */
+            change: components["schemas"]["DatasetClass"];
+            /** @description The decisions it may take. Empty when it needs none. */
+            decisions: components["schemas"]["Decision"][];
+            /** @description What it is. */
+            kind: components["schemas"]["DatasetKind"];
+            /** @description Its name. */
+            name: string;
+            /** @description What it reads. */
+            reads: string[];
+            /** @description Why it counts as changed. */
+            reasons: string[];
+            /** @description Whether it has code of its own, which only the pipeline's owner may deploy. */
+            user_code: boolean;
+            /** @description What the engine warns about. */
+            warnings: string[];
         };
         /** @description One holder's limit and what is left of it. */
         PointsBody: {
@@ -21390,6 +21539,44 @@ export interface operations {
             };
         };
     };
+    get_pipeline_plan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What changed since the deployed version. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineChanges"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_pipeline_versions: {
         parameters: {
             query?: {
@@ -21478,6 +21665,96 @@ export interface operations {
             };
         };
     };
+    deploy_pipeline: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployPipeline"];
+            };
+        };
+        responses: {
+            /** @description The deployed version. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineVersion"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resume_pipeline_deploy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deployed version. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineVersion"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     undelete_pipeline: {
         parameters: {
             query?: never;
@@ -21506,6 +21783,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Pipeline"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    validate_pipeline: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a deploy of the version would do. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelinePlan"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

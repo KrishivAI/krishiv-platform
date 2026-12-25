@@ -3,7 +3,10 @@
 //! Deploys over a real store, with an engine and a catalog that answer what a test tells them: the plan, the five
 //! steps, what the sweeper makes of a deploy that stopped after each of them, and who may do what.
 
-#[expect(dead_code, reason = "tests/pipelines.rs uses the helpers this file does not")]
+#[expect(
+    dead_code,
+    reason = "tests/pipelines.rs uses the helpers this file does not"
+)]
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
