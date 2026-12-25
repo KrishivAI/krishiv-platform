@@ -14,18 +14,22 @@ async fn s01_the_health_page_lists_components() -> Step {
         .await?
         .expect(StatusCode::OK)?;
     let parts = health["parts"].as_array().ok_or("the health has parts")?;
-    for name in ["database", "storage"] {
+    for name in ["database", "storage", "signing_key", "collector", "disk"] {
         let part = parts
             .iter()
             .find(|p| p["part"] == name)
             .ok_or_else(|| format!("no part {name}: {health}"))?;
-        assert_eq!(part["state"], "ok", "{health}");
-    }
-    for part in parts {
-        assert!(
-            part["state"].is_string(),
-            "a part without a state: {health}"
-        );
+        // This install has a database and nothing else: every other part says why it is not there and what to do.
+        if name == "database" {
+            assert_eq!(part["state"], "ok", "{health}");
+        } else {
+            assert_eq!(part["state"], "unavailable", "{name}: {health}");
+            assert!(
+                part["reason"].is_string(),
+                "{name} without a reason: {health}"
+            );
+            assert!(part["fix"].is_string(), "{name} without a fix: {health}");
+        }
     }
     assert!(health["version"]["platform"].is_string(), "{health}");
 

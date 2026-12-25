@@ -43,7 +43,7 @@ A failing step is an issue for the owner of the PR in its row.
 |---|---|---|
 | 1 | A dropped table is listed as dropped, with its id | CR-1 (runs) |
 | 2 | UNDROP with the id brings back data and grants | needs an engine to read the rows back; step 3 checks the grants |
-| 3 | UNDROP onto a reused name is refused naming the conflict | CR-1 (runs) |
+| 3 | UNDROP onto a reused name is refused as a name conflict, with the `as_name` hint | CR-1 (runs) |
 | 4 | PURGE removes it for good; the audit says who | CR-1 (runs) |
 | 5 | The sweeper purges after the retention | `platformd serve` purging a managed table's folder (#309 adds it) |
 | 6 | A branch of a table is created in under 5 s; storage grows by metadata only | CR-2 |

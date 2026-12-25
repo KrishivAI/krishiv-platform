@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{HeaderName, Method, StatusCode, header};
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
-use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId};
+use krishiv_platform_types::PersonId;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -233,6 +233,16 @@ async fn orders(install: &Install) -> Result<(Uuid, Uuid), Box<dyn Error>> {
     .bind(person)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+         VALUES ($1, $2, $3, 'iceberg', 's3://b/orders', true, $4)",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(table)
+    .bind(person)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok((catalog.id, table))
 }
@@ -330,14 +340,13 @@ async fn s06_calls_are_audited_as_the_agent() -> Step {
     assert!(refused, "no engine runs here: {said}");
 
     let mut admin = install.db.connect_admin().await?;
-    let principals: Vec<Uuid> = sqlx::query_scalar(
+    let principals: Vec<String> = sqlx::query_scalar(
         "SELECT principal_id FROM audit_records WHERE org_id = $1 AND action = 'mcp_statement.run'",
     )
     .bind(install.org)
     .fetch_all(&mut admin)
     .await?;
-    let id: ServicePrincipalId = agent.id.parse()?;
-    assert_eq!(principals, [id.as_uuid()], "one record, of the agent");
+    assert_eq!(principals, [agent.id], "one record, of the agent");
     install.stop().await
 }
 

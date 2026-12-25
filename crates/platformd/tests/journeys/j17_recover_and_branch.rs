@@ -140,7 +140,7 @@ async fn s01_a_dropped_table_is_listed_as_dropped_with_its_id() -> Step {
         .as_str()
         .ok_or("a dropped table has its id")?;
     assert!(!id.is_empty());
-    assert_eq!(listed[0]["name"], "orders", "{listed:?}");
+    assert_eq!(listed[0]["name"], "main.s.orders", "{listed:?}");
     assert_eq!(listed[0]["dropped_by_name"], "Asha Rao", "{listed:?}");
     assert_eq!(listed[0]["name_taken"], false, "{listed:?}");
     install.stop().await
