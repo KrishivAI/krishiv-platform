@@ -183,6 +183,7 @@ impl World {
             programs_tls: None,
             router: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: None,

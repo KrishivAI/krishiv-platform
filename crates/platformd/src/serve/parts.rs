@@ -21,17 +21,20 @@ use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, Metrics, Protocol, 
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::{BrowseRoutes, mount_browse};
 use krishiv_platform_catalog::api::trash_routes::mount_trash;
+use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
-use krishiv_platform_catalog::iceberg::commit::route::Commits;
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState,
     ROOT as ICEBERG_ROOT, frame_error,
 };
+use krishiv_platform_catalog::location::Location;
 use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
-use krishiv_platform_catalog::samples::bundle::DirBundle;
-use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
+use krishiv_platform_catalog::storage::Storage;
+use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
+use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -49,20 +52,20 @@ use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
 use super::routes::{frame_routes, identity_routes};
+use super::storage::StorageHealth;
 use super::{
-    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, SAMPLES_DIR, ServeConfig, ServeError, log, rp_id,
-    sign_in_host,
+    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
 };
 use crate::access_mount::access_routes;
 use crate::computes_mount::SetupComputes;
+use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
-use crate::managed::{ManagedCommits, STORAGE_ROOT};
+use crate::managed::STORAGE_ROOT;
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
-use crate::system_health::{
-    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
-};
+use crate::storage_access::StorageGrants;
+use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
 use crate::volume_access::PublicCheck;
 use crate::{flag_routes, webhook_routes};
 
@@ -170,7 +173,8 @@ pub(super) fn job_routes(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
-    );
+    )
+    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
@@ -182,75 +186,27 @@ pub(super) fn job_routes(
     Ok((mount_projects(router, &projects)?, run_logs))
 }
 
-/// What [`managed_storage`] prepares: the kept storage root, if there is one, the committer and the
-/// sample data.
-type ManagedStorage = (Option<KeptRoot>, Arc<dyn Commits>, Arc<dyn SampleData>);
-
-/// The managed storage root as this start found it, the commits it takes and the samples' files.
-pub(super) fn managed_storage(config: &ServeConfig) -> Result<ManagedStorage, ServeError> {
-    let mut kept_root = None;
-    let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
-        match (&config.storage_root, &config.samples_dir) {
-            (Some(root), samples_dir) => {
-                root.prepare()
-                    .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
-                log("storage", &format!("managed root {root:?}"));
-                // The system health's storage part checks later that the root is still this folder.
-                kept_root = Some(
-                    KeptRoot::at_start(root.folder())
-                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
-                );
-                let commits = ManagedCommits::new(root);
-                let bundle: Arc<dyn SampleData> = match samples_dir {
-                    Some(dir) => {
-                        let bundle = DirBundle::open(dir, Arc::new(commits.writes()))
-                            .map_err(|e| ServeError::Config(format!("{SAMPLES_DIR}: {e}")))?;
-                        log("samples", &format!("bundle {}", dir.display()));
-                        Arc::new(bundle)
-                    }
-                    None => {
-                        log("samples", &format!("no bundle ({SAMPLES_DIR} unset)"));
-                        Arc::new(mounts::NoBundle)
-                    }
-                };
-                (Arc::new(commits), bundle)
-            }
-            (None, Some(_)) => {
-                return Err(ServeError::Config(format!(
-                    "{SAMPLES_DIR} is set without {STORAGE_ROOT}: the samples need managed storage"
-                )));
-            }
-            (None, None) => {
-                log(
-                    "storage",
-                    &format!("no managed root ({STORAGE_ROOT} unset): Iceberg commits are refused"),
-                );
-                (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
-            }
-        };
-    Ok((kept_root, commits, bundle))
-}
-
 /// Mounts the samples, the install's health, the trash and the catalog's browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
     store: &Store,
-    kept_root: Option<KeptRoot>,
+    storage: StorageHealth,
     authority: Option<&Arc<InstallAuthority>>,
     samples: &Samples,
     browse: &BrowseRoutes,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
     let router = mount_samples(router, samples)?;
     // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
-    let disk_folders = kept_root
+    let disk_folders = storage
+        .kept_root
         .as_ref()
         .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
         .into_iter()
         .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
     let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
         .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
-        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(storage.part))
         .part(Arc::new(SigningKeyPart::new(authority.cloned())))
         .part(Arc::new(CollectorPart))
         .part(Arc::new(DiskPart::new(disk_folders)));
@@ -275,6 +231,27 @@ pub(super) fn proposal_routes(
     // The inbox of what agents proposed.
     let proposals = Proposals::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
     Ok((mount_proposals(router, &proposals)?, context))
+}
+
+/// Mounts the connections', the storage credentials' and the external locations' routes.
+pub(super) fn connection_routes(
+    router: ApiRouter<PublicState>,
+    config: &ServeConfig,
+    store: &Store,
+) -> Result<ApiRouter<PublicState>, ServeError> {
+    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants));
+    let router = mount_connections(router, &connections)?;
+    // An external location never lies in the platform's own bucket. The storage folder needs no such check: a location
+    // is on S3, and the folder is not.
+    let lake = config
+        .object_store
+        .as_ref()
+        .map(|o| Location::parse(&format!("s3://{}", o.bucket)))
+        .transpose()
+        .map_err(|e| ServeError::Config(format!("{}: {e}", crate::object_store::BUCKET)))?;
+    let storage = Storage::new(store.clone(), Arc::new(StorageGrants), lake);
+    let router = mount_storage_credentials(router, &storage)?;
+    Ok(mount_external_locations(router, &storage)?)
 }
 
 /// Mounts the last routes and the Iceberg protocol root, and ends the public router.

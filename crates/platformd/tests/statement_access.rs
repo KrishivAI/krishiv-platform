@@ -59,6 +59,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         compute_internal: None,
         programs_tls: None,
         router: None,
+        sandboxes: None,
         authority_dir: None,
         computes: None,
         storage_root: None,

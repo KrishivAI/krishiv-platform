@@ -317,6 +317,7 @@ impl Install {
             compute_internal: None,
             programs_tls: None,
             router: None,
+            sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
             computes,
             storage_root,

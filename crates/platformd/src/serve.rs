@@ -34,7 +34,7 @@
 //!
 //! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
 //! (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute loop and the volumes' copy
-//! worker hold up to 5 of the cross-organization 8), and one housekeeping connection (the records partitions, at
+//! worker and, with a router domain, the router table hold up to 6 of the cross-organization 8), and one housekeeping connection (the records partitions, at
 //! start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
@@ -45,9 +45,11 @@
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
-//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
-//! ([`crate::catalog_objects::with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
-//! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
+//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags, the catalog's securables
+//! ([`crate::catalog_objects::with_catalog_objects`]), connections
+//! ([`crate::connection_access::with_connections`]), storage credentials and external locations
+//! ([`crate::storage_access::with_storage`]); a kind without a resolver is `404`). **The gate honours less
+//! than these routes write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
 //! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
 //! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
 //! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
@@ -89,6 +91,7 @@ use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
 use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
@@ -105,7 +108,7 @@ use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::local;
-use krishiv_platform_computes::router_stream::{ChangesRemoval, Relay as RouterRelay};
+use krishiv_platform_computes::router_stream::{ChangesRemoval, Relay as RouterRelay, is_domain};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementApi, StatementEngine};
@@ -134,11 +137,14 @@ use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::rule_coverage::{
+    RuleCoverageReport, mount_rule_coverage, rule_coverage_entries,
+};
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
-use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
+use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
@@ -147,6 +153,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 use reports::{log_diagnoses_failure, memory_of_size};
 use routes::identity_entries;
 use sizes::{size_cores, size_rates};
+use storage::ManagedStorage;
 
 mod events;
 mod listeners;
@@ -154,10 +161,11 @@ mod parts;
 mod reports;
 mod routes;
 mod sizes;
+mod storage;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
-    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
+    api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
     proposal_routes, with_console,
 };
 
@@ -194,6 +202,7 @@ use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::{ProgramsTls, ProgramsTlsConfig};
+use crate::sandbox_loop::{self, LocalSandboxSettings};
 use crate::settings_file::{JobSettings, Settings};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
@@ -292,7 +301,7 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
 /// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
-/// `LISTEN` hold one each for the life of the process.
+/// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -372,6 +381,9 @@ pub struct ServeConfig {
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
+    /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
+    /// sandbox asked to start stays starting.
+    pub sandboxes: Option<LocalSandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -438,6 +450,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
+        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -458,6 +471,16 @@ impl ServeConfig {
         let mut others = vec![(LISTEN_PUBLIC, public), (LISTEN_OPS, ops)];
         others.extend(compute_internal.map(|a| (LISTEN_COMPUTE_INTERNAL, a)));
         let programs_tls = ProgramsTlsConfig::from_vars(&var, &others, authority_dir.is_some())?;
+        let object_store = ObjectStoreConfig::from_vars(&var)?;
+        let bad_root = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
+        let storage_root = var(STORAGE_ROOT)
+            .filter(|root| !root.is_empty())
+            .map(|root| StorageRoot::parse(&root))
+            .transpose()
+            .map_err(bad_root)?;
+        if let Some(root) = &storage_root {
+            root.check_store(object_store.as_ref()).map_err(bad_root)?;
+        }
         let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
@@ -466,7 +489,7 @@ impl ServeConfig {
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
             public,
             ops,
-            object_store: ObjectStoreConfig::from_vars(&var)?,
+            object_store,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
                 .filter(|dir| !dir.is_empty())
@@ -480,12 +503,9 @@ impl ServeConfig {
             programs_tls,
             router: router_settings(&var)?,
             authority_dir,
+            sandboxes,
             computes,
-            storage_root: var(STORAGE_ROOT)
-                .filter(|root| !root.is_empty())
-                .map(|root| StorageRoot::parse(&root))
-                .transpose()
-                .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+            storage_root,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
@@ -606,13 +626,17 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
+    entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(alert_rule_entries());
+    entries.extend(rule_coverage_entries());
     entries.extend(audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
@@ -704,6 +728,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
+    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
+    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -878,8 +904,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         volume_files::leave_out(&mut entries);
     }
     let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
-    // which the housekeeping loop's runner ends (see `Started::run`).
+    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
+    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
     let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
@@ -901,10 +927,15 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
     computes.metrics = Arc::clone(&metrics);
     computes.engine = authority
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
+    let sandbox_manager = config
+        .sandboxes
+        .clone()
+        .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
@@ -927,6 +958,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         recorder,
         ext,
     )?;
+    // The sandbox routes: one's own sandboxes, and every one of a workspace for its admin (see `sandboxes_mount`).
+    let router = krishiv_platform_sandboxes::sandbox_api::mount(router)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -945,6 +978,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         store.clone(),
         auth,
         computes.clone(),
+        sandboxes,
         Arc::clone(&engine),
         webhooks,
     );
@@ -971,7 +1005,11 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    let (kept_root, commits, bundle) = managed_storage(config)?;
+    let ManagedStorage {
+        commits,
+        bundle,
+        health: storage_health,
+    } = ManagedStorage::open(config, &store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work: Vec<Arc<dyn Work>> = vec![
@@ -999,7 +1037,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         router,
         config,
         &store,
-        kept_root,
+        storage_health,
         authority.as_ref(),
         &samples,
         &browse,
@@ -1022,6 +1060,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
+    let router = connection_routes(router, config, &store)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes,
         queries,
@@ -1039,6 +1078,19 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let install_id = install_id(&store).await?;
     let own_uid = rustix::process::geteuid().as_raw();
     let platformd_peer = (own_uid, (Program::Platformd, MCP_ROLE.to_owned()));
+    if config
+        .router
+        .as_ref()
+        .is_some_and(|r| r.socket_uid.is_none())
+        && config.programs_tls.is_none()
+    {
+        log(
+            "router",
+            &format!(
+                "no router can reach its routes: no {PROGRAMS_ROUTER_UID} and no TLS listener"
+            ),
+        );
+    }
     let router_routes = match &config.router {
         Some(router) => Some(RouterRoutes {
             relay: Arc::new(
@@ -1190,8 +1242,12 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
-        storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        storage_folder: config
+            .storage_root
+            .as_ref()
+            .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         signer,
+        sandbox_manager,
         ingest,
         admission: config.admission,
         job_loops,
@@ -1212,7 +1268,18 @@ fn router_settings(
                 .map_err(|_| ServeError::Config(format!("{PROGRAMS_ROUTER_UID} is not a user id")))
         })
         .transpose()?;
+    // The same user id would prove every one of `platformd`'s own socket calls to be the router's.
+    if socket_uid == Some(rustix::process::geteuid().as_raw()) {
+        return Err(ServeError::Config(format!(
+            "{PROGRAMS_ROUTER_UID} is platformd's own user id; the router needs its own"
+        )));
+    }
     let domain = set(ROUTER_DOMAIN);
+    if domain.as_deref().is_some_and(|d| !is_domain(d)) {
+        return Err(ServeError::Config(format!(
+            "{ROUTER_DOMAIN} is not a lower-case domain"
+        )));
+    }
     if socket_uid.is_some() && (domain.is_none() || set(LISTEN_PROGRAMS).is_none()) {
         return Err(ServeError::Config(format!(
             "{PROGRAMS_ROUTER_UID} is set but {ROUTER_DOMAIN} and {LISTEN_PROGRAMS} are not both set"
@@ -1243,8 +1310,8 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
-/// notebooks.
+/// Mounts a workspace's own pages: home, setup, health, queries, alert rules, audit, usage, budgets, dashboards,
+/// alerts and notebooks.
 fn workspace_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
@@ -1254,7 +1321,7 @@ fn workspace_routes(
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
-    let router = mount_home(router, &home)?;
+    let router = mount_onboarding(mount_home(router, &home)?, store)?;
     // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
     let health = Health::new(store.clone())
         .part(Arc::new(ComputesHealth))
@@ -1262,6 +1329,8 @@ fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // How many of its failures the diagnosis rules explained, by week (FD-2).
+    let router = mount_rule_coverage(router, &RuleCoverageReport::new(store.clone()))?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),
@@ -1412,7 +1481,8 @@ impl Started {
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
-        for work in store_work()
+        // The file events a Trigger loop has still to read stay in the outbox.
+        for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain([Arc::new(diagnoses) as _])
@@ -1602,6 +1672,15 @@ impl Started {
                 }
             }
         });
+        // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
+        let mut manager = sandbox_loop::spawn(
+            self.sandbox_manager,
+            self.authority.clone(),
+            self.store.clone(),
+            self.signer.clone(),
+            Arc::clone(&self.ready.metrics),
+            at(staged.clone(), 1),
+        );
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -1744,6 +1823,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut manager).await {
+            log("sandbox_manager_failed", &e.to_string());
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());

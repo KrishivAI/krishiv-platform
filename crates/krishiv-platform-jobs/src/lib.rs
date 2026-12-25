@@ -11,10 +11,13 @@
 //! the journey tests, `#[ignore]` until their step lands.
 
 pub mod api;
+pub mod backfill;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
+mod errors;
 pub mod executor;
+pub mod feed;
 pub mod fires;
 mod held;
 pub mod jobs;
@@ -54,6 +57,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = jobs::job_entries();
     entries.extend(runs::run_entries());
     entries.extend(fires::fire_entries());
+    entries.extend(backfill::backfill_entries());
     entries.extend(logs::log_entries());
     entries
 }
@@ -73,5 +77,6 @@ where
     let router = jobs::mount_jobs(router, jobs)?;
     let router = runs::mount_runs(router, jobs)?;
     let router = fires::mount_fires(router, jobs)?;
+    let router = backfill::mount_backfills(router, jobs)?;
     logs::mount_logs(router, logs)
 }
