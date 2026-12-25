@@ -45,9 +45,11 @@
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
-//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
-//! ([`crate::catalog_objects::with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
-//! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
+//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags, the catalog's securables
+//! ([`crate::catalog_objects::with_catalog_objects`]), connections
+//! ([`crate::connection_access::with_connections`]), storage credentials and external locations
+//! ([`crate::storage_access::with_storage`]); a kind without a resolver is `404`). **The gate honours less
+//! than these routes write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
 //! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
 //! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
 //! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
@@ -121,6 +123,7 @@ use crate::mcp_reads::StoreReads;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
+use crate::sandbox_loop::LocalSandboxSettings;
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
 use crate::view_lineage::ViewLineage;
@@ -129,8 +132,8 @@ use crate::{compute_internal, mcp_mount, webhook_routes};
 
 use events::product_events;
 use parts::{
-    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
-    proposal_routes, with_console,
+    api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
+    managed_storage, proposal_routes, with_console,
 };
 use sign_in::{rp_id, sign_in_host};
 use workspace::workspace_routes;
@@ -330,6 +333,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
+    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
+    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -467,8 +472,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         volume_files::leave_out(&mut entries);
     }
     let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
-    // which the housekeeping loop's runner ends (see `Started::run`).
+    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
+    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
     let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
@@ -490,10 +495,15 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
     computes.metrics = Arc::clone(&metrics);
     computes.engine = authority
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
+    let sandbox_manager = config
+        .sandboxes
+        .clone()
+        .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
@@ -516,6 +526,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         recorder,
         ext,
     )?;
+    // The sandbox routes: one's own sandboxes, and every one of a workspace for its admin (see `sandboxes_mount`).
+    let router = krishiv_platform_sandboxes::sandbox_api::mount(router)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -534,6 +546,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         store.clone(),
         auth,
         computes.clone(),
+        sandboxes,
         Arc::clone(&engine),
         webhooks,
     );
@@ -587,6 +600,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
+    let router = connection_routes(router, config, &store)?;
     let mcp_reads = Arc::new(StoreReads::new(
         computes,
         queries,
@@ -675,6 +689,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
+        sandbox_manager,
         ingest,
         admission: config.admission,
         job_loops,

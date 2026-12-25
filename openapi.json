@@ -2637,6 +2637,25 @@
         ],
         "type": "object"
       },
+      "CauseCount": {
+        "description": "How many failures had a cause.",
+        "properties": {
+          "cause": {
+            "description": "The cause's fixed word (`query_error`, `time_limit`).",
+            "type": "string"
+          },
+          "count": {
+            "description": "The failures with it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cause",
+          "count"
+        ],
+        "type": "object"
+      },
       "Certification": {
         "description": "The certification of one object.",
         "properties": {
@@ -4393,6 +4412,178 @@
           }
         ]
       },
+      "Connection": {
+        "description": "A connection.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ConnectionId",
+            "description": "Its id."
+          },
+          "kind": {
+            "description": "What it connects to.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions",
+            "description": "Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database."
+          },
+          "owner": {
+            "description": "The id of the principal who owns it.",
+            "type": "string"
+          },
+          "secret_ref": {
+            "description": "The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does\nnot see the secret, and when the secret is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "Its version, for `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "options",
+          "owner",
+          "created_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ConnectionId": {
+        "description": "A connection id.",
+        "examples": [
+          "con_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^con_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "ConnectionOptions": {
+        "additionalProperties": false,
+        "description": "The options of a connection of kind `postgres`. An option that is not given has its default.\n\nThis is the shape that the API's document shows. A request's options are read as a map and checked against the\nkind's manifest, which can tell an absent option from `null`.",
+        "properties": {
+          "database": {
+            "description": "The database. Required for a new connection.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "The name or the IP address of the server, with no scheme, user or port. Required for a new connection.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "description": "The port: 5432 unless it is given.",
+            "format": "int32",
+            "maximum": 65535,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.large_scan_hint": {
+            "description": "Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read.max_estimated_rows": {
+            "description": "The most rows that a scan may be estimated to read: 10,000,000 unless it is given.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.max_sessions": {
+            "description": "The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.",
+            "format": "int32",
+            "maximum": 64,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.parallel_min_rows": {
+            "description": "The rows from which a table is read in parts at once: 1,000,000 unless it is given.",
+            "format": "int64",
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "read.parallel_on_primary": {
+            "description": "Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "read.read_only": {
+            "description": "Always true: a connection reads and does not write.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "read.replica_host": {
+            "description": "A replica to read from in place of the host. None unless it is given.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read.statement_timeout_seconds": {
+            "description": "The seconds after which the server ends a statement: 300 unless it is given.",
+            "format": "int32",
+            "maximum": 86400,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tls": {
+            "description": "How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as\nit does with every option below.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ContextDocument": {
         "description": "What a context item holds.",
         "oneOf": [
@@ -4627,6 +4818,66 @@
         ],
         "type": "object"
       },
+      "CoverageWeek": {
+        "description": "One week's failures.",
+        "properties": {
+          "causes": {
+            "description": "The causes of the explained failures, the most frequent first.",
+            "items": {
+              "$ref": "#/components/schemas/CauseCount"
+            },
+            "type": "array"
+          },
+          "current": {
+            "description": "Whether the week is still running.",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "description": "The next Monday, 00:00 UTC (RFC 3339).",
+            "type": "string"
+          },
+          "explained": {
+            "description": "Failures a rule explained, by the rules of the time each was diagnosed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failures": {
+            "description": "Every failure: `explained`, `unexplained` and `undiagnosed` together.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "partly_kept": {
+            "description": "Whether part of the week is older than the kept history, so its counts are too low.",
+            "type": "boolean"
+          },
+          "starts_at": {
+            "description": "The week's Monday, 00:00 UTC (RFC 3339).",
+            "type": "string"
+          },
+          "undiagnosed": {
+            "description": "Failures without a diagnosis yet.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unexplained": {
+            "description": "Failures no rule explained when they were diagnosed (their cause is `unknown`).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "current",
+          "partly_kept",
+          "failures",
+          "explained",
+          "unexplained",
+          "undiagnosed",
+          "causes"
+        ],
+        "type": "object"
+      },
       "CreateAgent": {
         "additionalProperties": false,
         "description": "`POST /org/agents`.",
@@ -4688,6 +4939,35 @@
         ],
         "type": "object"
       },
+      "CreateConnection": {
+        "additionalProperties": false,
+        "description": "A new connection.",
+        "properties": {
+          "kind": {
+            "description": "What it connects to: `postgres`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, unique in the workspace.",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConnectionOptions",
+            "description": "Where it connects and how it reads."
+          },
+          "secret_ref": {
+            "description": "The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs\n`READ` on it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "options",
+          "secret_ref"
+        ],
+        "type": "object"
+      },
       "CreateCredential": {
         "additionalProperties": false,
         "description": "`POST /org/agents/{agent}/credentials`.",
@@ -4722,6 +5002,34 @@
         "required": [
           "name",
           "document"
+        ],
+        "type": "object"
+      },
+      "CreateExternalLocation": {
+        "additionalProperties": false,
+        "description": "A new external location.",
+        "properties": {
+          "credential_id": {
+            "$ref": "#/components/schemas/StorageCredentialId",
+            "description": "The storage credential that reaches it."
+          },
+          "name": {
+            "description": "Its name, unique in the workspace.",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "Whether nothing may be written there. False when not given.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "The folder in your own storage: `s3://bucket/folder`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url",
+          "credential_id"
         ],
         "type": "object"
       },
@@ -4794,6 +5102,30 @@
         "required": [
           "name",
           "document"
+        ],
+        "type": "object"
+      },
+      "CreateStorageCredential": {
+        "additionalProperties": false,
+        "description": "A new storage credential.",
+        "properties": {
+          "cloud": {
+            "description": "The cloud of the storage: `aws`.",
+            "type": "string"
+          },
+          "identity": {
+            "$ref": "#/components/schemas/StorageIdentity",
+            "description": "The identity that reaches the storage. Never a key."
+          },
+          "name": {
+            "description": "Its name, unique in the workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "cloud",
+          "identity"
         ],
         "type": "object"
       },
@@ -5852,6 +6184,71 @@
           "chain"
         ],
         "type": "object"
+      },
+      "ExternalLocation": {
+        "description": "An external location.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "credential_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageCredentialId",
+                "description": "The storage credential that reaches it. Null when the caller may not see the credential."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/ExternalLocationId",
+            "description": "Its id."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The id of the principal who owns it.",
+            "type": "string"
+          },
+          "read_only": {
+            "description": "Whether nothing may be written there.",
+            "type": "boolean"
+          },
+          "url": {
+            "description": "The folder.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Its version, for `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "read_only",
+          "owner",
+          "created_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "ExternalLocationId": {
+        "description": "A external location id.",
+        "examples": [
+          "xlc_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^xlc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
       },
       "FailureCount": {
         "description": "An error class and how many failed queries had it.",
@@ -9594,6 +9991,127 @@
         "type": "string",
         "x-krishiv-open": true
       },
+      "Onboarding": {
+        "description": "The answer of `GET /api/v1/w/{ws}/onboarding`.",
+        "properties": {
+          "dismissed": {
+            "description": "The caller hid the page (`:dismiss`).",
+            "type": "boolean"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/OnboardingSample",
+            "description": "The workspace's sample."
+          },
+          "steps": {
+            "description": "The five steps in the page's order.",
+            "items": {
+              "$ref": "#/components/schemas/OnboardingStep"
+            },
+            "type": "array"
+          },
+          "workspace_id": {
+            "description": "The workspace (`ws_...`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "steps",
+          "sample",
+          "dismissed"
+        ],
+        "type": "object"
+      },
+      "OnboardingSample": {
+        "description": "The workspace's sample.",
+        "properties": {
+          "operation": {
+            "description": "The install's operation id while one runs or after it failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/OnboardingSampleState",
+            "description": "Where it stands."
+          }
+        },
+        "required": [
+          "state",
+          "operation"
+        ],
+        "type": "object"
+      },
+      "OnboardingSampleState": {
+        "anyOf": [
+          {
+            "enum": [
+              "absent",
+              "installing",
+              "installed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Where the workspace's sample stands.",
+        "x-krishiv-open": true
+      },
+      "OnboardingStep": {
+        "description": "One setup step.",
+        "properties": {
+          "at": {
+            "description": "When it was done (RFC 3339); null while it is not.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "done": {
+            "description": "Whether it is done.",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "The record the step reads (for people, not parsed).",
+            "type": "string"
+          },
+          "step": {
+            "$ref": "#/components/schemas/OnboardingStepName",
+            "description": "Its name."
+          }
+        },
+        "required": [
+          "step",
+          "done",
+          "at",
+          "from"
+        ],
+        "type": "object"
+      },
+      "OnboardingStepName": {
+        "anyOf": [
+          {
+            "enum": [
+              "installed",
+              "organization",
+              "mcp_connected",
+              "data_connected",
+              "first_query"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A setup step's name.",
+        "x-krishiv-open": true
+      },
       "OneUseCode": {
         "description": "A one-use code shown once to the admin: an invitation or a reset.",
         "properties": {
@@ -12028,6 +12546,9 @@
                   "MCP client",
                   "proposal",
                   "context item",
+                  "connection",
+                  "storage credential",
+                  "external location",
                   "oidc provider",
                   "grant",
                   "job",
@@ -12276,6 +12797,43 @@
         ],
         "type": "object"
       },
+      "RuleCoverage": {
+        "description": "How many failures the rules explained, by week.",
+        "properties": {
+          "checked_at": {
+            "description": "When it was read (RFC 3339).",
+            "type": "string"
+          },
+          "kept_days": {
+            "description": "How many days of query history are certain to be here still (at most 30); absent when all of it is kept.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "unexplained_classes": {
+            "description": "The most frequent error classes of the failures no rule explained, over all these weeks, the most frequent\nfirst.",
+            "items": {
+              "$ref": "#/components/schemas/FailureCount"
+            },
+            "type": "array"
+          },
+          "weeks": {
+            "description": "The weeks with kept history, the current one first.",
+            "items": {
+              "$ref": "#/components/schemas/CoverageWeek"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_at",
+          "weeks",
+          "unexplained_classes"
+        ],
+        "type": "object"
+      },
       "Run": {
         "description": "A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as\n`unknown`.",
         "properties": {
@@ -12438,7 +12996,7 @@
             ]
           },
           "time_range": {
-            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants.",
+            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants. When it is absent and\nthe document's own does not read, the run is refused with `400` on `document`.",
             "type": [
               "string",
               "null"
@@ -12566,6 +13124,261 @@
         "required": [
           "text",
           "compute"
+        ],
+        "type": "object"
+      },
+      "Sandbox": {
+        "description": "One sandbox: an isolated place where a person's code runs.",
+        "properties": {
+          "compute_id": {
+            "description": "The compute its engine client reaches; null when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpu_millis": {
+            "description": "Its share of processors, in thousandths of one.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "description": "When it was asked for, RFC 3339.",
+            "type": "string"
+          },
+          "disk_bytes": {
+            "description": "The disk it may fill, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "end": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SandboxEnd",
+                "description": "How its code ended; null while that is not known."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished_at": {
+            "description": "When it was gone, RFC 3339; null before that.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Its id, `sbx_…`.",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "description": "When its code last did something, RFC 3339; null before it runs.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memory_bytes": {
+            "description": "The memory it may use, in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/SandboxPrincipal",
+            "description": "Whose rights its code has."
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SandboxTrouble",
+                "description": "What went wrong; null when nothing did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "description": "`session` (a notebook's kernels) or `task` (one attempt of a run's task).",
+            "type": "string"
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/SandboxFor",
+            "description": "What it was made for."
+          },
+          "state": {
+            "description": "`requested`, `starting`, `running`, `stopping`, `destroyed`, `refused` or `failed`.",
+            "type": "string"
+          },
+          "state_since": {
+            "description": "Since when it is in that state, RFC 3339.",
+            "type": "string"
+          },
+          "stop_reason": {
+            "description": "Why it was stopped: `idle`, `lifetime`, `deadline`, `lease`, `owner`, `admin` or `backend_lost`; null when\nnothing stopped it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "profile",
+          "owner",
+          "requested_by",
+          "state",
+          "state_since",
+          "cpu_millis",
+          "memory_bytes",
+          "disk_bytes",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "SandboxEnd": {
+        "description": "How a sandbox's code ended.",
+        "properties": {
+          "kind": {
+            "description": "The kind of end: `exited` and `signalled` have a value.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The exit code or the signal's number.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "SandboxFor": {
+        "description": "What a sandbox was made for.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass, from 1.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "job_id": {
+            "description": "A run's job.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "`notebook`, `run` or `git_operation`.",
+            "type": "string"
+          },
+          "repair_pass": {
+            "description": "The run's repair pass, 0 for the run itself.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "run_id": {
+            "description": "The run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "session_id": {
+            "description": "A notebook's session.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "task": {
+            "description": "The key of the run's task in its job.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "SandboxList": {
+        "description": "One page of a workspace's sandboxes.",
+        "properties": {
+          "items": {
+            "description": "The sandboxes, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Sandbox"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "The token of the next page; null on the last one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "SandboxPrincipal": {
+        "description": "Whose rights a sandbox's code has.",
+        "properties": {
+          "id": {
+            "description": "Its id, `usr_…` or `sp_…`.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person` or `service_principal`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name; null when it was removed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "SandboxTrouble": {
+        "description": "What went wrong with a sandbox.",
+        "properties": {
+          "class": {
+            "description": "The problem's stable class, `KRISHIV_SANDBOX_…`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "The problem in words.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "class",
+          "message"
         ],
         "type": "object"
       },
@@ -13610,6 +14423,80 @@
         ],
         "type": "object"
       },
+      "StorageCredential": {
+        "description": "A storage credential.",
+        "properties": {
+          "cloud": {
+            "description": "The cloud of the storage.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When it was made.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/StorageCredentialId",
+            "description": "Its id."
+          },
+          "identity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageIdentity",
+                "description": "The identity that reaches the storage. Null for a caller without `MANAGE`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "The id of the principal who owns it.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Its version, for `If-Match`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cloud",
+          "owner",
+          "created_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "StorageCredentialId": {
+        "description": "A storage credential id.",
+        "examples": [
+          "scr_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^scr_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "StorageIdentity": {
+        "additionalProperties": false,
+        "description": "The cloud identity that a storage credential names. It holds no key.",
+        "properties": {
+          "role_arn": {
+            "description": "The ARN of the AWS role that reaches the storage: `arn:aws:iam::123456789012:role/lake-reader`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_arn"
+        ],
+        "type": "object"
+      },
       "SuffixBody": {
         "description": "The answer of [`MAKE_SUFFIX`].",
         "properties": {
@@ -14529,6 +15416,38 @@
         },
         "type": "object"
       },
+      "UpdateConnection": {
+        "additionalProperties": false,
+        "description": "Changes to a connection. What is not given stays.",
+        "properties": {
+          "name": {
+            "description": "The new name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionOptions",
+                "description": "The options to change. `null` puts an option back to its default."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret_ref": {
+            "description": "The full name of another secret. The caller needs `READ` on it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateDashboard": {
         "additionalProperties": false,
         "properties": {
@@ -14549,6 +15468,45 @@
         ],
         "type": "object"
       },
+      "UpdateExternalLocation": {
+        "additionalProperties": false,
+        "description": "Changes to an external location. What is not given stays.",
+        "properties": {
+          "credential_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageCredentialId",
+                "description": "Another storage credential."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "description": "The new name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "read_only": {
+            "description": "Whether nothing may be written there.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Another folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "UpdateSavedQuery": {
         "additionalProperties": false,
         "properties": {
@@ -14567,6 +15525,31 @@
         "required": [
           "document"
         ],
+        "type": "object"
+      },
+      "UpdateStorageCredential": {
+        "additionalProperties": false,
+        "description": "Changes to a storage credential. What is not given stays.",
+        "properties": {
+          "identity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StorageIdentity",
+                "description": "Another identity."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "description": "The new name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "UploadAnswer": {
@@ -24289,6 +25272,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "`deleting`: only the deleted workspaces, for an organization admin; anyone else gets an empty page. Absent: only the ones that are not deleted.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "deleting"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -26538,7 +27534,7 @@
             }
           }
         },
-        "summary": "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`.",
+        "summary": "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`, which leaves no audit record.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -31278,6 +32274,447 @@
         }
       }
     },
+    "/api/v1/w/{ws}/connections": {
+      "get": {
+        "operationId": "list_connections",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Connection"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The connections.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the connections that the caller may use. A page can hold fewer connections than asked for, or none, and still name a next page.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on the secret with the password. Nothing connects to the database yet.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}": {
+      "delete": {
+        "operationId": "delete_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secret stays.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shows a connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            },
+            "description": "The connection.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on the stored secret, or a new secret in the same request that the caller may read, because the password is sent there.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/context": {
       "get": {
         "operationId": "list_context_items",
@@ -32812,6 +34249,517 @@
           }
         },
         "summary": "Recently deleted: the soft-deleted securables the caller owns or dropped, all of them for a workspace admin, newest drop first, before their `purge_after`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/external-locations": {
+      "get": {
+        "operationId": "list_external_locations",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ExternalLocation"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The external locations.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the external locations that the caller may use. A page can hold fewer than asked for, or none, and still name a next page.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_external_location",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateExternalLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalLocation"
+                }
+              }
+            },
+            "description": "The external location.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes an external location: a folder in your own storage, and the storage credential that reaches it. Needs `CREATE EXTERNAL LOCATION` on the credential. Two locations of a workspace never overlap, and none lies in the storage of the platform. The platform does not read the folder yet, and does not check that it can.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/external-locations/{xlc}": {
+      "delete": {
+        "operationId": "delete_external_location",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "xlc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes an external location and the grants on it, for good. The files stay. Refused while a catalog uses it, also one in the trash; `details` names the ones that the caller may see.",
+        "x-krishiv-needs": {
+          "resource_kind": "external_location",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_external_location",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "xlc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalLocation"
+                }
+              }
+            },
+            "description": "The external location.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shows an external location.",
+        "x-krishiv-needs": {
+          "resource_kind": "external_location",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_external_location",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "xlc",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateExternalLocation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalLocation"
+                }
+              }
+            },
+            "description": "The external location.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes an external location. Another folder, another credential, or an end to `read_only` also needs `CREATE EXTERNAL LOCATION` on the credential. The folder cannot change while a catalog uses it.",
+        "x-krishiv-needs": {
+          "resource_kind": "external_location",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/failure-causes": {
+      "get": {
+        "operationId": "get_failure_causes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many weeks to answer, the current one included: 1 to 12, 4 when absent.",
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCoverage"
+                }
+              }
+            },
+            "description": "The weeks with kept history, the current one first.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many of a workspace's failed queries the diagnosis rules explained, by week, with the causes and the most frequent error classes of the failures no rule explained.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -36914,6 +38862,217 @@
         }
       }
     },
+    "/api/v1/w/{ws}/onboarding": {
+      "get": {
+        "operationId": "get_onboarding",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Onboarding"
+                }
+              }
+            },
+            "description": "The caller's setup steps.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The caller's setup steps in the workspace, each computed on read from the install's records, and the workspace's sample. No route sets a step.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/onboarding:dismiss": {
+      "post": {
+        "operationId": "dismiss_onboarding",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Hidden; also when it already was.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Hides the setup page for the caller in the workspace. Sets no step.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/onboarding:restore": {
+      "post": {
+        "operationId": "restore_onboarding",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Shown; also when it already was.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shows the caller the setup page again: undoes `:dismiss`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/operations/{op}": {
       "get": {
         "operationId": "get_operation",
@@ -39704,6 +41863,290 @@
         }
       }
     },
+    "/api/v1/w/{ws}/sandboxes": {
+      "get": {
+        "operationId": "list_sandboxes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at descending, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only sandboxes of this profile: a notebook's `session` or a run's `task`.",
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "enum": [
+                "session",
+                "task"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only sandboxes whose code runs with the rights of this person or service principal, by its id.",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only sandboxes in this state.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": [
+                "requested",
+                "starting",
+                "running",
+                "stopping",
+                "destroyed",
+                "refused",
+                "failed"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxList"
+                }
+              }
+            },
+            "description": "One page of sandboxes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's sandboxes, newest first: the caller's own, or all of them for who manages the workspace.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/sandboxes/{sandbox}": {
+      "get": {
+        "operationId": "get_sandbox",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sandbox"
+                }
+              }
+            },
+            "description": "The sandbox.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One sandbox.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/sandboxes/{sandbox}:stop": {
+      "post": {
+        "operationId": "stop_sandbox",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "sandbox",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The stop's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop a sandbox. Its code is ended and its files are deleted; the operation ends when it is gone.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/saved-queries": {
       "get": {
         "operationId": "list_saved_queries",
@@ -42246,6 +44689,447 @@
           "verb": "use"
         },
         "x-krishiv-stability": "preview"
+      }
+    },
+    "/api/v1/w/{ws}/storage-credentials": {
+      "get": {
+        "operationId": "list_storage_credentials",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/StorageCredential"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The storage credentials.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the storage credentials that the caller may use. A page can hold fewer than asked for, or none, and still name a next page.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_storage_credential",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStorageCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCredential"
+                }
+              }
+            },
+            "description": "The storage credential.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a storage credential: the name of a cloud identity that reaches your own storage. It holds no key. Needs `CREATE STORAGE CREDENTIAL` on the workspace. The platform does not use the identity yet, and does not check that it exists.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/storage-credentials/{scr}": {
+      "delete": {
+        "operationId": "delete_storage_credential",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "scr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a storage credential and the grants on it, for good. Refused while an external location uses it; `details` names the ones that the caller may see.",
+        "x-krishiv-needs": {
+          "resource_kind": "storage_credential",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_storage_credential",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "scr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCredential"
+                }
+              }
+            },
+            "description": "The storage credential.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shows a storage credential.",
+        "x-krishiv-needs": {
+          "resource_kind": "storage_credential",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_storage_credential",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "scr",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStorageCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageCredential"
+                }
+              }
+            },
+            "description": "The storage credential.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes the name or the identity of a storage credential. A new identity reaches every external location that uses the credential.",
+        "x-krishiv-needs": {
+          "resource_kind": "storage_credential",
+          "verb": "manage"
+        }
       }
     },
     "/api/v1/w/{ws}/tables/{id}/commits": {

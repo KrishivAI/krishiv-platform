@@ -469,6 +469,13 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
            '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
+    WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                                created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
+    INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, created_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), 'landing', 'landing', 's3://x/landing', id, {p}, {p} FROM c; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
     SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
@@ -484,6 +491,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+    SELECT org_id, workspace_id, id, current_date, 1 FROM objects WHERE kind = 'table'; \
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
@@ -661,6 +670,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
+    ("table_scan_stats", "org_id", "scans = 2"),
     ("table_quality_state", "org_id", "muted_at = now()"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
     ("branches", "org_id", "name = 'renamed'"),
@@ -700,6 +710,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ),
     ("proposals", "org_id", "error_class = 'renamed'"),
     ("context_items", "org_id", "state = 'published'"),
+    // After `principals`: its owner is one.
+    ("connections", "org_id", "read_default = true"),
+    ("storage_credentials", "org_id", "cloud = 'other'"),
+    // After `storage_credentials`: it names one.
+    ("external_locations", "org_id", "read_only = true"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),

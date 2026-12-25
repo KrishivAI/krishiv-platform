@@ -35,6 +35,7 @@ use super::sizes::{size_cores, size_rates};
 use super::{ServeError, Started, log};
 use crate::compute_loop::{self, SignerReaders};
 use crate::log_text::log_error;
+use crate::sandbox_loop;
 
 impl Started {
     /// The ops listener's bound address.
@@ -277,6 +278,15 @@ impl Started {
                 }
             }
         });
+        // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
+        let mut manager = sandbox_loop::spawn(
+            self.sandbox_manager,
+            self.authority.clone(),
+            self.store.clone(),
+            self.signer.clone(),
+            Arc::clone(&self.ready.metrics),
+            at(staged.clone(), 1),
+        );
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -406,6 +416,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut manager).await {
+            log("sandbox_manager_failed", &e.to_string());
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());

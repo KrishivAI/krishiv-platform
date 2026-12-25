@@ -7,7 +7,7 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
   import { operationQuery, SAMPLE_QUERY, sampleInstallState, sampleLoadedQuery } from "#lib/sample.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -39,7 +39,8 @@
   {:else if state === "installed" || state === "present"}
     <p role="status"><Icon name="check" small /> {state === "installed" ? m.sampleInstalled() : m.samplePresent()}</p>
     <p>{m.sampleQuery()}</p>
-    <pre class="k-code">{SAMPLE_QUERY}</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="k-code" tabindex="0" role="region" aria-label={m.sampleQuery()}>{SAMPLE_QUERY}</pre>
   {:else}
     {#if state === "failed"}<ErrorState error={failure} title={m.sampleFailed()} />{/if}
     {#if state === "unknown"}<ErrorState error={operation.error} title={m.sampleUnknown()} />{/if}
@@ -50,6 +51,7 @@
     </div>
   {/if}
   <p class="help">{m.sampleNote()}</p>
+  <p class="help">{m.sampleLegal()}</p>
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath (nav.ts) made the address -->
   <p><a href={editor}>{m.queryEditor()}</a></p>
 </section>

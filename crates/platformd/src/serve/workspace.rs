@@ -8,6 +8,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::ApiRouter;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
@@ -20,6 +21,7 @@ use krishiv_platform_records::alert_routes::{AlertRules, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, mount_audit};
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::queries::{Queries, mount_queries};
+use krishiv_platform_records::rule_coverage::{RuleCoverageReport, mount_rule_coverage};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::SystemClock;
 
@@ -27,8 +29,8 @@ use super::ServeError;
 use super::sizes::{size_cores, size_rates};
 use crate::{mounts, notebooks_mount};
 
-/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
-/// notebooks.
+/// Mounts a workspace's own pages: home, setup, health, queries, alert rules, audit, usage, budgets, dashboards,
+/// alerts and notebooks.
 pub(super) fn workspace_routes(
     router: ApiRouter<mounts::PublicState>,
     store: &Store,
@@ -38,7 +40,7 @@ pub(super) fn workspace_routes(
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
-    let router = mount_home(router, &home)?;
+    let router = mount_onboarding(mount_home(router, &home)?, store)?;
     // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
     let health = Health::new(store.clone())
         .part(Arc::new(ComputesHealth))
@@ -46,6 +48,8 @@ pub(super) fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // How many of its failures the diagnosis rules explained, by week (FD-2).
+    let router = mount_rule_coverage(router, &RuleCoverageReport::new(store.clone()))?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
     let alert_rules = AlertRules::new(
         store.clone(),

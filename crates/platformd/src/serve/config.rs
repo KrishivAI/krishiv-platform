@@ -21,6 +21,7 @@ use crate::compute_loop::Computes;
 use crate::config::console_url;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
+use crate::sandbox_loop::LocalSandboxSettings;
 use crate::settings_file::{JobSettings, Settings};
 
 /// The file holding the application role's database URL.
@@ -134,6 +135,9 @@ pub struct ServeConfig {
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
+    /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
+    /// sandbox asked to start stays starting.
+    pub sandboxes: Option<LocalSandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -198,6 +202,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
+        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -230,6 +235,7 @@ impl ServeConfig {
                 None => None,
             },
             authority_dir,
+            sandboxes,
             computes,
             storage_root: var(STORAGE_ROOT)
                 .filter(|root| !root.is_empty())
