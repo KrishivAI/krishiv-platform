@@ -71,6 +71,7 @@ use x509_cert::{Certificate, TbsCertificate};
 
 mod program;
 mod renew;
+pub use krishiv_platform_types::AdminTrust;
 pub use program::{ManagerCertificate, ProgramCertificate, StatementsCertificate};
 pub(crate) use renew::DirLock;
 pub use renew::{ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT, RENEW_ACTION};
@@ -103,6 +104,8 @@ pub const SESSION_ROLE: &str = "viewer";
 const FLIGHT_SQL_KEY: &str = "krishiv.flightSql.enabled";
 /// The role of the program certificate the statement routes present (`/api/v1` statements and the MCP route).
 pub const ROLE_STATEMENTS: &str = "statements";
+/// The role of the program certificate the sandbox manager presents to the agents of sandboxes.
+pub const ROLE_SANDBOX_CONTROL: &str = "sandbox-control";
 /// The role of the program certificate for a member's admin service: activity, probe, resource groups, sessions.
 pub const ROLE_MANAGER: &str = "manager";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).
@@ -241,37 +244,6 @@ impl std::fmt::Debug for Issued {
         f.debug_struct("Issued")
             .field("not_after", &self.not_after)
             .finish_non_exhaustive()
-    }
-}
-
-/// Which program certificates a member's engine takes on its admin service, from the settings it was started with.
-/// Later ones are greater; a member started before the manager certificate has none and takes the statements one only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum AdminTrust {
-    /// The statements and the manager certificate: for an engine that caps a user's role at the caller's own.
-    Both,
-    /// The manager certificate only: for an engine that takes `impersonationRole` and `impersonationDataOnly`.
-    Manager,
-}
-
-impl AdminTrust {
-    /// The recorded word.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Both => "both",
-            Self::Manager => "manager",
-        }
-    }
-
-    /// The trust `word` records; `None` for any other word.
-    #[must_use]
-    pub fn parse(word: &str) -> Option<Self> {
-        match word {
-            "both" => Some(Self::Both),
-            "manager" => Some(Self::Manager),
-            _ => None,
-        }
     }
 }
 
@@ -1489,17 +1461,6 @@ mod tests {
             }
         }
         Ok(())
-    }
-
-    #[test]
-    fn the_admin_trust_reads_back_as_written_and_orders_oldest_first() {
-        for trust in [AdminTrust::Both, AdminTrust::Manager] {
-            assert_eq!(AdminTrust::parse(trust.as_str()), Some(trust));
-        }
-        assert_eq!(AdminTrust::parse("statements"), None);
-        // A member without a recorded trust is older than any with one.
-        assert!(None < Some(AdminTrust::Both));
-        assert!(AdminTrust::Both < AdminTrust::Manager);
     }
 
     #[test]
