@@ -2,13 +2,13 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The page reads the sort from the address and asks for that order. -->
 <script lang="ts">
-  import { page } from "$app/state";
   import DataTable from "#lib/ui/DataTable.svelte";
   import { jobs, SERVER_COLUMNS, type Job } from "../jobs.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import { parseSort, sortRows } from "#lib/ui/table.ts";
 
   const loaded = { complete: false, server: true };
-  const sort = $derived(parseSort(page.url.searchParams, SERVER_COLUMNS, loaded) ?? { id: "name", desc: false });
+  const sort = $derived(parseSort(shownUrl().searchParams, SERVER_COLUMNS, loaded) ?? { id: "name", desc: false });
   // Stands for the server, which sorts all 9 and answers with the first 4.
   const rows = $derived(
     sortRows(
