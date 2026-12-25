@@ -195,8 +195,12 @@ impl Session<'_> {
         let body = self.ask("tools/call", call).await?.expect(StatusCode::OK)?;
         let result = &body["result"];
         let refused = result["isError"].as_bool().unwrap_or(false);
-        let said = text(&result["content"][0], "text")?;
-        Ok((refused, serde_json::from_str(&said)?))
+        if refused {
+            let said = text(&result["content"][0], "text")?;
+            return Ok((true, serde_json::from_str(&said)?));
+        }
+        // The text of an answer starts with a sentence for the model, so its object is read from here.
+        Ok((false, result["structuredContent"].clone()))
     }
 }
 
