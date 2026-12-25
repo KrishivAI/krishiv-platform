@@ -63,6 +63,11 @@ pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
 /// The engine setting that names the member (engine need CM-E1).
 pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
 
+/// The engine setting that names the member's compute (engine 0.3.0, so every engine a member can run takes it): what
+/// every query event calls the compute. Without it an engine writes its host's name, and records ingest refuses events
+/// that name another compute.
+pub const COMPUTE_ID_KEY: &str = "krishiv.compute.id";
+
 /// The engine every member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberEngine {
@@ -306,40 +311,42 @@ impl PlatformSpecs {
         })
     }
 
-    /// The engine configuration of member `member` of compute `key`: the client-certificate settings of the program
-    /// trust and, when the engine takes them, the member id and the session-open check. Sorted by key.
+    /// The engine configuration of member `member` of the compute `key`: the client-certificate settings of the
+    /// program trust, the compute's name and, when the engine takes them, the member id and the session-open check.
+    /// Sorted by key.
     fn engine_config(
         &self,
         key: &ComputeKey,
         member: MemberId,
     ) -> Result<Vec<(String, String)>, BackendError> {
         let mut config = self.authority().member_trust(AdminTrust::Both).settings;
+        config.push((
+            COMPUTE_ID_KEY.to_owned(),
+            compute_name(key.workspace_id, key.compute_id),
+        ));
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
         if self.engine.access_check {
-            config.extend(access_check_settings(key));
+            config.extend(access_check_settings());
         }
         config.sort();
         Ok(config)
     }
 }
 
-/// The settings that make a member of compute `key` ask `platformd` ([`ACCESS_CHECK`]) before it opens a session
+/// The settings that make a member ask `platformd` ([`ACCESS_CHECK`]) before it opens a session
 /// (MCP-E3), all of them or none: the engine refuses at start a check without the compute's id or the token, and
 /// confirmed roles without a check.
 ///
-/// - `krishiv.compute.id`, the compute's name in its tokens' audience, which the check requires in the question.
+/// - The compute's name ([`COMPUTE_ID_KEY`]), which the check requires in the question, is not here: every member
+///   gets it.
 /// - `platformd`'s own statements certificate opens a session without a confirmation (`trustedRoles`, set here); the
 ///   data plane's platform MCP certificate opens one only when the check confirms it (`confirmedRoles`).
 /// - The check's URL on the compute-internal listener and the member's own token, as a plain path.
 #[must_use]
-pub fn access_check_settings(key: &ComputeKey) -> Vec<(String, String)> {
+pub fn access_check_settings() -> Vec<(String, String)> {
     [
-        (
-            "krishiv.compute.id",
-            compute_name(key.workspace_id, key.compute_id),
-        ),
         (
             "krishiv.auth.program.trustedRoles",
             format!("{}/{ROLE_STATEMENTS}", Program::Platformd.as_str()),
