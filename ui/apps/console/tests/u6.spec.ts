@@ -307,7 +307,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
+    controls: 36,
     part: ".a-ends button",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {

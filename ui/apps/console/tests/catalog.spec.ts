@@ -1207,7 +1207,7 @@ test.describe("Catalog explorer and object pages", () => {
     await tab(page, "Permissions").click();
     await expect(page).toHaveURL(/\?tab=grants$/);
     await page.getByRole("button", { name: "Give access" }).click();
-    const dialog = page.getByRole("dialog", { name: "Give access to table/tbl_order" });
+    const dialog = page.getByRole("dialog", { name: "Give access to table tbl_order" });
     await dialog.getByRole("combobox", { name: "Grant to" }).selectOption(memberId("analytics"));
     await dialog.getByRole("combobox", { name: "Verb" }).selectOption("READ");
     await dialog.getByRole("button", { name: "Give access" }).click();
