@@ -804,7 +804,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 8);
+        assert_eq!(starts, 9);
     }
 
     #[test]
