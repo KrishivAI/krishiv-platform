@@ -25,9 +25,10 @@ The chart has no value for further environment variables, so these limits cannot
 
 - Kubernetes 1.33 or later, `kubectl` and Helm.
 - A PostgreSQL server that the cluster can reach, and an administrator's login to it.
-- Images of `platformd` and `krishiv-operator` that the cluster can pull. The chart asks for
-  `<images.registry>/platformd` and `<images.registry>/operator`, with the chart's `appVersion` as the tag unless
-  `images.tag` is set.
+- Images of `platformd`, `krishiv-operator` and the log collector that the cluster can pull. The chart asks for
+  `<images.registry>/platformd`, `<images.registry>/operator` and `<images.registry>/collector`, with the chart's
+  `appVersion` as the tag unless `images.tag` is set. The collector runs beside the engine in every compute
+  member's Pod.
 - A network plugin that enforces NetworkPolicy. Without one, the chart's policy has no effect.
 
 The commands below run in the root of the checkout, on the cluster of your current `kubectl` context.

@@ -5,7 +5,8 @@ description: "The environment variables platformd reads: what each one does, its
 # Settings
 
 `platformd` reads its settings from environment variables when it starts. A setting that is wrong, or that is missing
-and required, stops the start, and the log names it. An optional setting that is empty counts as not set.
+and required, stops the start, and the log names it. To leave an optional setting out, remove it: some settings refuse
+an empty value.
 
 In the Docker Compose form, add a setting to the `environment` of the `platformd` service in `compose.yml`, then
 restart:
@@ -51,24 +52,29 @@ all its addresses and Docker offers the ports on `127.0.0.1`. To let other machi
 | `KRISHIV_SAMPLES_DIR` | not set | The sample data; needs `KRISHIV_STORAGE_ROOT` |
 | `KRISHIV_AUTHORITY_DIR` | not set | The platform's own keys. Required when computes are set up |
 
-`KRISHIV_AUTHORITY_DIR` belongs to the database. If the directory is missing, cannot be read or belongs to another
-install, `platformd` does not start; it never makes new keys in its place.
+`platformd` makes the keys in `KRISHIV_AUTHORITY_DIR` once, after the first sign-in is set up, and records them in the
+database. From then on the directory and the database belong together: if the keys are missing, cannot be read or are
+not the recorded ones, `platformd` does not start, and it never makes new ones in their place.
 
 ### Object store
+
+`KRISHIV_OBJECT_STORE_URL`, `KRISHIV_OBJECT_STORE_BUCKET` and `KRISHIV_OBJECT_STORE_CREDENTIALS_FILE` go together: set
+all three or none.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `KRISHIV_OBJECT_STORE_URL` | not set | The store's address, `http(s)://host[:port]` |
-| `KRISHIV_OBJECT_STORE_PUBLIC_URL` | not set | The store's address as browsers reach it. Without it, uploads to and downloads from volumes answer `409` |
-| `KRISHIV_OBJECT_STORE_BUCKET` | not set | The bucket |
+| `KRISHIV_OBJECT_STORE_PUBLIC_URL` | not set | The store's address as browsers reach it. Needed when they cannot use `KRISHIV_OBJECT_STORE_URL`, for example because it is a container's name; uploads to and downloads from volumes then answer `409` without it |
+| `KRISHIV_OBJECT_STORE_BUCKET` | not set | The bucket: 3 to 63 lower-case letters, digits, `-` or `.` |
 | `KRISHIV_OBJECT_STORE_MAKE_BUCKET` | `false` | Make the bucket if it is missing |
 | `KRISHIV_OBJECT_STORE_CREDENTIALS_FILE` | not set | The file with the store's key |
 | `KRISHIV_OBJECT_STORE_REGION` | `us-east-1` | The store's region |
 | `KRISHIV_OBJECT_STORE_KEY_MODE` | `static` | `static`, or `sts` for short-lived keys |
 | `KRISHIV_OBJECT_STORE_STS_DIALECT` | `aws` | `aws` or `minio` |
-| `KRISHIV_OBJECT_STORE_STS_URL` | not set | The STS address. With `minio`, the store's own address unless set |
-| `KRISHIV_OBJECT_STORE_STS_ROLE_ARN` | not set | The role to take. `minio` needs none |
+| `KRISHIV_OBJECT_STORE_STS_URL` | not set | The STS address. Required with `aws`; with `minio`, the store's own address unless set |
+| `KRISHIV_OBJECT_STORE_STS_ROLE_ARN` | not set | The role to take, `arn:aws:iam::<account>:role/<name>`. Required with `aws`; `minio` needs none |
 
+The three `KRISHIV_OBJECT_STORE_STS_` settings are refused unless the key mode is `sts`.
 [Storage keys from AWS STS](install.md#storage-keys-from-aws-sts) lists the rights that the role needs.
 
 ## Computes on this machine
@@ -111,7 +117,7 @@ ready for use: [Kubernetes](../operations/kubernetes.md) says what is missing.
 |---|---|
 | `KRISHIV_PLATFORM_OIDC_SECRET_<org>_<NAME>` | The client secret that `env:NAME` refers to. `<org>` is the organization's id as 32 upper-case hex digits, without hyphens |
 | `KRISHIV_PLATFORM_OIDC_SECRETS_DIR` | The directory with the client secrets that `file:NAME` refers to, at `<organization id>/<NAME>`. It must exist when this is set |
-| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: a provider on your company network |
+| `KRISHIV_EGRESS_PRIVATE_HOSTS` | Host names, separated by commas, that may be at a private address: a provider on your company network. Its certificate must still come from a public authority |
 | `KRISHIV_EGRESS_CELL_RANGES` | CIDR ranges, separated by commas, that `platformd` refuses to call for every host. Set it to the networks Krishiv itself runs on |
 
 [Single sign-on](identity/index.md#single-sign-on) explains when you need them.

@@ -75,7 +75,7 @@ When `install.sh` writes the install again, it replaces `compose.yml`. Add your 
 
 | Answer | What to do |
 |---|---|
-| `409`, the public address is not set | Set `KRISHIV_OBJECT_STORE_PUBLIC_URL`, and give the store an address behind the proxy |
+| `409`, the public address is not set | Browsers cannot reach the store at the address `platformd` has for it. Set `KRISHIV_OBJECT_STORE_PUBLIC_URL` to one they can reach, for example behind the proxy |
 | The browser reports a CORS error | Set `MINIO_API_CORS_ALLOW_ORIGIN` of the `minio` service to the console's address |
 | `503 KRISHIV_STORAGE_KEYS_NOT_READY` | The store's STS did not give a key. Check the role and its rights in [Storage keys from AWS STS](../reference/install.md#storage-keys-from-aws-sts) |
 | `409 KRISHIV_STORAGE_KEYS_UNAVAILABLE` | This needs short-lived keys: `KRISHIV_OBJECT_STORE_KEY_MODE=sts` |
