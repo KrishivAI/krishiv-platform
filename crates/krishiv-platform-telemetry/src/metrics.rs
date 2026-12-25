@@ -458,7 +458,7 @@ pub static COMPUTE_GROUP_ERRORS: MetricDef = MetricDef {
 
 /// Orphans the last sweep left.
 pub static COMPUTE_ORPHANS: MetricDef = MetricDef {
-    name: "krishiv_platform_compute_orphans",
+    name: "krishiv_platform_compute_orphan_objects",
     kind: MetricKind::Gauge,
     labels: &[],
     help: "Objects of compute members that are over, or that no member knows, which the compute backend still \
@@ -1506,8 +1506,8 @@ mod tests {
         metrics.compute_orphans(0);
         let text = metrics.render();
         for want in [
-            "# TYPE krishiv_platform_compute_orphans gauge",
-            "krishiv_platform_compute_orphans 0",
+            "# TYPE krishiv_platform_compute_orphan_objects gauge",
+            "krishiv_platform_compute_orphan_objects 0",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

@@ -301,7 +301,7 @@ async fn sweep(
 /// The rendered value of the orphans metric.
 fn gauge(metrics: &Metrics) -> Option<String> {
     metrics.render().lines().find_map(|l| {
-        l.strip_prefix("krishiv_platform_compute_orphans ")
+        l.strip_prefix("krishiv_platform_compute_orphan_objects ")
             .map(str::to_owned)
     })
 }
