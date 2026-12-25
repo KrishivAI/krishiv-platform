@@ -3,4 +3,5 @@
 - Added: console: a table or view says when it is certified or deprecated, by whom and why, whether it changed since,
   and what to use in place of it. A connection shows its port, the name of the secret that holds its password, and
   when it was made.
+- Added: console: the files of a long folder can be narrowed to the names that start with what you type.
 - Changed: console: the Details tab of an object names each value in plain words.

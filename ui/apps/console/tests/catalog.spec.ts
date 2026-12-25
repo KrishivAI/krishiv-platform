@@ -1495,6 +1495,47 @@ test.describe("data in", () => {
     ]);
   });
 
+  test("a long folder is narrowed by the server to the names that start so; opening a folder ends that", async ({
+    page,
+  }) => {
+    const stubs = await openVolume(page);
+    await expect(page.getByRole("searchbox", { name: "Name starts with" })).toHaveCount(0);
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...entry(`day-${i}.csv`, 10), file_id: `fil_day${i}` }));
+    await page.route(
+      (u) => u.pathname === FILES_API,
+      (route) => {
+        const prefix = new URL(route.request().url()).searchParams.get("prefix") ?? "";
+        const late = { ...entry("zone.csv", 10), file_id: "fil_zone" };
+        if (prefix === "z") return route.fulfill({ json: { files: [late] } });
+        if (prefix === "inc") return route.fulfill({ json: { files: [], folders: ["incoming/"] } });
+        if (prefix === "")
+          return route.fulfill({ json: { files: many, folders: ["incoming/"], next_page_token: "p2" } });
+        return route.fallback();
+      },
+    );
+    await page.reload();
+    await stubs.settled();
+    const find = page.getByRole("searchbox", { name: "Name starts with" });
+    const rows = page.getByRole("table", { name: "Files" }).getByRole("row");
+    await expect(rows).toHaveCount(14);
+    // Not on the page read so far: only the server knows it.
+    await find.fill("z");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1)).toContainText("zone.csv");
+    await expect(page).toHaveURL(/\?starts=z$/);
+    await expect(find).toBeFocused();
+    await find.fill("Z");
+    await expect(page.getByText("No name here starts with this")).toBeVisible();
+    await page.getByRole("button", { name: "Clear filter" }).click();
+    await expect(rows).toHaveCount(14);
+    await find.fill("inc");
+    await expect(rows).toHaveCount(2);
+    await page.getByRole("button", { name: "incoming/" }).click();
+    await expect(page).toHaveURL(/\?prefix=incoming%2F$/);
+    await expect(rows.nth(2)).toContainText("a.csv");
+    await expect(find).toHaveCount(0);
+  });
+
   test("upload a file to a volume: one PUT a part to the store with no cookie, then :complete with its ETag", async ({
     page,
   }) => {

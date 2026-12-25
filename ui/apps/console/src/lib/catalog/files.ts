@@ -92,6 +92,7 @@ export async function downloadUrl(ws: string, vol: string, path: string): Promis
 export function levelOf(
   pages: readonly { files: readonly FileEntry[]; folders?: readonly string[] }[],
   prefix: string,
+  starts = "",
 ): { folders: string[]; files: FileEntry[] } {
   const folders = new Set<string>();
   const here: FileEntry[] = [];
@@ -99,14 +100,17 @@ export function levelOf(
     for (const path of page.folders ?? []) {
       if (!path.startsWith(prefix) || !path.endsWith("/")) continue;
       const name = path.slice(prefix.length, -1);
-      if (name !== "" && !name.includes("/")) folders.add(name);
+      if (name !== "" && !name.includes("/") && name.startsWith(starts)) folders.add(name);
     }
     for (const f of page.files) {
-      if (f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/")) here.push(f);
+      if (f.path.startsWith(prefix + starts) && !f.path.slice(prefix.length).includes("/")) here.push(f);
     }
   }
   return { folders: [...folders].sort(), files: here };
 }
+
+/** The folder a listing's prefix looks in: `raw/` for `raw/` and for `raw/ord`, the names there that start so. */
+export const folderOf = (prefix: string): string => prefix.slice(0, prefix.lastIndexOf("/") + 1);
 
 /** The prefix's parts for the breadcrumb: each with the prefix that opens it. */
 export function crumbs(prefix: string): { name: string; prefix: string }[] {

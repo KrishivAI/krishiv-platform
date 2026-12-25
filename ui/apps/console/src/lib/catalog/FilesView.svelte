@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A volume's Files tab on the files API's shapes: the files by folder
-     (`?prefix=` in the address), and up to 100 uploads at once, each planned, sent part by part to its own URL with
+     (`?prefix=` in the address; in a long one, those whose name starts with `?starts=`),
+     and up to 100 uploads at once, each planned, sent part by part to its own URL with
      no cookie, then completed; a failed one was aborted and offers "Upload again". Each file downloads from a link
      asked for at its click (`read_file`); renaming, moving, deleting and restoring are `FileChanges`. Loaded only when
      the tab opens, so the object page's chunk stays inside its budget. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
@@ -19,6 +21,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { loadableName } from "./newtable.ts";
   import { TABLE_LOADS_SERVED } from "./served.ts";
@@ -28,6 +31,7 @@
     DownloadFailed,
     downloadUrl,
     filesQuery,
+    folderOf,
     levelOf,
     MAX_FILES_AT_ONCE,
     UploadFailed,
@@ -55,17 +59,51 @@
   const tablePage = (path: string) =>
     `/w/${encodeURIComponent(ws)}/catalog/__new-table?${new URLSearchParams({ volume: fullName, path }).toString()}`;
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
-  const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
-  const level = $derived(levelOf(list.data?.pages ?? [], prefix));
+  /** Fewer entries than this are read at a glance. */
+  const LONG = 10;
+  /** What is typed, and what the server was asked for: a folder may hold more than the pages read so far. */
+  let search = $state(page.url.searchParams.get("starts") ?? "");
+  let starts = $state(untrack(() => search));
+  const list = createInfiniteQuery(() => ({
+    ...filesQuery(ws, vol, prefix + starts),
+    // The folder's rows stay while others of the same folder are read.
+    placeholderData: (before, query) =>
+      query?.queryKey[4] === vol && folderOf(query.queryKey[5]) === prefix ? before : undefined,
+  }));
+  const level = $derived(levelOf(list.data?.pages ?? [], prefix, search));
+  const rows = $derived(level.folders.length + level.files.length);
+  const filtered = $derived(search !== "" || starts !== "");
+  const findable = $derived(filtered || list.isPlaceholderData || list.hasNextPage || rows >= LONG);
+  $effect(() => {
+    const next = search;
+    if (next === untrack(() => starts)) return;
+    const wait = setTimeout(() => {
+      starts = next;
+      address();
+    }, 250);
+    return () => clearTimeout(wait);
+  });
 
   let changes = $state<FileChanges>();
 
   /** Opens a folder of the volume; the Files page opens the root again with it. */
   export function open(next: string) {
     prefix = next;
+    search = "";
+    starts = "";
+    address();
+  }
+
+  /** Puts the folder and the start of the names looked for in the address. */
+  function address() {
     const url = new URL(page.url.href);
-    if (next === "") url.searchParams.delete("prefix");
-    else url.searchParams.set("prefix", next);
+    for (const [key, value] of [
+      ["prefix", prefix],
+      ["starts", starts],
+    ] as const) {
+      if (value === "") url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    }
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
   }
@@ -276,11 +314,19 @@
 
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 
-  {#if list.isPending}
+  {#if findable}<FilterRow label={m.filesFilter()} bind:search searchLabel={m.filesStarts()} />{/if}
+
+  {#if list.isPending || (rows === 0 && list.isPlaceholderData)}
     <Loading />
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-  {:else if level.folders.length === 0 && level.files.length === 0 && !list.hasNextPage}
+  {:else if rows === 0 && filtered && !list.hasNextPage}
+    <Empty title={m.filesNoMatch()} body={m.filesNoMatchBody()} icon="search">
+      {#snippet actions()}
+        <button class="k-btn" type="button" onclick={() => (search = "")}>{m.filesClear()}</button>
+      {/snippet}
+    </Empty>
+  {:else if rows === 0 && !list.hasNextPage}
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">

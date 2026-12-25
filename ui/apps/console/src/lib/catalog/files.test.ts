@@ -7,6 +7,7 @@ import {
   crumbs,
   DownloadFailed,
   downloadUrl,
+  folderOf,
   levelOf,
   MAX_FILE_BYTES,
   MAX_PARTS,
@@ -41,6 +42,12 @@ describe("a volume's level", () => {
     ];
     expect(levelOf(pages, "raw/")).toEqual({ folders: [], files: [] });
     expect(levelOf(pages, "").files.map((f) => f.path)).toEqual(["x.csv"]);
+  });
+  it("keeps the names that start as asked, in the folder the listing looks in", () => {
+    const pages = [{ files: [file("raw/order.csv"), file("raw/zone.csv")], folders: ["raw/old/", "raw/new/"] }];
+    expect(levelOf(pages, "raw/", "o")).toEqual({ folders: ["old"], files: [file("raw/order.csv")] });
+    expect(levelOf(pages, "raw/", "O")).toEqual({ folders: [], files: [] });
+    expect(["", "ord", "raw/", "raw/ord"].map(folderOf)).toEqual(["", "", "raw/", "raw/"]);
   });
   it("turns an address prefix into a clean one and its breadcrumb", () => {
     expect(cleanPrefix(null)).toBe("");
