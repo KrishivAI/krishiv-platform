@@ -45,7 +45,7 @@ A failing step is an issue for the owner of the PR in its row.
 | 2 | UNDROP with the id brings back data and grants | needs an engine to read the rows back; step 3 checks the grants |
 | 3 | UNDROP onto a reused name is refused naming the conflict | CR-1 (runs) |
 | 4 | PURGE removes it for good; the audit says who | CR-1 (runs) |
-| 5 | The sweeper purges after the retention | `platformd serve` purging a managed table's folder (not built yet) |
+| 5 | The sweeper purges after the retention | `platformd serve` purging a managed table's folder (#309 adds it) |
 | 6 | A branch of a table is created in under 5 s; storage grows by metadata only | CR-2 |
 | 7 | A write on the branch leaves main untouched | CR-2 |
 | 8 | `krishiv dev` and `test` run on a branch the catalog shows | cli branches |
@@ -120,16 +120,16 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | an agent identity gets a token; the MCP endpoint accepts it and lists its tools | AG-1 (with ID-1) |
-| 2 | the agent reads the catalog's context (tables, columns, comments) through the context tools | AG-1 |
-| 3 | a tool call outside the agent's role is refused with the documented error | AG-1 |
-| 4 | the agent's rate limit refuses the call past it and names the limit | AG-1 |
-| 5 | the agent's budget limit stops further calls and says so | AG-1 |
-| 6 | every tool call is in the audit log with the agent as actor and the person who owns it | AG-1 |
-| 7 | revoking the agent's token stops its next call | AG-1 |
-| 8 | a statement the agent sends with its token to the statements API is attributed to it in the query history | RT-1 |
-| 9 | the console lists the agents with their limits and last call | AG-1 |
-| 10 | a person without access to an agent gets not found | AG-1 |
+| 1 | an agent identity gets a token; the MCP endpoint accepts it and lists its tools | AG-1 (with ID-1; runs) |
+| 2 | the agent reads the catalog's context (tables, columns, comments) through the context tools | AG-1 (runs; a table without data, so its columns are not checked) |
+| 3 | a tool call outside the agent's role is refused with the documented error | AG-1 (runs) |
+| 4 | the agent's rate limit refuses the call past it and names the limit | AG-1: the limit is stored but not applied yet |
+| 5 | the agent's budget limit stops further calls and says so | AG-1: the budget is stored but not applied yet |
+| 6 | every tool call is in the audit log with the agent as actor and the person who owns it | AG-1 (runs for a statement; reads of the context are not recorded yet) |
+| 7 | revoking the agent's token stops its next call | AG-1 (runs) |
+| 8 | a statement the agent sends with its token to the statements API is attributed to it in the query history | RT-1 (needs an engine) |
+| 9 | the console lists the agents with their limits and last call | AG-1 (runs; the last call is not shown yet) |
+| 10 | a person without access to an agent gets not found | AG-1 (runs) |
 
 ## J13 Notebook (Sat 01-23)
 

@@ -221,16 +221,16 @@ async fn s04_purge_removes_the_table_for_good_and_the_audit_says_who() -> Step {
         .await?;
     let purges = purges["items"].as_array().ok_or("a page has its items")?;
     assert_eq!(purges.len(), 1, "{purges:?}");
-    assert_eq!(purges[0]["outcome"], "success", "{purges:?}");
+    assert_eq!(purges[0]["outcome"], "allowed", "{purges:?}");
     assert!(
-        purges[0]["actor"].to_string().contains("Asha Rao"),
+        purges[0]["principal"].to_string().contains("Asha Rao"),
         "the record names who purged it: {purges:?}"
     );
     install.stop().await
 }
 
 #[test]
-#[ignore = "the sweeper of `platformd serve` does not purge a managed table's folder yet"]
+#[ignore = "the sweeper of `platformd serve` does not purge a managed table's folder yet (#309 adds it)"]
 fn s05_the_sweeper_purges_a_dropped_table_after_its_retention() -> Step {
     pending(
         "the folder purge in the trash sweeper",
