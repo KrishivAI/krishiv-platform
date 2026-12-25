@@ -121,6 +121,7 @@ Postgres database and of the install's folders by your own means.
 `platformd` has the parts for those who run it without the compose file: `platformd backup role-sql` prints the SQL of
 the database role, `platformd backup init` prints the worker's key (the first line) and the **kit** (the rest), and
 `platformd backup-worker` makes the backups. Only the kit opens a backup, so keep it, and keep it off the machine.
+Run `umask 077` before you write either to a file, so that only your user can read it.
 `KRISHIV_BACKUP_KEY_FILE` names the file with the worker's key. `KRISHIV_BACKUP_STATE_DIR` names a folder that stays
 across restarts, that the worker can write and that the `platformd` service cannot.
 
