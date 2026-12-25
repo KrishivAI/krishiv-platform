@@ -1109,6 +1109,20 @@ async fn the_sweep_keeps_old_rows_while_the_install_is_held() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_sweep_keeps_sandboxes_without_a_row_while_the_install_is_held() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let id = orphan(&bench, INSTALL, 4000);
+    bench.db.hold(bench.now()).await?;
+    assert_eq!(manager.0.sweep().await, 0);
+    assert!(bench.world.state().objects.contains_key(&id));
+    bench.db.release(bench.now()).await?;
+    assert_eq!(manager.0.sweep().await, 1);
+    assert!(!bench.world.state().objects.contains_key(&id));
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_ingest_gets_its_hosts_and_nothing_of_the_cell() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager_with(endpoints());

@@ -761,6 +761,17 @@ impl Fenced {
     }
 }
 
+/// Whether the install is held after a restore: the orphan sweep destroys nothing then.
+///
+/// # Errors
+/// [`StoreError`]. The sweep destroys nothing then either.
+pub async fn held(store: &Store) -> Result<bool, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let held = krishiv_platform_store::restore::held(&mut tx).await?;
+    tx.rollback().await?;
+    Ok(held)
+}
+
 /// Of `ids`, those whose sandbox is not over: what the orphan sweep leaves alone.
 ///
 /// It reads as the cross-organization role with no holder set, and takes the store itself so that no caller can hand

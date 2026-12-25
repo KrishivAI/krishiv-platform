@@ -105,7 +105,9 @@ pub(super) async fn load<V: Vault + Send + 'static>(
         Ok(facts) => facts,
         Err(e) => {
             // What went wrong with the backup is what the reader needs, also when the child could not be ended.
-            drop(child.kill().await);
+            if let Err(error) = child.kill().await {
+                tracing::warn!(%error, "pg_restore was not ended");
+            }
             return Err(ServeError::Config(e.to_string()));
         }
     };
