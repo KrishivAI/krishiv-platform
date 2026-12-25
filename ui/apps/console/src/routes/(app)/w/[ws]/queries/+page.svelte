@@ -49,9 +49,8 @@
     type QueryRecord,
     type QuerySummary,
   } from "#lib/queries/model.ts";
-  import { cancelQuery, finishedQuery, liveQuery, openAgain } from "#lib/queries/queries.ts";
+  import { cancelQuery, finishedQuery, liveQuery } from "#lib/queries/queries.ts";
   import { ApiError } from "#lib/api/client.ts";
-  import { encodePath } from "#lib/sql/saved.ts";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
@@ -160,9 +159,13 @@
 
   const again = createMutation(() => ({
     // Never a run from here: the record's text is masked, so the SQL editor opens it for the person to check.
-    mutationFn: (q: QuerySummary) => openAgain(ws, q),
+    // Loaded on the click: it brings the editor's files and drafts along, which this list does not need (U5).
+    mutationFn: async (q: QuerySummary) => {
+      const { openAgain, encodePath } = await import("#lib/queries/again.ts");
+      return encodePath(await openAgain(ws, q));
+    },
     onMutate: () => (notice = undefined),
-    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
+    onSuccess: (file: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file })),
     onError: (error: unknown) => (notice = { title: m.runAgainFailed({ reason: reason(error) }), error }),
   }));
 

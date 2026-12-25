@@ -20,18 +20,17 @@ use crate::ext::Extensions;
 /// The router's recorder, the queue it fills and the sink `run` writes it to.
 pub(super) type ProductEvents = (Arc<Events>, Arc<EventQueue>, Arc<dyn EventSink>);
 
-/// The edition's sink, else the staging folder of the storage root; `None` without either. The install's actor key
-/// is read, or drawn on the first start.
+/// The edition's sink, else the staging folder of the storage root, on a folder or in the object store; `None`
+/// without either. The install's actor key is read, or drawn on the first start.
 pub(super) async fn product_events(
     config: &ServeConfig,
     ext: &Extensions,
     store: &Store,
     metrics: &Arc<Metrics>,
 ) -> Result<Option<ProductEvents>, ServeError> {
-    let Some(sink) = ext.events.clone().or_else(|| {
-        config.storage_root.as_ref().map(|root| {
-            Arc::new(StagingEventSink::new(FolderBackend::new(root.folder()))) as Arc<dyn EventSink>
-        })
+    let Some(sink) = (match &ext.events {
+        Some(sink) => Some(Arc::clone(sink)),
+        None => staging(config)?,
     }) else {
         return Ok(None);
     };
@@ -46,6 +45,24 @@ pub(super) async fn product_events(
     let switch = AnalyticsSwitch::new(store.clone(), ANALYTICS_SWITCH_TTL);
     let events = Arc::new(Events::new(switch, Arc::clone(&queue), key));
     Ok(Some((events, queue, sink)))
+}
+
+/// The sink over the storage root; `None` without one.
+fn staging(config: &ServeConfig) -> Result<Option<Arc<dyn EventSink>>, ServeError> {
+    let Some(root) = &config.storage_root else {
+        return Ok(None);
+    };
+    if let Some(folder) = root.folder() {
+        return Ok(Some(Arc::new(StagingEventSink::new(FolderBackend::new(
+            folder,
+        )))));
+    }
+    // `from_vars` has checked that a root in a bucket has its object store.
+    let (Some(prefix), Some(object_store)) = (root.bucket_prefix(), &config.object_store) else {
+        return Ok(None);
+    };
+    let files = object_store.open(prefix)?;
+    Ok(Some(Arc::new(StagingEventSink::new(files))))
 }
 
 /// Writes what `queue` holds to `sink` until `stop`, then what is still held.

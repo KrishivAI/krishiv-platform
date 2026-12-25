@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT greatest((SELECT max(position) FROM outbox), (SELECT removed_through FROM outbox_floor), 0)\n               AS \"newest!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "newest!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "1a99c571c2df805432c729d0d57c0696bb29794ae7982add8d77a313c6b9cafc"
+}

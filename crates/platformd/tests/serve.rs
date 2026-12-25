@@ -73,6 +73,8 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: None,
+        sandboxes: None,
         authority_dir: None,
         computes: None,
         storage_root: None,
@@ -2617,6 +2619,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {
@@ -2754,6 +2757,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {

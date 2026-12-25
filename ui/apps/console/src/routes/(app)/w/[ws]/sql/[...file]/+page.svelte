@@ -72,7 +72,7 @@
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
-  import { openAgain } from "#lib/queries/queries.ts";
+  import { openAgain } from "#lib/queries/again.ts";
   import type { QueryRecord } from "#lib/queries/model.ts";
   import LastQuery from "#lib/sql/LastQuery.svelte";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";

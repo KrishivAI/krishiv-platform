@@ -33,6 +33,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::CLOCK_SLACK;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_types::AdminTrust;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -252,6 +253,9 @@ pub struct MemberRow {
     /// `act_as_path`: how the member's catalog calls name the person they act for, chosen when the pass creates
     /// its object ([`crate::pass::Specs::act_as_path`]) and kept for the member's life.
     pub act_as_path: ActAsPath,
+    /// `admin_trust`: the program certificates its engine takes, from the settings it was started with; `None` for a
+    /// member from before the manager certificate. Written with the row and never changed.
+    pub admin_trust: Option<AdminTrust>,
     /// `client_endpoints`.
     pub client_endpoints: ClientEndpoints,
     /// `started_at`: when the backend accepted the start.
@@ -279,8 +283,8 @@ pub struct MemberRow {
     /// `local_uid_freed_at`: when the member's user was freed (its object deleted, or it never had one). Written by
     /// [`Fenced::free_local_uid`] alone.
     pub local_uid_freed_at: Option<Timestamp>,
-    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held until
-    /// `krishiv doctor` or the orphan sweep frees it. Written by [`Fenced::hold_back_local_uid`] alone.
+    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held:
+    /// nothing frees it yet. Written by [`Fenced::hold_back_local_uid`] alone.
     pub local_uid_held_back: bool,
     /// `created_at`.
     pub created_at: Timestamp,
@@ -320,6 +324,9 @@ pub struct Snapshot {
     /// The engine version the compute's channel and pin resolve to now. Set by the pass, only when the router is on
     /// ([`crate::reconcile::Policy::router_on`]); `None` leaves the engine out of the replace decision.
     pub wanted_engine: Option<String>,
+    /// The program certificates a member started now would take ([`crate::pass::Specs::admin_trust`]). Set with
+    /// [`wanted_engine`](Self::wanted_engine); `None` makes no member stale.
+    pub wanted_trust: Option<AdminTrust>,
 }
 
 impl Snapshot {
@@ -374,6 +381,8 @@ pub struct NewMember {
     pub start_cause: StartCause,
     /// `false` only for the new member of a replace until the switch.
     pub accepts_new: bool,
+    /// `admin_trust`: the program certificates its engine will take, for the member's life.
+    pub admin_trust: Option<AdminTrust>,
     /// `created_at`, and `updated_at` until the first state write: the pass's clock, not the database's `now()`, so the
     /// Pending start timeout ([`crate::reconcile`]) and every later rule compare readings of one clock.
     pub created_at: Timestamp,
@@ -441,6 +450,13 @@ pub(crate) fn opt_time(us: Option<i64>, what: &str) -> Result<Option<Timestamp>,
 fn parsed<T: FromStr<Err = ParseError>>(word: &str) -> Result<T, StoreError> {
     word.parse()
         .map_err(|e: ParseError| StoreError::Refused(format!("computes: {e}")))
+}
+
+/// A stored `admin_trust`. A word this release does not know is an error, never a guess at a certificate: it fails each
+/// pass of that compute, so a release that adds a word must not be gone back from while a member records it.
+fn admin_trust(word: &str) -> Result<AdminTrust, StoreError> {
+    AdminTrust::parse(word)
+        .ok_or_else(|| StoreError::Refused(format!("computes: admin_trust {word:?} is not known")))
 }
 
 /// A stored `local_uid` (the column's check keeps it at or above 0).
@@ -794,7 +810,7 @@ impl Fenced {
             .as_microsecond();
         let rows = sqlx::query!(
             "SELECT id, size, state, state_reason, start_cause, accepts_new, address, engine_version, \
-                    backend_ref::text AS backend_ref, act_as_path, client_endpoints::text AS client_endpoints, \
+                    backend_ref::text AS backend_ref, act_as_path, admin_trust, client_endpoints::text AS client_endpoints, \
                     (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
                     (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
                     (extract(epoch FROM last_seen_at) * 1000000)::bigint AS seen_us, \
@@ -833,6 +849,7 @@ impl Fenced {
                     engine_version: r.engine_version,
                     backend_ref: object(r.backend_ref, "backend_ref")?.map(BackendRef::from_object),
                     act_as_path: parsed(&r.act_as_path)?,
+                    admin_trust: r.admin_trust.as_deref().map(admin_trust).transpose()?,
                     client_endpoints: endpoints(object(r.client_endpoints, "client_endpoints")?),
                     started_at: opt_time(r.started_us, "started_at")?,
                     ready_at: opt_time(r.ready_us, "ready_at")?,
@@ -888,6 +905,7 @@ impl Fenced {
             start_turn,
             queued_cause,
             wanted_engine: None,
+            wanted_trust: None,
         }))
     }
 
@@ -908,9 +926,9 @@ impl Fenced {
         let k = self.claim.key;
         sqlx::query!(
             "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new, \
-                                         created_at, updated_at) \
+                                         created_at, updated_at, admin_trust) \
              VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, to_timestamp($8::bigint / 1000000.0), \
-                     to_timestamp($8::bigint / 1000000.0))",
+                     to_timestamp($8::bigint / 1000000.0), $9)",
             k.org_id,
             k.workspace_id,
             m.id,
@@ -919,6 +937,7 @@ impl Fenced {
             m.start_cause.as_str(),
             m.accepts_new,
             m.created_at.as_microsecond(),
+            m.admin_trust.map(AdminTrust::as_str),
         )
         .execute(&mut *self.tx)
         .await?;
@@ -1020,7 +1039,7 @@ impl Fenced {
     }
 
     /// Holds back the final member's user: its object did not delete within the bound, so its processes may still
-    /// run as it; the user stays held until `krishiv doctor` or the orphan sweep frees it. `false` when the
+    /// run as it; the user stays held, and nothing frees it yet. `false` when the
     /// member holds no user to hold back.
     ///
     /// # Errors
