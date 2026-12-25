@@ -83,7 +83,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 21 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 19 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   ...(ONBOARDING_SERVED
     ? [
@@ -148,7 +148,13 @@ const PAGES: {
     controls: 29,
   },
   { path: "/org/agents", ready: "Agents", controls: 24 },
-  { path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", longReady: "sales-helper", controls: 21 },
+  {
+    path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",
+    ready: "sales-helper",
+    longReady: "sales-helper",
+    controls: 24,
+    part: ".k-grid--cards td button",
+  },
   { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
@@ -181,7 +187,9 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 33,
+    controls: 34,
+    // The last change is a read of its own, answered after the page.
+    part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
