@@ -38,3 +38,13 @@ export function showCurrent(row: HTMLElement): void {
   if (at.left < around.left) row.scrollLeft -= around.left - at.left;
   else if (at.right > around.right) row.scrollLeft += at.right - around.right;
 }
+
+/** Keeps the open link of a row in view: now, and when the row or the link changes its width (a font that arrives late, a
+ * turned phone). Returns what ends it, for an `$effect`. */
+export function keepCurrent(row: HTMLElement): () => void {
+  const sizes = new ResizeObserver(() => showCurrent(row));
+  sizes.observe(row);
+  for (const link of row.children) sizes.observe(link);
+  showCurrent(row);
+  return () => sizes.disconnect();
+}

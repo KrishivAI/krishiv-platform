@@ -419,6 +419,26 @@ test("a list in parts says so of an access without a level; a share that ends le
   await expect(page.getByRole("row", { name: "main.sales.refund" })).toBeVisible();
 });
 
+test("the shared lists are tabs of one page, with its help and the way back to Files", async ({ page }) => {
+  await list(page, "with", { json: { items: [] } });
+  await expect(page.getByRole("heading", { level: 1, name: "Shared", exact: true })).toBeVisible();
+  const withMe = page.getByRole("link", { name: "Shared with me" });
+  const byMe = page.getByRole("link", { name: "Shared by me" });
+  await expect(withMe).toHaveAttribute("aria-current", "page");
+  await expect(byMe).not.toHaveAttribute("aria-current");
+  await byMe.click();
+  await expect(page).toHaveURL(/\/files\/shared-by-me$/);
+  await expect(byMe).toHaveAttribute("aria-current", "page");
+  await expect(withMe).not.toHaveAttribute("aria-current");
+  await expect(page).toHaveTitle(/^Shared by me/);
+  await page.getByRole("button", { name: "Help: Shared" }).click();
+  await expect(page.getByText("Everything in this workspace that you shared")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Files", exact: true })).toHaveAttribute(
+    "href",
+    "/w/acme/files",
+  );
+});
+
 test("an empty list says what will be there", async ({ page }) => {
   await list(page, "with", { json: { items: [] } });
   await expect(page.getByText("Nothing is shared with you")).toBeVisible();

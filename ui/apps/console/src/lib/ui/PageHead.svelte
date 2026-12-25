@@ -12,7 +12,7 @@
   import type { Snippet } from "svelte";
   import Crumbs from "./Crumbs.svelte";
   import HelpTip from "./HelpTip.svelte";
-  import { showCurrent } from "./tabs.ts";
+  import { keepCurrent } from "./tabs.ts";
 
   let {
     title,
@@ -47,7 +47,7 @@
 
   let row: HTMLElement | undefined = $state();
   $effect(() => {
-    if (row) showCurrent(row);
+    if (row) return keepCurrent(row);
   });
 </script>
 

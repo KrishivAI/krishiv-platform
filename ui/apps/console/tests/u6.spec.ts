@@ -205,13 +205,13 @@ const PAGES: {
     ? [
         {
           path: "/w/acme/files/access-requests",
-          ready: "Access requests",
-          controls: 25,
+          ready: "Shared",
+          controls: 27,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]
     : []),
-  { path: "/w/acme/files/shared-with-me", ready: "Shared with me", controls: 20, overrides: SHARED_PAGE },
+  { path: "/w/acme/files/shared-with-me", ready: "Shared", controls: 22, overrides: SHARED_PAGE },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",

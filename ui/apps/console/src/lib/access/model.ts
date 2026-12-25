@@ -7,6 +7,7 @@ import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
 import { endText } from "./ends.ts";
+import { nameOf } from "./name.ts";
 
 export type Member = components["schemas"]["Member"];
 export type RoleBinding = components["schemas"]["RoleBinding"];
@@ -122,9 +123,6 @@ export function sourceWord(source: Grant["source"]): string {
   if (typeof source === "object" && "role" in source) return m.sourceRole({ role: roleWord(source.role) });
   return m.sourceOther();
 }
-
-/** A principal's name where the answer carries one, else its id. */
-export const nameOf = (p: { id: string; name?: string | undefined }): string => p.name ?? p.id;
 
 export function warningText(w: ObjectGrants["warnings"][number]): string {
   const name = nameOf(w.grantee);

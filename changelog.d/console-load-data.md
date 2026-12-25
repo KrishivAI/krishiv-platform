@@ -5,3 +5,5 @@
   codes and the authenticator app while the server does not serve them.
 - Changed: console: the sign-in, setup and invitation pages show each error at its field and explain the password in a
   help button. The pages that confirm a command-line sign-in or let a program in list who asks, from where and for what.
+- Changed: console: the lists of shared files are one page, **Shared**, with tabs for what is shared with you and what
+  you share. On a narrow screen the open tab stays in view.
