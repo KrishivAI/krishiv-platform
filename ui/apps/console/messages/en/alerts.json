@@ -2,7 +2,7 @@
   "title": "Alerts",
   "intro": "Alerts in {ws} that you can see.",
   "rules": "An alert runs a saved query and says whether its condition holds.",
-  "notScheduled": "Alerts are not checked on a schedule yet. Until they are, an alert is checked only when somebody opens it and chooses Evaluate now.",
+  "notScheduled": "Alerts are not checked on a schedule yet. Open one to evaluate it.",
   "newAlert": "New alert",
   "noRightCreate": "You cannot create alerts in this workspace.",
   "filterMine": "Mine only",

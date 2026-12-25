@@ -1768,11 +1768,6 @@ code {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.k-grid td.acts,
-.k-grid th.acts {
-  width: 1%;
-  text-align: right;
-}
 /* The whole row opens it: the name's link covers the row, and what comes after the name stays above the link. */
 .k-grid--rows tbody tr {
   position: relative;
@@ -1796,73 +1791,18 @@ code {
     display: none;
   }
 }
-/* On a phone a row is two lines: the name and the state, then the rest. */
+/* On a phone, what a list adds to the two-line rows of `.k-grid--rows` above. */
 @media (max-width: 767px) {
   .k-table-bar .phone {
     display: block;
     margin-left: auto;
   }
-  .k-grid--rows thead,
-  .k-grid--rows thead th {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
   /* Not drawn, so not reached with the keyboard: the "Sort" menu takes its place. */
   .k-grid--rows thead button {
     visibility: hidden;
   }
-  .k-grid--rows,
-  .k-grid--rows tbody {
-    display: block;
-    width: 100%;
-  }
-  .k-grid--rows tbody tr {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px var(--space-3);
-    min-height: 60px;
-    padding: 8px 56px 8px 14px;
-    border-bottom: 1px solid var(--border);
-  }
   .k-grid--rows tbody tr:not(:has(> td.acts)) {
     padding-right: 14px;
-  }
-  .k-grid--rows tbody tr:last-child {
-    border-bottom: 0;
-  }
-  /* Ends the first line. */
-  .k-grid--rows tbody tr::before {
-    content: "";
-    flex: 0 0 100%;
-    order: 2;
-  }
-  .k-grid--rows tbody td {
-    order: 3;
-    display: block;
-    min-width: 0;
-    height: auto;
-    padding: 0;
-    border: 0;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 20px;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .k-grid--rows tbody td[data-label]::before {
-    content: attr(data-label) " ";
-  }
-  .k-grid--rows tbody td.lead {
-    order: 0;
-    color: var(--text);
-    font-size: 15px;
-    line-height: 22px;
-    font-weight: 600;
   }
   /* The link keeps its 44 px target; part of it lies in the row's padding, so the row stays short. */
   .k-grid--rows tbody .k-row-link {
@@ -1873,20 +1813,10 @@ code {
     margin-top: 4px;
   }
   .k-grid--rows tbody td.state {
-    order: 1;
     margin-block: 4px;
   }
-  .k-grid--rows tbody td.wide,
-  .k-grid--rows tbody td.none,
-  .k-grid--rows tbody td:empty {
+  .k-grid--rows tbody td.none {
     display: none;
-  }
-  .k-grid--rows tbody td.acts {
-    position: absolute;
-    inset: 0 6px 0 auto;
-    display: flex;
-    align-items: center;
-    width: auto;
   }
 }
 

@@ -140,7 +140,7 @@ const PAGES: {
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 24 }]
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
-  { path: "/w/acme/monitoring", ready: "Activity", controls: 22, overrides: MONITORING_OVERRIDES },
+  { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
   { path: "/org/people", ready: "People", controls: 30 },
@@ -373,7 +373,7 @@ const PAGES: {
     overrides: historyPage(),
   },
   { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 49, overrides: editPage() },
-  { path: "/w/acme/alerts", ready: "Activity", controls: 29, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: 27, overrides: alertPages() },
   { path: "/w/acme/alerts/new", ready: "New alert", controls: 25, overrides: alertPages() },
   {
     path: LATE_PAGE,
@@ -411,7 +411,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/queries", ready: "Queries", controls: 28 },
+  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
