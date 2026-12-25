@@ -81,6 +81,7 @@ export const colRetries = (): string => msg("jobs", "colRetries", "Retries");
 export const colTimeout = (): string => msg("jobs", "colTimeout", "Time limit");
 export const kindSql = (): string => msg("jobs", "kindSql", "SQL");
 export const kindPython = (): string => msg("jobs", "kindPython", "Python");
+export const kindCondition = (): string => msg("jobs", "kindCondition", "Condition");
 export const statementsLine = (values: { count: number }): string => msg("jobs", "statementsLine", "Statements: {count}", values);
 export const noTriggers = (): string => msg("jobs", "noTriggers", "No schedule: the job runs when someone starts it.");
 export const cronLine = (values: { expression: string | number; zone: string | number }): string => msg("jobs", "cronLine", "Cron {expression} in {zone}.", values);

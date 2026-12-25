@@ -9,7 +9,9 @@ use krishiv_platform_jobs::outcome::End;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Value, json};
 
+#[expect(dead_code, reason = "helpers shared by the test binaries")]
 mod common;
+#[expect(dead_code, reason = "helpers shared by the test binaries")]
 #[path = "common/run.rs"]
 mod run;
 

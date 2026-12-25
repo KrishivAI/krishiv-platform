@@ -10,6 +10,7 @@ export const colName = (): string => msg("jobs-edit", "colName", "Name");
 export const crumb = (): string => msg("jobs-edit", "crumb", "Jobs");
 export const editJob = (): string => msg("jobs-edit", "editJob", "Edit");
 export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python");
+export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");
 export const notFoundBody = (): string => msg("jobs-edit", "notFoundBody", "It was deleted, or you cannot read it.");
 export const notFoundTitle = (): string => msg("jobs-edit", "notFoundTitle", "No such job");
@@ -28,6 +29,7 @@ export const problemWhole = (): string => msg("jobs-edit", "problemWhole", "A wh
 export const problemMinutes = (): string => msg("jobs-edit", "problemMinutes", "Minutes above 0, with up to 3 decimals.");
 export const problemStatements = (): string => msg("jobs-edit", "problemStatements", "A SQL task has at least one statement.");
 export const problemFile = (): string => msg("jobs-edit", "problemFile", "A Python task names its file.");
+export const problemExpression = (): string => msg("jobs-edit", "problemExpression", "A condition task has an expression.");
 export const problemAfterUnknown = (): string => msg("jobs-edit", "problemAfterUnknown", "No task has this key.");
 export const problemAfterSelf = (): string => msg("jobs-edit", "problemAfterSelf", "A task cannot run after itself.");
 export const problemCycle = (): string => msg("jobs-edit", "problemCycle", "The tasks' “Runs after” lists make a loop through this task.");
@@ -49,6 +51,8 @@ export const formRemoveStatement = (values: { n: string | number }): string => m
 export const formAddStatement = (): string => msg("jobs-edit", "formAddStatement", "Add a statement");
 export const formFile = (): string => msg("jobs-edit", "formFile", "File");
 export const formFileHelp = (): string => msg("jobs-edit", "formFileHelp", "A path in the workspace's files, as jobs/aggregate.py.");
+export const formExpression = (): string => msg("jobs-edit", "formExpression", "Expression");
+export const formExpressionHelp = (): string => msg("jobs-edit", "formExpressionHelp", "True or false, as params.mode == 'full'.");
 export const formAfter = (): string => msg("jobs-edit", "formAfter", "Runs after");
 export const formAfterNone = (): string => msg("jobs-edit", "formAfterNone", "It runs first: no other task yet.");
 export const formRetries = (): string => msg("jobs-edit", "formRetries", "Retries");

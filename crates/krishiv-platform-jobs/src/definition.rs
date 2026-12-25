@@ -731,8 +731,8 @@ mod tests {
                 "/tasks/1/statements",
                 "/tasks/1/file",
                 "/tasks/2/kind",
-                "/tasks/2/file",
                 "/tasks/2/statements",
+                "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );

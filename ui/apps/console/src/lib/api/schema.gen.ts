@@ -6649,11 +6649,17 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python";
+      kind: "sql" | "python" | "condition";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A condition task's expression. */
+      expression?: string | null;
+      /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
+      when?: {
+        [key: string]: boolean;
+      };
       /** @description Keys of the tasks this one runs after. */
       after?: string[];
       /** @description How the tasks of `after` must have ended for this one to run; `all_succeeded` by default. */

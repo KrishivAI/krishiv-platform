@@ -276,3 +276,31 @@ describe("task list edits", () => {
     expect(v.tasks.map((t) => [t.key, t.after])).toEqual([["aggregate", []]]);
   });
 });
+
+describe("a condition task and a task on its branch", () => {
+  const form = (): JobFormValues => ({
+    ...emptyJobForm(),
+    name: "n",
+    tasks: [
+      emptyTask("load"),
+      { ...emptyTask("check"), kind: "condition", expression: "params.a == 'b'", after: ["load"] },
+      { ...emptyTask("full"), statements: ["SELECT 1"], after: ["check"], when: { check: true } },
+    ],
+  });
+
+  it("are sent back with the expression and `when`", () => {
+    const [, check, full] = definitionOf(form()).tasks;
+    expect(check).toMatchObject({ kind: "condition", expression: "params.a == 'b'" });
+    expect(check).not.toHaveProperty("statements");
+    expect(full?.when).toEqual({ check: true });
+  });
+
+  it("keep `when` on a renamed condition and drop it with the dependency", () => {
+    const v = form();
+    v.tasks[1]!.key = "gate";
+    settleKeys(v);
+    expect(definitionOf(v).tasks[2]?.when).toEqual({ gate: true });
+    v.tasks[2]!.after = [];
+    expect(definitionOf(v).tasks[2]).not.toHaveProperty("when");
+  });
+});

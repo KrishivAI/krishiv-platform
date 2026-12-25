@@ -350,7 +350,13 @@
                     {/if}
                   </td>
                   <td data-label={m.colKind()}>
-                    {t.kind === "sql" ? m.kindSql() : t.kind === "python" ? m.kindPython() : t.kind}
+                    {t.kind === "sql"
+                      ? m.kindSql()
+                      : t.kind === "python"
+                        ? m.kindPython()
+                        : t.kind === "condition"
+                          ? m.kindCondition()
+                          : t.kind}
                   </td>
                   <td data-label={m.colAfter()}>{t.after?.length ? t.after.join(", ") : m.noValue()}</td>
                   <td data-label={m.colRetries()}>{t.retries ?? 0}</td>
