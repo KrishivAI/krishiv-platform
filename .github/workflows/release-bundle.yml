@@ -6,7 +6,7 @@
 #
 # Started by hand only, on `main`; `release-check` refuses a commit whose `gates-ready` check has not passed. The bundle (.github/scripts/release-bundle.sh): platformd for Linux
 # x86_64 and aarch64, a CycloneDX SBOM of each, compat.json, the CHANGELOG.md the release would have, DRY-RUN.txt and SHA256SUMS. Container images, the two charts and the
-# compose file join the bundle with their rows (OD1). The release runner `vps2-release` only (decision B): started by hand, never by a pull request; each job empties its
+# compose file join the bundle with their rows (OD1). The release runs on a GitHub-hosted runner (decision B; the vps2-release runner was shut down on 2026-12-15): started by hand, never by a pull request; each job empties its
 # workspace and temp folder before and after, and platformd is built in a pinned Rust container (aarch64 cross-built there), not with the runner user's toolchain or the target
 # folder PR jobs share; that runner takes no other job (RELEASING.md "The release runner"). While the repository is private (Team plan) there are no build attestations (EP5);
 # the attestation and its verification switch on, in their own reviewed change, once the owner approves publishing, and every publish stays the owner's action.
@@ -23,7 +23,7 @@ env:
 jobs:
   preflight:
     if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -73,9 +73,9 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: vps2-release
+            runner: ubuntu-latest
           - arch: aarch64
-            runner: vps2-release
+            runner: ubuntu-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -168,7 +168,7 @@ jobs:
     needs:
       - preflight
       - build
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     # 35: the sample bundle's tpchgen-cli is built from crates.io in the job (sample-bundle.sh).
     timeout-minutes: 35
     permissions:

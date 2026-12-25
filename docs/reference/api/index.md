@@ -4,9 +4,6 @@ description: "The Krishiv Platform API: its roots, errors, paging, idempotency, 
 
 # API overview
 
-> **Draft.** The API frame described here is merged, but the `platformd` binary does not serve it yet: on `main`
-> it prints its version and exits. This page describes what the frame does once a release serves it.
-
 Every route of the Platform API is an entry in one route table. The router mounts the table's entries,
 `GET /api/v1/version` lists the deprecated ones, and the OpenAPI documents are generated from it. The rules on
 this page apply to every route. Each module's own routes are documented on that module's pages.
