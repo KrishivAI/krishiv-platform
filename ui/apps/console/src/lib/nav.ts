@@ -84,6 +84,8 @@ export async function openPath(
 }
 
 let opening: string | undefined;
+/** Whether a page has opened in this tab: before that, the address in the address bar is the one being opened. */
+let landed = false;
 
 /**
  * The address a client navigation is opening, set before it starts and cleared when it lands (the root layout's
@@ -92,6 +94,16 @@ let opening: string | undefined;
  */
 export function setOpening(url: string | undefined): void {
   opening = url;
+  if (url === undefined) landed = true;
+}
+
+/**
+ * The address a missing chunk is needed for: the one being opened, or `here` until the first page is open. Undefined
+ * on an open page: the router reads a link's page ahead when the pointer rests on it, and that failing must neither
+ * reload the page nor open the link. A click asks for the chunk again.
+ */
+export function neededFor(here: string): string | undefined {
+  return opening ?? (landed ? undefined : here);
 }
 
 /** The address being opened, or the current page when no navigation is under way. */

@@ -620,6 +620,29 @@ async function replaceRelease(page: Page, fixed: boolean) {
   return documents;
 }
 
+test("resting the pointer on a link whose page is missing leaves the open page as it is", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const documents: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
+  });
+  chunks.failing = true;
+  const link = page.getByRole("main").getByRole("link", { name: "New query" });
+  await link.hover();
+  await expect.poll(() => chunks.refused).toBeGreaterThan(0);
+  await stubs.idle();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  expect(documents).toEqual([]);
+  // The new files are there: the click asks for them again and opens the page.
+  chunks.failing = false;
+  await link.click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Something went wrong");
+});
+
 test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
   const documents = await replaceRelease(page, true);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
