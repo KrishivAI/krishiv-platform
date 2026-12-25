@@ -79,7 +79,7 @@ impl QueryFigures {
 }
 
 /// The words of [`OWN_CAUSES`] as stored.
-fn own_words() -> Vec<&'static str> {
+pub(crate) fn own_words() -> Vec<&'static str> {
     OWN_CAUSES.iter().map(|c| c.as_str()).collect()
 }
 

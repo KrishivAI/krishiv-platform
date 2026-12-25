@@ -532,6 +532,11 @@ pub fn sees_compute(managed: &[String], compute: &str) -> bool {
         .any(|m| m == compute || uuid.as_deref() == Some(m.as_str()))
 }
 
+/// The id of the compute a rule's `compute` parameter names.
+pub(crate) fn compute_of(word: &str) -> Option<uuid::Uuid> {
+    word.parse::<ComputeId>().ok().map(|id| id.as_uuid())
+}
+
 /// New `params`, with the rule's `compute` added back when the caller does not see it and `params` leave it out.
 fn kept_compute(
     params: &Map<String, Value>,

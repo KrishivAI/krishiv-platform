@@ -1726,6 +1726,15 @@ where
                 .await?;
             if stopped != Step::Next {
                 step = Step::DueNow;
+            } else {
+                f.event(
+                    &snap.compute.name,
+                    None,
+                    reason.as_str(),
+                    "",
+                    (self.clock)(),
+                )
+                .await?;
             }
         }
         f.update_member(&row, (self.clock)()).await?;

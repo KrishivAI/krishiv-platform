@@ -129,6 +129,7 @@ use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_projects::routes::project_entries;
+use krishiv_platform_records::alert_eval::AlertChecks;
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::diagnoses::Diagnoses;
@@ -147,7 +148,7 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use reports::{log_diagnoses_failure, memory_of_size};
+use reports::{log_alert_failure, log_diagnoses_failure, memory_of_size};
 use routes::identity_entries;
 use sizes::{size_cores, size_rates};
 
@@ -1369,11 +1370,12 @@ impl Started {
             Arc::clone(&counters),
             Arc::new(log_diagnoses_failure),
         );
+        let alerts = AlertChecks::new(self.store.clone(), Arc::new(log_alert_failure));
         // The file events a Trigger loop has still to read stay in the outbox.
         for work in store_work_holding(vec![Arc::new(krishiv_platform_jobs::feed::FeedHold)])
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
-            .chain([Arc::new(diagnoses) as _])
+            .chain([Arc::new(diagnoses) as _, Arc::new(alerts) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
             .chain([
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
