@@ -95,7 +95,8 @@ changed the same thing, it keeps yours and names it. Check the dashboard, then s
 ## Bring an earlier version back
 
 Every save keeps a version. Saves by the same person within a minute of the first one share a version. **History** lists
-the versions, and compares one with the version before it or with the current one.
+the versions, newest first. Press one to see what it changed against the version before it, or how it differs from the
+current one.
 
 **Restore this version** saves the old content as a new version, so nothing is lost and you can go back again. If
 somebody saved in the meantime, nothing is restored, and the history shows their version.
