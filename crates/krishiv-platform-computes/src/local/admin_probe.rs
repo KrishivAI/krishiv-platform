@@ -8,9 +8,9 @@
 //! One probe is `GetReadiness` then `GetVersion`, each bounded by [`PROBE_BOUND`]. The readings:
 //! - not ready, no answer, a TLS failure (the server's name included), a refusal: `None` (unreported; the member
 //!   stays `starting`, or keeps its state);
-//! - `GetVersion` with a member id (`admin_v1_revision` 5 and up, CM-E1): that id; an empty or malformed one is a
+//! - `GetVersion` with a member id (`admin_v1_revision` 6 and up, CM-E1): that id; an empty or malformed one is a
 //!   report of no member (answered wrong: the member fails);
-//! - `GetVersion` below revision 5 (no member id field): **below the floor**, identified by the pinned name the
+//! - `GetVersion` below revision 6 (no member id field): **below the floor**, identified by the pinned name the
 //!   TLS check verified (computes spec CS17, until CM-E1 ships), so the report is the expected member. Without TLS
 //!   there is no pinned name and the answer is unreported.
 

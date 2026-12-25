@@ -28,6 +28,8 @@
 //! LI-1a: [`lineage`], the sink that stores what a run read and wrote, and what a workspace's lineage covers.
 //!
 //! LI-1c: [`lineage_graph`], the graph and impact API, which shows a reader only what they may see.
+//! LI-1d: [`system_lineage`], the stored events as rows of `system.lineage.tables`.
+//! LI-1e: [`view_lineage`], what the views read, and whether that is known.
 
 pub mod alert_routes;
 pub mod alerts;
@@ -49,6 +51,8 @@ mod lineage_walk;
 pub mod queries;
 pub mod serve;
 pub mod split;
+pub mod system_lineage;
+pub mod view_lineage;
 pub mod write;
 
 use krishiv_platform_api::RouteEntry;

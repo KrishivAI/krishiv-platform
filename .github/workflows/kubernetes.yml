@@ -4,14 +4,23 @@
 # object and the operator's Pod and Service against a live API server with Pod Security `restricted`
 # (.github/scripts/k8s-smoke.sh, the same script a local kind cluster runs). GitHub-hosted only: a cluster
 # never starts on vps2's shared runners, and a fork's pull request runs here like ours.
+# `chart-install` installs both charts with platformd and the operator built from this commit
+# (.github/scripts/k8s-install.sh).
 # Not a required check yet: it joins `gates-ready` with J20's journeys.
+# A draft pull request skips the job; marking it ready for review starts it.
 name: kubernetes
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     paths:
       - charts/**
       - crates/krishiv-operator/**
       - crates/krishiv-platform-compute-kubernetes/**
+      - crates/krishiv-platform-store/migrations/**
+      - crates/krishiv-platform-store/src/bootstrap_roles.sql
+      - crates/platformd/**
+      - .github/scripts/k8s-install.sh
+      - deploy/images/postgres-packages.txt
       - .github/scripts/k8s-smoke.sh
       - .github/workflows/kubernetes.yml
   push:
@@ -20,6 +29,11 @@ on:
       - charts/**
       - crates/krishiv-operator/**
       - crates/krishiv-platform-compute-kubernetes/**
+      - crates/krishiv-platform-store/migrations/**
+      - crates/krishiv-platform-store/src/bootstrap_roles.sql
+      - crates/platformd/**
+      - .github/scripts/k8s-install.sh
+      - deploy/images/postgres-packages.txt
       - .github/scripts/k8s-smoke.sh
       - .github/workflows/kubernetes.yml
   workflow_dispatch:
@@ -31,17 +45,19 @@ concurrency:
   group: kubernetes-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Pinned with their sha256; a bump changes both lines here.
+  KIND_VERSION: v0.33.0
+  KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+  CARGO_TERM_COLOR: never
+
 jobs:
   kind-smoke:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # Pinned with their sha256; a bump changes both lines here.
-      KIND_VERSION: v0.33.0
-      KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-      KUBECTL_VERSION: v1.37.4
-      KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
-      CARGO_TERM_COLOR: never
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -68,6 +84,45 @@ jobs:
         run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-smoke --wait 5m
       - name: Smoke test
         run: .github/scripts/k8s-smoke.sh
+      - name: Cluster state on failure
+        if: failure()
+        run: kubectl get all,events -A | tail -100
+
+  chart-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: kind and kubectl (checksummed)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSLo "$RUNNER_TEMP/bin/kind" "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-amd64"
+          curl -fsSLo "$RUNNER_TEMP/bin/kubectl" "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
+          (cd "$RUNNER_TEMP/bin" && printf '%s  kind\n%s  kubectl\n' "$KIND_SHA256" "$KUBECTL_SHA256" | sha256sum -c -)
+          chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # In the release's build image: the images' base is Debian 12 (glibc 2.36), older than the runner's.
+      - name: platformd and the operator (pinned container)
+        env:
+          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+        run: |
+          mkdir -p "$RUNNER_TEMP/build" "$RUNNER_TEMP/programs"
+          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/build:/build" -w /src \
+            -e CARGO_HOME=/build/cargo -e CARGO_TARGET_DIR=/build/target -e CARGO_PROFILE_DEV_DEBUG=0 \
+            -e CARGO_TERM_COLOR "$IMAGE" cargo build --locked -p platformd -p krishiv-operator --bins
+          cp "$RUNNER_TEMP/build/target/debug/"{platformd,krishiv-operator} "$RUNNER_TEMP/programs/"
+      - name: Cluster
+        run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-install --wait 5m
+      - name: Install the charts
+        env:
+          KIND_CLUSTER: krishiv-install
+        run: .github/scripts/k8s-install.sh "$RUNNER_TEMP/programs"
       - name: Cluster state on failure
         if: failure()
         run: kubectl get all,events -A | tail -100
