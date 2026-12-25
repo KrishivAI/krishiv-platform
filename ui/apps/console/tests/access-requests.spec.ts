@@ -226,7 +226,7 @@ servedTest("the answer's controls are in view at every width", async ({ page }) 
   await open(page, LIST, ACCESS_REQUESTS_PAGE);
   const list = page.getByRole("region", { name: "To answer" });
   await expect(list).toBeVisible();
-  for (const width of [390, 767, 768, 1023, 1024, 1279, 1280, 1440]) {
+  for (const width of [360, 390, 767, 768, 1023, 1024, 1279, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await expect.poll(() => list.evaluate((e) => e.scrollWidth - e.clientWidth), { message: `${width} px` }).toBe(0);
   }

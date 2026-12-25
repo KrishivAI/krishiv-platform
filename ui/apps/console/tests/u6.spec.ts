@@ -64,7 +64,7 @@ const PAGES: {
   // `/` with no workspace to open (with one, it opens it: /w/acme below): an organization admin's link to Workspaces.
   {
     path: "/",
-    ready: "Krishiv Console",
+    ready: "No workspace yet",
     controls: 1,
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },

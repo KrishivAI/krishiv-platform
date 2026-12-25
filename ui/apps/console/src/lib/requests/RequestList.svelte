@@ -82,7 +82,7 @@
 </script>
 
 {#snippet item(r: AccessRequest)}
-  <td class="lead">{r.name} <span class="muted">{kindName(kindOf(r.object))}</span></td>
+  <td class="lead wraps">{r.name} <span class="muted">{kindName(kindOf(r.object))}</span></td>
 {/snippet}
 {#snippet none(title: string, body: string)}
   {#if list.hasNextPage || truncated}<p class="muted">{m.soFar()}</p>{:else}<Empty {title} {body} icon="users" />{/if}
@@ -110,13 +110,12 @@
       {#if toAnswer.length > 0}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="k-grid-wrap" tabindex="0" role="region" aria-labelledby="{id}-a">
-          <table class="k-grid k-grid--cards answers">
+          <table class="k-grid k-grid--rows answers">
             <thead>
               <tr>
                 <th scope="col">{m.colName()}</th>
                 <th scope="col">{m.colWho()}</th>
                 <th scope="col">{m.colAsked()}</th>
-                <th scope="col">{m.colAt()}</th>
                 <th scope="col">{m.colAnswer()}</th>
               </tr>
             </thead>
@@ -125,16 +124,18 @@
                 {@const words = { who: nameOf(r.requester), name: r.name }}
                 <tr>
                   {@render item(r)}
-                  <td class="wraps" data-label={m.colWho()}>{words.who}</td>
+                  <td class="wraps">
+                    {words.who}
+                    <time class="muted when" datetime={r.created_at}>{endText(r.created_at)}</time>
+                  </td>
                   <td class="wraps" data-label={m.colAsked()}>
                     <span>
                       {access(r)}
                       {#if r.message}<span class="muted message">{r.message}</span>{/if}
                     </span>
                   </td>
-                  <td data-label={m.colAt()}><time datetime={r.created_at}>{endText(r.created_at)}</time></td>
-                  <td data-label={m.colAnswer()}>
-                    <span class="row answer">
+                  <td class="answer wraps">
+                    <span class="row">
                       {#if requestLevels(r.object).length > 0}
                         <span class="k-select-wrap">
                           <select
@@ -153,7 +154,7 @@
                       {/if}
                       <button
                         type="button"
-                        class="k-btn k-btn--sm"
+                        class="k-btn k-btn--sm k-btn--primary"
                         aria-label={m.approveFor(words)}
                         disabled={answer.isPending || mustPick(r)}
                         onclick={() => send(r, true)}
@@ -183,7 +184,7 @@
       {#if sent.length > 0}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="k-grid-wrap" tabindex="0" role="region" aria-labelledby="{id}-s">
-          <table class="k-grid k-grid--cards">
+          <table class="k-grid k-grid--rows">
             <thead>
               <tr>
                 <th scope="col">{m.colName()}</th>
@@ -198,7 +199,7 @@
                   {@render item(r)}
                   <td data-label={m.colAsked()}>{access(r)}</td>
                   <td data-label={m.colAt()}><time datetime={r.created_at}>{endText(r.created_at)}</time></td>
-                  <td class="wraps" data-label={m.colState()}>
+                  <td class="state wraps">
                     <span class="row">
                       <span class="k-badge k-badge--nodot" class:k-badge--ok={r.state === "approved"}>
                         {STATES.get(r.state)?.() ?? r.state}
@@ -225,7 +226,6 @@
 
 <style>
   section {
-    container-type: inline-size;
     margin-block-start: var(--space-4);
   }
   .said:empty {
@@ -233,75 +233,27 @@
   }
   .wraps {
     white-space: normal;
+    overflow-wrap: anywhere;
   }
   h2 {
     margin-block-end: var(--space-2);
   }
-  .message {
+  .message,
+  .when {
     display: block;
-    overflow-wrap: anywhere;
   }
   td .row {
     padding-block: var(--space-1);
   }
-  @container (min-width: 1101px) {
-    .answer {
-      flex-wrap: nowrap;
+  /* On a phone the answer is a line of its own under the request's two, at full width: there is no "…" menu to leave
+     room for. */
+  @media (max-width: 767px) {
+    .answers tbody tr {
+      padding-inline-end: 14px;
     }
-    .answer .k-select-wrap {
-      flex: none;
-    }
-  }
-  /* The answer's controls do not fit a narrow list: up to 1100 px of its own width (the sidebar may be open or not) it
-     is cards, as `.k-grid--cards` makes it on a phone (the same rules, ui.css). */
-  @container (max-width: 1100px) {
-    .answers thead,
-    .answers thead th {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      padding: 0;
-      overflow: hidden;
-      clip: rect(0 0 0 0);
-      white-space: nowrap;
-    }
-    .answers,
-    .answers tbody,
-    .answers tr,
-    .answers td {
-      display: block;
-      width: 100%;
-    }
-    .answers tr {
-      padding: 12px 14px;
-      border-bottom: 1px solid var(--border);
-    }
-    .answers tbody tr:last-child {
-      border-bottom: 0;
-    }
-    .answers td {
-      height: auto;
-      border: 0;
-      padding: 2px 0;
-      white-space: normal;
-      display: flex;
-      gap: 12px;
-      justify-content: space-between;
-      text-align: right;
-    }
-    .answers td::before {
-      content: attr(data-label);
-      color: var(--muted);
-      font: 500 13px/20px var(--font-text);
-      text-align: left;
-    }
-    .answers td.lead {
-      display: block;
-      text-align: left;
-      padding-bottom: 6px;
-    }
-    .answers td.lead::before {
-      display: none;
+    .answers tbody td.answer {
+      order: 4;
+      flex: 0 0 100%;
     }
   }
 </style>
