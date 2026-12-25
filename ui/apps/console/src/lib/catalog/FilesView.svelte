@@ -45,7 +45,7 @@
     ws: string;
     vol: string;
     name: string;
-    /** The volume's dotted name, which Table from a file takes. */
+    /** The volume's dotted name, which Load data takes. */
     fullName: string;
     /** Whether the volume keeps versions of its files. */
     versioned: boolean;

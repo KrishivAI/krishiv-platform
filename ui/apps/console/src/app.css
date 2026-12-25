@@ -228,7 +228,20 @@ dialog.k-palette::backdrop {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-.auth-list {
+/* What a program or a terminal asks for, one fact a row. */
+.auth-asked {
+  display: grid;
+  gap: 12px;
   margin: 0;
+}
+.auth-asked dt {
+  font-weight: 600;
+}
+.auth-asked dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.auth-list {
+  margin: var(--space-1) 0 0;
   padding-left: 20px;
 }
