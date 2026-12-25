@@ -170,7 +170,8 @@ pub(super) fn job_routes(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
-    );
+    )
+    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
