@@ -112,9 +112,13 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 19 },
-  { path: "/w/acme/access", ready: "Access", controls: 33 },
-  { path: "/w/acme/access?tab=reach&object=table/main.ops.readings", ready: "Access", controls: 26 },
-  { path: "/w/acme/access?tab=reach", ready: "Access", controls: 21 },
+  { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 34 : 33 },
+  {
+    path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
+    ready: "Access",
+    controls: ACCESS_REQUESTS_SERVED ? 27 : 26,
+  },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
   { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 18 : 17 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
@@ -205,8 +209,8 @@ const PAGES: {
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
-          path: "/w/acme/files/access-requests",
-          ready: "Access requests",
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
           controls: 25,
           overrides: ACCESS_REQUESTS_PAGE,
         },

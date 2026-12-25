@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 import { accessTab } from "#lib/access/tabs.ts";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
 import {
@@ -86,16 +87,19 @@ describe("member rows", () => {
 
 describe("the tab an address opens", () => {
   it("is the one named, the new place of an old name, else People", () => {
-    expect([null, "people", "groups", "reach", "members", "grants", "explain", "x"].map(accessTab)).toEqual([
-      "people",
-      "people",
-      "groups",
-      "reach",
-      "people",
-      "reach",
-      "reach",
-      "people",
-    ]);
+    expect([null, "people", "groups", "requests", "reach", "members", "grants", "explain", "x"].map(accessTab)).toEqual(
+      [
+        "people",
+        "people",
+        "groups",
+        ACCESS_REQUESTS_SERVED ? "requests" : "people",
+        "reach",
+        "people",
+        "reach",
+        "reach",
+        "people",
+      ],
+    );
   });
 });
 

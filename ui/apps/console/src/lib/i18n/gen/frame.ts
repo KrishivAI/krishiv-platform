@@ -92,4 +92,5 @@ export const filtersSet = (values: { n: string | number }): string => msg("frame
 export const crumbs = (): string => msg("frame", "crumbs", "Breadcrumb");
 export const viewPeople = (): string => msg("frame", "viewPeople", "People");
 export const viewGroups = (): string => msg("frame", "viewGroups", "Groups");
+export const viewRequests = (): string => msg("frame", "viewRequests", "Requests");
 export const viewReach = (): string => msg("frame", "viewReach", "Who can reach what");

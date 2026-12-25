@@ -227,8 +227,8 @@ const PAGES: Screen[] = [
     ? [
         {
           name: "access-requests",
-          path: "/w/acme/files/access-requests",
-          ready: "Access requests",
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
           at: NOW,
           overrides: ACCESS_REQUESTS_PAGE,
         },

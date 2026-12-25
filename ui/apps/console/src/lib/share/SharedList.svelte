@@ -83,7 +83,8 @@
       {m.byMe()}
     </a>
     {#if ACCESS_REQUESTS_SERVED}
-      <a href={resolve("/(app)/w/[ws]/files/access-requests", { ws })}>{m.requests()}</a>
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with its query string -->
+      <a href="{resolve('/(app)/w/[ws]/access', { ws })}?tab=requests">{m.requests()}</a>
     {/if}
   </nav>
   <div class="row kinds">
