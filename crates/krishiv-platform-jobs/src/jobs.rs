@@ -50,7 +50,6 @@ use krishiv_platform_api::{
 use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx, outbox};
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names;
 use krishiv_platform_types::{
     ApiError, BackfillId, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId,
@@ -69,6 +68,9 @@ use crate::backfill::{CANCEL_BACKFILL, advance};
 use crate::charge;
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
+pub(crate) use crate::errors::{
+    bad_field, internal, not_found, signed_in, sql_error, workspace_of,
+};
 use crate::metrics::RunEnd;
 use crate::outcome;
 use crate::record::By;
@@ -452,44 +454,6 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
         recent_runs: briefs(&row.recent_runs)?,
         version: row.version,
     })
-}
-
-pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
-}
-
-pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
-    store_error(krishiv_platform_store::StoreError::from(error))
-}
-
-pub(crate) fn not_found(job: &str) -> ApiError {
-    ApiError::not_found()
-        .with_class(KRISHIV_JOB_NOT_FOUND, None)
-        .with_cause(Cause::new("job ").length_of(job))
-}
-
-pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
-    ApiError::invalid_fields(
-        format!("`{field}` {problem}."),
-        vec![FieldProblem {
-            field: field.to_owned(),
-            problem: problem.to_owned(),
-        }],
-    )
-}
-
-pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
-    text.parse::<WorkspaceId>()
-        .map(|ws| ws.as_uuid())
-        .map_err(|_| {
-            ApiError::not_found().with_cause(Cause::new("not a workspace id: ").length_of(text))
-        })
-}
-
-pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
-    caller
-        .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
 }
 
 /// A JSON object body as `T` (serde decodes a struct from an array by position too, so that is refused first).
