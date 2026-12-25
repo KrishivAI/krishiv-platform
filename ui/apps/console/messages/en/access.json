@@ -134,5 +134,22 @@
   "whoAnyone": "Anyone (list the grants)",
   "searchLabel": "Find in the list",
   "removeFrom": "Remove from {ws}",
-  "showMore": "Show more"
+  "showMore": "Show more",
+  "giveTo": "Give access to {name}",
+  "personViews": "Views of {name}",
+  "viewReach": "Can reach",
+  "viewActivity": "Activity",
+  "viewGroups": "Groups",
+  "personReachTitle": "Can {name} reach an object?",
+  "factRole": "Role here",
+  "factEmail": "Email",
+  "factSince": "Member since",
+  "factAccount": "Account",
+  "factSignIn": "Last sign-in",
+  "openAccount": "Open the account",
+  "activityRecorded": "Opening this list is recorded.",
+  "personGroups": "Groups of {name}",
+  "personNoGroups": "{name} is in no group.",
+  "notMemberTitle": "Not found",
+  "notMemberBody": "There is no such member in {ws}."
 }

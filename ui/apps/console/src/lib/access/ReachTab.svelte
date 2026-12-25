@@ -3,10 +3,11 @@
 <!-- Who can reach what (X8): may this principal do this verb on this object, with the chain of grants that allows it or
      the link that is missing; a denial offers to give the first missing link. Below the answer, the object's grants;
      asked about anyone, only those. `CREATE` is not asked: the API's question has no kind to create. Asking about
-     someone else is recorded. -->
+     someone else is recorded. On a member's own page `person` is who is asked about: there is no field for it, and a
+     link that names the object opens with the answer. -->
 <script lang="ts">
   import { createMutation, createQuery } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -17,12 +18,24 @@
   import GrantsTab from "./GrantsTab.svelte";
   import { chainText, membersQuery, objectRef, VERBS } from "./model.ts";
 
-  let { ws, object, onobject }: { ws: string; object: string; onobject: (object: string) => void } = $props();
+  let {
+    ws,
+    object,
+    verb: asks = "READ",
+    person,
+    onobject,
+  }: {
+    ws: string;
+    object: string;
+    verb?: string;
+    person?: { id: string; name: string };
+    onobject: (object: string, verb: string) => void;
+  } = $props();
   const id = $props.id();
   const members = createQuery(() => membersQuery(ws));
 
-  let who = $state("");
-  let verb = $state<string>("READ");
+  let who = $state(untrack(() => person?.id ?? ""));
+  let verb = $state<string>(untrack(() => asks));
   let typed = $state(untrack(() => object));
   let objectError = $state("");
   let objectInput: HTMLInputElement | undefined = $state();
@@ -43,10 +56,15 @@
     objectError = ref === undefined ? m.objectRequired() : "";
     if (ref === undefined) return objectInput?.focus();
     done = "";
-    onobject(ref);
+    onobject(ref, verb);
     if (who === "") return ask.reset();
-    ask.mutate({ principal: who, name: members.data?.find((mb) => mb.id === who)?.name ?? who, verb, object: ref });
+    ask.mutate({ principal: who, name: nameOf(who), verb, object: ref });
   }
+  const nameOf = (id: string) => person?.name ?? members.data?.find((mb) => mb.id === id)?.name ?? id;
+  onMount(() => {
+    const ref = objectRef(object);
+    if (person && ref !== undefined) ask.mutate({ principal: person.id, name: person.name, verb, object: ref });
+  });
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
   // What a denial offers to give, one dialog for each opening. Once given, the same question is asked again.
@@ -60,7 +78,7 @@
 </script>
 
 <section class="stack" aria-labelledby="{id}-h">
-  <h2 class="sr-only" id="{id}-h">{m.reachTitle()}</h2>
+  <h2 class="sr-only" id="{id}-h">{person ? m.personReachTitle({ name: person.name }) : m.reachTitle()}</h2>
   {#if members.isPending}
     <Loading lines={2} />
   {:else if members.isError}
@@ -69,16 +87,18 @@
     <div class="a-ask">
       <form class="stack" onsubmit={submit} novalidate>
         <div class="a-form-row">
-          <Field label={m.explainWho()}>
-            {#snippet control(at)}
-              <span class="k-select-wrap">
-                <select class="k-select" {...at} bind:value={who}>
-                  <option value="">{m.whoAnyone()}</option>
-                  {#each members.data as mb (mb.id)}<option value={mb.id}>{mb.name}</option>{/each}
-                </select><Icon name="cd" small />
-              </span>
-            {/snippet}
-          </Field>
+          {#if !person}
+            <Field label={m.explainWho()}>
+              {#snippet control(at)}
+                <span class="k-select-wrap">
+                  <select class="k-select" {...at} bind:value={who}>
+                    <option value="">{m.whoAnyone()}</option>
+                    {#each members.data as mb (mb.id)}<option value={mb.id}>{mb.name}</option>{/each}
+                  </select><Icon name="cd" small />
+                </span>
+              {/snippet}
+            </Field>
+          {/if}
           <Field label={m.explainDo()} short>
             {#snippet control(at)}
               <span class="k-select-wrap">
@@ -102,7 +122,7 @@
           </Field>
         </div>
         <div class="a-actions">
-          <button class="k-btn k-btn--primary" disabled={ask.isPending}>
+          <button class={["k-btn", !person && "k-btn--primary"]} disabled={ask.isPending}>
             {ask.isPending ? m.checking() : m.check()}
           </button>
           <p class="muted">{m.explainNote()}</p>

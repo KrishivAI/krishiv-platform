@@ -79,6 +79,9 @@ Workspace admins also have the **Access** page:
   itself, from something above it or from a role. You can also check one person, one action and one object: the answer
   names the grant that allows it, or what is missing. Asking about someone else is recorded in the audit log.
 
+Choose a name to open that person's page: what they can reach and why, what they did in this workspace, and the groups
+they get access from.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
   <img src="../assets/console/catalog/access-light.png" alt="The Access page on its People tab. Each row has a role to choose: Viewer, Operator, Admin, or member without a role. One service principal is listed, and an organization admin whose role is not changed here.">

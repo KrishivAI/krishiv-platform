@@ -127,6 +127,7 @@ const PAGES: Screen[] = [
     at: NOW,
   },
   { name: "access-reach", path: "/w/acme/access?tab=reach", ready: "Access", at: NOW },
+  { name: "access-person", path: "/w/acme/access/m-1?object=table/main.ops.readings", ready: "Asha Rao", at: NOW },
   { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),

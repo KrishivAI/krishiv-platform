@@ -4,6 +4,7 @@
      people (AddMembers.svelte) and Remove (asks first). Changing one's own role or leaving asks too: it may end the
      page. -->
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/access.ts";
@@ -182,7 +183,11 @@
           <tr>
             <td class="lead" data-label={m.colMember()}>
               <span class="a-who">
-                <span>{r.name}</span>
+                {#if r.member}
+                  <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: r.id })}>{r.name}</a>
+                {:else}
+                  <span>{r.name}</span>
+                {/if}
                 {#if r.email}<span class="a-email">{r.email}</span>{/if}
               </span>
             </td>

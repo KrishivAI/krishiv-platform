@@ -134,5 +134,22 @@
   "whoAnyone": "[Åñýöñé (lîšt thé gráñtš) ········]",
   "searchLabel": "[Fîñd îñ thé lîšt ·····]",
   "removeFrom": "[Rémövé fröm {ws} ·····]",
-  "showMore": "[Šhöw möré ··]"
+  "showMore": "[Šhöw möré ··]",
+  "giveTo": "[Gîvé áççéšš tö {name} ·······]",
+  "personViews": "[Vîéwš öf {name} ····]",
+  "viewReach": "[Çáñ réáçh ··]",
+  "viewActivity": "[Åçtîvîtý ··]",
+  "viewGroups": "[Gröüpš ·]",
+  "personReachTitle": "[Çáñ {name} réáçh áñ öbjéçt? ·········]",
+  "factRole": "[Rölé héré ··]",
+  "factEmail": "[Émáîl ·]",
+  "factSince": "[Mémbér šîñçé ···]",
+  "factAccount": "[Åççöüñt ·]",
+  "factSignIn": "[Lášt šîgñ-îñ ···]",
+  "openAccount": "[Öpéñ thé áççöüñt ·····]",
+  "activityRecorded": "[Öpéñîñg thîš lîšt îš réçördéd. ··········]",
+  "personGroups": "[Gröüpš öf {name} ·····]",
+  "personNoGroups": "[{name} îš îñ ñö gröüp. ·······]",
+  "notMemberTitle": "[Ñöt föüñd ··]",
+  "notMemberBody": "[Théré îš ñö šüçh mémbér îñ {ws}. ···········]"
 }

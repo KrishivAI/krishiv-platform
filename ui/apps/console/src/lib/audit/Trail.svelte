@@ -32,7 +32,8 @@
     scope,
     read,
     search,
-    people,
+    principal,
+    people = [],
     me,
     onnavigate,
   }: {
@@ -41,13 +42,18 @@
     read: ReadPage;
     /** The address's query: the search. */
     search: string;
-    people: { id: string; name: string }[];
-    me: { id: string; name: string } | undefined;
+    /** On one person's page: whose records these are, whatever the address says; the form does not ask for a person. */
+    principal?: string;
+    people?: { id: string; name: string }[];
+    me?: { id: string; name: string } | undefined;
     /** Goes to this page with another query string. */
     onnavigate: (search: string) => void;
   } = $props();
 
-  const filters = $derived(filtersOf(new URLSearchParams(search)));
+  const filters = $derived.by(() => {
+    const asked = filtersOf(new URLSearchParams(search));
+    return principal === undefined ? asked : { ...asked, principal };
+  });
   let reads = $state(0);
   /** When the search ends, so its pages never shift. It moves in one step with the address, or with Read again: moved
       before the address, it would read the old search once more. */
@@ -77,7 +83,7 @@
   const refused = $derived(trail.error instanceof ApiError ? trail.error.status : 0);
 </script>
 
-<Filters {filters} {people} {me} actions={names} onsearch={go} />
+<Filters {filters} fixed={principal !== undefined} {people} {me} actions={names} onsearch={go} />
 
 {#if problem}
   <p class="k-callout" role="status">{problem}</p>
