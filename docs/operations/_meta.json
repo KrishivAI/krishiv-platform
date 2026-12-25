@@ -1,4 +1,5 @@
 {
   "grafana": "Grafana",
-  "retention-and-deletion": "Retention and deletion"
+  "retention-and-deletion": "Retention and deletion",
+  "upgrade": "Upgrading from 0.1"
 }
