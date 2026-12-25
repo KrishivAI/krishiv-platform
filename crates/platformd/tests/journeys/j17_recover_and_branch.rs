@@ -174,11 +174,15 @@ async fn s03_undrop_onto_a_name_that_was_reused_is_refused_naming_the_conflict()
         .act("undrop", &json!({}), StatusCode::CONFLICT)
         .await?;
     assert_eq!(refused["error"]["code"], "conflict", "{refused}");
+    assert_eq!(
+        refused["error"]["message"], "A live securable has this name.",
+        "{refused}"
+    );
     assert!(
-        refused["error"]["message"]
+        refused["error"]["hint"]
             .as_str()
-            .is_some_and(|m| m.contains("orders")),
-        "the refusal names the name in use: {refused}"
+            .is_some_and(|hint| hint.contains("as_name")),
+        "the refusal says how to go on: {refused}"
     );
     // Nothing changed: it is still in the trash, and its name is shown as taken.
     let listed = table.dropped().await?;
