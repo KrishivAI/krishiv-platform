@@ -18,7 +18,7 @@
 //! A deleted compute is `deleted` while members drain; with none left its names are removed (the stream's `remove`).
 //!
 //! `allowlist_ref` is the workspace's list ([`crate::allowlist`]), null before its first save; a save rewrites every
-//! row of the workspace ([`put_allowlist`]). `wake` is `on_connect` until `PATCH {wake}`.
+//! row of the workspace (`put_allowlist`). `wake` is `on_connect` until `PATCH {wake}`.
 
 use krishiv_platform_store::StoreError;
 use serde_json::{Map, Value, json};

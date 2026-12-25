@@ -20,6 +20,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Load data](console/load-data.md): make a table from a file or add its rows to one, connections to PostgreSQL databases outside the platform, and access to files in your own buckets.
 - [Dashboards and alerts](console/dashboards-and-alerts.md): build a dashboard, run its panels, and try an alert by hand.
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
+- [Monitoring](console/monitoring.md): whether a workspace is healthy, and why its queries failed, week by week.
 - [Computes and cost](console/computes-and-cost.md): create, start and stop a compute, limit sizes, see who used what, and set a budget.
 - [Approvals and feature flags](console/approvals-and-flags.md): deciding on what an agent asks to change, and turning features on or off.
 - [Agents](agents/index.md): agents as principals, their owner, credentials and suspend switch.

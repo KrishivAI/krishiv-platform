@@ -32,6 +32,9 @@ test("sample data loaded before is said at once, with its query and no button", 
   await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
   await stubs.idle();
   await expect(page.getByRole("main")).toContainText("FROM samples.tpch.lineitem");
+  const query = page.getByRole("region", { name: "Run the sample query in the SQL editor:" });
+  await query.focus();
+  await expect(query).toBeFocused();
   await expect(page.getByRole("button", { name: /Load sample data|Load again/ })).toHaveCount(0);
   const asked = stubs.sent.filter((s) => s.path === `${API}/lookup`);
   expect(asked.map((s) => new URL(s.request.url()).searchParams.get("name"))).toEqual(["samples.tpch.lineitem"]);

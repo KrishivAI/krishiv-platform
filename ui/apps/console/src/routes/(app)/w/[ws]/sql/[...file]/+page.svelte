@@ -35,6 +35,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
+  import { touch } from "#lib/ui/pointer.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
@@ -77,9 +78,13 @@
   import { workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
+  import { openAgain } from "#lib/queries/queries.ts";
+  import type { QueryRecord } from "#lib/queries/model.ts";
+  import LastQuery from "#lib/sql/LastQuery.svelte";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
+  import SqlError from "#lib/sql/SqlError.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
@@ -102,6 +107,7 @@
   let editor = $state<SqlEditor>();
   // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 768 px it stacks
   // above the editor (sql.css) and starts closed until the person opens it.
+  const starter = () => (touch() ? m.starterTouch() : m.starter());
   let side = $state(sqlSideOpen(window.matchMedia("(max-width: 767px)").matches));
   let showSide = $state<HTMLButtonElement>();
   let hideSide = $state<HTMLButtonElement>();
@@ -201,7 +207,7 @@
     let at = f;
     const a: Autosave = new Autosave({
       io: { write: (path, text, token) => writeFile(w, path, text, token) },
-      starter: m.starter(),
+      starter: starter(),
       onState: (st) => {
         if (save !== a) return;
         saveState = st;
@@ -272,7 +278,7 @@
     saveState = again ? again.state : "idle";
     if (f === "") {
       opening = false;
-      const text = drafts[w] ?? m.starter();
+      const text = drafts[w] ?? starter();
       if (editor.read().doc !== text) editor.replace(text);
       save.change(text);
       return;
@@ -310,7 +316,7 @@
   $effect(() =>
     onDraftAdded((w) => {
       if (!editor || w !== ws || file !== "" || save?.path || opening) return;
-      const text = drafts[w] ?? m.starter();
+      const text = drafts[w] ?? starter();
       if (editor.read().doc !== text) editor.replace(text);
       save?.change(text);
     }),
@@ -438,6 +444,12 @@
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
   let lastRun = $state.raw<Pending>();
   let queryTag = $state("");
+  // Run pressed before the computes were read: the statement as it was then, sent once the compute is known.
+  let early = $state.raw<Omit<Pending, "compute">>();
+  // The panel shows a query of the history, not a run of this page: only its masked text is known, so its text can
+  // be opened but never run again from here.
+  let reopened = $state.raw<QueryRecord>();
+  let textFailed = $state(false);
 
   // A new workspace is a new editor: nothing of the last one's run carries over.
   let runWs = "";
@@ -448,6 +460,8 @@
     runId = undefined;
     lastRun = undefined;
     queryTag = "";
+    early = undefined;
+    reopened = undefined;
     callError = undefined;
     submitting = false;
     cancelling = false;
@@ -560,33 +574,87 @@
   });
 
   async function run(again?: Pending) {
-    if (!editor || !compute) return;
+    if (!editor) return;
     let p: Pending;
     if (again) {
-      if (!canRun(again.text, compute.name, busy)) return;
+      if (!compute || !canRun(again.text, compute.name, busy)) return;
       p = { ...again, compute: compute.name, again: true };
     } else {
       if (fileBlocked) return;
       const r = editor.read();
       const { text, selection } = runText(r.doc, r.selection);
-      if (!canRun(text, compute.name, busy)) return;
-      p = {
+      const read = {
         text,
-        compute: compute.name,
         tag: queryTag,
         from: selection ? { line: r.selectionLine, column: r.selectionColumn } : { line: 0, column: 0 },
         version: docVersion,
       };
+      if (!compute) {
+        if (!noCompute && canRun(text, "", busy)) early = read;
+        return;
+      }
+      if (!canRun(text, compute.name, busy)) return;
+      p = { ...read, compute: compute.name };
     }
+    await start(p);
+  }
+
+  async function start(p: Pending) {
     const token = ++runToken;
     void save?.flush();
-    editor.mark(null);
+    editor?.mark(null);
     callError = undefined;
     await submit(p, token);
   }
 
+  // The early run goes once its compute is known; another file or no compute at all drops it.
+  $effect(() => {
+    if (!early) return;
+    if (noCompute || fileBlocked) early = undefined;
+    else if (compute) {
+      const p = { ...early, compute: compute.name };
+      early = undefined;
+      untrack(() => void start(p));
+    }
+  });
+  $effect.pre(() => {
+    void file;
+    early = undefined;
+  });
+
+  /** Turns the panel to a statement an earlier page sent. */
+  function showLast(id: string, record: QueryRecord) {
+    if (runId || submitting) return;
+    runToken++;
+    callError = undefined;
+    lastRun = undefined;
+    ranText = "";
+    ranVersion = undefined;
+    ranAgain = true;
+    lastVisible = -1;
+    reopened = record;
+    textFailed = false;
+    runId = id;
+  }
+
+  async function openText(record: QueryRecord) {
+    const w = ws;
+    const path = await openAgain(w, { id: record.query_id });
+    if (!gone && w === ws) await go(w, path);
+  }
+
+  async function openReopened(record: QueryRecord) {
+    textFailed = false;
+    try {
+      await openText(record);
+    } catch {
+      if (reopened === record) textFailed = true;
+    }
+  }
+
   async function submit(p: Pending, token: number) {
     submitting = true;
+    reopened = undefined;
     lastVisible = -1;
     lastRun = p;
     ranFrom = p.from;
@@ -774,7 +842,7 @@
       <div class="sqlx-split" id="sqlx-file-panel" role="tabpanel" aria-labelledby="sqlx-ftab-{tabs.indexOf(file)}">
         <SqlEditor
           bind:this={editor}
-          initial={drafts[ws] ?? m.starter()}
+          initial={drafts[ws] ?? starter()}
           label={m.editorLabel()}
           readOnly={noCompute || opening || missing || openError !== undefined}
           onRun={() => void run()}
@@ -802,15 +870,23 @@
           {:else if stopped && runError}
             <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
           {:else if callError}
-            <ErrorState error={callError} onRetry={run} />
+            <SqlError error={callError} onRetry={reopened ? undefined : run} />
+          {:else if early && usable.isError}
+            <ErrorState read error={usable.error} onRetry={() => void usable.refetch()} />
+          {:else if early}
+            <p class="sqlx-ok" role="status">
+              <span>{m.earlyBody()}</span>
+              <button class="k-btn k-btn--sm" onclick={() => (early = undefined)}>{m.earlyCancel()}</button>
+            </p>
           {:else if !runId && !submitting}
-            <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
+            <Empty icon="code" title={m.idleTitle()} body={touch() ? m.idleBodyTouch() : m.idleBody()} />
+            <LastQuery {ws} onShow={showLast} onText={openText} />
           {:else if busy && (submitting || held.rows.length === 0)}
             {@render progress()}
             {@render noRows()}
           {:else if s?.state === "failed"}
             <div class="sqlx-failed">
-              <ErrorState error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
+              <SqlError error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
               {#if failedAt}
                 {@const line = failedAt.line}
                 <p class="sqlx-at">
@@ -838,9 +914,13 @@
           {:else if problem === "expired"}
             <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()}>
               {#snippet actions()}
-                <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
-                  {m.runAgain()}
-                </button>
+                {#if reopened}
+                  {@render runAgain()}
+                {:else}
+                  <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
+                    {m.runAgain()}
+                  </button>
+                {/if}
               {/snippet}
             </Empty>
           {:else if problem && problem !== "wait" && held.rows.length === 0}
@@ -965,7 +1045,15 @@
 {/snippet}
 
 {#snippet runAgain()}
-  <button class="k-btn k-btn--sm" onclick={() => void run(lastRun)} disabled={busy || !compute}>{m.runAgain()}</button>
+  {#if reopened}
+    {@const record = reopened}
+    <button class="k-btn k-btn--sm" onclick={() => void openReopened(record)}>{m.lastText()}</button>
+    {#if textFailed}<span role="alert">{m.lastTextFailed()}</span>{/if}
+  {:else}
+    <button class="k-btn k-btn--sm" onclick={() => void run(lastRun)} disabled={busy || !compute}>
+      {m.runAgain()}
+    </button>
+  {/if}
 {/snippet}
 
 <!-- Why no row of the result can be shown, while it runs or after. -->
@@ -973,8 +1061,8 @@
   {#if problem === "gone"}
     <Empty icon="hist" title={m.goneTitle()} body={m.goneBody()} actions={runAgain} />
   {:else if problem === "notShown"}
-    <ErrorState error={result.error} />
+    <SqlError error={result.error} />
   {:else if problem === "failed"}
-    <ErrorState error={result.error} onRetry={readOn} />
+    <SqlError error={result.error} onRetry={readOn} />
   {/if}
 {/snippet}

@@ -14,7 +14,6 @@
   import { ACCESS_TABS, type AccessTab, membersQuery } from "#lib/access/model.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -46,7 +45,7 @@
   const asked = q.get("tab");
   let tab = $state<AccessTab>(ACCESS_TABS.find((t) => t === asked) ?? "members");
   let object = $state(q.get("object") ?? "");
-  // What Explain asked for and a "Grant" button hands to Grants: the object, who and the verb.
+  // What Check access asked for and a "Grant" button hands to Grants: the object, who and the verb.
   let prefill = $state<{ grantee: string; verb: string } | undefined>();
 
   /** The tab and the object stay in the address, so a link or a reload opens the same view. */
@@ -84,14 +83,14 @@
 </script>
 
 <svelte:head>
-  <title>{caps.isSuccess && !allowed ? st.notFoundTitle() : m.title()} · {frame.productName()}</title>
+  <title>{caps.isSuccess && !allowed ? frame.notFoundTitle() : m.title()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
   {#if caps.isPending}
     <Loading lines={5} />
   {:else if !allowed}
-    <div class="k-page-head"><h1>{st.notFoundTitle()}</h1></div>
-    <Empty title={st.notFoundTitle()} body={st.notFoundBody()} icon="shield">
+    <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}

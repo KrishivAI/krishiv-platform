@@ -29,7 +29,8 @@ export const agentOther = (): string => msg("onboarding", "agentOther", "Other a
 export const dataTitle = (): string => msg("onboarding", "dataTitle", "Add data");
 export const dataBody = (): string => msg("onboarding", "dataBody", "Use the sample dataset, or connect your own. You decide, not the agent.");
 export const sampleLoad = (): string => msg("onboarding", "sampleLoad", "Load sample data");
-export const sampleNote = (): string => msg("onboarding", "sampleNote", "TPC-H at a small scale, about 30 MB, already on this machine, loaded into samples.tpch. Generated with tpchgen-cli from the TPC-H schema; not a TPC Benchmark result.");
+export const sampleNote = (): string => msg("onboarding", "sampleNote", "TPC-H sample data, about 30 MB, loaded into samples.tpch.");
+export const sampleLegal = (): string => msg("onboarding", "sampleLegal", "Generated with tpchgen-cli from the TPC-H schema; not a TPC Benchmark result.");
 export const sampleInstalling = (): string => msg("onboarding", "sampleInstalling", "Loading the sample data");
 export const sampleInstalled = (): string => msg("onboarding", "sampleInstalled", "Sample data loaded in samples.tpch");
 export const sampleFailed = (): string => msg("onboarding", "sampleFailed", "Loading the sample data failed.");

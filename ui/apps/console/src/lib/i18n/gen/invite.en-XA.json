@@ -1,7 +1,12 @@
 {
   "title": "[Yöü wéré áddéd tö {organization} ···········]",
   "titleNoOrg": "[Yöü wéré îñvîtéd tö Krîšhîv ·········]",
-  "by": "[{inviter} áddéd {email}. ········]",
+  "by": "[{inviter} îñvîtéd ýöü. ·······]",
+  "resetTitle": "[Šét üp ýöür šîgñ-îñ ágáîñ ········]",
+  "resetBy": "[{inviter} réšét ýöür šîgñ-îñ tö {organization}. Yöür öld páššwörd, pášškéýš áñd çödéš ñö löñgér wörk. ·······································]",
+  "resetUntil": "[Thîš lîñk wörkš öñçé, üñtîl {date}. ············]",
+  "resetNotYou": "[Ñöt éxpéçtîñg thîš? Çlöšé thé págé áñd ášk {inviter}: ñöthîñg möré çháñgéš üñtîl ýöü çöñtîñüé. ····································]",
+  "taken": "[Åñ áççöüñt wîth thîš émáîl álréádý éxîštš. Šîgñ îñ îñštéád. ······················]",
   "until": "[Thîš îñvîtátîöñ éxpîréš öñ {date}. ············]",
   "submit": "[Šét páššwörd áñd çöñtîñüé ········]",
   "notFoundTitle": "[Thîš îñvîtátîöñ lîñk döéš ñöt wörk ············]",
@@ -11,5 +16,5 @@
   "loading": "[Öpéñîñg thé îñvîtátîöñ… ········]",
   "submitProvider": "[Çöñtîñüé wîth ýöür örgáñîzátîöñ'š prövîdér ···············]",
   "submitPasskey": "[Åççépt áñd ádd á pášškéý ········]",
-  "timedOut": "[Thé tîmé tö ádd á pášškéý ráñ öüt. Åççépt ágáîñ tö çöñtîñüé. ······················]"
+  "timedOut": "[Åddîñg á pášškéý wáš ñöt fîñîšhéd. Åççépt ágáîñ tö çöñtîñüé. ······················]"
 }

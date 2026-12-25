@@ -64,6 +64,12 @@ pageTest("a first run opens the setup page from Home, once per sign-in", async (
   await expect(steps(page).nth(2)).toHaveAttribute("aria-current", "step");
   await expect(steps(page).nth(0)).toContainText("Done");
   await expect(steps(page).nth(3)).toContainText("Not done yet");
+  // A long line scrolls inside its box, so the keyboard must reach each box.
+  for (const box of await steps(page).nth(2).locator("pre").all()) {
+    await expect(box).toHaveRole("region");
+    await box.focus();
+    await expect(box).toBeFocused();
+  }
 
   await page.getByRole("link", { name: "Go to Home" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);

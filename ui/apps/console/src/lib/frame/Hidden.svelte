@@ -5,13 +5,12 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
 </script>
 
-<svelte:head><title>{st.notFoundTitle()} · {m.productName()}</title></svelte:head>
+<svelte:head><title>{m.notFoundTitle()} · {m.productName()}</title></svelte:head>
 
 <main class="k-page" id="main">
-  <h1>{st.notFoundTitle()}</h1>
-  <p>{st.notFoundBody()}</p>
+  <h1>{m.notFoundTitle()}</h1>
+  <p>{m.notFoundBody()}</p>
   <a class="k-btn" href={resolve("/")}>{m.home()}</a>
 </main>

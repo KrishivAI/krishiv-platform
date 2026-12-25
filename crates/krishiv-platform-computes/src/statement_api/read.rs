@@ -53,7 +53,10 @@ pub const PAGE_GONE: &str = "KRISHIV_STATEMENT_PAGE_GONE";
 pub const TYPE_NOT_SHOWN: &str = "KRISHIV_STATEMENT_TYPE_NOT_SHOWN";
 
 pub(super) fn expired() -> HttpError {
-    HttpError(ApiError::gone("The statement's result is no longer kept.").with_class(EXPIRED, None))
+    HttpError(
+        ApiError::gone("This query's result is no longer kept. Run it again.")
+            .with_class(EXPIRED, None),
+    )
 }
 
 /// The caller's own console row `id`, as the routes may read it.
@@ -360,15 +363,12 @@ pub(super) fn not_succeeded(s: &Statement) -> HttpError {
     let error = match s.state {
         StatementState::Pending | StatementState::Running => ApiError::new(
             ErrorCode::NotReady,
-            format!(
-                "The statement is {}: its result is not ready.",
-                s.state.as_str()
-            ),
+            "This query has not finished. Its result is not ready yet.",
         )
         .with_class(NOT_FINISHED, None),
         StatementState::Cancelled => ApiError::new(
             ErrorCode::Conflict,
-            "The statement was cancelled: it has no result.",
+            "This query was cancelled, so it has no result.",
         )
         .with_class(CANCELLED, None),
         StatementState::Failed | StatementState::NotStarted | StatementState::Succeeded => {
@@ -381,7 +381,7 @@ pub(super) fn not_succeeded(s: &Statement) -> HttpError {
                 .map(str::to_owned);
             ApiError::new(
                 ErrorCode::Conflict,
-                "The statement failed: it has no result.",
+                "This query did not finish, so it has no result.",
             )
             .with_class(class, sqlstate)
         }
@@ -490,7 +490,7 @@ pub(super) async fn read_page(
     let unavailable = || {
         HttpError(ApiError::new(
             ErrorCode::Unavailable,
-            "The compute did not answer; try again.",
+            "The compute did not answer. Try again.",
         ))
     };
     let page = match read {

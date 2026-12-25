@@ -27,6 +27,7 @@
   "newCatalog": "Catalog",
   "newConnection": "Connection",
   "help": "Help",
+  "helpNotices": "Open source notices",
   "helpSetup": "Set up with your agent",
   "helpVersions": "Krishiv Platform {platform}, API {api}",
   "theme": "Theme",
@@ -54,14 +55,5 @@
   "menuApprovals": "Approvals",
   "menuAudit": "Audit",
   "menuUsage": "Usage",
-  "menuSettings": "Settings",
-  "paletteLabel": "Search and commands",
-  "paletteCommands": "Commands",
-  "paletteEmpty": "Nothing you can see matches “{q}”.",
-  "paletteHint": "↑ ↓ to move, Enter to open, Esc to close",
-  "paletteGo": "Go to {page}",
-  "paletteTheme": "Theme: {theme}",
-  "openingWorkspace": "opening your workspace",
-  "noWorkspaceTitle": "No workspace yet",
-  "noWorkspaceBody": "You are not a member of any workspace. Ask your Krishiv admin to add you to one."
+  "menuSettings": "Settings"
 }

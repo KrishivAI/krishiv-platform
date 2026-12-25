@@ -49,7 +49,7 @@ export const moreCatalogs = (): string => msg("secrets", "moreCatalogs", "Show m
 export const moreSchemas = (): string => msg("secrets", "moreSchemas", "Show more schemas");
 export const nameLabel = (): string => msg("secrets", "nameLabel", "Name");
 export const nameHelp = (): string => msg("secrets", "nameHelp", "Code reads the secret as catalog.schema.name.");
-export const nameRequired = (): string => msg("secrets", "nameRequired", "Give the secret a name.");
+export const nameRequired = (): string => msg("secrets", "nameRequired", "Enter a name for the secret.");
 export const nameOnePart = (): string => msg("secrets", "nameOnePart", "The name is one part, without a dot.");
 export const kindLabel = (): string => msg("secrets", "kindLabel", "Used for");
 export const hostLabel = (): string => msg("secrets", "hostLabel", "Git host");
@@ -76,7 +76,7 @@ export const created = (values: { name: string | number }): string => msg("secre
 export const replaced = (values: { name: string | number }): string => msg("secrets", "replaced", "Replaced the value of {name}.", values);
 export const commentSaved = (values: { name: string | number }): string => msg("secrets", "commentSaved", "Saved the comment of {name}.", values);
 export const deleted = (values: { name: string | number }): string => msg("secrets", "deleted", "Deleted {name}.", values);
-export const notSaved = (values: { reason: string | number }): string => msg("secrets", "notSaved", "Nothing was saved: {reason}", values);
+export const notSaved = (values: { reason: string | number }): string => msg("secrets", "notSaved", "Nothing was saved. {reason}", values);
 export const lostAnswer = (): string => msg("secrets", "lostAnswer", "The answer did not arrive, so the secret may or may not be saved. Look at the list before you try again.");
 export const lostComment = (): string => msg("secrets", "lostComment", "The answer did not arrive, so the comment may or may not be saved. Look at the list before you try again.");
 export const nameTaken = (values: { name: string | number }): string => msg("secrets", "nameTaken", "This schema already has something named {name}. Pick another name.", values);
@@ -90,6 +90,6 @@ export const loadFailed = (values: { name: string | number }): string => msg("se
 export const deleteTitle = (values: { name: string | number }): string => msg("secrets", "deleteTitle", "Delete {name}?", values);
 export const deleteBody = (): string => msg("secrets", "deleteBody", "The value is gone at once and for good: a secret does not go to Recently deleted. Queries and jobs that read it fail from then on.");
 export const deleteTyped = (values: { name: string | number }): string => msg("secrets", "deleteTyped", "Type {name} to confirm", values);
-export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("secrets", "deleteFailed", "{name} was not deleted: {reason}", values);
+export const deleteFailed = (values: { name: string | number; reason: string | number }): string => msg("secrets", "deleteFailed", "{name} was not deleted. {reason}", values);
 export const deleteLost = (values: { name: string | number }): string => msg("secrets", "deleteLost", "The answer did not arrive, so {name} may or may not be deleted. Look at the list before you try again.", values);
 export const deleteChanged = (values: { name: string | number }): string => msg("secrets", "deleteChanged", "Someone else changed {name} in the meantime, so it was not deleted. The list now shows it as it is: look at it, then delete it again.", values);
