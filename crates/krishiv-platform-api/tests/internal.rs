@@ -139,6 +139,15 @@ static FILE_KEYS: RouteEntry = RouteEntry::internal(
     Audit::ReadNotRecorded,
 );
 
+static ISSUE: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/program-certificates",
+    Listener::ProgramInternal,
+    &[CallerKind::Bootstrap],
+    Object::Itself,
+    Audit::Action("program_certificate.issue"),
+);
+
 const INTERNAL: &[&RouteEntry] = &[
     &INGEST,
     &MEMBER,
@@ -149,6 +158,7 @@ const INTERNAL: &[&RouteEntry] = &[
     &CONVERSATIONS,
     &ROUTES,
     &FILE_KEYS,
+    &ISSUE,
 ];
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -192,6 +202,7 @@ const INSTALL: Uuid = Uuid::from_u128(0x0191_0000_0000_7000_8000_0000_0000_0009)
 fn label(caller: &InternalCaller) -> String {
     match caller {
         InternalCaller::Program(p) => format!("program:{}:{}", p.program.as_str(), p.role),
+        InternalCaller::Bootstrap => "bootstrap".to_owned(),
         InternalCaller::Token(t) => {
             let kind = match t.kind {
                 TokenKind::Compute => "compute".to_owned(),
@@ -236,6 +247,7 @@ fn expected(entry: &RouteEntry) -> &'static [&'static str] {
         "/internal/v1/mcp/sarathi/conversations" => &["program:platformd:platform-mcp"],
         "/internal/v1/router/routes" => &ROUTER,
         "/internal/v1/storage/file-keys" => &FILE_KEYS_CALLERS,
+        "/internal/v1/program-certificates" => &["bootstrap"],
         _ => &[],
     }
 }
@@ -392,6 +404,18 @@ async fn only_the_listed_kinds_pass_every_internal_route() -> TestResult {
                     entry.method
                 );
                 assert_eq!(body["caller"], format!("{caller:?}"));
+            } else if *caller == InternalCaller::Bootstrap
+                || entry.callers.contains(&CallerKind::Bootstrap)
+            {
+                // A connection without a certificate on a route that needs one, or a certified program on the
+                // route for connections without one: neither is proven to be what the route needs.
+                assert_eq!(
+                    status,
+                    StatusCode::UNAUTHORIZED,
+                    "{} {own} {caller:?}",
+                    entry.method
+                );
+                assert_eq!(body["error"]["code"], "unauthenticated");
             } else {
                 assert_eq!(
                     status,
@@ -425,8 +449,9 @@ async fn only_the_listed_kinds_pass_every_internal_route() -> TestResult {
 fn every_kind_is_in_the_generated_list_and_each_entry_admits_someone() -> TestResult {
     let all = callers();
     // 4 programs x 3 roles; compute, compute:storage-meter, collector, sandbox:session, sandbox:exec,
-    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher, sandbox:task, statement.
-    assert_eq!(all.len(), 12 + 10);
+    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher, sandbox:task, statement; and
+    // a connection without a certificate.
+    assert_eq!(all.len(), 12 + 10 + 1);
     for entry in INTERNAL {
         for kind in entry.callers {
             assert!(
