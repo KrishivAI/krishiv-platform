@@ -874,7 +874,7 @@ test.describe("across a change of the clocks", () => {
     });
     await page.goto("/w/acme/jobs/schedule");
     await stubs.settled();
-    await expect(page.getByText("Times are in America/New_York.")).toBeVisible();
+    await expect(page.getByText("Next 7 days, times in America/New_York")).toBeVisible();
     const week = page.getByRole("region", { name: "Scheduled runs by day and hour" });
     await expect(week.getByRole("columnheader").nth(1)).toContainText("Fri, Oct 30");
     await expect(week.getByRole("columnheader").nth(3)).toContainText("Clocks go back");

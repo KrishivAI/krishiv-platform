@@ -101,21 +101,38 @@
 {:else if commitItems.length === 0 && !commits.hasNextPage}
   <Empty title={m.historyNone()} body="" icon="db" />
 {:else}
-  <ol class="o-history" aria-label={m.tabHistory()}>
-    {#each commitItems as c (c.id)}
-      <li>
-        <span>{dateText(c.committed_at)}</span>
-        <span>{m.historyLine({ operation: c.operation ?? "commit", who: c.committed_by })}</span>
-        <span>
-          {c.snapshot_id == null ? m.historyNoSnapshot() : m.historySnapshot({ id: c.snapshot_id })}
-        </span>
-        {#each changes(statOf.get(c.id)) as change (change)}<span>{change}</span>{/each}
-        {#if c.restore_statement}
-          <button class="k-btn k-btn--sm" type="button" onclick={() => askRestore(c)}>{m.restore()}</button>
-        {/if}
-      </li>
-    {/each}
-  </ol>
+  <div class="k-grid-wrap">
+    <table class="k-grid k-grid--rows" aria-label={m.tabHistory()}>
+      <thead>
+        <tr>
+          <th scope="col">{m.colWhen()}</th>
+          <th scope="col">{m.colChange()}</th>
+          <th scope="col">{m.colRows()}</th>
+          <th scope="col">{m.colSnapshot()}</th>
+          <th scope="col" class="acts"><span class="sr-only">{m.colActions()}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each commitItems as c (c.id)}
+          <tr>
+            <td class="lead">{dateText(c.committed_at)}</td>
+            <td>{m.historyLine({ operation: c.operation ?? "commit", who: c.committed_by })}</td>
+            <td>
+              {#each changes(statOf.get(c.id)) as change (change)}<span class="o-change">{change}</span>{/each}
+            </td>
+            <td data-label={m.colSnapshot()}>
+              {#if c.snapshot_id == null}{m.historyNoSnapshot()}{:else}<code>{c.snapshot_id}</code>{/if}
+            </td>
+            <td class="acts o-restore">
+              {#if c.restore_statement}
+                <button class="k-btn k-btn--sm" type="button" onclick={() => askRestore(c)}>{m.restore()}</button>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
   <More list={older} label={m.historyMore()} />
 {/if}
 
@@ -133,17 +150,8 @@
   .o-stats {
     margin-bottom: var(--space-6);
   }
-  .o-history {
-    display: grid;
-    gap: var(--space-2);
-    padding: 0;
-    list-style: none;
-  }
-  .o-history li {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-3);
-    align-items: center;
+  .o-change {
+    display: block;
   }
   .o-statement {
     white-space: pre-wrap;

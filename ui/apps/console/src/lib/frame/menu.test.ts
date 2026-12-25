@@ -5,20 +5,17 @@ import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  allowed,
   currentEntry,
-  NEW_MENU,
   NEW_PAGES,
   flatPages,
   keyRootOf,
-  newPath,
+  newKinds,
   shownMenu,
-  takenBy,
   WORKSPACE_MENU,
   WORKSPACE_PAGES,
-  withPages,
   workspaceBase,
 } from "./menu";
+import { NEW_MENU, newEntries, newPath, takenBy } from "./new";
 import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
@@ -28,7 +25,7 @@ describe("the workspace menu", () => {
   });
   it("shows nothing before the report arrives", () => {
     expect(shownMenu([])).toEqual([]);
-    expect(allowed(NEW_MENU, undefined, (e) => e.create)).toEqual([]);
+    expect(newKinds(undefined)).toEqual([]);
   });
   it("opens an entry of several pages on the first one the person may see, and leaves it out without any", () => {
     const activity = (ids: string[]) => shownMenu(ids).find((e) => e.id === "activity");
@@ -78,7 +75,7 @@ describe("entries without a page in this build", () => {
       "audit",
       "settings",
     ]);
-    const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
+    const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",

@@ -18,7 +18,6 @@
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { PROPOSAL_EVENTS, waitingQuery } from "#lib/approvals/queries.ts";
-  import { addressName, addressParts } from "#lib/catalog/objects.ts";
   import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -32,23 +31,16 @@
   import Icon from "#lib/ui/Icon.svelte";
   import { place } from "#lib/ui/place.ts";
   import Dropdown from "./Dropdown.svelte";
-  import { consolePath, openPath } from "#lib/nav.ts";
-  import { groupLabel, menuLabel, newLabel } from "./labels";
+  import { consolePath, loadPart, openPath } from "#lib/nav.ts";
+  import { groupLabel, menuLabel } from "./labels";
   import {
-    allowed,
     type Area,
     currentEntry,
     flatPages,
     ME_MENU,
     type MenuEntry,
-    NEW_GROUPS,
-    NEW_MENU,
-    NEW_PAGES,
-    newPath,
-    type Origin,
+    newKinds,
     shownMenu,
-    takenBy,
-    withPages,
     workspaceBase,
   } from "./menu";
 
@@ -92,22 +84,14 @@
     return { root: "/me", entries: ME_MENU };
   });
   const base = $derived(consolePath(nav.root));
-  const creatable = $derived(
-    ws === undefined
-      ? []
-      : withPages(
-          allowed(NEW_MENU, caps.data?.create, (e) => e.create),
-          NEW_PAGES,
-          (e) => e.create,
-        ),
-  );
-  // The schema of the catalog page a person is on: "+ New" hands it to the pages that take one.
-  const origin = $derived.by((): Origin => {
-    const [cat, sch] = addressParts(page.url.pathname);
-    const into = cat && sch ? addressName([cat, sch]) : undefined;
-    return into === undefined ? {} : { into };
-  });
-  const startsFrom = $derived(creatable.map((e) => takenBy(e, origin)).find((name) => name !== undefined));
+  const kinds = $derived(ws === undefined ? [] : newKinds(caps.data?.create));
+  // The entries of "+ New", loaded before the menu first opens so that it opens whole, with its first entry in focus.
+  // When they do not load, the menu opens and says so (`Lazy`).
+  const newItems = () => import("./NewItems.svelte");
+  let NewItems: Awaited<ReturnType<typeof newItems>>["default"] | undefined = $state.raw();
+  const readyNew = async () => {
+    NewItems ??= (await loadPart(newItems).catch(() => undefined))?.default;
+  };
   let newMenu: ReturnType<typeof Dropdown> | undefined = $state();
 
   const workspaces = createQuery(() => ({ ...workspacesQuery(), enabled: ws !== undefined }));
@@ -242,24 +226,17 @@
     {/if}
     <span class="spacer"></span>
     {#if ws !== undefined}<ComputePicker {ws} />{/if}
-    {#if creatable.length}
-      <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" bind:this={newMenu}>
+    {#if kinds.length}
+      <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" ready={readyNew} bind:this={newMenu}>
         {#snippet button()}<Icon name="plus" /><span class="t">{m.newMenu()}</span>{/snippet}
         {#snippet items(close)}
-          {#if startsFrom}<div class="lbl k-new-from">{m.startsFrom({ object: startsFrom })}</div>{/if}
-          {#each NEW_GROUPS as g (g)}
-            {@const entries = creatable.filter((e) => e.group === g)}
-            {#if entries.length}
-              <div role="group" aria-label={groupLabel(g)}>
-                <div class="lbl" aria-hidden="true">{groupLabel(g)}</div>
-                {#each entries as e (e.create)}
-                  <a role="menuitem" href={base + newPath(e, origin)} onclick={close}>
-                    {newLabel(e.create)}{#if takenBy(e, origin)}<Icon name="table" small />{/if}
-                  </a>
-                {/each}
-              </div>
-            {/if}
-          {/each}
+          {#if NewItems}
+            <NewItems {kinds} {base} {close} />
+          {:else}
+            <Lazy load={newItems}>
+              {#snippet children(Items)}<Items {kinds} {base} {close} />{/snippet}
+            </Lazy>
+          {/if}
         {/snippet}
       </Dropdown>
     {/if}
@@ -383,9 +360,8 @@
           {#snippet children(Palette)}
             <Palette
               menu={flatPages(nav.entries)}
-              {creatable}
+              {kinds}
               {label}
-              {newLabel}
               {themeLabel}
               {setTheme}
               {signOut}
