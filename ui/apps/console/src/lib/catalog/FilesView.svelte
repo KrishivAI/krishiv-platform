@@ -22,6 +22,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { loadableName } from "./newtable.ts";
   import { TABLE_LOADS_SERVED } from "./served.ts";
@@ -36,6 +37,7 @@
     MAX_FILES_AT_ONCE,
     UploadFailed,
     uploadFile,
+    volumePath,
   } from "./files.ts";
   import FileChanges from "./FileChanges.svelte";
 
@@ -254,6 +256,22 @@
     }
   }
 
+  /** The path copied last, for the tick and the words a screen reader says; `refused` when the browser did not allow it. */
+  let copied = $state<string | undefined>();
+  let refused = $state<string | undefined>();
+  async function copyPath(path: string) {
+    const text = volumePath(fullName, path);
+    if (text === undefined) return;
+    copied = refused = undefined;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => copied === text && (copied = undefined), 2000);
+    } catch {
+      refused = text;
+    }
+  }
+
   const percent = (u: Upload) => (u.file.size === 0 ? 100 : Math.floor((u.at / u.file.size) * 100));
 </script>
 
@@ -273,6 +291,18 @@
         <span aria-hidden="true">/</span>
         <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(c.prefix)}>{c.name}</button>
       {/each}
+      {#if volumePath(fullName, prefix) !== undefined}
+        <button
+          class="k-btn k-btn--sm k-btn--ghost"
+          type="button"
+          aria-label={m.filesCopyFolderPath()}
+          title={m.filesCopyFolderPath()}
+          onclick={() => copyPath(prefix)}
+        >
+          <Icon name={copied === undefined ? "copy" : "check"} small />
+        </button>
+      {/if}
+      <span class="sr-only" role="status">{copied === undefined ? "" : m.filesPathCopied()}</span>
     </nav>
     <div class="f-actions">
       <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
@@ -312,6 +342,7 @@
 
   <FileChanges bind:this={changes} {ws} {vol} {prefix} {versioned} files={level.files} {dateText} />
 
+  {#if refused}<p role="alert">{m.filesPathNotCopied({ path: refused })}</p>{/if}
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 
   {#if findable}<FilterRow label={m.filesFilter()} bind:search searchLabel={m.filesStarts()} />{/if}
@@ -350,6 +381,18 @@
                 <div class="f-row">
                   <MoreMenu name={f}>
                     {#snippet items(close)}
+                      {#if volumePath(fullName, "") !== undefined}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            void copyPath(`${prefix}${f}/`);
+                          }}
+                        >
+                          {m.filesCopyPath()}
+                        </button>
+                      {/if}
                       <button
                         type="button"
                         role="menuitem"
@@ -388,6 +431,18 @@
                       {#if TABLE_LOADS_SERVED && loadableName(name)}
                         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's address, built above -->
                         <a role="menuitem" href={tablePage(f.path)}>{m.filesToTable()}</a>
+                      {/if}
+                      {#if volumePath(fullName, "") !== undefined}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            void copyPath(f.path);
+                          }}
+                        >
+                          {m.filesCopyPath()}
+                        </button>
                       {/if}
                       <button
                         type="button"

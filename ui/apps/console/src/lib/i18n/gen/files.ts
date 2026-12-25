@@ -46,6 +46,10 @@ export const filesDownloadFailed = (values: { reason: string | number }): string
 export const filesDownloadBadUrl = (): string => msg("files", "filesDownloadBadUrl", "The server gave a download address the console does not open.");
 export const filesToTable = (): string => msg("files", "filesToTable", "Load into a table");
 export const filesRename = (): string => msg("files", "filesRename", "Rename or move");
+export const filesCopyPath = (): string => msg("files", "filesCopyPath", "Copy path");
+export const filesCopyFolderPath = (): string => msg("files", "filesCopyFolderPath", "Copy the path of this folder");
+export const filesPathCopied = (): string => msg("files", "filesPathCopied", "Path copied");
+export const filesPathNotCopied = (values: { path: string | number }): string => msg("files", "filesPathNotCopied", "The browser did not allow copying. The path is {path}", values);
 export const filesMoveTitle = (values: { name: string | number }): string => msg("files", "filesMoveTitle", "Rename or move {name}", values);
 export const filesMove = (): string => msg("files", "filesMove", "Move");
 export const filesMoveTo = (): string => msg("files", "filesMoveTo", "New path in this volume");

@@ -9,6 +9,7 @@ import {
   downloadUrl,
   folderOf,
   levelOf,
+  volumePath,
   MAX_FILE_BYTES,
   MAX_PARTS,
   MIN_PART_BYTES,
@@ -56,6 +57,18 @@ describe("a volume's level", () => {
       { name: "raw", prefix: "raw/" },
       { name: "2026", prefix: "raw/2026/" },
     ]);
+  });
+});
+
+describe("the path of a file for jobs and queries", () => {
+  it("names the volume, a folder and a file", () => {
+    expect(volumePath("main.raw.landing", "")).toBe("/Volumes/main/raw/landing");
+    expect(volumePath("main.raw.landing", "in/")).toBe("/Volumes/main/raw/landing/in/");
+    expect(volumePath("main.`my.raw`.landing", "in/a.csv")).toBe("/Volumes/main/my.raw/landing/in/a.csv");
+  });
+
+  it("has none when a name holds a slash", () => {
+    expect(volumePath("main.`a/b`.landing", "x.csv")).toBeUndefined();
   });
 });
 
