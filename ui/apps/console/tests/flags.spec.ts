@@ -31,6 +31,12 @@ const bodies = (stubs: Stubs, method: string, path: string) =>
 const versionOf = (stubs: Stubs, method: string, path: string) =>
   sentTo(stubs, method, path).at(-1)?.request.headerValue("If-Match");
 
+/** An action in the menu of the flag, or of one place's row. */
+async function choose(page: Page, name: string, action: string): Promise<void> {
+  await page.getByRole("button", { name: `More actions: ${name}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 test("the list shows each flag's state, default and in how many places it is set", async ({ page }) => {
   await open(page, "/org/flags");
   const rows = page.getByRole("region", { name: "Feature flags" }).getByRole("row");
@@ -110,7 +116,7 @@ test("a description over 500 characters is refused before it is sent", async ({ 
 
 test("Archive asks first and says the default that applies; Restore does not ask", async ({ page }) => {
   const stubs = await open(page, "/org/flags/new_editor");
-  await page.getByRole("button", { name: "Archive" }).click();
+  await choose(page, "new_editor", "Archive");
   const dialog = page.getByRole("dialog", { name: "Archive new_editor?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("the default Krishiv ships: Off");
@@ -119,7 +125,7 @@ test("Archive asks first and says the default that applies; Restore does not ask
   expect(bodies(stubs, "PATCH", `${LIST}/new_editor`)).toEqual([{ state: "archived" }]);
   await page.goto("/org/flags/fast_preview");
   await expect(page.getByText("Archived: every workspace has the default Krishiv ships, On.")).toBeVisible();
-  await page.getByRole("button", { name: "Restore" }).click();
+  await choose(page, "fast_preview", "Restore");
   await expect(page.getByRole("status")).toHaveText("fast_preview is active again.");
   expect(bodies(stubs, "PATCH", `${LIST}/fast_preview`)).toEqual([{ state: "active" }]);
 });
@@ -133,7 +139,7 @@ test("the values name their place and end; one is changed with its end kept, and
   await expect(rows.nth(1).getByRole("cell").nth(2)).toContainText("Ended");
   await expect(rows.nth(2).getByRole("cell").nth(0)).toHaveText("acme");
   await expect(rows.nth(2).getByRole("cell").nth(1)).toHaveText("On");
-  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  await choose(page, "acme", "Change");
   const value = page.getByRole("combobox", { name: "Value" });
   await expect(value).toBeFocused();
   await value.selectOption("Off");
@@ -142,7 +148,7 @@ test("the values name their place and end; one is changed with its end kept, and
   const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
   expect(bodies(stubs, "PUT", rule)).toEqual([{ value: false, expires_at: "2027-01-15T08:00:00Z" }]);
   expect(await versionOf(stubs, "PUT", rule)).toBe('"7"');
-  await page.getByRole("button", { name: "Remove the value for Whole organization" }).click();
+  await choose(page, "Whole organization", "Remove");
   await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("The value for Whole organization is removed.");
@@ -193,7 +199,7 @@ test("a value's form follows what someone else changed, except what was typed", 
   const overrides: Overrides = {};
   const stubs = await open(page, "/org/flags/new_editor", overrides);
   const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
-  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  await choose(page, "acme", "Change");
   await page.getByRole("combobox", { name: "Value" }).selectOption("Off");
   overrides[`PUT ${rule}`] = { status: 412, json: ERROR("version_conflict") };
   const theirs = { scope: "workspace", scope_id: ACME, value: true, expires_at: "2027-02-20T08:00:00Z" };
@@ -229,7 +235,7 @@ test("a value removed while its form was open is set anew on the next save", asy
   const overrides: Overrides = {};
   const stubs = await open(page, "/org/flags/new_editor", overrides);
   const rule = `${LIST}/new_editor/rules/workspace/${ACME}`;
-  await page.getByRole("button", { name: "Change the value for acme" }).click();
+  await choose(page, "acme", "Change");
   await page.getByRole("combobox", { name: "Value" }).selectOption("Off");
   overrides[`PUT ${rule}`] = { status: 412, json: ERROR("version_conflict") };
   const rules = EDITOR.rules.filter((r) => r.scope_id !== ACME);
@@ -250,7 +256,7 @@ test("a value removed with its workspace closes its form", async ({ page }) => {
   const gone = { scope: "workspace", scope_id: "ws_gone", value: true, expires_at: null };
   const overrides: Overrides = { [`GET ${LIST}/new_editor`]: { json: { ...EDITOR, rules: [gone] } } };
   await open(page, "/org/flags/new_editor", overrides);
-  await page.getByRole("button", { name: /^Change the value for/ }).click();
+  await choose(page, "ws_gone", "Change");
   overrides[`PUT ${LIST}/new_editor/rules/workspace/ws_gone`] = { status: 412, json: ERROR("version_conflict") };
   overrides[`GET ${LIST}/new_editor`] = { json: { ...EDITOR, version: 8, rules: [] } };
   await page.getByRole("button", { name: "Save" }).click();
@@ -261,7 +267,7 @@ test("a value removed with its workspace closes its form", async ({ page }) => {
 test("a removal is on the flag as it was when it was asked, not as read again since", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, "/org/flags/new_editor", overrides);
-  await page.getByRole("button", { name: "Remove the value for acme" }).click();
+  await choose(page, "acme", "Remove");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   const [org, acme] = EDITOR.rules;
@@ -280,9 +286,11 @@ test("a removal is on the flag as it was when it was asked, not as read again si
 test("a flag no longer declared can only be removed", async ({ page }) => {
   const stubs = await open(page, "/org/flags/old_menu");
   await expect(page.getByText("no longer uses the flag")).toBeVisible();
-  for (const name of ["Edit", "Set a value", "Archive"])
-    await expect(page.getByRole("button", { name })).toHaveCount(0);
-  await page.getByRole("button", { name: "Remove flag" }).click();
+  for (const name of ["Edit", "Set a value"]) await expect(page.getByRole("button", { name })).toHaveCount(0);
+  await page.getByRole("button", { name: "More actions: old_menu" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["History", "Remove flag"]);
+  await page.keyboard.press("Escape");
+  await choose(page, "old_menu", "Remove flag");
   await page.getByRole("dialog", { name: "Remove old_menu?" }).getByRole("button", { name: "Remove flag" }).click();
   await expect(page).toHaveURL("/org/flags");
   expect(sentTo(stubs, "DELETE", `${LIST}/old_menu`)).toHaveLength(1);
@@ -302,7 +310,7 @@ test("a question whose code does not load says so, changes nothing, and offers a
   chunks.failing = true;
   // The message is at the end of the page, below a window this low.
   await page.setViewportSize({ width: 1280, height: 400 });
-  await page.getByRole("button", { name: "Archive" }).click();
+  await choose(page, "new_editor", "Archive");
   await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("new_editor");
   expect(chunks.refused).toBeGreaterThan(0);
@@ -310,6 +318,6 @@ test("a question whose code does not load says so, changes nothing, and offers a
   chunks.failing = false;
   await page.getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
-  await page.getByRole("button", { name: "Archive" }).click();
+  await choose(page, "new_editor", "Archive");
   await expect(page.getByRole("dialog", { name: "Archive new_editor?" })).toBeVisible();
 });

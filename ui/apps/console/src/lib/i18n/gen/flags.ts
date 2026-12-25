@@ -29,7 +29,6 @@ export const noneMatchTitle = (): string => msg("flags", "noneMatchTitle", "No f
 export const noneMatchBody = (): string => msg("flags", "noneMatchBody", "Try another name or state, or clear the search.");
 export const forbiddenTitle = (): string => msg("flags", "forbiddenTitle", "Only organization admins manage feature flags");
 export const forbiddenBody = (): string => msg("flags", "forbiddenBody", "Ask an organization admin to change one.");
-export const crumbs = (): string => msg("flags", "crumbs", "Path");
 export const notFoundTitle = (): string => msg("flags", "notFoundTitle", "No such feature flag");
 export const notFoundBody = (): string => msg("flags", "notFoundBody", "It may have been removed, or an update no longer has it.");
 export const backToList = (): string => msg("flags", "backToList", "All feature flags");
@@ -59,8 +58,6 @@ export const defaultHelp = (): string => msg("flags", "defaultHelp", "Applies wh
 export const descriptionHelp = (): string => msg("flags", "descriptionHelp", "Up to 500 characters. Leave empty for the description Krishiv ships.");
 export const descriptionLong = (): string => msg("flags", "descriptionLong", "Use at most 500 characters.");
 export const save = (): string => msg("flags", "save", "Save");
-export const saving = (): string => msg("flags", "saving", "Saving…");
-export const cancel = (): string => msg("flags", "cancel", "Cancel");
 export const saved = (values: { flag: string | number }): string => msg("flags", "saved", "{flag} is saved.", values);
 export const rules = (): string => msg("flags", "rules", "Set for the organization or a workspace");
 export const rulesHelp = (): string => msg("flags", "rulesHelp", "A workspace’s own value comes first, then the organization’s, then the default.");
@@ -80,9 +77,7 @@ export const place = (): string => msg("flags", "place", "Where");
 export const value = (): string => msg("flags", "value", "Value");
 export const endHelp = (values: { zone: string | number }): string => msg("flags", "endHelp", "Time zone {zone}. Leave empty for no end. After it, the next value that applies takes over.", values);
 export const change = (): string => msg("flags", "change", "Change");
-export const changeName = (values: { place: string | number }): string => msg("flags", "changeName", "Change the value for {place}", values);
 export const clear = (): string => msg("flags", "clear", "Remove");
-export const clearName = (values: { place: string | number }): string => msg("flags", "clearName", "Remove the value for {place}", values);
 export const clearTitle = (values: { place: string | number }): string => msg("flags", "clearTitle", "Remove the value for {place}?", values);
 export const clearBody = (): string => msg("flags", "clearBody", "The next value that applies takes over: the organization’s, or the default.");
 export const ruleSet = (values: { flag: string | number; value: string | number; place: string | number }): string => msg("flags", "ruleSet", "{flag} is {value} for {place}.", values);

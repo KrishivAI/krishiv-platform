@@ -25,6 +25,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => flagsQuery());
   $effect(() => getLive()?.watch(FLAG_EVENTS));
@@ -39,21 +40,16 @@
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.intro()}</p>{/if}
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={list.data ? m.intro() : undefined} help={m.rulesHelp()} />
 
   {#if list.isPending}
     <Loading lines={4} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" heading={2} />
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if all.length === 0}
-    <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="code" />
+    <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="code" heading={2} />
   {:else}
     <div class="p-filters">
       <div class="p-chips" role="group" aria-label={m.filterLabel()}>
