@@ -576,6 +576,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("run.cancel", &["cancel_run"]),
     action("run.repair", &["repair_run"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    starting("sandbox.stop", &["stop_sandbox"], "sandbox.stop"),
     action("saved_query.create", &["create_saved_query"]),
     action("saved_query.delete", &["delete_saved_query"]),
     action("saved_query.restore", &["restore_saved_query"]),
@@ -797,7 +798,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 7);
+        assert_eq!(starts, 8);
     }
 
     #[test]

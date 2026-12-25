@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::statement_api::{
     McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
@@ -41,6 +42,7 @@ use krishiv_platform_mcp::internal::{
 };
 use krishiv_platform_mcp::{ActivityRequest, ActivityWritten, McpActivity, StatementRequest};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::onboarding::{PersonStep, turns_done};
 use krishiv_platform_store::records::activity::write_activity;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Client, Object, Outcome, Party, PrincipalKind as AuditKind,
@@ -566,11 +568,28 @@ impl StatementAudit for StoreAudit {
                     return Ok(());
                 }
             }
+            let first = match first_query_of(kind, &principal_id, state) {
+                Some(person) => turns_done(&mut tx, &principal_id, PersonStep::FirstQuery)
+                    .await
+                    .map_err(store_failed)?
+                    .then_some(person),
+                None => None,
+            };
             write_record(&mut tx, &audit).await.map_err(store_failed)?;
+            if let Some(person) = first {
+                announce(&mut tx, ws, person).await.map_err(store_failed)?;
+            }
             tx.commit().await.map_err(store_failed)?;
             Ok(())
         })
     }
+}
+
+/// The person whose `first_query` setup step a statement's record may turn: a person's finished statement only.
+fn first_query_of(kind: AuditKind, principal_id: &str, state: Option<&str>) -> Option<Uuid> {
+    (matches!(kind, AuditKind::Person) && state == Some("finished"))
+        .then(|| uuid_of::<PersonId>(principal_id))
+        .flatten()
 }
 
 fn tenant_of(record: &StatementRecord) -> Option<(Uuid, Uuid)> {

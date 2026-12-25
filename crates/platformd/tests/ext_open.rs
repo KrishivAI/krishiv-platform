@@ -37,6 +37,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         mcp_spool_dir: None,
+        sandboxes: None,
         admission: Admission::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),

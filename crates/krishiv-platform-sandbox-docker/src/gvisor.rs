@@ -31,6 +31,8 @@ pub(crate) struct Runtime {
     pub(crate) isolation: Isolation,
     /// Why it is not more.
     pub(crate) limit: Option<String>,
+    /// The check could not run, so `limit` says nothing about the engine itself.
+    pub(crate) unknown: bool,
 }
 
 impl Runtime {
@@ -39,6 +41,14 @@ impl Runtime {
             name: None,
             isolation: Isolation::Process,
             limit: Some(limit),
+            unknown: false,
+        }
+    }
+
+    fn unchecked(limit: String) -> Self {
+        Self {
+            unknown: true,
+            ..Self::process(limit)
         }
     }
 }
@@ -53,19 +63,19 @@ pub(crate) async fn choose<E: Engine>(
         return Runtime::process("gVisor (runsc) is not installed in the Docker Engine".to_owned());
     }
     let Some(image) = &config.probe_image else {
-        return Runtime::process(
+        return Runtime::unchecked(
             "gVisor (runsc) is installed, but no image is set to check it with".to_owned(),
         );
     };
     let resolved = match engine.image(&image.reference, &image.digest).await {
         Ok(Some(resolved)) => resolved,
         Ok(None) => {
-            return Runtime::process(format!(
+            return Runtime::unchecked(format!(
                 "gVisor (runsc) is installed, but the image to check it with is missing: {}",
                 image.reference
             ));
         }
-        Err(e) => return Runtime::process(format!("the check of gVisor (runsc) failed: {e}")),
+        Err(e) => return Runtime::unchecked(format!("the check of gVisor (runsc) failed: {e}")),
     };
     let name = format!("{}{}", crate::PROBE_PREFIX, Uuid::now_v7().simple());
     let probe = ContainerSpec {
@@ -92,7 +102,7 @@ pub(crate) async fn choose<E: Engine>(
     // What cannot be removed now, or not in time, is removed by the sweep of a later start.
     let _ = tokio::time::timeout(PROBE_LIMIT, engine.remove_container(&name)).await;
     match seen {
-        Ok(seen) if seen.is_empty() || info.kernel.is_empty() => Runtime::process(
+        Ok(seen) if seen.is_empty() || info.kernel.is_empty() => Runtime::unchecked(
             "the check of gVisor (runsc) did not show which kernel a sandbox has".to_owned(),
         ),
         Ok(seen) if seen == info.kernel => Runtime::process(
@@ -103,8 +113,9 @@ pub(crate) async fn choose<E: Engine>(
             name: Some(RUNSC.to_owned()),
             isolation: Isolation::Gvisor,
             limit: None,
+            unknown: false,
         },
-        Err(e) => Runtime::process(format!("the check of gVisor (runsc) failed: {e}")),
+        Err(e) => Runtime::unchecked(format!("the check of gVisor (runsc) failed: {e}")),
     }
 }
 

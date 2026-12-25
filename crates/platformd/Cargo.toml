@@ -45,10 +45,14 @@ krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-sandbox-local = { workspace = true }
+krishiv-platform-sandboxes = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -72,7 +76,6 @@ krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
-rustls = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "test-util"] }
