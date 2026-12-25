@@ -6598,7 +6598,7 @@ export interface components {
         ErrorCode: ("invalid_request" | "unauthenticated" | "permission_denied" | "quota_exceeded" | "not_found" | "conflict" | "idempotency_mismatch" | "rate_limited" | "not_ready" | "unavailable" | "internal") | string;
         /**
          * @description The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the
-         *     facts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.
+         *     facts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.
          */
         ErrorDetails: components["schemas"]["FieldProblem"][] | {
             [key: string]: unknown;
@@ -8480,6 +8480,11 @@ export interface components {
             change: components["schemas"]["DatasetClass"];
             /** @description The decisions it may take. Empty when it needs none. */
             decisions: components["schemas"]["Decision"][];
+            /**
+             * @description Whether `full_refresh` can lose rows: a streaming table gets back only what its sources still hold. The
+             *     platform does not know whether they hold everything.
+             */
+            full_refresh_may_lose_data: boolean;
             /** @description What it is. */
             kind: components["schemas"]["DatasetKind"];
             /** @description Its name. */
@@ -21323,6 +21328,8 @@ export interface operations {
                 page_token?: string;
                 /** @description Only pipelines of this owner: a `usr_…` or `sp_…` id, or `me`. */
                 owner?: string;
+                /** @description Only pipelines with this text in their name, in any case: 1 to 320 characters. */
+                q?: string;
                 /** @description `true` for the deleted pipelines in place of the others. */
                 deleted?: string;
             };
@@ -21827,6 +21834,15 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PipelinePlan"];
                 };
+            };
+            /** @description The files make no graph, or one this release does not run. With the class `KRISHIV_PIPELINE_GRAPH_INVALID`, `details.problems` lists what is wrong: each has a `message` and, where known, `class`, `file`, `line` and `column` (both from 1) and `dataset`. */
+            422: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

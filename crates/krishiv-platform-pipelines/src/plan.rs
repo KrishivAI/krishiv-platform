@@ -70,6 +70,7 @@ impl Planned {
                 reads: member.reads.clone(),
                 user_code: member.user_code,
                 decisions: offered(member).to_vec(),
+                full_refresh_may_lose_data: may_lose(member),
             })
             .collect();
         Ok(PipelinePlan {
@@ -93,6 +94,12 @@ pub(crate) fn offered(member: &Member) -> &'static [Decision] {
     } else {
         &[Decision::FullRefresh]
     }
+}
+
+/// Whether a full refresh that `member` is offered can lose rows. A materialized view is computed from tables; a
+/// streaming table reads its sources again, which may no longer hold what it has.
+fn may_lose(member: &Member) -> bool {
+    member.kind == DatasetKind::StreamingTable && offered(member).contains(&Decision::FullRefresh)
 }
 
 /// Refuses `decisions` that do not fit `run`, and a dataset of `run` that needs one and has none.
@@ -130,6 +137,7 @@ pub(crate) fn decided(
                 "change": member.class,
                 "reasons": member.reasons,
                 "decisions": offered(member),
+                "full_refresh_may_lose_data": may_lose(member),
             })
         })
         .collect();

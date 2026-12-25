@@ -17,6 +17,9 @@ use uuid::Uuid;
 use crate::project::Files;
 use crate::storage::StorageUri;
 
+/// The class of files that make no graph.
+pub const GRAPH_INVALID: &str = "KRISHIV_PIPELINE_GRAPH_INVALID";
+
 /// The answer of a seam.
 pub type SeamFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
 
@@ -176,6 +179,42 @@ impl Member {
     }
 }
 
+/// A problem that keeps the files of a pipeline from making a graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphProblem {
+    /// What is wrong, one English sentence.
+    pub message: String,
+    /// The Krishiv or Spark error class, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// The path of the file it is in, as the version has it; absent where the engine does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The line in the file, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The column in the line, in characters from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// The dataset it concerns, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<String>,
+}
+
+/// The refusal of files that make no graph: `422` with `details.problems`. [`Engine::dry_run`] answers it.
+#[must_use]
+pub fn graph_refused(problems: &[GraphProblem]) -> ApiError {
+    let message = match problems {
+        [only] => only.message.clone(),
+        _ => format!("The pipeline's files have {} problems.", problems.len()),
+    };
+    let mut facts = serde_json::Map::new();
+    facts.insert("problems".to_owned(), serde_json::json!(problems));
+    ApiError::unprocessable(message)
+        .with_class(GRAPH_INVALID, None)
+        .with_facts(facts)
+}
+
 /// The answer of a dry run. The engine has registered the graph, and a deploy of `graph` takes exactly that one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DryRun {
@@ -212,7 +251,7 @@ pub trait Engine: Send + Sync + 'static {
     fn live<'a>(&'a self, subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>>;
 
     /// Registers the graph of `files` as `caller`, whose rights its Python code runs with, and compares it with the
-    /// live version. It changes nothing that runs.
+    /// live version. It changes nothing that runs. Files that make no graph are refused with [`graph_refused`].
     fn dry_run<'a>(
         &'a self,
         caller: &'a Caller,

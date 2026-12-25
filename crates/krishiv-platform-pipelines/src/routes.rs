@@ -50,6 +50,10 @@ pub(crate) static LIST: RouteEntry = RouteEntry::new(
         "Only pipelines of this owner: a `usr_…` or `sp_…` id, or `me`.",
     ),
     QueryParam::optional(
+        "q",
+        "Only pipelines with this text in their name, in any case: 1 to 320 characters.",
+    ),
+    QueryParam::optional(
         "deleted",
         "`true` for the deleted pipelines in place of the others.",
     ),
@@ -187,11 +191,19 @@ pub(crate) static VALIDATE: RouteEntry = RouteEntry::new(
     operation_id: "validate_pipeline",
     summary: "Check the newest version against the engine, without changing a table",
     request: None,
-    answers: &[Answer::json(
-        200,
-        "What a deploy of the version would do.",
-        schema::<PipelinePlan>,
-    )],
+    answers: &[
+        Answer::json(
+            200,
+            "What a deploy of the version would do.",
+            schema::<PipelinePlan>,
+        ),
+        Answer::empty(
+            422,
+            "The files make no graph, or one this release does not run. With the class \
+             `KRISHIV_PIPELINE_GRAPH_INVALID`, `details.problems` lists what is wrong: each has a `message` and, where \
+             known, `class`, `file`, `line` and `column` (both from 1) and `dataset`.",
+        ),
+    ],
 });
 
 pub(crate) static DEPLOY: RouteEntry = RouteEntry::new(

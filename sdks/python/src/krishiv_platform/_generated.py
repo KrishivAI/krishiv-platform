@@ -2386,6 +2386,7 @@ class PlannedDataset(TypedDict):
 
     change: Required["DatasetClass"]
     decisions: Required[list["Decision"]]
+    full_refresh_may_lose_data: Required[bool]
     kind: Required["DatasetKind"]
     name: Required[str]
     reads: Required[list[str]]

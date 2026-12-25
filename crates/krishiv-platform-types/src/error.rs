@@ -97,13 +97,13 @@ pub struct FieldProblem {
 }
 
 /// The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the
-/// facts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.
+/// facts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(untagged)]
 pub enum ErrorDetails {
     /// For `invalid_request`.
     Fields(Vec<FieldProblem>),
-    /// For `quota_exceeded`, `rate_limited` and `conflict`.
+    /// For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.
     Facts(serde_json::Map<String, serde_json::Value>),
 }
 
@@ -281,13 +281,15 @@ impl ApiError {
     }
 
     /// `quota_exceeded` or `rate_limited` with PL5's facts, or a `conflict` with what it names (the admins of
-    /// `admins_would_lose_access`); any other code keeps no details.
+    /// `admins_would_lose_access`), or a `422` with what cannot be answered; any other error keeps no details.
     #[must_use]
     pub fn with_facts(mut self, facts: serde_json::Map<String, serde_json::Value>) -> Self {
-        if matches!(
-            self.0.code,
-            ErrorCode::QuotaExceeded | ErrorCode::RateLimited | ErrorCode::Conflict
-        ) {
+        if self.0.status == 422
+            || matches!(
+                self.0.code,
+                ErrorCode::QuotaExceeded | ErrorCode::RateLimited | ErrorCode::Conflict
+            )
+        {
             self.0.details = Some(ErrorDetails::Facts(facts));
         }
         self
@@ -620,6 +622,11 @@ mod tests {
             ApiError::new(ErrorCode::QuotaExceeded, "Too many computes.").with_facts(facts.clone());
         assert_eq!(
             quota.into_envelope(support()).error.details,
+            Some(ErrorDetails::Facts(facts.clone()))
+        );
+        let refused = ApiError::unprocessable("The files make no graph.").with_facts(facts.clone());
+        assert_eq!(
+            refused.into_envelope(support()).error.details,
             Some(ErrorDetails::Facts(facts.clone()))
         );
         let other = ApiError::new(ErrorCode::Internal, "Something failed.").with_facts(facts);

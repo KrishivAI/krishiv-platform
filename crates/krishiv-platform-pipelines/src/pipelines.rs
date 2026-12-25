@@ -76,6 +76,18 @@ pub(crate) const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.sourc
      FROM pipeline_versions v LEFT JOIN principals c ON c.org_id = v.org_id AND c.id = v.created_by \
      WHERE v.pipeline_id = $1";
 
+/// The longest text a list searches for, in characters.
+const LONGEST_SEARCH: usize = 320;
+
+/// The text to search names for, trimmed.
+fn searched(q: &str) -> Result<&str, ApiError> {
+    let q = q.trim();
+    if q.is_empty() || q.contains('\0') || q.chars().count() > LONGEST_SEARCH {
+        return Err(bad_field("q", "has 1 to 320 characters, and no NUL"));
+    }
+    Ok(q)
+}
+
 /// The list's query.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,6 +95,7 @@ pub(crate) struct ListQuery {
     page_size: Option<u32>,
     page_token: Option<PageToken>,
     owner: Option<String>,
+    q: Option<String>,
     #[serde(default)]
     deleted: bool,
 }
@@ -541,6 +554,7 @@ impl Pipelines {
                     .ok_or_else(|| bad_field("owner", "is `me` or a `usr_` or `sp_` id"))?,
             ),
         };
+        let q = query.q.as_deref().map(searched).transpose()?;
         let filters = filters_of(raw);
         let now = jiff::Timestamp::now();
         let after = match &query.page_token {
@@ -565,7 +579,8 @@ impl Pipelines {
             "{ROW_SELECT} WHERE p.deleted_at {state} \
              AND ($1::uuid IS NULL OR p.owner_principal = $1) AND ($2::uuid IS NULL OR p.owner_principal = $2) \
              AND ($3::bigint IS NULL OR (p.created_at, p.id) < (to_timestamp($3::bigint / 1000000.0), $4::uuid)) \
-             ORDER BY p.created_at DESC, p.id DESC LIMIT $5"
+             AND ($5::text IS NULL OR strpos(lower(p.name), lower($5)) > 0) \
+             ORDER BY p.created_at DESC, p.id DESC LIMIT $6"
         );
         let mut tx = self
             .store
@@ -577,6 +592,7 @@ impl Pipelines {
             .bind(only)
             .bind(after_us)
             .bind(after_id)
+            .bind(q)
             .bind(i64::from(size) + 1)
             .fetch_all(&mut *tx)
             .await

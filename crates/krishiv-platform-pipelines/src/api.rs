@@ -170,6 +170,9 @@ pub struct PlannedDataset {
     pub user_code: bool,
     /// The decisions it may take. Empty when it needs none.
     pub decisions: Vec<Decision>,
+    /// Whether `full_refresh` can lose rows: a streaming table gets back only what its sources still hold. The
+    /// platform does not know whether they hold everything.
+    pub full_refresh_may_lose_data: bool,
 }
 
 /// What differs between the newest version and the live one, for someone who may only read the pipeline.

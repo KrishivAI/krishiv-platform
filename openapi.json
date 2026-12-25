@@ -5691,7 +5691,7 @@
         "x-krishiv-open": true
       },
       "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.",
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.",
         "oneOf": [
           {
             "description": "For `invalid_request`.",
@@ -5702,7 +5702,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited` and `conflict`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
@@ -10725,6 +10725,10 @@
             },
             "type": "array"
           },
+          "full_refresh_may_lose_data": {
+            "description": "Whether `full_refresh` can lose rows: a streaming table gets back only what its sources still hold. The\nplatform does not know whether they hold everything.",
+            "type": "boolean"
+          },
           "kind": {
             "$ref": "#/components/schemas/DatasetKind",
             "description": "What it is."
@@ -10767,7 +10771,8 @@
           "warnings",
           "reads",
           "user_code",
-          "decisions"
+          "decisions",
+          "full_refresh_may_lose_data"
         ],
         "type": "object"
       },
@@ -36870,6 +36875,15 @@
             }
           },
           {
+            "description": "Only pipelines with this text in their name, in any case: 1 to 320 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "`true` for the deleted pipelines in place of the others.",
             "in": "query",
             "name": "deleted",
@@ -37895,6 +37909,18 @@
               }
             },
             "description": "What a deploy of the version would do.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The files make no graph, or one this release does not run. With the class `KRISHIV_PIPELINE_GRAPH_INVALID`, `details.problems` lists what is wrong: each has a `message` and, where known, `class`, `file`, `line` and `column` (both from 1) and `dataset`.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",

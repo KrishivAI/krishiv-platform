@@ -20,7 +20,8 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_pipelines::project::Files;
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, Decision, DeployAsk, Deployed, DryRun, Engine,
-    Member, SeamFuture, Source, Sources, Subject, Tables,
+    GRAPH_INVALID, GraphProblem, Member, SeamFuture, Source, Sources, Subject, Tables,
+    graph_refused,
 };
 use krishiv_platform_pipelines::{
     CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, DEPLOY_NOT_SENT, DEPLOY_RUNNING,
@@ -67,6 +68,8 @@ struct World {
     not_made: Option<String>,
     made: BTreeSet<String>,
     hidden: Vec<String>,
+    /// Why the files make no graph.
+    problems: Vec<GraphProblem>,
 }
 
 /// Holds a dry run until the test lets it go.
@@ -171,6 +174,9 @@ impl Engine for Fake {
                 }
             }
             let world = self.world();
+            if !world.problems.is_empty() {
+                return Err(graph_refused(&world.problems));
+            }
             Ok(DryRun {
                 graph: format!("graph-{}", world.fingerprint),
                 fingerprint: world.fingerprint.clone(),
@@ -696,10 +702,17 @@ async fn a_missing_decision_stops_only_its_own_deploy() -> Fallible {
     let answer = case.deploy(&json!({})).await?;
     assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
     assert_eq!(answer.class(), DECISION_REQUIRED);
-    assert_eq!(answer.body["error"]["datasets"][0]["name"], "orders");
     assert_eq!(
-        answer.body["error"]["datasets"][0]["decisions"],
+        answer.body["error"]["details"]["datasets"][0]["name"],
+        "orders"
+    );
+    assert_eq!(
+        answer.body["error"]["details"]["datasets"][0]["decisions"],
         json!(["keep", "full_refresh"])
+    );
+    assert_eq!(
+        answer.body["error"]["details"]["datasets"][0]["full_refresh_may_lose_data"],
+        json!(true)
     );
     assert_eq!(case.states().await?, ["1 needs_decision"]);
     assert_eq!(case.resume().await?.class(), NO_OPEN_DEPLOY);
@@ -718,11 +731,58 @@ async fn a_missing_decision_stops_only_its_own_deploy() -> Fallible {
 }
 
 #[tokio::test]
+async fn files_that_make_no_graph_are_refused_with_the_place_of_each_problem() -> Fallible {
+    let case = Case::new().await?;
+    case.fake.world().problems = vec![
+        GraphProblem {
+            message: "The column `total` does not exist.".to_owned(),
+            class: Some("UNRESOLVED_COLUMN.WITH_SUGGESTION".to_owned()),
+            file: Some("orders.sql".to_owned()),
+            line: Some(3),
+            column: Some(8),
+            dataset: Some("orders".to_owned()),
+        },
+        GraphProblem {
+            message: "The graph has a cycle.".to_owned(),
+            class: None,
+            file: None,
+            line: None,
+            column: None,
+            dataset: None,
+        },
+    ];
+    let check = send(&case.owner, "POST", &case.at(":validate"), None).await?;
+    assert_eq!(check.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(check.class(), GRAPH_INVALID, "{}", check.body);
+    assert_eq!(
+        check.body["error"]["details"]["problems"],
+        json!([
+            {
+                "message": "The column `total` does not exist.",
+                "class": "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+                "file": "orders.sql",
+                "line": 3,
+                "column": 8,
+                "dataset": "orders",
+            },
+            { "message": "The graph has a cycle." },
+        ])
+    );
+    assert_eq!(case.deploy(&json!({})).await?.class(), GRAPH_INVALID);
+    assert_eq!(case.fake.asked(), 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_materialized_view_is_never_kept() -> Fallible {
     let case = Case::new().await?;
     let mut view = member("orders", DatasetClass::DefinitionChanged);
     view.kind = DatasetKind::MaterializedView;
     case.fake.world().members = vec![view];
+    let plan = send(&case.owner, "POST", &case.at(":validate"), None).await?;
+    let dataset = &plan.body["datasets"][0];
+    assert_eq!(dataset["decisions"], json!(["full_refresh"]));
+    assert_eq!(dataset["full_refresh_may_lose_data"], json!(false));
     let kept = case
         .deploy(&json!({ "decisions": { "orders": "keep" } }))
         .await?;
