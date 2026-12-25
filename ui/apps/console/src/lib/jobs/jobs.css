@@ -159,6 +159,13 @@
   .jb-wide {
     display: none;
   }
+  /* A row is one card here: the bar goes on its edge, clear of the text. */
+  .jb-chosen {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .jb-chosen td:first-child {
+    box-shadow: none;
+  }
 }
 
 /* ---------- Schedule ---------- */
@@ -393,16 +400,16 @@
 }
 
 /* ---------- Repair and Replay (Rerun.svelte) ---------- */
-.jb-pick {
+.jb-rerun-from {
   border: 0;
   margin-inline: 0;
   padding: 0;
   min-width: 0;
 }
-.jb-pick legend {
+.jb-rerun-from legend {
   padding: 0;
 }
-.jb-pick .c-radios {
+.jb-rerun-from .c-radios {
   display: grid;
 }
 /* Fifty tasks scroll inside the dialog, so its buttons stay in sight. */

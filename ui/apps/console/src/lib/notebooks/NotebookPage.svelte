@@ -942,61 +942,63 @@
           {#if cost}<span class="nb-cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
           {#if py && (py.kernel || nb.cells.some((c) => c.kind === "python"))}<KernelBar kernel={py} />{/if}
         {/if}
-        {#if editable}
-          <span class="nb-add">
-            <span class="nb-add-label">{m.addCell()}</span>
-            <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
-            <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
-            <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
-          </span>
-        {/if}
-        <Dropdown label={m.more()}>
-          {#snippet button()}<Icon name="more" small />{/snippet}
-          {#snippet items(close)}
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                void clearOut();
-              }}
-            >
-              {m.clearAll()}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                void downloadMine();
-              }}
-            >
-              {m.downloadMine()}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                versionsOpen = true;
-              }}
-            >
-              {m.versions()}
-            </button>
-            {#if place}
+        <div class="nb-tools">
+          {#if editable}
+            <span class="nb-add">
+              <span class="nb-add-label">{m.addCell()}</span>
+              <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
+              <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
+              <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
+            </span>
+          {/if}
+          <Dropdown label={m.more()}>
+            {#snippet button()}<Icon name="more" small />{/snippet}
+            {#snippet items(close)}
               <button
                 type="button"
                 role="menuitem"
                 onclick={() => {
                   close();
-                  gitOpen = true;
+                  void clearOut();
                 }}
               >
-                {m.git()}
+                {m.clearAll()}
               </button>
-            {/if}
-          {/snippet}
-        </Dropdown>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  void downloadMine();
+                }}
+              >
+                {m.downloadMine()}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  versionsOpen = true;
+                }}
+              >
+                {m.versions()}
+              </button>
+              {#if place}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    gitOpen = true;
+                  }}
+                >
+                  {m.git()}
+                </button>
+              {/if}
+            {/snippet}
+          </Dropdown>
+        </div>
       </div>
       {#if moveFailed}
         <p class="k-callout k-callout--warn nb-note" role="alert">

@@ -33,10 +33,14 @@
   color: var(--muted);
   font-size: 13px;
 }
+/* The add buttons and the menu move to a new line together. */
+.nb-tools,
 .nb-add {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.nb-tools {
   margin-left: auto;
 }
 .nb-keys {
@@ -210,6 +214,16 @@
   gap: 8px;
 }
 @media (max-width: 767px) {
+  /* The label takes its own row; the buttons and the menu share the next one. */
+  .nb-tools {
+    flex-wrap: wrap;
+  }
+  .nb-add {
+    display: contents;
+  }
+  .nb-add-label {
+    flex-basis: 100%;
+  }
   .nb-versions .k-grid--cards td.nb-version-act {
     display: block;
     text-align: start;

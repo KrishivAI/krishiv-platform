@@ -149,62 +149,64 @@
     {#if tabs.length > 1}<Tabs {tabs} current={tab} label={m.views({ target: title })} />{/if}
 
     {#if tab === "deployments"}
-      {#if tabs.length === 1}<h2>{m.historyTitle()}</h2>{/if}
-      {#if history.isPending}
-        <Loading lines={3} />
-      {:else if history.isError}
-        <ErrorState read error={history.error} onRetry={() => history.refetch()} />
-      {:else if items.length === 0}
-        <p class="jb-quiet">{t.per_person && !t.owner ? m.notOwn() : m.notShared()}</p>
-      {:else}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.historyLabel()}>
-          <table class="k-grid k-grid--rows">
-            <thead>
-              <tr>
-                <th>{m.colDeployment()}</th>
-                <th>{m.colState()}</th>
-                <th>{m.colBy()}</th>
-                <th>{m.colStarted()}</th>
-                <th class="c-opt">{m.colTook()}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each items as d (d.id)}
-                {@const v = deploymentView(d, d.state)}
-                {@const took = deployTook(d, now)}
+      <section>
+        {#if tabs.length === 1}<h2>{m.historyTitle()}</h2>{/if}
+        {#if history.isPending}
+          <Loading lines={3} />
+        {:else if history.isError}
+          <ErrorState read error={history.error} onRetry={() => history.refetch()} />
+        {:else if items.length === 0}
+          <p class="jb-quiet">{t.per_person && !t.owner ? m.notOwn() : m.notShared()}</p>
+        {:else}
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.historyLabel()}>
+            <table class="k-grid k-grid--rows">
+              <thead>
                 <tr>
-                  <td class="lead">
-                    {@render version(d.id, shortVersion(d.version))}
-                    {#if d.id === t.current?.id}<span class="k-badge k-badge--ok">{m.isCurrent()}</span>{/if}
-                    {#if d.rollback_to}<span class="k-badge">{m.isRollback()}</span>{/if}
-                  </td>
-                  <td class="state">
-                    <span class={badgeClass(v.tone)} class:live={v.busy}>{v.word}</span>
-                  </td>
-                  <td data-label={m.colBy()}>{d.by}</td>
-                  <td>{startedText(d.created_at, now, loc)}</td>
-                  <td class="c-opt" class:wide={took === undefined} data-label={m.colTook()}>
-                    {took === undefined ? m.noValue() : durationText(took, loc)}
-                  </td>
+                  <th>{m.colDeployment()}</th>
+                  <th>{m.colState()}</th>
+                  <th>{m.colBy()}</th>
+                  <th>{m.colStarted()}</th>
+                  <th class="c-opt">{m.colTook()}</th>
                 </tr>
-              {/each}
-            </tbody>
-          </table>
-          <div class="k-grid-foot">
-            <span>{m.historyShown({ count: items.length })}</span>
-            {#if history.hasNextPage}
-              <button
-                class="k-btn k-btn--sm"
-                disabled={history.isFetchingNextPage}
-                onclick={() => history.fetchNextPage()}
-              >
-                {m.showMore()}
-              </button>
-            {/if}
+              </thead>
+              <tbody>
+                {#each items as d (d.id)}
+                  {@const v = deploymentView(d, d.state)}
+                  {@const took = deployTook(d, now)}
+                  <tr>
+                    <td class="lead">
+                      {@render version(d.id, shortVersion(d.version))}
+                      {#if d.id === t.current?.id}<span class="k-badge k-badge--ok">{m.isCurrent()}</span>{/if}
+                      {#if d.rollback_to}<span class="k-badge">{m.isRollback()}</span>{/if}
+                    </td>
+                    <td class="state">
+                      <span class={badgeClass(v.tone)} class:live={v.busy}>{v.word}</span>
+                    </td>
+                    <td data-label={m.colBy()}>{d.by}</td>
+                    <td>{startedText(d.created_at, now, loc)}</td>
+                    <td class="c-opt" class:wide={took === undefined} data-label={m.colTook()}>
+                      {took === undefined ? m.noValue() : durationText(took, loc)}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <div class="k-grid-foot">
+              <span>{m.historyShown({ count: items.length })}</span>
+              {#if history.hasNextPage}
+                <button
+                  class="k-btn k-btn--sm"
+                  disabled={history.isFetchingNextPage}
+                  onclick={() => history.fetchNextPage()}
+                >
+                  {m.showMore()}
+                </button>
+              {/if}
+            </div>
           </div>
-        </div>
-      {/if}
+        {/if}
+      </section>
     {:else if t.people}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.peopleLabel()}>
