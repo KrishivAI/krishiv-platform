@@ -3190,6 +3190,16 @@ async fn a_job_with_a_backfill_that_is_not_over_is_deleted_only_with_its_runs_ca
     let hidden = send(&app, "GET", &list, None, None).await?;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
     let cancel = format!("{uri}:cancel");
+    let unseen = send(&app, "POST", &cancel, None, None).await?;
+    assert_eq!(unseen.status, StatusCode::NOT_FOUND, "{}", unseen.body);
+    assert!(
+        unseen
+            .body
+            .to_string()
+            .contains("KRISHIV_JOB_BACKFILL_NOT_FOUND"),
+        "{}",
+        unseen.body
+    );
     let denied = send(&reader, "POST", &cancel, None, None).await?;
     assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
     let runner = self::app(&f, &f.owner, &["read", "run"])?;
