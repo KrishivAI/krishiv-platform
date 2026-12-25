@@ -175,6 +175,32 @@ async fn a_cloud_organization_gets_a_chain_of_digests_and_an_open_one_none() -> 
 }
 
 #[tokio::test]
+async fn an_organization_that_fails_holds_no_other_back() -> TestResult {
+    let db = TestDb::new().await?;
+    let (a, _) = organization(&db, "pro", "one").await?;
+    let (b, _) = organization(&db, "pro", "two").await?;
+    let (bad, good) = (a.min(b), a.max(b));
+    // The last day a date can name: the job cannot name the one after it.
+    let mut tx = db.store.organization(bad).await?;
+    sqlx::query(
+        "INSERT INTO audit_digests (org_id, holder, day, row_count, sha256) \
+         VALUES ($1, 'org', '9999-12-31', 0, $2)",
+    )
+    .bind(bad)
+    .bind(Sha256::digest([]).to_vec())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let Err(failed) = run(&db, two_o_clock(1)?).await else {
+        return Err("the run does not report the failed organization".into());
+    };
+    assert!(failed.to_string().contains(&bad.to_string()), "{failed}");
+    assert_eq!(digests(&db, good).await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_line_has_every_column_of_a_record_but_its_position() -> TestResult {
     let db = TestDb::new().await?;
     let mut tx = db.store.organization(Uuid::new_v4()).await?;

@@ -11,7 +11,8 @@
 //! digest before it, so a changed day changes every later one.
 //!
 //! A day is digested [`GRACE`] after its end. A record that arrives for it later is not in its digest. The first
-//! run of an organization digests the last due day; after that no day is left out.
+//! run of an organization digests the last due day; after that no day is left out. An organization whose digest
+//! fails is passed over for the rest of the run, so it holds no other back; the run then fails, naming it.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -71,6 +72,8 @@ pub struct AuditDigests {
     store: Store,
     /// The last organization that is up to date in this run.
     after: Mutex<Uuid>,
+    /// The organizations of this run whose digest failed, each with why.
+    failed: Mutex<Vec<String>>,
 }
 
 impl AuditDigests {
@@ -80,11 +83,16 @@ impl AuditDigests {
         Self {
             store,
             after: Mutex::default(),
+            failed: Mutex::default(),
         }
     }
 
     fn after(&self) -> std::sync::MutexGuard<'_, Uuid> {
         self.after.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn failed(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
+        self.failed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn step(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<Step, StoreError> {
@@ -102,8 +110,32 @@ impl AuditDigests {
         .fetch_optional(&mut **tx)
         .await?;
         let Some(org) = org else {
-            return Ok(Step::Done);
+            let failed = self.failed().join("; ");
+            if failed.is_empty() {
+                return Ok(Step::Done);
+            }
+            return Err(StoreError::Schema(format!(
+                "audit digests failed for: {failed}"
+            )));
         };
+        match self.organization(tx, org, due).await {
+            Ok(true) => {}
+            Ok(false) => *self.after() = org,
+            Err(e) => {
+                self.failed().push(format!("organization {org}: {e}"));
+                *self.after() = org;
+            }
+        }
+        Ok(Step::More)
+    }
+
+    /// Digests the next day of `org` that is due by `due`; `false` when it has none.
+    async fn organization(
+        &self,
+        tx: &mut CrossOrgTx,
+        org: Uuid,
+        due: Date,
+    ) -> Result<bool, StoreError> {
         let mut org_tx = self.store.organization(org).await?;
         let last: Option<(String, Vec<u8>)> = sqlx::query_as(
             "SELECT day::text, sha256 FROM audit_digests WHERE org_id = $1 AND holder = 'org' \
@@ -121,12 +153,11 @@ impl AuditDigests {
         };
         if day > due {
             org_tx.rollback().await?;
-            *self.after() = org;
-            return Ok(Step::More);
+            return Ok(false);
         }
         self.digest(tx, org_tx, org, day, last.map(|(_, sha)| sha))
             .await?;
-        Ok(Step::More)
+        Ok(true)
     }
 
     /// Writes the digests of `day` for the organization and each workspace it had by the day's end.
@@ -275,6 +306,7 @@ impl Work for AuditDigests {
 
     fn begin(&self) {
         *self.after() = Uuid::nil();
+        self.failed().clear();
     }
 
     fn run<'a>(
