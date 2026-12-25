@@ -61,7 +61,9 @@ test("my queries first: the live block on top, a failure names its error class",
 
 test("with Monitor: everyone's, the running one with its time; Cancel only on my own statement's", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", MONITOR);
-  await expect(page.getByText(/and everyone's on computes you can monitor/)).toBeVisible();
+  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await expect(page.getByText("You see your own queries, and everyone's on computes you can monitor.")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByLabel("Person").selectOption("everyone");
   await expect(page).toHaveURL(/\/w\/acme\/queries\?person=everyone$/);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("2");

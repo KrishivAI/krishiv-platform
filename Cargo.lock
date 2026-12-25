@@ -2440,6 +2440,7 @@ dependencies = [
  "axum",
  "codspeed-divan-compat",
  "flate2",
+ "futures-util",
  "hmac",
  "http-body",
  "jiff 0.2.46",

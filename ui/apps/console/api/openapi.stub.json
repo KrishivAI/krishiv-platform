@@ -13756,6 +13756,135 @@
         "summary": "The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room. Not listed in openapi.json yet: from `krishiv-platform-projects`."
       }
     },
+    "/api/v1/w/{ws}/search": {
+      "get": {
+        "operationId": "search_names",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A part of a name, upper and lower case alike. With dots, one to three parts: the last is looked for in the name itself and the ones before it in the names of its schema and catalog. A last part that is empty (`sales.`) finds everything directly in what the others match.",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only securables of this kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "catalog",
+                "schema",
+                "table",
+                "view",
+                "metric_view",
+                "materialized_view",
+                "streaming_table",
+                "function",
+                "volume",
+                "registered_model",
+                "index",
+                "model",
+                "mcp_service",
+                "space",
+                "secret"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "The most securables to answer.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchAnswer"
+                }
+              }
+            },
+            "description": "The matches.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`q` is empty, too long or more than three dotted parts, or another value is not valid.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The securables whose name holds a text: the exact name first, then the names that start with it."
+      }
+    },
     "/api/v1/w/{ws}/lookup": {
       "get": {
         "operationId": "lookup_name",
@@ -25290,6 +25419,24 @@
             "description": "Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds)."
           }
         }
+      },
+      "SearchAnswer": {
+        "description": "`GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is\nan empty list, whether or not there is one the caller may not see.",
+        "properties": {
+          "items": {
+            "description": "The matches: the exact name first, then the names that start with the text, then the others, each by name.",
+            "items": {
+              "$ref": "#/components/schemas/LookupItem"
+            },
+            "type": "array"
+          },
+          "more": {
+            "description": "Whether the caller may see more matches than these. A longer text finds them.",
+            "type": "boolean"
+          }
+        },
+        "required": ["items", "more"],
+        "type": "object"
       },
       "LookupAnswer": {
         "type": "object",
