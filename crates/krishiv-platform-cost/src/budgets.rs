@@ -80,7 +80,7 @@ pub enum BudgetScope {
         /// The compute's id.
         id: String,
     },
-    /// One job. Refused at create: the time of jobs is not metered yet.
+    /// One job. Refused at create: a budget on one job is not supported yet.
     Job {
         /// The job's id.
         id: String,
@@ -129,7 +129,7 @@ pub enum BudgetScopeKind {
     Team,
     /// One compute.
     Compute,
-    /// One job. Refused at create: the time of jobs is not metered yet.
+    /// One job. Refused at create: a budget on one job is not supported yet.
     Job,
     /// The time that a cost tag's value is charged.
     Tag,
@@ -1091,7 +1091,7 @@ impl Budgets {
             }
             BudgetScope::Job { .. } => Err(refused(
                 "scope.kind",
-                "cannot be `job` yet: the time of jobs is not metered",
+                "cannot be `job` yet: a budget on one job is not supported",
             )),
             BudgetScope::Tag { key, value } => {
                 let declared = cost_tags::declared(tx, asked.caller.org_id)

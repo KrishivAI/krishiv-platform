@@ -178,6 +178,12 @@ text_enum! {
         Cron => "cron",
         /// `POST …/jobs/{job}:run`.
         Manual => "manual",
+        /// A `job_finished` trigger.
+        JobFinished => "job_finished",
+        /// A `file_arrived` trigger.
+        FileArrived => "file_arrived",
+        /// A step of a backfill.
+        Backfill => "backfill",
     }
 }
 

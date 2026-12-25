@@ -239,7 +239,12 @@ pub fn capped(
         || matches!(entry.audit, Audit::Action("compute.run" | "query.cancel"));
     let in_scope = match cap.scope {
         CapScope::Write => true,
-        CapScope::Run => reads || (verb == "run" && resource_kind == "job"),
+        CapScope::Run => {
+            reads
+                || (verb == "run" && resource_kind == "job")
+                // The job routes ask the workspace, and RUN on the job in the handler, so they are named here.
+                || matches!(entry.audit, Audit::Action("job.run" | "run.cancel"))
+        }
         CapScope::Read => reads,
     };
     if !in_scope {
@@ -305,6 +310,12 @@ mod tests {
         USE_WS,
         Audit::Action("query.cancel"),
     );
+    static RUN_JOB: RouteEntry = RouteEntry::new(
+        Method::Post,
+        "/api/v1/w/{ws}/x:run",
+        USE_WS,
+        Audit::Action("job.run"),
+    );
     static ORG: RouteEntry = RouteEntry::new(
         Method::Get,
         "/api/v1/org",
@@ -345,6 +356,26 @@ mod tests {
                 &here
             )
             .is_none()
+        );
+        assert!(
+            capped(
+                &cap(CapScope::Run, &[]),
+                &RUN_JOB,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_none()
+        );
+        assert!(
+            capped(
+                &cap(CapScope::Read, &[]),
+                &RUN_JOB,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_some()
         );
         assert!(capped(&cap(CapScope::Run, &[]), &POST_WS, "run", "job", &here).is_none());
         assert!(capped(&cap(CapScope::Read, &[]), &POST_WS, "run", "job", &here).is_some());
