@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::Extensions;
 use axum::http::header::{RETRY_AFTER, USER_AGENT};
 use axum::http::request::Parts;
@@ -78,6 +78,7 @@ use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
 use crate::iceberg::keys::load_credentials;
 use crate::iceberg::load::load_table;
+use crate::iceberg::metrics::{MAX_REPORT, report_metrics};
 use crate::iceberg::register::register_table;
 use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
 use crate::iceberg::trace::{self, Act, Subject};
@@ -363,6 +364,10 @@ pub fn routes(state: IcebergState) -> Router {
         .route(
             "/v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
             get(load_credentials),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics",
+            post(report_metrics).layer(DefaultBodyLimit::max(MAX_REPORT)),
         )
         .route("/v1/{prefix}/tables/rename", post(rename_table))
         .route(

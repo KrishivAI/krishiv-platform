@@ -37,6 +37,10 @@ fn replace() -> Option<Value> {
     )
 }
 
+fn scan_report() -> Option<Value> {
+    Some(json!({"report-type": "scan-report", "metrics": {}}))
+}
+
 /// Every recorded call, on the table `t` and the view `v` of the namespace `n`.
 fn recorded() -> Vec<(Method, &'static str, Option<Value>)> {
     vec![
@@ -61,6 +65,11 @@ fn recorded() -> Vec<(Method, &'static str, Option<Value>)> {
             Method::POST,
             "/views/rename",
             rename(("n", "v"), ("n", "w")),
+        ),
+        (
+            Method::POST,
+            "/namespaces/n/tables/t/metrics",
+            scan_report(),
         ),
     ]
 }
@@ -167,6 +176,12 @@ async fn a_404_that_hides_something_is_audited() -> TestResult {
             Method::GET,
             "/namespaces/n/tables/t/credentials",
             None,
+            "table.read denied table Acme.n.t READ",
+        ),
+        (
+            Method::POST,
+            "/namespaces/n/tables/t/metrics",
+            scan_report(),
             "table.read denied table Acme.n.t READ",
         ),
     ];
@@ -334,6 +349,11 @@ async fn a_404_of_what_is_not_there_leaves_nothing() -> TestResult {
         ),
         (Method::POST, "/namespaces/n/tables/x", Some(set_property())),
         (Method::GET, "/namespaces/n/tables/x", None),
+        (
+            Method::POST,
+            "/namespaces/n/tables/x/metrics",
+            scan_report(),
+        ),
     ];
     assert!(left(&c, hiding(&[]), &prefix, absent).await?.is_empty());
     // A catalog that is not there, and a workspace.

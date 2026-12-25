@@ -17,7 +17,7 @@
 //! a client would take that for an install without keys and fail on its first read.
 //!
 //! **`304` and keys.** A client that kept its answer kept its key, so the `ETag` holds the ten minutes the key ends
-//! in, and a `304` is given only for a key with two minutes or more left ([`live_buckets`]).
+//! in, and a `304` is given only for a key with two minutes or more left (`live_buckets`).
 
 use std::fmt;
 use std::pin::Pin;

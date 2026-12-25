@@ -13,6 +13,7 @@ pub mod error;
 pub mod gate;
 pub mod keys;
 pub mod load;
+pub mod metrics;
 pub mod register;
 pub mod routes;
 pub mod store;
@@ -45,6 +46,7 @@ pub const ENDPOINTS: &[&str] = &[
     "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics",
     "POST /v1/{prefix}/tables/rename",
     "GET /v1/{prefix}/namespaces/{namespace}/views",
     "POST /v1/{prefix}/namespaces/{namespace}/views",

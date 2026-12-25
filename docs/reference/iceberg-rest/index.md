@@ -53,6 +53,7 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 | `loadTable` | `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `READ` on the table |
 | `loadCredentials` | `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials` | `READ` on the table; for a key that writes, `WRITE` |
 | `updateTable` | `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `WRITE` on the table; for the first commit of a staged create, `CREATE TABLE` on the namespace |
+| `reportMetrics` | `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics` | `READ` on the table |
 | `tableExists` | `HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}` | To see the table |
 | `dropTable` | `DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}` | `MANAGE` on the table |
 | `renameTable` | `POST /v1/{prefix}/tables/rename` | `MANAGE` on the table and `CREATE TABLE` on the target namespace |
@@ -93,6 +94,10 @@ the error class `KRISHIV_WAREHOUSE_RENAMED`, and `details` gives the new warehou
 - **Storage keys.** For a managed table in an object store, `loadTable` with the header
   `X-Iceberg-Access-Delegation: vended-credentials`, or `loadCredentials`, gives the client a key for the table's files
   when the install offers them: [Keys for a table's files](../install.md#keys-for-a-tables-files).
+- **Reporting metrics** adds a scan's numbers of data files, delete files, skipped files, bytes and planning time to the
+  table's sums for the day (UTC), which are kept for 90 whole days. The filter, the field names and the metadata of a
+  report are not stored. A commit's report is accepted and not stored, and so is a report type this version does not
+  know. A report is at most 1 MiB. Under load a report can be dropped; the answer is `204` in each case.
 - **Drops go to the trash.** `dropNamespace` drops an empty namespace only; a namespace that still has tables
   is `409 NamespaceNotEmptyException`. A dropped namespace, managed table or view stays in the trash for 7 days in the
   open edition. Dropping an external table removes only the catalog's rows and never touches its files.

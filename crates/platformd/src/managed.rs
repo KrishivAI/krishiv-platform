@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Managed storage and the Iceberg commit path over it (J6-E1): [`StorageRoot`], the `KRISHIV_STORAGE_ROOT`
 //! setting, and `ManagedCommits`, the catalog's [`Commits`] over a folder (key mode `none`) or the install's object
-//! store ([`store`]).
+//! store (the private `store` module).
 //!
 //! **The root.** A `file://` folder with an absolute path (`file:///var/lib/krishiv/lake/`), checked at start
 //! ([`StorageRoot::prepare`]): made `0700` when absent, refused when it is a symbolic link or not a folder. Or

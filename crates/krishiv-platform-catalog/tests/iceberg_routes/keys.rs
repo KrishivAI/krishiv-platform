@@ -338,18 +338,16 @@ async fn a_key_needs_the_verb_of_its_access_and_a_refusal_is_recorded() -> TestR
         assert_eq!(kind(&got.body), "ForbiddenException");
     }
     let read = "table.read denied table Acme.n.t READ";
-    assert_eq!(
-        k.records().await?,
-        [read, read, read, "table.read denied table Acme.n.t WRITE"]
-    );
-    // A table the caller does not see has no key and no record of a name it does not know.
+    let write = "table.read denied table Acme.n.t WRITE";
+    assert_eq!(k.records().await?, [read, read, read, write]);
+    // A table the caller does not see has no key: the answer is as for an absent one, and the refusal is recorded.
     let hidden = Fixed {
         hidden: BTreeSet::from(["t".to_owned()]),
         ..every()
     };
     let got = k.get(hidden, CREDENTIALS, &[]).await?;
     assert_eq!(got.status, StatusCode::NOT_FOUND, "{}", got.body);
-    assert_eq!(k.records().await?.len(), 4);
+    assert_eq!(k.records().await?, [read, read, read, write, read]);
     assert!(k.asked()?.is_empty());
     Ok(())
 }

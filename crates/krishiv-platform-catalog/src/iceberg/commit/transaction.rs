@@ -5,7 +5,7 @@
 //!
 //! The steps are those of one table's commit ([`super::route`]). Steps 1 and 2 resolve and admit every table in one
 //! transaction, so one refusal refuses all before any file is read. Steps 3 to 6 take the tables one after another
-//! under the bounds of one request ([`Budget`]), and the quotas are asked again of what the tables add together. Step
+//! under the bounds of one request (`Budget`), and the quotas are asked again of what the tables add together. Step
 //! 6a writes the metadata files at once, and one swap moves every pointer in one database transaction. A table with
 //! requirements and no updates is locked and compared in that transaction too, so what the request relied on holds at
 //! the moment it commits.

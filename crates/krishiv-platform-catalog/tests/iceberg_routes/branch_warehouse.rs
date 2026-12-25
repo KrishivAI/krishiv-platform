@@ -242,6 +242,11 @@ async fn a_branch_config_lists_only_its_routes() -> TestResult {
             Some(json!({"name": "u", "metadata-location": "s3://b/m.json"})),
         ),
         (Method::DELETE, "namespaces/n/tables/t", None),
+        (
+            Method::POST,
+            "namespaces/n/tables/t/metrics",
+            Some(json!({"report-type": "scan-report", "metrics": {}})),
+        ),
         (Method::POST, "tables/rename", Some(rename)),
         (Method::GET, "namespaces/n/views", None),
         (
