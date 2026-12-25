@@ -513,7 +513,7 @@ impl Lab {
         // The managed folder, the samples installed into it as asha, and the listener over the same state.
         let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
         root.prepare()?;
-        let commits = ManagedCommits::new(&root);
+        let commits = ManagedCommits::in_folder(&root)?;
         let writes = Arc::new(commits.writes());
         let knobs = writes::Knobs::default();
         let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
@@ -550,6 +550,7 @@ impl Lab {
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let mut folder = root
             .folder()
+            .ok_or("a folder root")?
             .join("o")
             .join(org.to_string())
             .join("w")

@@ -37,7 +37,7 @@ test("/ opens the workspace used last", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
   await page.goto("/");
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   await expect
     .poll(() => stubs.sent.map((s) => s.path))
     .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
@@ -300,13 +300,13 @@ test.describe("palette", () => {
     const top = await page.getByRole("banner").boundingBox();
     const said = await main.getByRole("heading", NOT_LOADED).boundingBox();
     expect(said?.y ?? 0).toBeGreaterThanOrEqual((top?.y ?? 0) + (top?.height ?? Infinity));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
     await main.getByRole("button", { name: "Reload" }).click();
     await expect(main.getByRole("heading", NOT_LOADED)).toHaveCount(0);
     // The page is back: before that, nothing listens for the key.
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search and commands" });
     await expect(palette.getByRole("combobox")).toBeFocused();
@@ -318,7 +318,7 @@ test.describe("palette", () => {
     await page.goto("/w/acme/computes");
     await stubs.settled();
     await page.goto("/w/acme");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
@@ -420,7 +420,7 @@ test.describe("what the palette lists in a workspace", () => {
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
     await page.goBack();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect.poll(() => chunks.refused).toBeGreaterThan(0);
@@ -620,6 +620,29 @@ async function replaceRelease(page: Page, fixed: boolean) {
   });
   return documents;
 }
+
+test("resting the pointer on a link whose page is missing leaves the open page as it is", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const documents: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
+  });
+  chunks.failing = true;
+  const link = page.getByRole("main").getByRole("link", { name: "New query" });
+  await link.hover();
+  await expect.poll(() => chunks.refused).toBeGreaterThan(0);
+  await stubs.idle();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  expect(documents).toEqual([]);
+  // The new files are there: the click asks for them again and opens the page.
+  chunks.failing = false;
+  await link.click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  await expect(page.getByRole("heading", { level: 1 })).not.toHaveText("Something went wrong");
+});
 
 test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
   const documents = await replaceRelease(page, true);
