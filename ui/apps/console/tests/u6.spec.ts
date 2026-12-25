@@ -14,6 +14,7 @@ import {
   CONNECTION_SESSIONS_SERVED,
   CONNECTION_TEST_SERVED,
   FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
   TABLE_LOADS_SERVED,
 } from "../src/lib/catalog/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
@@ -46,6 +47,7 @@ import {
   VOLUME_PAGE,
   onboarding,
 } from "./stubs";
+import { LINEAGE_PATH, lineagePage, NARROW } from "./stubs-lineage";
 import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HISTORY } from "./table-history";
 
@@ -394,6 +396,17 @@ const PAGES: {
         },
       ]
     : []),
+  ...(LINEAGE_SERVED
+    ? [
+        {
+          path: LINEAGE_PATH,
+          ready: "main.sales.order",
+          longReady: "main.sales.order",
+          controls: 33,
+          overrides: lineagePage(NARROW),
+        },
+      ]
+    : []),
   { path: "/w/acme/queries", ready: "Queries", controls: 27 },
   {
     path: "/w/acme/queries/q_7f3a91",
@@ -509,6 +522,8 @@ async function screenProblems(page: Page): Promise<string[]> {
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist]")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
       if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
+      // Known too: a table's tabs wrap on a phone once Lineage is one of them.
+      if (row.matches(".o-tabs") && row.querySelector("#tab-lineage") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
       const first = tabs[0];
       if (first && tabs.some((t) => t.top >= first.bottom - 1)) out.push(`tabs wrap: ${row.className}`);

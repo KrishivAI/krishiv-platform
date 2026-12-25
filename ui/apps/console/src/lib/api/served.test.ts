@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
@@ -89,6 +89,8 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // What changed outside a project: `projects/served.ts` keeps the page out of reach.
   "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
+  // The Lineage tab, and Rename and Drop with their notice: `catalog/served.ts` keeps them off the object's page.
+  "LI-1c": ["GET /w/{}/lineage/graph", "GET /w/{}/lineage/impact"],
 };
 
 /** What the notebook page's Git panel calls; `notebooks/served.ts` keeps it out of reach (NB2-6). */
@@ -191,6 +193,10 @@ describe("the routes the console calls", () => {
 
   it("open the changes outside a project exactly when the server answers them", () => {
     expect(DRIFT_SERVED).toBe(served.has("GET /w/{}/projects/{}/targets/{}/drift"));
+  });
+
+  it("show lineage exactly when the server answers its reads", () => {
+    expect(LINEAGE_SERVED).toBe(WAITING["LI-1c"]?.every((c) => served.has(c)) ?? true);
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {
