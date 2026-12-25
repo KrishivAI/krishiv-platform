@@ -9,3 +9,6 @@
   compute ends at its start.
   Stop every compute before the upgrade and start it again after: `platformd` no longer has rights on
   `KrishivCompute` objects, so a member left running is not stopped by it.
+  `kubectl get krishivcomputes --all-namespaces` lists the objects that are left; delete those of stopped computes.
+  This release still installs the platform's own operator and the `KrishivCompute` definition, for objects that you
+  made yourself. A later release removes both.

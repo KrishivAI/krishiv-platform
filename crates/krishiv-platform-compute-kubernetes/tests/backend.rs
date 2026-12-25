@@ -397,6 +397,36 @@ async fn a_stop_writes_its_grace_and_is_unavailable_until_the_member_ended()
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_member_the_operator_refused_is_suspended_by_a_stop() -> Result<(), BackendError> {
+    for graceful in [true, false] {
+        let fake = Fake::default();
+        let b = backend(&fake);
+        let r = b.create(&spec(10)).await?;
+        let name = object_name(&r).unwrap_or_default();
+        // No Pod, and a refusal of the current spec: a later operator setting could let the member start.
+        if let Some(status) = fake
+            .state()
+            .objects
+            .get_mut(&name)
+            .and_then(|o| o.status.as_mut())
+        {
+            status.coordinators.clear();
+            for ready in &mut status.conditions {
+                ready.status = "False".to_owned();
+                ready.reason = "ImageNotAllowed".to_owned();
+            }
+        }
+        if graceful {
+            b.signal_stop(&r).await?;
+        } else {
+            b.stop(&r, Duration::from_secs(5)).await?;
+        }
+        assert!(fake.state().objects[&name].spec.suspend, "{graceful}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_object_the_api_refuses_leaves_no_secret_behind() {
     let fake = Fake::default();

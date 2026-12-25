@@ -480,7 +480,8 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     async fn signal_stop(&self, r: &BackendRef) -> Result<(), BackendError> {
         let m = member_of(r)?;
         let object = self.existing(m).await?;
-        if stopped(&object) {
+        // A refused member has no Pod, but the operator could still start it later: it is suspended too.
+        if object.spec.suspend && stopped(&object) {
             return Ok(());
         }
         self.suspend(object, None).await
@@ -489,7 +490,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     async fn stop(&self, r: &BackendRef, grace: Duration) -> Result<(), BackendError> {
         let m = member_of(r)?;
         let object = self.existing(m).await?;
-        if stopped(&object) {
+        if object.spec.suspend && stopped(&object) {
             return Ok(());
         }
         let seconds = grace.as_secs().clamp(1, MAX_GRACE_SECS);
