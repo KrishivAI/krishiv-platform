@@ -3155,6 +3155,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-loads"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-logring"
 version = "0.1.0"
 dependencies = [
