@@ -64,7 +64,8 @@ the workspaces' digests and its digest of the day before, so a later change to o
 after it. An organization admin reads them with `GET /api/v1/org/audit/digests/{day}` (`YYYY-MM-DD`); a day with
 no digest answers `404`. Keep a copy outside the platform to have something to compare with: the digests are
 stored in the same database as the records. A record that arrives after its day was digested is not in that
-day's digest. Days before the first digest of an organization have none. The open edition takes no digests.
+day's digest, and the digest does not say which records it covers: a count of the day's records taken later can
+then be higher than the digest's, and the hash cannot be recomputed from them. Days before the first digest of an organization have none. The open edition takes no digests.
 
 ## Hardening list
 

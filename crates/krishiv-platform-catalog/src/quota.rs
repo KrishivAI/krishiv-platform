@@ -34,15 +34,15 @@ impl ByteSource {
     }
 }
 
-/// A write refused because it would take its schema over the limit.
+/// Bytes refused because they would take the holder of a personal schema over its limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the write adds {adding} bytes; the schema's quota of {limit} bytes has {room} left")]
+#[error("{adding} more bytes do not fit: the quota of {limit} bytes has {room} left")]
 pub struct OverQuota {
-    /// The schema's limit, in bytes.
+    /// The holder's limit, in bytes.
     pub limit: i64,
     /// What is left of it, never negative.
     pub room: i64,
-    /// The bytes the write adds.
+    /// The bytes refused.
     pub adding: i64,
 }
 
@@ -141,6 +141,54 @@ async fn room(
         used,
         limit,
     }))
+}
+
+/// Takes the holder locks of the personal schemas among `schema_ids`, in holder order, so two transactions that
+/// change several schemas cannot wait on each other. The caller holds the schemas' locks.
+pub(crate) async fn lock_holders(
+    conn: &mut PgConnection,
+    schema_ids: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let holders: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT personal_of FROM schemas WHERE id = ANY($1) AND personal_of IS NOT NULL \
+         ORDER BY personal_of",
+    )
+    .bind(schema_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for holder in holders {
+        quotas::lock(conn, holder).await?;
+    }
+    Ok(())
+}
+
+/// Counts the schemas `schema_ids`, just restored from the trash, against their holders again and writes each
+/// holder's use. `Err` inside: a holder would be over its limit, and the caller rolls the restore back.
+pub(crate) async fn admit_restored(
+    conn: &mut PgConnection,
+    schema_ids: &[Uuid],
+) -> Result<Result<(), OverQuota>, sqlx::Error> {
+    lock_holders(conn, schema_ids).await?;
+    let restored: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT personal_of, sum(schema_bytes)::bigint FROM schemas \
+         WHERE id = ANY($1) AND deleted_at IS NULL AND personal_of IS NOT NULL \
+         GROUP BY personal_of ORDER BY personal_of",
+    )
+    .bind(schema_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (holder, adding) in restored {
+        let room = SchemaRoom {
+            schema_id: Uuid::nil(),
+            used: quotas::in_use(conn, holder).await?.saturating_sub(adding),
+            limit: quotas::limit_of(conn, holder).await?,
+        };
+        if let Err(over) = room.admit(adding) {
+            return Ok(Err(over));
+        }
+        quotas::record(conn, holder).await?;
+    }
+    Ok(Ok(()))
 }
 
 /// Adds `bytes` (negative: takes them off) to the schema's total, with its delta row, and for a personal schema

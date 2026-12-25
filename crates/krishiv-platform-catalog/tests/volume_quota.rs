@@ -4,7 +4,9 @@
 
 use std::error::Error;
 
+use jiff::Timestamp;
 use krishiv_platform_catalog::quota::OverQuota;
+use krishiv_platform_catalog::trash::OPEN_EDITION_PERIOD;
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target};
 use krishiv_platform_catalog::volumes::files;
@@ -14,6 +16,7 @@ use krishiv_platform_catalog::volumes::handles::{
 use krishiv_platform_catalog::volumes::uploads::{
     self, Asker, Plan, Start, Started, UploadError, Uploader,
 };
+use krishiv_platform_catalog::{Trash, TrashError};
 use krishiv_platform_ext::storage::{PartSpec, Prefix, StorageBackend as _, checksum};
 use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, personal_quota};
 use uuid::Uuid;
@@ -278,6 +281,40 @@ async fn the_limit_is_the_workspaces_setting_and_a_personal_schemas_only() -> Te
         .commit(&shared.cut("a", None, false).await?, 5)
         .await?;
     assert_eq!(shared.bytes().await?.0, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undrop_that_would_pass_the_limit_is_refused() -> TestResult {
+    let v = personal(Some("10")).await?;
+    v.commit(&v.cut("a", None, false).await?, 6).await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let (schema, catalog): (Uuid, Uuid) = sqlx::query_as("SELECT id, catalog_id FROM schemas")
+        .fetch_one(&mut *tx)
+        .await?;
+    let trash = Trash::default();
+    let now = Timestamp::now();
+    trash
+        .drop_schema(&mut tx, schema, true, v.person, now, OPEN_EDITION_PERIOD)
+        .await?;
+    // What the holder wrote elsewhere while the schema was in the trash.
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by, personal_of, schema_bytes) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'other', 'other', $4, $4, $4, 5)",
+    )
+    .bind(v.org)
+    .bind(v.ws)
+    .bind(catalog)
+    .bind(v.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let refused = trash.undrop_schema(&mut tx, schema, None, now).await;
+    assert!(
+        matches!(&refused, Err(TrashError::OverQuota(e)) if *e == over(10, 5, 6)),
+        "{refused:?}"
+    );
     Ok(())
 }
 
