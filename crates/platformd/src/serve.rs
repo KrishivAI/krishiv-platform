@@ -133,9 +133,10 @@ use crate::{compute_internal, mcp_mount, webhook_routes};
 use events::product_events;
 use parts::{
     api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
-    managed_storage, proposal_routes, with_console,
+    proposal_routes, with_console,
 };
 use sign_in::{rp_id, sign_in_host};
+use storage::ManagedStorage;
 use workspace::workspace_routes;
 
 mod catalog;
@@ -152,6 +153,7 @@ mod routes;
 mod run;
 mod sign_in;
 mod sizes;
+mod storage;
 mod workspace;
 
 use catalog::{branch_work, end_stopped_installs};
@@ -567,7 +569,11 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         task_logs.clone(),
     );
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    let (kept_root, commits, bundle) = managed_storage(config)?;
+    let ManagedStorage {
+        commits,
+        bundle,
+        health: storage_health,
+    } = ManagedStorage::open(config, &store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
@@ -577,7 +583,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         router,
         config,
         &store,
-        kept_root,
+        storage_health,
         authority.as_ref(),
         &samples,
         &browse,
@@ -687,7 +693,10 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
-        storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        storage_folder: config
+            .storage_root
+            .as_ref()
+            .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         signer,
         sandbox_manager,
         ingest,

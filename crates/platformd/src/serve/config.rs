@@ -212,6 +212,16 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let object_store = ObjectStoreConfig::from_vars(&var)?;
+        let bad_root = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
+        let storage_root = var(STORAGE_ROOT)
+            .filter(|root| !root.is_empty())
+            .map(|root| StorageRoot::parse(&root))
+            .transpose()
+            .map_err(bad_root)?;
+        if let Some(root) = &storage_root {
+            root.check_store(object_store.as_ref()).map_err(bad_root)?;
+        }
         let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
@@ -220,7 +230,7 @@ impl ServeConfig {
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
             public: check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?,
             ops: check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?,
-            object_store: ObjectStoreConfig::from_vars(&var)?,
+            object_store,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
                 .filter(|dir| !dir.is_empty())
@@ -237,11 +247,7 @@ impl ServeConfig {
             authority_dir,
             sandboxes,
             computes,
-            storage_root: var(STORAGE_ROOT)
-                .filter(|root| !root.is_empty())
-                .map(|root| StorageRoot::parse(&root))
-                .transpose()
-                .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
+            storage_root,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
