@@ -16,6 +16,7 @@ pub mod condition;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
+mod errors;
 pub mod executor;
 pub mod feed;
 pub mod fires;

@@ -62,7 +62,7 @@ pub enum IdError {
         expected: &'static str,
     },
     /// The prefix is right but the body is not 26 characters of the id alphabet, or does not fit 128 bits.
-    #[error("malformed {kind} id")]
+    #[error("this is not a {kind} id")]
     Malformed {
         /// The kind that was expected.
         kind: &'static str,
@@ -293,6 +293,12 @@ ids! {
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
     ContextItemId => "ctx", "context item";
+    /// A connection to an external system.
+    ConnectionId => "con", "connection";
+    /// A storage credential: the cloud identity that reaches a customer's storage.
+    StorageCredentialId => "scr", "storage credential";
+    /// An external location: a folder of a customer's storage.
+    ExternalLocationId => "xlc", "external location";
     /// An organization's OIDC provider (the prefix is ours, SH1-1).
     OidcProviderId => "idp", "oidc provider";
     /// One grant row of a workspace or of the organization (the prefix is ours, SH1-1).
