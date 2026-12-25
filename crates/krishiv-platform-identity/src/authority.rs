@@ -9,7 +9,9 @@
 //! ([`MemberTrust`]): a member's own server leaf, which code running on the member can read, chains to the server
 //! key and is refused as a client. `platformd`'s leaf ([`ProgramCertificate`]) names the program, its role and the
 //! install (`CN=platformd, OU=<role>, O=<install>`, URI SAN `spiffe://<install>/platformd/<role>`, no DNS name),
-//! lives 24 hours and is renewed at 12; its key is made per issue and never written down.
+//! lives 24 hours and is renewed at 12; its key is made per issue and never written down. The data plane has a leaf
+//! of its own under the same key ([`Authority::issue_dataplane`], `spiffe://<install>/krishiv-dataplane/<role>`), so
+//! an engine never takes one program for the other.
 //!
 //! `platformd` has two such certificates. The **statements** one ([`StatementsCertificate`]) runs statements for users
 //! and is the only one that may act for somebody; the **manager** one ([`ManagerCertificate`]) manages members on
@@ -109,6 +111,8 @@ pub const SESSION_ROLE: &str = "viewer";
 const FLIGHT_SQL_KEY: &str = "krishiv.flightSql.enabled";
 /// The role of the program certificate the statement routes present (`/api/v1` statements and the MCP route).
 pub const ROLE_STATEMENTS: &str = "statements";
+/// The data plane's program name, in its certificates' subject and SPIFFE id.
+const DATAPLANE: &str = "krishiv-dataplane";
 /// The role of the program certificate for a member's admin service: activity, probe, resource groups, sessions.
 pub const ROLE_MANAGER: &str = "manager";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).
@@ -485,6 +489,19 @@ fn rdn_value(text: &str) -> Result<&str, AuthorityError> {
     }
 }
 
+/// `text` as one part of a program's SPIFFE path, in the grammar the engine reads (MCP-E3 r3:
+/// `[a-z0-9][a-z0-9-]{0,62}`): narrower than [`rdn_value`], whose `.` and `_` it refuses.
+fn uri_part(text: &str) -> Result<&str, AuthorityError> {
+    let ok = text.len() <= 63 && !text.starts_with('-') && !text.contains(['.', '_']);
+    if ok {
+        rdn_value(text)
+    } else {
+        Err(AuthorityError::Build(format!(
+            "`{text}` is not a role a member's engine reads"
+        )))
+    }
+}
+
 fn sign(
     profile: Profile,
     subject_key: &SubjectPublicKeyInfoOwned,
@@ -757,6 +774,31 @@ impl Authority {
     /// [`AuthorityError::Build`] when `role` is not a plain name or the certificate cannot be built.
     pub fn issue_program(&self, role: &str, now: SystemTime) -> Result<Issued, AuthorityError> {
         self.issue_program_for(role, now, PROGRAM_LIFE)
+    }
+
+    /// The SPIFFE id of the data plane's certificate for `role`.
+    fn dataplane_uri(&self, role: &str) -> String {
+        format!("spiffe://{}/{DATAPLANE}/{role}", self.install)
+    }
+
+    /// The data plane's certificate for `role`, under the same issuing key and with the same life as
+    /// [`Authority::issue_program`]'s. A member's engine tells the two programs apart by the URI alone: it takes
+    /// `platformd`'s word for the principal and asks `platformd` about each session of the data plane's
+    /// (`krishiv.auth.program.trustedRoles` and `confirmedRoles`, MCP-E3).
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when `role` is not a role an engine reads in the URI (lowercase letters, digits
+    /// and `-`, a letter or digit first, at most 63) or the certificate cannot be built.
+    pub fn issue_dataplane(&self, role: &str, now: SystemTime) -> Result<Issued, AuthorityError> {
+        let role = uri_part(role)?;
+        let subject = name(&format!("CN={DATAPLANE},OU={role},O={}", self.install))?;
+        self.leaf(
+            &self.program,
+            subject,
+            Kind::Client(self.dataplane_uri(role)),
+            now,
+            PROGRAM_LIFE,
+        )
     }
 
     fn issue_program_for(
@@ -1223,6 +1265,8 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use krishiv_platform_http::internal::Program;
+
     use rustls::RootCertStore;
     use rustls::client::WebPkiServerVerifier;
     use rustls::client::danger::ServerCertVerifier as _;
@@ -1382,6 +1426,59 @@ mod tests {
             "sales-etl",
             now
         )?);
+        Ok(())
+    }
+
+    #[test]
+    fn the_dataplane_leaf_names_the_data_plane_and_never_platformd() -> Res {
+        let now = SystemTime::now();
+        let authority = Authority::create(INSTALL, now)?;
+        let issued = authority.issue_dataplane("platform-mcp", now)?;
+        let cert = leaf(&issued)?;
+        assert_eq!(
+            cert.tbs_certificate().subject().to_string(),
+            format!("CN=krishiv-dataplane,OU=platform-mcp,O={INSTALL}")
+        );
+        let san = SubjectAltName::from_der(ext(&cert, ID_CE_SUBJECT_ALT_NAME).ok_or("no SAN")?)?;
+        let [GeneralName::UniformResourceIdentifier(uri)] = san.0.as_slice() else {
+            return Err(format!("SAN {san:?}").into());
+        };
+        assert_eq!(
+            uri.as_str(),
+            format!("spiffe://{INSTALL}/krishiv-dataplane/platform-mcp")
+        );
+        assert_eq!(uri.as_str(), authority.dataplane_uri("platform-mcp"));
+        let eku = ExtendedKeyUsage::from_der(ext(&cert, ID_CE_EXT_KEY_USAGE).ok_or("no EKU")?)?;
+        assert_eq!(eku.0, [ID_KP_CLIENT_AUTH]);
+        let basic =
+            BasicConstraints::from_der(ext(&cert, ID_CE_BASIC_CONSTRAINTS).ok_or("no basic")?)?;
+        assert!(!basic.ca);
+        let life = issued.not_after.duration_since(now)?;
+        assert!(
+            life <= PROGRAM_LIFE && life > PROGRAM_LIFE - Duration::from_secs(5),
+            "{life:?}"
+        );
+        assert!(member_takes(authority.program_ca_pem(), &issued, now)?);
+        // The same role under the two programs is two principals.
+        assert_ne!(
+            authority.dataplane_uri(ROLE_STATEMENTS),
+            authority.program_uri(Program::Platformd, ROLE_STATEMENTS)
+        );
+        // A role the engine would not read is never issued.
+        let long = "a".repeat(64);
+        for role in [
+            "",
+            "-mcp",
+            "platform_mcp",
+            "platform.mcp",
+            "MCP",
+            "a/b",
+            "a,b",
+            &long,
+        ] {
+            assert!(authority.issue_dataplane(role, now).is_err(), "{role:?}");
+        }
+        assert!(authority.issue_dataplane(&long[..63], now).is_ok());
         Ok(())
     }
 

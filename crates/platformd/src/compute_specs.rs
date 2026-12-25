@@ -30,8 +30,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_computes::backend::{
-    BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
-    TrustMaterial,
+    BackendError, BackendRef, COMPUTE_INTERNAL_URL, EngineArtifact, MEMBER_TOKEN_PATH, MemberId,
+    MemberSize, MemberSpec, MemberToken, TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
@@ -45,14 +45,16 @@ use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
 use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_http::internal::Program;
 use krishiv_platform_identity::authority::{
-    AdminTrust, Authority, Issued, ListenerNames, StatementsCertificate,
+    AdminTrust, Authority, Issued, ListenerNames, ROLE_STATEMENTS, StatementsCertificate,
 };
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use serde_json::Value;
 use sqlx::Row as _;
 
+use crate::access_check::{ACCESS_CHECK, compute_name, confirmed_program};
 use crate::log_text::error_text;
 
 /// A member certificate is issued again when this much of it is left.
@@ -73,6 +75,9 @@ pub struct MemberEngine {
     /// Whether it takes the catalog settings ([`krishiv_platform_computes::catalog_settings`]: a `token` read
     /// per request and `option.actAsUser`, engine PR #1239); an older engine refuses them at start.
     pub catalogs: bool,
+    /// Whether it asks `platformd` before it opens a session ([`access_check_settings`], engine need MCP-E3,
+    /// both of its PRs); an older engine refuses those settings at start.
+    pub access_check: bool,
     /// Whether it takes the signed-assertion and delegated catalog settings (built with `oidc`; design C-6): a new
     /// member with catalogs then takes the statement path ([`ActAsPath::Statement`]).
     pub statements: bool,
@@ -307,16 +312,56 @@ impl PlatformSpecs {
         })
     }
 
-    /// The engine configuration of member `member`: the client-certificate settings of the program trust and, when
-    /// the engine takes it, the member id. Sorted by key.
-    fn engine_config(&self, member: MemberId) -> Result<Vec<(String, String)>, BackendError> {
+    /// The engine configuration of member `member` of compute `key`: the client-certificate settings of the program
+    /// trust and, when the engine takes them, the member id and the session-open check. Sorted by key.
+    fn engine_config(
+        &self,
+        key: &ComputeKey,
+        member: MemberId,
+    ) -> Result<Vec<(String, String)>, BackendError> {
         let mut config = self.authority().member_trust(AdminTrust::Both).settings;
         if self.engine.member_id {
             config.push((MEMBER_ID_KEY.to_owned(), member.0.to_string()));
         }
+        if self.engine.access_check {
+            config.extend(access_check_settings(key));
+        }
         config.sort();
         Ok(config)
     }
+}
+
+/// The settings that make a member of compute `key` ask `platformd` ([`ACCESS_CHECK`]) before it opens a session
+/// (MCP-E3), all of them or none: the engine refuses at start a check without the compute's id or the token, and
+/// confirmed roles without a check.
+///
+/// - `krishiv.compute.id`, the compute's name in its tokens' audience, which the check requires in the question.
+/// - `platformd`'s own statements certificate opens a session without a confirmation (`trustedRoles`, set here); the
+///   data plane's platform MCP certificate opens one only when the check confirms it (`confirmedRoles`).
+/// - The check's URL on the compute-internal listener and the member's own token, as a plain path.
+#[must_use]
+pub fn access_check_settings(key: &ComputeKey) -> Vec<(String, String)> {
+    [
+        (
+            "krishiv.compute.id",
+            compute_name(key.workspace_id, key.compute_id),
+        ),
+        (
+            "krishiv.auth.program.trustedRoles",
+            format!("{}/{ROLE_STATEMENTS}", Program::Platformd.as_str()),
+        ),
+        ("krishiv.auth.program.confirmedRoles", confirmed_program()),
+        (
+            "krishiv.platform.accessCheck.url",
+            format!("{COMPUTE_INTERNAL_URL}{}", ACCESS_CHECK.path),
+        ),
+        (
+            "krishiv.platform.accessCheck.tokenFile",
+            MEMBER_TOKEN_PATH.to_owned(),
+        ),
+    ]
+    .map(|(name, value)| (name.to_owned(), value))
+    .into()
 }
 
 /// A workspace's managed folder under the storage root's folder.
@@ -542,7 +587,7 @@ impl Specs for PlatformSpecs {
             .get(&member.size)
             .map_err(|e| invalid(format!("size {:?}: {e}", member.size)))?;
         let id = MemberId(member.id);
-        let mut engine_config = self.engine_config(id)?;
+        let mut engine_config = self.engine_config(key, id)?;
         engine_config.extend(self.catalog_config(key, member).await?);
         engine_config.sort();
         Ok(MemberSpec {

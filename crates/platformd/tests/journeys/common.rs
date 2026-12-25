@@ -176,6 +176,7 @@ fn local_computes(
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {

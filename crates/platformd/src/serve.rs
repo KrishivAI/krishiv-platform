@@ -317,8 +317,8 @@ const fn parse_u32(text: &str) -> u32 {
 
 /// What `serve` needs: the four roles' connections, the two addresses and the object store.
 ///
-/// The listener rule is checked by [`ServeConfig::from_vars`], which `platformd serve` goes through; a config
-/// built by hand, as in the tests, is not checked.
+/// The rule for the public and ops listeners is checked by [`ServeConfig::from_vars`], which `platformd serve` goes
+/// through; for a config built by hand, as in the tests, [`start`] checks the compute-internal rules only.
 #[derive(Clone)]
 pub struct ServeConfig {
     /// The application role.
@@ -425,6 +425,8 @@ impl ServeConfig {
                 computes.selector()
             )));
         }
+        let listening = var(LISTEN_COMPUTE_INTERNAL).is_some_and(|a| !a.is_empty());
+        Computes::check_access_check(computes.as_ref(), listening)?;
         let published = published_on_loopback(&var)?;
         let public = check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?;
         let ops = check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?;
@@ -771,6 +773,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
     }
+    Computes::check_access_check(config.computes.as_ref(), config.compute_internal.is_some())?;
     // Before the store is written to: a wrong secrets directory stops the start with nothing changed.
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
@@ -1009,7 +1012,6 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         frame.clone(),
     )?;
     let keys = PlatformKeys::new();
-    let exchange_metrics = Arc::clone(&metrics);
     let install_id = install_id(&store).await?;
     let own_uid = rustix::process::geteuid().as_raw();
     let peers = PeerPrograms::new(
@@ -1022,7 +1024,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         &store,
         Arc::clone(&engine),
         mcp_reads,
-        metrics,
+        Arc::clone(&metrics),
         Arc::new(peers),
     )?;
     let public_router = match mcp_mount::router(
@@ -1065,13 +1067,18 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             log("compute_internal", &bound.to_string());
             let parts = compute_internal::Parts {
                 state: iceberg_state,
-                access: SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
+                access: SessionAccess::new(
+                    store.clone(),
+                    Arc::new(SystemClock),
+                    authority.clone(),
+                    Arc::clone(&metrics),
+                ),
                 ingest: &ingest,
                 store: store.clone(),
                 keys: keys.clone(),
                 signer: signer.clone(),
                 assertions: &assertions,
-                metrics: exchange_metrics,
+                metrics,
             };
             let router = compute_internal::router_at(bound, parts)?;
             Some((listener, router))

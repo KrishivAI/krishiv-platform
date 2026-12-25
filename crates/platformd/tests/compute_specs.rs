@@ -31,6 +31,7 @@ use krishiv_platform_identity::authority::{
     Authority, ISSUER_LIFE, LOCK_WAIT, ListenerNames, StatementsCertificate,
 };
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
     CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
 };
@@ -86,6 +87,7 @@ fn specs(certificate: &Arc<StatementsCertificate>, member_id: bool) -> PlatformS
             version: "0.3.1".into(),
             member_id,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         SizeList::open_default(),
@@ -156,6 +158,65 @@ fn key() -> ComputeKey {
     }
 }
 
+/// The session-open check's settings, all of them with the flag and none without it.
+#[tokio::test]
+async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestResult {
+    let certificate = certificate()?;
+    let (key, row) = (key(), member(Uuid::new_v4(), None, None));
+    let config = async |access_check: bool| -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        let specs = PlatformSpecs::new(
+            MemberEngine {
+                artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+                version: "0.4.0".into(),
+                member_id: true,
+                catalogs: false,
+                access_check,
+                statements: false,
+            },
+            SizeList::open_default(),
+            Arc::clone(&certificate),
+            Arc::new(Fixed),
+            ListenerNames::default(),
+        );
+        let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
+        Ok(spec.engine_config)
+    };
+    let (without, with) = (config(false).await?, config(true).await?);
+    assert!(with.is_sorted(), "{with:?}");
+    let added: Vec<(&str, &str)> = with
+        .iter()
+        .filter(|setting| !without.contains(setting))
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let id = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        ComputeId::from_uuid(key.compute_id)
+    );
+    assert_eq!(
+        added,
+        [
+            (
+                "krishiv.auth.program.confirmedRoles",
+                "krishiv-dataplane/platform-mcp"
+            ),
+            ("krishiv.auth.program.trustedRoles", "platformd/statements"),
+            ("krishiv.compute.id", id.as_str()),
+            ("krishiv.platform.accessCheck.tokenFile", "<member-token>"),
+            (
+                "krishiv.platform.accessCheck.url",
+                "<compute-internal-url>/internal/compute/v1/access:check"
+            ),
+        ]
+    );
+    assert_eq!(
+        with.len(),
+        without.len() + added.len(),
+        "nothing else changes"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
     let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
@@ -165,6 +226,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             version: "0.3.1".into(),
             member_id: true,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         SizeList::open_default(),
@@ -196,6 +258,7 @@ async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestR
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         SizeList::open_default(),
@@ -586,6 +649,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         version: "0.3.2".into(),
         member_id: true,
         catalogs: true,
+        access_check: false,
         statements,
     };
     let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
