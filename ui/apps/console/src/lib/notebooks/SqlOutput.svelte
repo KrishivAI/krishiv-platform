@@ -93,7 +93,7 @@
   {#if sessionState}<p class="nb-quiet">{m.sqlNoCarry()}</p>{/if}
   {#if !run && stored?.tooLarge}<p class="k-callout k-callout--warn nb-lost">{m.outputTooLarge()}</p>{/if}
   {#if note !== "not-kept" && run?.error !== undefined && run.statement?.state !== "failed"}
-    <ErrorState plain error={run.error} />
+    <ErrorState error={run.error} />
   {/if}
   {#if table}
     {#if table.rows.length === 0}

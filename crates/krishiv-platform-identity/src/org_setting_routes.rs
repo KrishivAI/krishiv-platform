@@ -240,7 +240,7 @@ async fn get(
 
 /// The `409` naming `admins`.
 fn lose_access(admins: &[AdminRef]) -> HttpError {
-    let count = admins.len();
+    let message = ways_in::locked_out(admins.iter().map(|a| a.name.as_str()));
     let list = admins
         .iter()
         .map(|a| json!({"id": a.id.to_string(), "name": a.name}))
@@ -248,16 +248,10 @@ fn lose_access(admins: &[AdminRef]) -> HttpError {
     let mut facts = Map::new();
     facts.insert("admins".to_owned(), Value::Array(list));
     HttpError(
-        ApiError::new(
-            ErrorCode::Conflict,
-            format!(
-                "{count} organization admin{} would have no way to sign in; `details.admins` names them.",
-                if count == 1 { "" } else { "s" }
-            ),
-        )
-        .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
-        .with_hint("Have them enrol a credential the new setting accepts first.")
-        .with_facts(facts),
+        ApiError::new(ErrorCode::Conflict, message)
+            .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
+            .with_hint("Ask them to add a way to sign in that the new setting accepts first.")
+            .with_facts(facts),
     )
 }
 
@@ -306,7 +300,7 @@ async fn put(
     let key = key_of(path)?;
     if let Some(problem) = problem(key, &body.value) {
         return Err(HttpError(ApiError::invalid_fields(
-            format!("The value of {key} is refused."),
+            format!("The value of {key} is not accepted."),
             vec![FieldProblem {
                 field: "value".to_owned(),
                 problem,

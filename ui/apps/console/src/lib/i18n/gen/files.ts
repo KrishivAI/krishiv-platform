@@ -42,7 +42,7 @@ export const filesActions = (): string => msg("files", "filesActions", "Actions"
 export const filesDownload = (values: { name: string | number }): string => msg("files", "filesDownload", "Download {name}", values);
 export const filesDownloadShort = (): string => msg("files", "filesDownloadShort", "Download");
 export const filesDownloadFolderStore = (): string => msg("files", "filesDownloadFolderStore", "This volume's storage gives out no download links. Copy the file with krishiv fs cp.");
-export const filesDownloadFailed = (values: { reason: string | number }): string => msg("files", "filesDownloadFailed", "The download could not start: {reason}", values);
+export const filesDownloadFailed = (values: { reason: string | number }): string => msg("files", "filesDownloadFailed", "The download could not start. {reason}", values);
 export const filesDownloadBadUrl = (): string => msg("files", "filesDownloadBadUrl", "The server gave a download address the console does not open.");
 export const filesToTable = (): string => msg("files", "filesToTable", "Load into a table");
 export const filesRename = (): string => msg("files", "filesRename", "Rename or move");
@@ -69,10 +69,10 @@ export const filesDeleteTitle = (values: { name: string | number }): string => m
 export const filesDeleteForGood = (): string => msg("files", "filesDeleteForGood", "This volume keeps no versions, so the file cannot be brought back.");
 export const filesDeleted = (values: { name: string | number }): string => msg("files", "filesDeleted", "{name} is deleted", values);
 export const filesDeleteChanged = (values: { name: string | number }): string => msg("files", "filesDeleteChanged", "{name} was not deleted: changed since you opened it", values);
-export const filesDeleteFailed = (values: { name: string | number; reason: string | number }): string => msg("files", "filesDeleteFailed", "{name} was not deleted: {reason}", values);
+export const filesDeleteFailed = (values: { name: string | number; reason: string | number }): string => msg("files", "filesDeleteFailed", "{name} was not deleted. {reason}", values);
 export const filesUndo = (): string => msg("files", "filesUndo", "Undo");
 export const filesUndoing = (): string => msg("files", "filesUndoing", "Restoring…");
-export const filesUndoFailed = (values: { name: string | number; reason: string | number }): string => msg("files", "filesUndoFailed", "{name} could not come back: {reason}", values);
+export const filesUndoFailed = (values: { name: string | number; reason: string | number }): string => msg("files", "filesUndoFailed", "{name} could not come back. {reason}", values);
 export const filesUndoVersions = (): string => msg("files", "filesUndoVersions", "Show its deleted versions");
 export const filesBroughtBack = (values: { path: string | number }): string => msg("files", "filesBroughtBack", "{path} is back", values);
 export const filesNothingHeld = (values: { name: string | number }): string => msg("files", "filesNothingHeld", "{name} cannot come back: this volume holds no version of it.", values);

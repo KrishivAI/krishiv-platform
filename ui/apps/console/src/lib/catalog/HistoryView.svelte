@@ -102,7 +102,7 @@
   <Empty title={m.historyNone()} body="" icon="db" />
 {:else}
   <div class="k-grid-wrap">
-    <table class="k-grid k-grid--rows" aria-label={m.tabHistory()}>
+    <table class="k-grid k-grid--rows o-history" aria-label={m.tabHistory()}>
       <thead>
         <tr>
           <th scope="col">{m.colWhen()}</th>
@@ -152,6 +152,29 @@
   }
   .o-change {
     display: block;
+  }
+  /* Beside the tree there is no room for five columns on one line each: the cells wrap, the button stays on screen. */
+  .o-history td {
+    white-space: normal;
+  }
+  .o-history code {
+    overflow-wrap: anywhere;
+  }
+  @media (min-width: 768px) {
+    .o-history td {
+      padding-block: 6px;
+    }
+  }
+  /* A named button is wider than the "…" the row keeps room for: it takes its own place after the facts. */
+  @media (max-width: 767px) {
+    .o-history tbody tr {
+      padding-right: 14px;
+    }
+    .o-history tbody td.o-restore {
+      position: static;
+      order: 4;
+      margin-left: auto;
+    }
   }
   .o-statement {
     white-space: pre-wrap;

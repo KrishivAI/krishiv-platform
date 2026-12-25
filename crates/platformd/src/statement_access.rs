@@ -527,7 +527,7 @@ pub(crate) fn run_decision(decision: &Decision, path: &[Named]) -> Result<RunDec
         Outcome::Denied | Outcome::Inactive(_) => {
             let links = chain(decision, path);
             let chain = serde_json::to_value(links).map_err(|_| {
-                ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+                ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
                     .with_cause("the denial chain cannot be written as JSON")
             })?;
             Ok(RunDecision::Denied { chain })
@@ -536,8 +536,11 @@ pub(crate) fn run_decision(decision: &Decision, path: &[Named]) -> Result<RunDec
 }
 
 pub(crate) fn failure(e: &StoreError) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-        .with_cause(store_cause(e))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(store_cause(e))
 }
 
 impl StatementAccess for DecisionStatements {
@@ -655,7 +658,7 @@ impl DecisionStatements {
                 privilege: "RUN",
             })),
             RunDecision::Denied { chain } => Err(ApiError::permission_denied(
-                "You may not run statements on this compute.",
+                "You cannot run queries on this compute. Ask your admin for access to it.",
                 chain,
             )),
         }
@@ -915,5 +918,19 @@ mod tests {
             }
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = failure(&StoreError::Database(sqlx::Error::RowNotFound));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("database: no row where one was expected")
+        );
     }
 }

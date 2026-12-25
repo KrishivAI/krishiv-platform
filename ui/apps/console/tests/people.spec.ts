@@ -31,7 +31,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Asha Rao \(you\)\s*asha@example\.com$/,
     /^Active\s*$/,
     "platform",
-    /^acme: admin\s*samples: member$/,
+    /^acme: Admin\s*samples: Member, no role$/,
     "Today",
     "",
   ]);
@@ -39,7 +39,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Lena Fischer\s*lena\.fischer@example\.com$/,
     /^Suspended\s*$/,
     "data-eng",
-    "acme: operator",
+    "acme: Operator",
     "Nov 12, 2026",
     "Restore",
   ]);
@@ -47,7 +47,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Meera Kapoor/,
     /^Invited\s*$/,
     "analytics",
-    "acme: viewer",
+    "acme: Viewer",
     "Never",
     /^Resend\s*Suspend$/,
   ]);
@@ -70,6 +70,14 @@ test("the list shows each person's state as a word, their teams, workspaces and 
   await expect(rows.nth(1)).toContainText("Priya Shah");
   await page.getByLabel("Find a person").fill("meera");
   await expect(page.getByText("Nobody matches")).toBeVisible();
+});
+
+test("on a phone, a person with nothing to do has no Actions line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const rows = page.getByRole("region", { name: "People" }).locator("tbody tr");
+  await expect(rows.filter({ hasText: "Asha Rao" }).locator("td").last()).toBeHidden();
+  await expect(rows.filter({ hasText: "Lena Fischer" }).locator("td").last()).toBeVisible();
 });
 
 test("Today and Yesterday move on past midnight while the list is open", async ({ page }) => {
@@ -116,12 +124,12 @@ test("Add people sends one POST per line and shows each invitation link once", a
   await expect(box).toBeFocused();
   // Nothing written: said so before anything is sent.
   await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByText("Write at least one person.")).toBeVisible();
+  await expect(page.getByText("Enter at least one person, one per line.")).toBeVisible();
   expect(posts(stubs, "/api/v1/org/people")).toHaveLength(0);
 
   await box.fill("Ana Silva <ana@example.com>\nben@example.com\n\nCarla Diaz, carla@example.com");
   await page.getByRole("button", { name: "Add 3 people" }).click();
-  await expect(page.getByText("3 people added. Send each their link now: we cannot show it again.")).toBeVisible();
+  await expect(page.getByText("3 people added. Copy their links now. They are shown only once.")).toBeVisible();
   const sent = posts(stubs, "/api/v1/org/people");
   expect(sent.map((s) => s.request.postDataJSON())).toEqual([
     { name: "Ana Silva", email: "ana@example.com" },

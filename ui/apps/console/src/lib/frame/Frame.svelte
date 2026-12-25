@@ -277,6 +277,9 @@
             {m.commandsPlaceholder()}
           </button>
         {/if}
+        <a role="menuitem" href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener" onclick={close}>
+          {m.helpNotices()}
+        </a>
       {/snippet}
     </Dropdown>
     <Dropdown label={m.profile({ name: me.data?.name ?? "" })} buttonClass="k-btn k-btn--icon k-avatar-btn">

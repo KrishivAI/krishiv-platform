@@ -26,7 +26,7 @@
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import { addressOf } from "./address.ts";
   import { CERTIFIABLE } from "./certification.ts";
-  import { queryable } from "./kinds.ts";
+  import { queryable } from "./kindnames.ts";
   import { branchable, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { isDefined } from "./definition.ts";
   import { metricDefinition } from "./metricview.ts";

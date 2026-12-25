@@ -39,6 +39,7 @@
     "other": "[{count} réqüéštš wáîtîñg ········]"
   },
   "help": "[Hélp ·]",
+  "helpNotices": "[Öpéñ šöürçé ñötîçéš ······]",
   "helpSetup": "[Šét üp wîth ýöür ágéñt ·······]",
   "helpVersions": "[Krîšhîv Plátförm {platform}, ÅPÎ {api} ··············]",
   "theme": "[Thémé ·]",
@@ -66,7 +67,7 @@
   "menuAccess": "[Åççéšš ·]",
   "viewMembers": "[Mémbérš ·]",
   "viewGrants": "[Gráñtš ·]",
-  "viewExplain": "[Éxpláîñ ·]",
+  "viewExplain": "[Çhéçk áççéšš ···]",
   "menuApprovals": "[Réqüéštš ··]",
   "menuAudit": "[Åüdît ·]",
   "menuUsage": "[Üšágé ·]",
