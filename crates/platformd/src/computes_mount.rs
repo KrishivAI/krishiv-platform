@@ -27,12 +27,14 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
 use krishiv_platform_computes::settings::{IdleMaxTooShort, IdleRange, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::wake_route::WakeAccess;
 use krishiv_platform_identity::setup::SetupCompute;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
@@ -298,19 +300,28 @@ impl ComputeAccess for RoleComputes {
     }
 
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
-        Box::pin(async move {
-            let operations = read_operations(&self.store, caller.org_id)
-                .await
-                .map_err(|e| failure(&e))?;
-            Ok(Outside {
-                plan: false,
-                spending_cap: false,
-                quota: false,
-                org_certificate_issued: true,
-                in_operations_workspace: operations,
-            })
-        })
+        Box::pin(async move { outside_of(&self.store, caller.org_id).await })
     }
+}
+
+impl WakeAccess for RoleComputes {
+    fn outside<'a>(&'a self, compute: &'a ComputeKey) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(outside_of(&self.store, compute.org_id))
+    }
+}
+
+/// The start gate's outside causes for the organization `org_id`.
+async fn outside_of(store: &Store, org_id: Uuid) -> Result<Outside, ApiError> {
+    let operations = read_operations(store, org_id)
+        .await
+        .map_err(|e| failure(&e))?;
+    Ok(Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: operations,
+    })
 }
 
 /// The principal's kind and name, on the organization's pool.

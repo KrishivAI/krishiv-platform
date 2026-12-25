@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! `krishiv-router` against `platformd serve` on the program-internal socket: the router loads its address table
+//! from the stream and its wake call reaches the route, and only as the user id `serve` was told is the router's.
+
+use std::error::Error;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_outbound::Egress;
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_testkit::TestDb;
+use krishiv_router::config::RouterConfig;
+use krishiv_router::server::Router;
+use krishiv_router::wake_call::{Answer, WakeCall, wake};
+use platformd::serve::{RouterSettings, ServeConfig, start};
+use platformd::settings_file::JobSettings;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// `serve` with every port free, its program routes on `socket` and the router's user id there `router_uid`.
+fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Box<dyn Error>> {
+    let any: SocketAddr = "127.0.0.1:0".parse()?;
+    Ok(ServeConfig {
+        app: db.options(Role::App),
+        cross_org: db.options(Role::CrossOrg),
+        position: db.options(Role::Position),
+        housekeeping: db.options(Role::Housekeeping),
+        public: any,
+        ops: any,
+        object_store: None,
+        console_dir: None,
+        forwarded: None,
+        console_url: "https://console.krishiv.test".to_owned(),
+        programs_socket: Some(socket.to_owned()),
+        compute_internal: None,
+        programs_tls: None,
+        router: Some(RouterSettings {
+            domain: "krishiv.test".to_owned(),
+            socket_uid: Some(router_uid),
+        }),
+        authority_dir: None,
+        computes: None,
+        storage_root: None,
+        samples_dir: None,
+        admission: Admission::default(),
+        limits: RequestLimits::default(),
+        jobs: JobSettings::default(),
+        egress: Egress::default(),
+        oidc_secrets: EnvOrFile::env_only(),
+    })
+}
+
+/// The whole answer to `GET path`.
+async fn get(addr: SocketAddr, path: &str) -> Result<String, Box<dyn Error>> {
+    let mut stream = TcpStream::connect(addr).await?;
+    let request = format!("GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(10), stream.read_to_string(&mut answer)).await??;
+    Ok(answer)
+}
+
+/// The router's `/readyz` status.
+async fn readyz(addr: SocketAddr) -> Result<u16, Box<dyn Error>> {
+    let answer = get(addr, "/readyz").await?;
+    Ok(answer.split(' ').nth(1).ok_or("no status line")?.parse()?)
+}
+
+/// A directory the socket may be bound in: no access for others.
+fn socket_dir() -> Result<PathBuf, Box<dyn Error>> {
+    let dir = std::env::temp_dir().join(format!("krishiv-router-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
+
+/// Starts `serve` and a router that follows it, and returns whether the router got a table within `wait`.
+async fn router_gets_a_table(router_uid: u32, wait: Duration) -> Result<bool, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let dir = socket_dir()?;
+    let socket = dir.join("programs.sock");
+    let started = start(&config(&db, &socket, router_uid)?).await?;
+    let ops = started.ops_addr()?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let serve = tokio::spawn(started.run(async move {
+        let _ = stopped.await;
+    }));
+
+    let router = Router::bind(&RouterConfig::parse(&format!(
+        "[router]\nlisten = [\"127.0.0.1:0\"]\nhealth_listen = \"127.0.0.1:0\"\n\
+         platformd_socket = \"{}\"\nsnapshot_file = \"{}\"\n",
+        socket.display(),
+        dir.join("table.json").display(),
+    ))?)
+    .await?;
+    let health = router.health_addr()?;
+    let router = tokio::spawn(router.run());
+
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut ready = readyz(health).await? == 200;
+    while !ready && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        ready = readyz(health).await? == 200;
+    }
+
+    // A compute that does not exist: the call reaches the route and is answered, neither retried nor held.
+    let answer = wake(
+        &socket,
+        &WakeCall {
+            compute_id: &Uuid::new_v4().to_string(),
+            name: "c1.default.acme.krishiv.test",
+            source: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            router_id: "router-1",
+        },
+        Duration::from_secs(10),
+        Duration::from_millis(10),
+    )
+    .await;
+    assert_eq!(answer, Answer::Failed);
+    let metrics = get(ops, "/metrics").await?;
+    assert!(
+        metrics.contains("route=\"/internal/v1/computes/{compute}:wake\""),
+        "{metrics}"
+    );
+
+    // The stream is still open: the stop ends it and does not wait for the router.
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(30), serve).await???;
+    router.abort();
+    std::fs::remove_dir_all(&dir)?;
+    Ok(ready)
+}
+
+#[tokio::test]
+async fn the_router_follows_platformd_over_the_socket() -> TestResult {
+    let own = rustix::process::geteuid().as_raw();
+    assert!(router_gets_a_table(own, Duration::from_secs(30)).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_user_id_is_not_the_router() -> TestResult {
+    let other = rustix::process::geteuid().as_raw().wrapping_add(1);
+    assert!(!router_gets_a_table(other, Duration::from_secs(2)).await?);
+    Ok(())
+}

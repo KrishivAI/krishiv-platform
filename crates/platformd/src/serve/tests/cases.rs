@@ -585,3 +585,42 @@ async fn members_that_ask_without_a_listener_refuse_the_start()
     );
     Ok(())
 }
+
+#[test]
+fn the_router_settings_come_from_the_environment() -> Result<(), Box<dyn std::error::Error>> {
+    let unset = config_with(&[(ROUTER_DOMAIN, "")])??;
+    assert_eq!(unset.router, None);
+    let tls_only = config_with(&[(ROUTER_DOMAIN, "krishiv.test")])??;
+    assert_eq!(
+        tls_only.router,
+        Some(RouterSettings {
+            domain: "krishiv.test".to_owned(),
+            socket_uid: None,
+        })
+    );
+    let both = config_with(&[
+        (ROUTER_DOMAIN, "krishiv.test"),
+        (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+        (PROGRAMS_ROUTER_UID, "1001"),
+    ])??;
+    assert_eq!(both.router.and_then(|r| r.socket_uid), Some(1001));
+    for refused in [
+        &[(PROGRAMS_ROUTER_UID, "router")][..],
+        &[(PROGRAMS_ROUTER_UID, "1001")],
+        &[
+            (ROUTER_DOMAIN, "krishiv.test"),
+            (PROGRAMS_ROUTER_UID, "1001"),
+        ],
+        &[
+            (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+            (PROGRAMS_ROUTER_UID, "1001"),
+        ],
+    ] {
+        let config = config_with(refused)?;
+        assert!(
+            matches!(&config, Err(ServeError::Config(text)) if text.contains(PROGRAMS_ROUTER_UID)),
+            "{refused:?}: {config:?}"
+        );
+    }
+    Ok(())
+}

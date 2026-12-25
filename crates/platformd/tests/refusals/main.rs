@@ -163,6 +163,7 @@ impl World {
             programs_socket: None,
             compute_internal: None,
             programs_tls: None,
+            router: None,
             authority_dir: None,
             computes: None,
             admission: Admission::default(),
