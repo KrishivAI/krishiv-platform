@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `cargo xtask security-review`: a PR that changes a security-sensitive path (`.github/security-paths`) needs a
-//! Fable diff review of its current head before `gates-ready` passes. The rules here are pure; the workflow hands
-//! in the paths file of the base branch, the changed paths and the PR's comments and reviews.
+//! Fable or Opus diff review of its current head before `gates-ready` passes. The rules here are pure; the workflow
+//! hands in the paths file of the base branch, the changed paths and the PR's comments and reviews.
 
 /// Repository permissions whose record counts (`repos/{repo}/collaborators/{user}/permission`): people who can
 /// write, never a read or triage collaborator, never a stranger on a public repository (6). The legacy `.permission`
@@ -10,8 +10,9 @@
 /// stays listed so that reading `.role_name` instead would need no change here.
 const TRUSTED: [&str; 3] = ["admin", "maintain", "write"];
 
-/// The line that names the reviewer, alone on its line, in a passing record.
-pub(crate) const REVIEWER_LINE: &str = "Reviewed-by: Fable";
+/// The lines that name the reviewer, one of them alone on its line in a passing record. Each starts a record of
+/// either reviewer; the newest record that names the head decides, whichever reviewer wrote it.
+pub(crate) const REVIEWER_LINES: [&str; 2] = ["Reviewed-by: Fable", "Reviewed-by: Opus"];
 
 /// The verdict words; the full head commit follows them on the same line.
 pub(crate) const VERDICT: &str = "diff review passed";
@@ -119,20 +120,21 @@ fn is_head(token: &str, head: &str) -> bool {
     !head.is_empty() && token.eq_ignore_ascii_case(head)
 }
 
-/// Whether `body` is a Fable record about `head`, passed or not: a line starting `Reviewed-by: Fable` and the full
-/// head commit somewhere in it.
+/// Whether `body` is a review record about `head`, passed or not: a line starting with one of [`REVIEWER_LINES`]
+/// and the full head commit somewhere in it.
 pub(crate) fn names_head(body: &str, head: &str) -> bool {
-    body.lines().any(|l| l.trim().starts_with(REVIEWER_LINE))
+    body.lines()
+        .any(|l| REVIEWER_LINES.iter().any(|r| l.trim().starts_with(r)))
         && body
             .split(|c: char| !c.is_ascii_alphanumeric())
             .any(|t| is_head(t, head))
 }
 
-/// Whether `body` is a passed Fable diff review of `head`: a line that is exactly [`REVIEWER_LINE`], and a line that
+/// Whether `body` is a passed diff review of `head`: a line that is exactly one of [`REVIEWER_LINES`], and a line that
 /// is, trimmed and in any case, `diff review passed at <head>` or `diff review passed (<head>)`, with an optional
 /// final `.`.
 pub(crate) fn passes(body: &str, head: &str) -> bool {
-    let reviewer = body.lines().any(|l| l.trim() == REVIEWER_LINE);
+    let reviewer = body.lines().any(|l| REVIEWER_LINES.contains(&l.trim()));
     let verdict = body.lines().any(|l| {
         let line = l.trim().trim_end_matches('.').to_ascii_lowercase();
         line.strip_prefix(VERDICT).is_some_and(|rest| {
@@ -208,7 +210,7 @@ pub(crate) fn passed_commits(records: &[Record]) -> Vec<String> {
 ///
 /// - A trusted record of the head itself decides alone: nothing is carried.
 /// - Candidates are the live passes ([`passed_commits`]), newest record first; the first that carries wins.
-/// - A commit on the walk with a trusted Fable record whose newest one is not a pass (a re-check of a merge that
+/// - A commit on the walk with a trusted review record whose newest one is not a pass (a re-check of a merge that
 ///   requested changes) stops the carry from that candidate.
 /// - A git error is a warning and that candidate is not carried; the next one is still tried.
 pub(crate) fn carry<F>(records: &[Record], head: &str, mut walk: F) -> (Option<String>, Vec<String>)
@@ -218,7 +220,7 @@ where
     let mut notes = Vec::new();
     if head_has_record(records, head) {
         notes.push(format!(
-            "security-review: {head} has its own Fable record, and that decides: nothing is carried over"
+            "security-review: {head} has its own review record, and that decides: nothing is carried over"
         ));
         return (None, notes);
     }
@@ -231,12 +233,12 @@ where
                 if let Some(c) = revoked {
                     notes.push(format!(
                         "security-review: the review of {reviewed} does not carry over to {head}: the merge {c} on \
-                         the way has a Fable record that is not a pass"
+                         the way has a review record that is not a pass"
                     ));
                     continue;
                 }
                 notes.push(format!(
-                    "security-review: ok, the Fable diff review of {reviewed} carries over to {head} (only clean \
+                    "security-review: ok, the diff review of {reviewed} carries over to {head} (only clean \
                      merges of the base since)"
                 ));
                 return (Some(reviewed), notes);
@@ -549,7 +551,7 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_fable_record_of_the_head_decides() {
+    fn the_newest_review_record_of_the_head_decides() {
         let changes =
             format!("Reviewed-by: Fable (changes requested)\nRe-check of {HEAD}: P1 found.");
         // A pass, then changes requested on the same head: refused (finding 7).
@@ -575,6 +577,50 @@ mod tests {
             rec(&changes, "write", "2026-11-28T10:00:00Z"),
         ];
         assert!(approval(&records, HEAD).is_none());
+    }
+
+    #[test]
+    fn an_opus_record_counts_like_a_fable_one() {
+        // An Opus diff review passes the gate too.
+        let opus_pass = format!("Reviewed-by: Opus\nDiff review passed at {HEAD}");
+        assert!(passes(&opus_pass, HEAD));
+        assert!(names_head(&opus_pass, HEAD));
+        assert!(passes(
+            &format!("Reviewed-by: Opus\n  DIFF REVIEW PASSED ({HEAD}).  "),
+            HEAD
+        ));
+        // Other names, or Opus inside a sentence or with words after it, are not a reviewer line.
+        for body in [
+            format!("Reviewed-by: Sonnet\nDiff review passed at {HEAD}"),
+            format!("Reviewed-by: Opus (changes requested)\nDiff review passed at {HEAD}"),
+            format!("not Reviewed-by: Opus\nDiff review passed at {HEAD}"),
+        ] {
+            assert!(!passes(&body, HEAD), "{body}");
+        }
+        assert!(!names_head(
+            &format!("Reviewed-by: Sonnet\nDiff review passed at {HEAD}"),
+            HEAD
+        ));
+        // The newest record decides across reviewers: Opus changes requested revokes a Fable pass, and an Opus
+        // pass after Fable changes requested passes.
+        let opus_changes =
+            format!("Reviewed-by: Opus (changes requested)\nRe-check of {HEAD}: P1.");
+        let records = [
+            rec(PASS, "write", "2026-12-11T10:00:00Z"),
+            rec(&opus_changes, "write", "2026-12-11T11:00:00Z"),
+        ];
+        assert!(approval(&records, HEAD).is_none());
+        let fable_changes = format!("Reviewed-by: Fable (changes requested)\n{HEAD}");
+        let records = [
+            rec(&fable_changes, "write", "2026-12-11T10:00:00Z"),
+            rec(&opus_pass, "admin", "2026-12-11T11:00:00Z"),
+        ];
+        assert_eq!(
+            approval(&records, HEAD).map(|r| r.permission.as_str()),
+            Some("admin")
+        );
+        // An untrusted Opus pass counts for nothing.
+        assert!(approval(&[rec(&opus_pass, "read", "2026-12-11T12:00:00Z")], HEAD).is_none());
     }
 
     #[test]
@@ -674,6 +720,25 @@ mod tests {
         });
         assert_eq!(from, None);
         assert_eq!(asked, 0, "the walk is not even asked");
+    }
+
+    #[test]
+    fn an_opus_pass_carries_over_a_clean_merge_and_opus_changes_requested_stop_it() {
+        let pass = rec(
+            &format!("Reviewed-by: Opus\nDiff review passed at {R1}"),
+            "write",
+            "2026-12-05T08:00:00Z",
+        );
+        let walk = |_: &str| Ok(Some(vec![M2.to_owned(), M1.to_owned()]));
+        let (from, _) = carry(std::slice::from_ref(&pass), M2, walk);
+        assert_eq!(from.as_deref(), Some(R1));
+        let changes = rec(
+            &format!("Reviewed-by: Opus (changes requested)\nat {M1}"),
+            "write",
+            "2026-12-05T09:00:00Z",
+        );
+        let (from, _) = carry(&[pass, changes], M2, walk);
+        assert_eq!(from, None);
     }
 
     #[test]

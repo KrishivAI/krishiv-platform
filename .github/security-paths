@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# Security-sensitive paths. A PR that changes (adds, edits, deletes or moves) a path below needs a Fable diff review
-# of its current head before `gates-ready` passes: CONTRIBUTING.md "Security-sensitive paths". The gate reads this
-# file from the PR's base branch, so a PR cannot loosen it for itself. One glob a line, repository-relative: `**` any
+# Security-sensitive paths. A PR that changes (adds, edits, deletes or moves) a path below needs a Fable or Opus
+# diff review of its current head before `gates-ready` passes: CONTRIBUTING.md "Security-sensitive paths". The gate
+# reads this file from the PR's base branch, so a PR cannot loosen it for itself. One glob a line, repository-relative: `**` any
 # number of folders, `*` within one name, `?` one character; a pattern that names a folder covers everything under
 # it; ASCII case is ignored. No negation. The globs are broad on purpose: a needless review is cheap, a missed one is
 # not. Add a pattern with the code it protects.
