@@ -53,7 +53,11 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => peopleQuery());
   $effect(() => getLive()?.watch(PEOPLE_TEAM_EVENTS));
@@ -78,12 +82,11 @@
   const EXAMPLE = "Meera Kapoor <meera.kapoor@example.com>\nlena.fischer@example.com";
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
-  // Add people: one request per person, in order, so each answer is that person's own (an address already in the
+  // Invite: one request per person, in order, so each answer is that person's own (an address already in the
   // organization fails alone); every link is shown once.
   let formOpen = $state(false);
   let lines = $state("");
   let linesError = $state("");
-  let linesInput: HTMLTextAreaElement | undefined = $state();
   const parsed = $derived(parseLines(lines));
   let progress = $state(0);
   let added = $state<AddedPerson[]>([]);
@@ -99,6 +102,11 @@
   let joinTeams = $state<string[]>([]);
   let joinWs = $state("");
   let joinRole = $state<AddRole>(ADD_ROLE_DEFAULT);
+  // What is chosen under "More options" is named beside it, closed or open: it stays for the next people invited.
+  const joinSet = $derived([
+    ...(teamList.data ?? []).filter((t) => joinTeams.includes(t.id)).map((t) => t.name),
+    ...wsChoices.filter((w) => w.id === joinWs).map((w) => w.name),
+  ]);
   let joinFailed = $state<{ person: NewPerson; what: string; reason: string }[]>([]);
   let copied = $state<string | undefined>();
   // Set when the links shown are one Resend's, not an Add's: the callout then names the person.
@@ -198,12 +206,11 @@
     joinFailed = [];
     done = "";
     add.reset();
+    linesError = "";
     formOpen = true;
-    queueMicrotask(() => linesInput?.focus());
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     const { people: toAdd, errors } = parsed;
     if (errors.length > 0) {
       linesError = m.linesInvalid();
@@ -216,9 +223,7 @@
       const teams = (teamList.data ?? []).filter((t) => joinTeams.includes(t.id));
       const workspace = wsChoices.find((w) => w.id === joinWs);
       add.mutate({ people: toAdd, joining: { teams, workspace, role: joinRole } });
-      return;
     }
-    linesInput?.focus();
   }
 
   async function copy(text: string, which: string) {
@@ -274,21 +279,24 @@
     suspending = p;
     suspendOpen = true;
   }
+
+  // What the row's menu holds: nobody suspends themselves, so the caller's own row has no menu.
+  const canSuspend = (p: Person) => p.id !== me.data?.id && (p.state === "active" || p.state === "pending");
+  const hasActions = (p: Person) => p.state === "pending" || p.state === "deactivated" || canSuspend(p);
 </script>
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
+{#snippet actions()}
+  <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.invite()}</button>
+{/snippet}
+
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.intro({ count: people.length })}</p>{/if}
-    </div>
-    {#if !formOpen && !forbidden}
-      <div class="actions">
-        <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.addPeople()}</button>
-      </div>
-    {/if}
-  </div>
+  <PageHead
+    title={m.title()}
+    lead={list.data ? m.intro({ count: people.length }) : undefined}
+    help={m.help()}
+    actions={forbidden ? undefined : actions}
+  />
 
   {#if added.length > 0}
     <div class="k-callout k-callout--ok p-links" role="status">
@@ -368,97 +376,6 @@
         title={m.actionFailed({ name: actionError.name, reason: reason(actionError.error) })}
       />
     {/if}
-  {/if}
-
-  {#if formOpen}
-    <form class="k-card p-form stack" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-      <h2 id="{id}-f">{m.formTitle()}</h2>
-      {#if add.isError}
-        <ErrorState error={add.error} />
-      {/if}
-      <div class="k-field" class:k-field--error={linesError}>
-        <label for="{id}-lines">{m.lines()}</label>
-        <textarea
-          id="{id}-lines"
-          class="k-textarea mono"
-          rows="6"
-          bind:this={linesInput}
-          bind:value={lines}
-          autocomplete="off"
-          spellcheck="false"
-          placeholder={EXAMPLE}
-          aria-invalid={linesError ? "true" : undefined}
-          aria-describedby={linesError ? `${id}-lines-e ${id}-lines-h` : `${id}-lines-h`}></textarea>
-        <p class="help" id="{id}-lines-h">{m.linesHelp({ count: MAX_LINES })}</p>
-        {#if linesError}
-          <div class="k-field-msg" id="{id}-lines-e">
-            <p>{linesError}</p>
-            {#if parsed.errors.length > 0}
-              <ul>
-                {#each parsed.errors as e (e.line)}
-                  <li>{m.lineError({ line: e.line, text: e.text, reason: e.reason })}</li>
-                {/each}
-              </ul>
-            {/if}
-          </div>
-        {/if}
-      </div>
-      <fieldset class="k-field">
-        <legend>{m.addTeams()}</legend>
-        <p class="help">{m.addTeamsHelp()}</p>
-        {#if teamList.isError}
-          <ErrorState read error={teamList.error} />
-        {:else if teamList.isPending}
-          <Loading />
-        {:else if teamList.data.length === 0}
-          <p class="muted">{m.addTeamsNone()}</p>
-        {:else}
-          <div class="p-join-teams">
-            {#each teamList.data as t (t.id)}
-              <label class="k-check"><input type="checkbox" value={t.id} bind:group={joinTeams} />{t.name}</label>
-            {/each}
-          </div>
-        {/if}
-      </fieldset>
-      <div class="p-join-ws">
-        <div class="k-field">
-          <label for="{id}-ws">{m.addWorkspace()}</label>
-          <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
-            <option value="">{m.addWorkspaceNone()}</option>
-            {#each wsChoices as w (w.id)}
-              <option value={w.id}>{w.name}</option>
-            {/each}
-          </select>
-          {#if myRow.isError}
-            <ErrorState error={myRow.error} />
-          {/if}
-        </div>
-        {#if joinWs !== ""}
-          <div class="k-field">
-            <label for="{id}-role">{m.addRole()}</label>
-            <select id="{id}-role" class="k-select" bind:value={joinRole}>
-              {#each ADD_ROLES as r (r)}
-                <option value={r}>{addRoleWord(r)}</option>
-              {/each}
-            </select>
-          </div>
-        {/if}
-      </div>
-      <div class="p-form-actions">
-        <button class="k-btn k-btn--primary" disabled={add.isPending || change.isPending}>
-          {#if add.isPending}
-            {m.adding({ done: progress, count: add.variables?.people.length ?? 0 })}
-          {:else if parsed.people.length > 0}
-            {m.add({ count: parsed.people.length })}
-          {:else}
-            {m.addNone()}
-          {/if}
-        </button>
-        <button type="button" class="k-btn" disabled={add.isPending} onclick={() => (formOpen = false)}>
-          {m.cancel()}
-        </button>
-      </div>
-    </form>
   {/if}
 
   {#if list.isPending}
@@ -542,37 +459,52 @@
                 </td>
                 <td data-label={m.colSignIn()}>{lastSignIn(p, now, date)}</td>
                 <td data-label={m.colActions()}>
-                  <span class="p-actions">
-                    {#if p.state === "pending"}
-                      <button
-                        class="k-btn k-btn--sm"
-                        aria-label={m.resendName({ name: p.name })}
-                        disabled={change.isPending || add.isPending}
-                        onclick={() => change.mutate({ person: p, to: "resend" })}
-                      >
-                        {m.resend()}
-                      </button>
-                    {/if}
-                    {#if p.state === "deactivated"}
-                      <button
-                        class="k-btn k-btn--sm"
-                        aria-label={m.restoreName({ name: p.name })}
-                        disabled={change.isPending || add.isPending}
-                        onclick={() => change.mutate({ person: p, to: "restore" })}
-                      >
-                        {m.restore()}
-                      </button>
-                    {:else if !self && (p.state === "active" || p.state === "pending")}
-                      <button
-                        class="k-btn k-btn--sm"
-                        aria-label={m.suspendName({ name: p.name })}
-                        disabled={change.isPending}
-                        onclick={() => askSuspend(p)}
-                      >
-                        {m.suspend()}
-                      </button>
-                    {/if}
-                  </span>
+                  {#if hasActions(p)}
+                    <MoreMenu name={p.name}>
+                      {#snippet items(close)}
+                        {#if p.state === "pending"}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={change.isPending || add.isPending}
+                            onclick={() => {
+                              close();
+                              change.mutate({ person: p, to: "resend" });
+                            }}
+                          >
+                            {m.resend()}
+                          </button>
+                        {/if}
+                        {#if p.state === "deactivated"}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={change.isPending || add.isPending}
+                            onclick={() => {
+                              close();
+                              change.mutate({ person: p, to: "restore" });
+                            }}
+                          >
+                            {m.restore()}
+                          </button>
+                        {/if}
+                        {#if canSuspend(p)}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            class="danger"
+                            disabled={change.isPending}
+                            onclick={() => {
+                              close();
+                              askSuspend(p);
+                            }}
+                          >
+                            {m.suspend()}
+                          </button>
+                        {/if}
+                      {/snippet}
+                    </MoreMenu>
+                  {/if}
                 </td>
               </tr>
             {/each}
@@ -596,3 +528,84 @@
     <p>{m.suspendBody({ name: p.name })}</p>
   </Confirm>
 {/if}
+
+<FormDialog
+  bind:open={formOpen}
+  title={m.formTitle()}
+  action={add.isPending
+    ? m.adding({ done: progress, count: add.variables?.people.length ?? 0 })
+    : parsed.people.length > 0
+      ? m.add({ count: parsed.people.length })
+      : m.formTitle()}
+  busy={add.isPending || change.isPending}
+  locked={add.isPending}
+  onsubmit={submit}
+>
+  <Field label={m.lines()} help={m.linesHelp({ count: MAX_LINES })} error={linesError}>
+    {#snippet control(at)}
+      <textarea
+        class="k-textarea mono"
+        rows="5"
+        {...at}
+        bind:value={lines}
+        autocomplete="off"
+        spellcheck="false"
+        placeholder={EXAMPLE}></textarea>
+    {/snippet}
+  </Field>
+  {#if linesError && parsed.errors.length > 0}
+    <ul class="p-line-errors">
+      {#each parsed.errors as e (e.line)}
+        <li>{m.lineError({ line: e.line, text: e.text, reason: e.reason })}</li>
+      {/each}
+    </ul>
+  {/if}
+  <details class="p-more">
+    <summary>{m.moreOptions()} <span class="muted">{joinSet.join(" · ")}</span></summary>
+    <div class="stack">
+      <fieldset class="k-field">
+        <legend>{m.addTeams()}</legend>
+        {#if teamList.isError}
+          <ErrorState read error={teamList.error} />
+        {:else if teamList.isPending}
+          <Loading />
+        {:else if teamList.data.length === 0}
+          <p class="muted">{m.addTeamsNone()}</p>
+        {:else}
+          <div class="p-join-teams">
+            {#each teamList.data as t (t.id)}
+              <label class="k-check"><input type="checkbox" value={t.id} bind:group={joinTeams} />{t.name}</label>
+            {/each}
+          </div>
+        {/if}
+      </fieldset>
+      <div class="p-join-ws">
+        <div class="k-field">
+          <label for="{id}-ws">{m.addWorkspace()}</label>
+          <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
+            <option value="">{m.addWorkspaceNone()}</option>
+            {#each wsChoices as w (w.id)}
+              <option value={w.id}>{w.name}</option>
+            {/each}
+          </select>
+          {#if myRow.isError}
+            <ErrorState error={myRow.error} />
+          {/if}
+        </div>
+        {#if joinWs !== ""}
+          <div class="k-field">
+            <label for="{id}-role">{m.addRole()}</label>
+            <select id="{id}-role" class="k-select" bind:value={joinRole}>
+              {#each ADD_ROLES as r (r)}
+                <option value={r}>{addRoleWord(r)}</option>
+              {/each}
+            </select>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </details>
+  {#snippet notice()}
+    {#if add.isError}<ErrorState error={add.error} />{/if}
+  {/snippet}
+</FormDialog>

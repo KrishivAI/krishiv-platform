@@ -28,6 +28,21 @@
   color: var(--muted);
   font-weight: normal;
 }
+/* The lines to fix, under their field; the choices most invitations leave alone, closed. */
+.p-line-errors {
+  margin: 0;
+  color: var(--err);
+}
+.p-more > summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .p-more > summary {
+    min-height: 44px;
+    padding-block: 11px;
+  }
+}
 .p-form {
   max-width: 40rem;
 }

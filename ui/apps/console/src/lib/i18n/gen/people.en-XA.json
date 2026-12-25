@@ -1,10 +1,11 @@
 {
   "title": "[Péöplé ·]",
   "intro": {
-    "one": "[{count} péršöñ îñ thé örgáñîzátîöñ. Ñöbödý jöîñš öñ théîr öwñ: áñ ádmîñ áddš thém. ·······························]",
-    "other": "[{count} péöplé îñ thé örgáñîzátîöñ. Ñöbödý jöîñš öñ théîr öwñ: áñ ádmîñ áddš thém. ·······························]"
+    "one": "[{count} péršöñ îñ thé örgáñîzátîöñ. ············]",
+    "other": "[{count} péöplé îñ thé örgáñîzátîöñ. ············]"
   },
-  "addPeople": "[Ådd péöplé ··]",
+  "help": "[Ñöbödý jöîñš öñ théîr öwñ: áñ ádmîñ îñvîtéš thém. ··················]",
+  "invite": "[Îñvîté ·]",
   "filterAny": "[Åñý ·]",
   "filterLabel": "[Štáté ·]",
   "search": "[Fîñd á péršöñ ····]",
@@ -19,8 +20,7 @@
   "signInNever": "[Ñévér ·]",
   "signInToday": "[Tödáý ·]",
   "signInYesterday": "[Yéštérdáý ··]",
-  "resend": "[Réšéñd ·]",
-  "resendName": "[Réšéñd thé îñvîtátîöñ tö {name} ···········]",
+  "resend": "[Réšéñd thé îñvîtátîöñ ·······]",
   "resent": "[Å ñéw îñvîtátîöñ lîñk för {name}. Thé éárlîér lîñk ñö löñgér wörkš; šéñd thîš öñé ñöw: wé çáññöt šhöw ît ágáîñ. ···········································]",
   "notPending": "[{name} háš álréádý áççéptéd thé îñvîtátîöñ, šö théré îš ñöthîñg tö réšéñd. ····························]",
   "deactivateSelf": "[Yöü çáññöt šüšpéñd ýöüršélf. Åšk áñöthér örgáñîzátîöñ ádmîñ. ······················]",
@@ -37,9 +37,7 @@
   "youAfterName": "[ (ýöü) ·]",
   "needsReset": "[Ñéédš á ñéw šîgñ-îñ ······]",
   "suspend": "[Šüšpéñd ·]",
-  "suspendName": "[Šüšpéñd {name} ····]",
   "restore": "[Réštöré ·]",
-  "restoreName": "[Réštöré {name} ····]",
   "suspendTitle": "[Šüšpéñd {name}? ····]",
   "suspendBody": "[{name} îš šîgñéd öüt évérýwhéré át öñçé, áñd théîr tökéñš áñd ágéñt tökéñš štöp wörkîñg. Théîr jöbš kéép rüññîñg áñd kéép théîr öwñér. Yöü çáñ réštöré thém látér. ·······························································]",
   "suspended": "[{name} îš šüšpéñdéd. ······]",
@@ -51,7 +49,8 @@
   "noneMatchBody": "[Çháñgé thé štáté ör thé téxt ýöü áré löökîñg för. ··················]",
   "forbiddenTitle": "[Öñlý áñ örgáñîzátîöñ ádmîñ šééš thé péöplé ···············]",
   "forbiddenBody": "[Åšk ýöür örgáñîzátîöñ'š ádmîñ tö ádd šöméöñé ör çháñgé théîr áççéšš. ··························]",
-  "formTitle": "[Ådd péöplé ··]",
+  "formTitle": "[Îñvîté péöplé ····]",
+  "moreOptions": "[Möré öptîöñš ···]",
   "lines": "[Péöplé, öñé pér lîñé ······]",
   "linesHelp": "[Ñámé <émáîl>, á ÇŠV röw \"ñámé, émáîl\", ör jüšt áñ émáîl. Üp tö {count} át á tîmé. ·······························]",
   "linesRequired": "[Wrîté át léášt öñé péršöñ. ·········]",
@@ -62,11 +61,10 @@
   "lineError": "[Lîñé {line}, \"{text}\": {reason} ···········]",
   "linesInvalid": "[Fîx théšé lîñéš fîršt: ·······]",
   "add": {
-    "one": "[Ådd {count} péršöñ ······]",
-    "other": "[Ådd {count} péöplé ······]"
+    "one": "[Îñvîté {count} péršöñ ·······]",
+    "other": "[Îñvîté {count} péöplé ·······]"
   },
-  "addNone": "[Ådd ·]",
-  "adding": "[Åddîñg {done} öf {count}… ········]",
+  "adding": "[Îñvîtîñg {done} öf {count}… ·········]",
   "cancel": "[Çáñçél ·]",
   "added": {
     "one": "[{count} péršöñ áddéd. Šéñd éáçh théîr lîñk ñöw: wé çáññöt šhöw ît ágáîñ. ···························]",
@@ -85,7 +83,6 @@
   },
   "addFailedLine": "[{name} <{email}>: {reason} ·········]",
   "addTeams": "[Téámš ·]",
-  "addTeamsHelp": "[Thé téámš évérýöñé áddéd jöîñš. Ñöñé îš fîñé. ················]",
   "addTeamsNone": "[Thé örgáñîzátîöñ háš ñö téámš ýét. ············]",
   "addWorkspace": "[Wörkšpáçé ··]",
   "addWorkspaceNone": "[Ñö wörkšpáçé ···]",

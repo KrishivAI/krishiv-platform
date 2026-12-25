@@ -1,10 +1,11 @@
 {
   "title": "People",
   "intro": {
-    "one": "{count} person in the organization. Nobody joins on their own: an admin adds them.",
-    "other": "{count} people in the organization. Nobody joins on their own: an admin adds them."
+    "one": "{count} person in the organization.",
+    "other": "{count} people in the organization."
   },
-  "addPeople": "Add people",
+  "help": "Nobody joins on their own: an admin invites them.",
+  "invite": "Invite",
   "filterAny": "Any",
   "filterLabel": "State",
   "search": "Find a person",
@@ -19,8 +20,7 @@
   "signInNever": "Never",
   "signInToday": "Today",
   "signInYesterday": "Yesterday",
-  "resend": "Resend",
-  "resendName": "Resend the invitation to {name}",
+  "resend": "Resend the invitation",
   "resent": "A new invitation link for {name}. The earlier link no longer works; send this one now: we cannot show it again.",
   "notPending": "{name} has already accepted the invitation, so there is nothing to resend.",
   "deactivateSelf": "You cannot suspend yourself. Ask another organization admin.",
@@ -37,9 +37,7 @@
   "youAfterName": " (you)",
   "needsReset": "Needs a new sign-in",
   "suspend": "Suspend",
-  "suspendName": "Suspend {name}",
   "restore": "Restore",
-  "restoreName": "Restore {name}",
   "suspendTitle": "Suspend {name}?",
   "suspendBody": "{name} is signed out everywhere at once, and their tokens and agent tokens stop working. Their jobs keep running and keep their owner. You can restore them later.",
   "suspended": "{name} is suspended.",
@@ -51,7 +49,8 @@
   "noneMatchBody": "Change the state or the text you are looking for.",
   "forbiddenTitle": "Only an organization admin sees the people",
   "forbiddenBody": "Ask your organization's admin to add someone or change their access.",
-  "formTitle": "Add people",
+  "formTitle": "Invite people",
+  "moreOptions": "More options",
   "lines": "People, one per line",
   "linesHelp": "Name <email>, a CSV row \"name, email\", or just an email. Up to {count} at a time.",
   "linesRequired": "Write at least one person.",
@@ -62,11 +61,10 @@
   "lineError": "Line {line}, \"{text}\": {reason}",
   "linesInvalid": "Fix these lines first:",
   "add": {
-    "one": "Add {count} person",
-    "other": "Add {count} people"
+    "one": "Invite {count} person",
+    "other": "Invite {count} people"
   },
-  "addNone": "Add",
-  "adding": "Adding {done} of {count}…",
+  "adding": "Inviting {done} of {count}…",
   "cancel": "Cancel",
   "added": {
     "one": "{count} person added. Send each their link now: we cannot show it again.",
@@ -85,7 +83,6 @@
   },
   "addFailedLine": "{name} <{email}>: {reason}",
   "addTeams": "Teams",
-  "addTeamsHelp": "The teams everyone added joins. None is fine.",
   "addTeamsNone": "The organization has no teams yet.",
   "addWorkspace": "Workspace",
   "addWorkspaceNone": "No workspace",
