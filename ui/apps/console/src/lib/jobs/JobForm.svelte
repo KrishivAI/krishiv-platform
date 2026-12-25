@@ -199,7 +199,8 @@
               </div>
               <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                 <label for="{id}-t{i}-kind">{em.formKind()}</label>
-                <!-- The server does not run Python tasks yet: only a task saved as one (it has a file) shows the type. -->
+                <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
+                     only a task saved as one of these (it has a file or an expression) shows the type. -->
                 <select
                   id="{id}-t{i}-kind"
                   class="k-select"
