@@ -204,8 +204,7 @@ async fn holds_use(tx: &mut TenantTx, user: Uuid, principal: Uuid) -> Result<boo
 }
 
 /// The transaction's workspace, when it is live and `principal` is active there: a person is a member of it, itself or
-/// through an active team. A service
-/// principal has no membership; what it may do in the workspace is its grants.
+/// through an active team. A service principal has no membership; what it may do in the workspace is its grants.
 async fn in_workspace(tx: &mut TenantTx, principal: Uuid) -> Result<Uuid, RunAsRefused> {
     let kind = held(tx, principal).await?.kind()?;
     let (workspace, live, member): (Option<Uuid>, bool, bool) = sqlx::query_as(
