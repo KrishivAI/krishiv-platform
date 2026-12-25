@@ -192,6 +192,43 @@
   }
   const passkeyName = (c: Credential) => c.name || m.unnamedPasskey();
 
+  // Name a passkey, to tell the phone's from the laptop's.
+  let naming = $state<Credential | undefined>();
+  let passkeyNameOpen = $state(false);
+  let newPasskeyName = $state("");
+  let passkeyNameError = $state("");
+  const renamePasskey = createMutation(() => ({
+    mutationFn: async (r: { credential: Credential; name: string }) => {
+      await api.POST("/api/v1/me/credentials/{credential}:rename", {
+        params: { path: { credential: r.credential.id } },
+        body: { name: r.name },
+      });
+    },
+    onMutate: () => report(""),
+    onSuccess: (_: void, r: { credential: Credential; name: string }) => {
+      passkeyNameOpen = false;
+      report(m.passkeyRenamed({ name: r.name }));
+    },
+    onError: (error: unknown) => {
+      passkeyNameError = m.passkeyRenameFailed({ reason: reason(error) });
+    },
+    onSettled: refreshCredentials,
+  }));
+  function askPasskeyName(credential: Credential) {
+    naming = credential;
+    newPasskeyName = credential.name ?? "";
+    passkeyNameError = "";
+    renamePasskey.reset();
+    passkeyNameOpen = true;
+  }
+  function confirmPasskeyName() {
+    const name = newPasskeyName.trim();
+    if (!naming) return;
+    if (!nameFits(name)) passkeyNameError = m.nameRule();
+    else if (name === naming.name) passkeyNameOpen = false;
+    else renamePasskey.mutate({ credential: naming, name });
+  }
+
   // The theme: saved on the server (`PATCH /api/v1/me` with `If-Match`); the frame applies what `me` says.
   const theme = $derived(asTheme(me.data?.theme));
   // The radio's own value, put back to the server's when a save fails.
@@ -234,6 +271,8 @@
   // Only a person has an address and changes their own name; a service principal's is the admin's.
   const isPerson = $derived(me.data?.email !== undefined);
 
+  /** The server's rule for a trimmed name. */
+  const nameFits = (name: string) => name !== "" && [...name].length <= 255;
   let nameOpen = $state(false);
   let newName = $state("");
   let nameError = $state("");
@@ -261,8 +300,7 @@
   }));
   function confirmName() {
     const name = newName.trim();
-    const length = [...name].length;
-    if (length < 1 || length > 255) {
+    if (!nameFits(name)) {
       nameError = m.nameRule();
       return;
     }
@@ -457,6 +495,7 @@
         <dt>{m.recovery()}</dt>
         <dd>
           {sorted.recovery ? m.recoveryLeft({ count: sorted.recovery.remaining ?? 0 }) : m.recoveryNone()}
+          {#if sorted.recovery}<p class="help">{m.recoveryHelp()}</p>{/if}
         </dd>
       </dl>
     {/if}
@@ -496,6 +535,14 @@
                   <td data-label={m.colAdded()}>{day(c.created_at)}</td>
                   <td data-label={m.colLastUsed()}>{when(c.last_used_at)}</td>
                   <td data-label={m.colActions()}>
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label={m.renameName({ name: passkeyName(c) })}
+                      disabled={renamePasskey.isPending}
+                      onclick={() => askPasskeyName(c)}
+                    >
+                      {m.rename()}
+                    </button>
                     <button
                       class="k-btn k-btn--sm"
                       aria-label={m.removeName({ name: passkeyName(c) })}
@@ -631,6 +678,27 @@
       aria-describedby={nameError ? `${id}-name-e` : undefined}
     />
     {#if nameError}<p class="k-field-msg" id="{id}-name-e" role="alert">{nameError}</p>{/if}
+  </div>
+</Confirm>
+
+<Confirm
+  bind:open={passkeyNameOpen}
+  title={m.renameTitle({ name: naming ? passkeyName(naming) : "" })}
+  action={m.save()}
+  busy={renamePasskey.isPending || newPasskeyName.trim() === ""}
+  onconfirm={confirmPasskeyName}
+>
+  <div class="k-field" class:k-field--error={passkeyNameError}>
+    <label for="{id}-pkname">{m.nameLabel()}</label>
+    <input
+      id="{id}-pkname"
+      class="k-input"
+      bind:value={newPasskeyName}
+      autocomplete="off"
+      aria-invalid={passkeyNameError ? "true" : undefined}
+      aria-describedby={passkeyNameError ? `${id}-pkname-e` : undefined}
+    />
+    {#if passkeyNameError}<p class="k-field-msg" id="{id}-pkname-e" role="alert">{passkeyNameError}</p>{/if}
   </div>
 </Confirm>
 

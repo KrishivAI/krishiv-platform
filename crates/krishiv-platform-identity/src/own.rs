@@ -146,7 +146,7 @@ impl AccessCheck for OwnPrincipal {
             } else {
                 Err(ApiError::new(
                     ErrorCode::PermissionDenied,
-                    "Nothing grants this yet.",
+                    "You do not have access to this yet. Ask your admin.",
                 ))
             }
         })
@@ -324,9 +324,12 @@ impl Context {
 
 /// The [`Signed`] of a route that needs a principal: the access check ran, so the layer found one.
 pub(crate) fn signed(signed: Option<Extension<Signed>>) -> Result<Signed, HttpError> {
-    signed
-        .map(|Extension(s)| s)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    signed.map(|Extension(s)| s).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 /// A change by a token needs scope `write`.
@@ -339,7 +342,7 @@ pub(crate) fn may_change(signed: &Signed) -> Result<(), HttpError> {
                 "This token's scope does not allow changes.",
             )
             .with_class(TOKEN_SCOPE, None)
-            .with_hint("Use a console session or a token with scope `write`."),
+            .with_hint("Use Krishiv in your browser, or a token that can make changes."),
         )),
     }
 }
@@ -348,10 +351,9 @@ pub(crate) fn session_required() -> HttpError {
     HttpError(
         ApiError::new(
             ErrorCode::PermissionDenied,
-            "Only a console session can do this, not a token.",
+            "Do this in Krishiv in your browser; a token cannot.",
         )
-        .with_class(SESSION_REQUIRED, None)
-        .with_hint("Sign in to the console and do it there."),
+        .with_class(SESSION_REQUIRED, None),
     )
 }
 
@@ -529,7 +531,7 @@ async fn update_me(
 fn me_refusal(error: profile::MeError) -> HttpError {
     let field = |field: &str, problem: String| {
         ApiError::invalid_fields(
-            format!("The {field} is refused."),
+            format!("The {field} is not accepted."),
             vec![FieldProblem {
                 field: field.to_owned(),
                 problem,
@@ -726,7 +728,7 @@ pub(crate) fn token_refusal(refused: Refused) -> HttpError {
         Refused::Name => field(
             "name",
             "must be 1 to 255 characters with no control character",
-            "The token's name is refused.",
+            "The token's name is not accepted.",
         ),
         Refused::UnknownWorkspace { id } => field(
             "workspaces",
@@ -1085,4 +1087,18 @@ async fn regenerate_recovery(
         }),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_without_a_caller_is_told_to_sign_in() {
+        let refused = signed(None).err().map(|HttpError(e)| e);
+        assert_eq!(
+            refused.as_ref().map(|e| (e.code(), e.message())),
+            Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
+    }
 }

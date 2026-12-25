@@ -19,6 +19,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         Class::NotInSuite("the installation's audit records: no organization's object"),
     ),
     (
+        "/api/v1/w/{ws}/failure-causes",
+        Class::NotServed(
+            "records, the failure causes by week (platformd's `mount_rule_coverage`): this suite does not mount it yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/queries",
         Class::NotServed(
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",

@@ -25,6 +25,8 @@
 //!
 //! OP-1 piece 5 so far: [`alerts`], the alert rules a workspace admin writes.
 //!
+//! FD-2: [`rule_coverage`], how many failures a week the diagnosis rules explained.
+//!
 //! LI-1a: [`lineage`], the sink that stores what a run read and wrote, and what a workspace's lineage covers.
 //! LI-1d: [`system_lineage`], the stored events as rows of `system.lineage.tables`.
 //! LI-1e: [`view_lineage`], what the views read, and whether that is known.
@@ -46,6 +48,7 @@ mod job;
 pub mod late;
 pub mod lineage;
 pub mod queries;
+pub mod rule_coverage;
 pub mod serve;
 pub mod split;
 pub mod system_lineage;
@@ -54,13 +57,14 @@ pub mod write;
 
 use krishiv_platform_api::RouteEntry;
 
-/// The module's route entries, which `platformd` adds to the frame's: the query history API's, the audit search's, then
-/// ingest's.
+/// The module's route entries, which `platformd` adds to the frame's: the query history API's, the audit search's,
+/// ingest's, the alert rules', then the failure causes'.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = queries::query_entries();
     entries.extend(audit::audit_entries());
     entries.extend(ingest::ingest_entries());
     entries.extend(alert_routes::alert_rule_entries());
+    entries.extend(rule_coverage::rule_coverage_entries());
     entries
 }

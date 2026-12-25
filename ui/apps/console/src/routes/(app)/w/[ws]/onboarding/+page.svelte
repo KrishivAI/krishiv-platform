@@ -116,7 +116,8 @@
 
 {#snippet copyable(text: string, label: string)}
   <div class="ob-copy">
-    <pre class="k-code">{text}</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="k-code" tabindex="0" role="region" aria-label={label}>{text}</pre>
     <button class="k-btn k-btn--sm" onclick={() => copy(text)} aria-label={`${st.copy()}: ${label}`}>
       <Icon name={copied === text ? "check" : "copy"} small />{copied === text ? st.copied() : st.copy()}
     </button>

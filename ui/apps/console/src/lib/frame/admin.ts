@@ -5,7 +5,7 @@
 // `session.ts`, so a workspace page does not load it (U5's 90 KB).
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/admin.ts";
-import { keys } from "#lib/query.ts";
+import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { MenuEntry } from "./menu";
 
 /** The Admin area's menu (open edition): only entries whose page this console build has. The frame draws a divider

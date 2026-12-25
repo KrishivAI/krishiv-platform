@@ -135,8 +135,8 @@ pub enum Children {
     Only {
         /// The ids the caller holds a row on, itself or through a tag, sorted, each once.
         ids: Vec<String>,
-        /// The caller.
-        owner: Uuid,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
     },
     /// No child: the caller is not active, or does not hold `USE` on every node above.
     None,
@@ -178,7 +178,8 @@ impl Read {
         ids.dedup();
         Children::Only {
             ids,
-            owner: self.subject.id,
+            // What an agent owns gives it nothing (rule 8), so those rows are not read.
+            owner: (!self.subject.agent).then_some(self.subject.id),
         }
     }
 

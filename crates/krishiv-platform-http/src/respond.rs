@@ -526,7 +526,6 @@ async fn framed(
                         ErrorCode::Unavailable,
                         "The request took longer than the server allows.",
                     )
-                    .with_hint("Retry later.")
                     .with_cause(
                         Cause::new("the request deadline of ")
                             .duration(deadline)
@@ -702,20 +701,24 @@ fn for_status(status: StatusCode) -> ApiError {
         StatusCode::NOT_FOUND => ApiError::not_found(),
         StatusCode::METHOD_NOT_ALLOWED => ApiError::method_not_allowed(),
         StatusCode::PAYLOAD_TOO_LARGE => ApiError::payload_too_large(),
-        StatusCode::UNAUTHORIZED => ApiError::new(
-            ErrorCode::Unauthenticated,
-            "The request has no valid credential.",
+        StatusCode::UNAUTHORIZED => {
+            ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue.")
+        }
+        StatusCode::FORBIDDEN => ApiError::new(
+            ErrorCode::PermissionDenied,
+            "You do not have access to do this. Ask your admin.",
         ),
-        StatusCode::FORBIDDEN => {
-            ApiError::new(ErrorCode::PermissionDenied, "The caller may not do this.")
-        }
-        StatusCode::TOO_MANY_REQUESTS => {
-            ApiError::new(ErrorCode::RateLimited, "Too many requests.")
-        }
+        StatusCode::TOO_MANY_REQUESTS => ApiError::new(
+            ErrorCode::RateLimited,
+            "Too many requests. Wait a moment, then try again.",
+        ),
         s if s.is_client_error() => {
             ApiError::new(ErrorCode::InvalidRequest, "The request is not valid.")
         }
-        _ => ApiError::new(ErrorCode::Internal, "The server failed to answer."),
+        _ => ApiError::new(
+            ErrorCode::Internal,
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+        ),
     }
 }
 
@@ -742,7 +745,7 @@ fn origin_refusal(
     } else {
         Some(ApiError::new(
             ErrorCode::PermissionDenied,
-            "A browser session's change must come from the console.",
+            "Open Krishiv in your browser and make this change there.",
         ))
     }
 }

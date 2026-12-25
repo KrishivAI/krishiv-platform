@@ -557,7 +557,10 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
 
 /// The answer to a request whose session ended while it ran: as to one with no session.
 fn session_ended() -> HttpError {
-    HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+    HttpError(ApiError::new(
+        ErrorCode::Unauthenticated,
+        "Sign in to continue.",
+    ))
 }
 
 /// The answer of a [`PasskeyError`].
@@ -583,14 +586,14 @@ fn refusal(error: PasskeyError) -> HttpError {
         PasskeyError::Malformed(problem) => field(
             "credential",
             problem,
-            "The authenticator's answer is malformed.",
+            "Your device's answer could not be read. Start again.",
         ),
         PasskeyError::Refused(cause) => HttpError(
             ApiError::new(ErrorCode::InvalidRequest, "The passkey was refused.")
                 .with_class(PASSKEY_REFUSED, None)
                 .with_cause(Cause::new("the passkey was refused: ").cause(&cause)),
         ),
-        PasskeyError::Name(problem) => field("name", problem, "The name is refused."),
+        PasskeyError::Name(problem) => field("name", problem, "The name is not accepted."),
         PasskeyError::AlreadyRegistered => HttpError(
             ApiError::new(ErrorCode::Conflict, "This passkey is already registered.")
                 .with_class(PASSKEY_EXISTS, None),
@@ -609,4 +612,18 @@ pub(crate) fn append_cookie(response: &mut Response, cookie: &str) -> Result<(),
         HeaderValue::from_str(cookie).map_err(|_| internal("a cookie is not a header value"))?;
     response.headers_mut().append(SET_COOKIE, value);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_passkey_name_is_a_name_problem() {
+        let HttpError(refused) = refusal(PasskeyError::Name("is empty".to_owned()));
+        assert_eq!(
+            (refused.code(), refused.message()),
+            (ErrorCode::InvalidRequest, "The name is not accepted.")
+        );
+    }
 }

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Notices: what a person is told of a change that concerns them (`api.md` section 3, `GET /api/v1/me/notices`).
 //!
-//! The module that makes a change calls [`write`] in the change's transaction, so a notice exists if and only if
+//! The module that makes a change calls [`write()`] in the change's transaction, so a notice exists if and only if
 //! the change committed. Each notice also appends a `notice.created` event of its own ([`EVENT_SUBJECT`]), for the
 //! person's stream `/me/events`.
 //!
