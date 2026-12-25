@@ -420,6 +420,8 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* A button's line is as high as its text size, which cuts the letters' tails. */
+  line-height: 22px;
 }
 .k-nav-ws .k-dd {
   width: 100%;
