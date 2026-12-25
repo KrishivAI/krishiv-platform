@@ -27,6 +27,7 @@ import {
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
+  CAPABILITIES_CREATE_JOB,
   COMPARE_PAGE,
   CRM,
   DROPPED_PAGE,
@@ -316,7 +317,12 @@ const PAGES: {
       ...TABLE_HISTORY,
     },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
+  {
+    path: "/w/acme/jobs",
+    ready: "Jobs",
+    controls: 23,
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB } },
+  },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",

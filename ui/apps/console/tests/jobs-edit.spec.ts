@@ -4,13 +4,14 @@
 // test "create a two-task job with a daily schedule; the next-five-times preview matches the time zone", the
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
-import { DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: JOBS },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
     ...overrides,
   });
   await page.goto(path);

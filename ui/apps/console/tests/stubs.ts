@@ -1760,6 +1760,12 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
+/** The capabilities of a caller who may create a job: the Jobs page shows "New job". */
+export const CAPABILITIES_CREATE_JOB = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, job: ["CREATE"] },
+};
+
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 
 /** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */

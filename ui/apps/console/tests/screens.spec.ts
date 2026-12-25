@@ -17,6 +17,7 @@ import {
   ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
+  CAPABILITIES_CREATE_JOB,
   COMPARE_PAGE,
   DROPPED_PAGE,
   EXTERNAL,
@@ -258,7 +259,13 @@ const PAGES: Screen[] = [
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
+  {
+    name: "jobs",
+    path: "/w/acme/jobs",
+    ready: "Jobs",
+    at: NOW,
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB } },
+  },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
   {

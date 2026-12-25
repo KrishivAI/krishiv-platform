@@ -30,6 +30,7 @@
   "samplePresent": "The sample data is already loaded in samples.tpch.",
   "sampleQuery": "Run the sample query in the SQL editor:",
   "sampleRetry": "Load again",
+  "sampleNoRight": "Loading the sample data needs the right to create a catalog. Ask a workspace admin.",
   "ownData": "Connect your own data",
   "ownDataNoRight": "Connecting your own data needs the right to create a connection. Ask a workspace admin.",
   "ownDataNote": "Set up the connection yourself, never through your agent. Tell your agent the table's name afterwards.",

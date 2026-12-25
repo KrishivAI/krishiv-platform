@@ -460,15 +460,41 @@ async fn the_row_cap_cuts_the_result_and_stops_the_statement() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_cut_result_of_a_statement_that_had_ended_is_recorded_as_succeeded() -> TestResult {
-    let w = World::serving("mcp3", vec![PageRead::Page(page(0, 2, None))]).await?;
-    w.engine.script().cancel = Some(CancelAnswer::AlreadyEnded);
-    let rows = w
-        .run(w.statement(1, 1_000, AMPLE))
-        .await
-        .map_err(|e| format!("{e:?}"))?;
-    assert!(rows.more);
-    assert_eq!(w.closed().await?.0, "succeeded");
+async fn a_cut_result_of_a_statement_that_had_ended_is_recorded_as_the_engine_says() -> TestResult {
+    for (label, progress, state, class) in [
+        (
+            "mcp3a",
+            Some(Progress::Succeeded { row_count: None }),
+            "succeeded",
+            None,
+        ),
+        (
+            "mcp3b",
+            Some(Progress::Failed(failure("DIVIDE_BY_ZERO"))),
+            "failed",
+            Some("DIVIDE_BY_ZERO"),
+        ),
+        ("mcp3c", Some(Progress::Cancelled), "cancelled", None),
+        // Neither an answer that says no end nor a missing one is a success.
+        (
+            "mcp3d",
+            Some(Progress::Running),
+            "failed",
+            Some(OUTCOME_UNKNOWN),
+        ),
+        ("mcp3e", None, "failed", Some(OUTCOME_UNKNOWN)),
+    ] {
+        let w = World::serving(label, vec![PageRead::Page(page(0, 2, None))]).await?;
+        w.engine.script().cancel = Some(CancelAnswer::AlreadyEnded);
+        w.engine.script().progress = progress;
+        let rows = w
+            .run(w.statement(1, 1_000, AMPLE))
+            .await
+            .map_err(|e| format!("{label}: {e:?}"))?;
+        assert!(rows.more, "{label}");
+        let (was, said, _) = w.closed().await?;
+        assert_eq!((was.as_str(), said.as_deref()), (state, class), "{label}");
+    }
     Ok(())
 }
 

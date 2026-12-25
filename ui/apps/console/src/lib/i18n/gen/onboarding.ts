@@ -37,6 +37,7 @@ export const sampleUnknown = (): string => msg("onboarding", "sampleUnknown", "C
 export const samplePresent = (): string => msg("onboarding", "samplePresent", "The sample data is already loaded in samples.tpch.");
 export const sampleQuery = (): string => msg("onboarding", "sampleQuery", "Run the sample query in the SQL editor:");
 export const sampleRetry = (): string => msg("onboarding", "sampleRetry", "Load again");
+export const sampleNoRight = (): string => msg("onboarding", "sampleNoRight", "Loading the sample data needs the right to create a catalog. Ask a workspace admin.");
 export const ownData = (): string => msg("onboarding", "ownData", "Connect your own data");
 export const ownDataNoRight = (): string => msg("onboarding", "ownDataNoRight", "Connecting your own data needs the right to create a connection. Ask a workspace admin.");
 export const ownDataNote = (): string => msg("onboarding", "ownDataNote", "Set up the connection yourself, never through your agent. Tell your agent the table's name afterwards.");

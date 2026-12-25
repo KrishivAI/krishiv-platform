@@ -44,6 +44,9 @@ export const capabilitiesOf = ({ verbs, pages, monitor }: components["schemas"][
   ...(monitor && { monitor }),
 });
 
+/** Whether the caller may load the sample data, which makes a catalog. Only a report that says no hides the button. */
+export const sampleRefused = (caps: Capabilities | undefined): boolean => caps?.refused.includes("catalog") ?? false;
+
 export const capabilitiesQuery = (ws: string) => ({
   queryKey: keys.capabilities(ws),
   queryFn: async () =>

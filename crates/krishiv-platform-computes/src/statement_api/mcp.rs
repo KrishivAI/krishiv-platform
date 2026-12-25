@@ -31,6 +31,7 @@ use super::engine::{
     ActAs, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
     Submission, Submitted, Target,
 };
+use super::housekeeping::end_of;
 use super::read::release;
 use super::run::{gate_error, refusal_message};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
@@ -664,16 +665,31 @@ impl Work {
     async fn close(&self, target: &Target, stopped: Stopped) {
         let end = match stopped {
             Stopped::Ended(end) => Some(end),
-            Stopped::Running => self.cancel(target).await.map(|answer| match answer {
-                CancelAnswer::AlreadyEnded => End::Succeeded,
-                CancelAnswer::Cancelled | CancelAnswer::Unknown => End::Cancelled,
-            }),
+            Stopped::Running => match self.cancel(target).await {
+                Some(CancelAnswer::AlreadyEnded) => Some(self.ended_before_cancel(target).await),
+                Some(CancelAnswer::Cancelled | CancelAnswer::Unknown) => Some(End::Cancelled),
+                None => None,
+            },
             Stopped::Unknown => self.cancel(target).await.map(|_| outcome_unknown()),
         };
         if let Some(end) = end {
             self.finish(&end).await;
         }
         release(&self.api, target).await;
+    }
+
+    /// How a statement ended that the cancel came too late for. The cancel's answer does not say, so the engine is
+    /// asked; without a clear answer the outcome is unknown, never a guessed success.
+    async fn ended_before_cancel(&self, target: &Target) -> End {
+        timeout(
+            CANCEL_CALL,
+            self.api.engine.progress(target, Duration::ZERO),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .and_then(end_of)
+        .unwrap_or_else(outcome_unknown)
     }
 
     async fn cancel(&self, target: &Target) -> Option<CancelAnswer> {
