@@ -1,0 +1,1 @@
+- Added: a new workspace gets its default catalogs (its own, `users`, `admin` and `system`); workspaces that exist already get them after the upgrade. A catalog that already has one of these names is left as it is, and that default is not made.

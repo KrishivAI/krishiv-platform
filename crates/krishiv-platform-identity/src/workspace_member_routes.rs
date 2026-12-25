@@ -367,6 +367,11 @@ async fn add(
         .await
         .map_err(|e| store_failure(&e))?
         .map_err(|refused| refusal(&refused))?;
+        if let Some(step) = api.member_step() {
+            step.joined(tx, caller.org_id, workspace, principal)
+                .await
+                .map_err(HttpError)?;
+        }
         context
             .record_in_workspace(tx, &MEMBER_ADD, object(&added.id), &[])
             .await?;

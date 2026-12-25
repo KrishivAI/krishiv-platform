@@ -2362,8 +2362,20 @@ async fn signed_urls_name_the_public_address_and_one_object() {
             .is_err()
     );
 
+    assert!(
+        StaticBackend::new(store(&script))
+            .gives_read_urls(&key)
+            .is_ok()
+    );
+    assert!(sts_backend_on(store(&script)).gives_read_urls(&key).is_ok());
+    assert!(script.sent().is_empty());
+
     // With no public address there is no URL at all, not one for the store's own address.
     let backend = StaticBackend::new(store(&script).without_public_endpoint());
+    assert!(matches!(
+        backend.gives_read_urls(&key),
+        Err(StorageError::NoPublicAddress { .. })
+    ));
     assert!(matches!(
         backend.read_url(&read, &key, "a", 900).await,
         Err(StorageError::NoPublicAddress { .. })
@@ -2386,6 +2398,10 @@ async fn signed_urls_name_the_public_address_and_one_object() {
         Kept::default(),
     )
     .unwrap();
+    assert!(matches!(
+        backend.gives_read_urls(&key),
+        Err(StorageError::NoPublicAddress { .. })
+    ));
     assert!(matches!(
         backend.read_url(&read, &key, "a", 900).await,
         Err(StorageError::NoPublicAddress { .. })

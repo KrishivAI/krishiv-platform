@@ -34,6 +34,8 @@ use tower::ServiceExt;
 use uuid::Uuid;
 
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 mod loads;
 mod records;
 
@@ -817,7 +819,11 @@ fn app(v: &Vol, f: &Folder, verb: &'static str) -> Result<Router, Box<dyn Error>
             org_id: v.org,
             principal_id: v.person,
         }));
-    let files = Files::new(v.db.store.clone(), Arc::new(f.backend.clone()));
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(f.backend.clone()),
+        Arc::new(holds::HoldsAll),
+    );
     Ok(mount_files(router, &files)?.finish((), FrameConfig::default())?)
 }
 

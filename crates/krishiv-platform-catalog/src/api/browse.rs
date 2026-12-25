@@ -52,7 +52,7 @@ use super::trash_gate::{Children, Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
     CatalogCreate, CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch,
-    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, dotted,
+    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, VolumeCreate, dotted,
 };
 use super::{columns, routes};
 use crate::Name;
@@ -1420,6 +1420,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::SCHEMA_CREATE,
         &routes::SCHEMA_PATCH,
         &routes::SCHEMA_DELETE,
+        &routes::VOLUME_CREATE,
         &routes::OBJECT_DELETE,
         &routes::OBJECT_RENAME,
     ]
@@ -1730,6 +1731,7 @@ where
         )?;
     }
     let (catalog, create, rename) = (browse.clone(), browse.clone(), browse.clone());
+    let volume = browse.clone();
     router
         .mount(
             &routes::CATALOG_CREATE,
@@ -1779,6 +1781,33 @@ where
                     };
                     let done = create.create_schema(&write, body).await;
                     create
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::VOLUME_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<VolumeCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::VOLUME_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = volume.create_volume(&write, body).await;
+                    volume
                         .answered(done, &caller, workspace, id, &recorder)
                         .await
                 })

@@ -28,7 +28,7 @@ use super::xml;
 use super::{
     AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyCut, KeyGrant, KeyMode, KeyRecorder,
     KeyRequest, ObjectEntry, ObjectStat, Prefix, RecordError, StorageBackend, StorageError,
-    VendedKey, WRITE_TIMEOUT, check_caller, check_put_new,
+    VendedKey, VersionCursor, VersionPage, WRITE_TIMEOUT, check_caller, check_put_new,
 };
 
 /// A cached key is handed again only while more than this much of it remains.
@@ -476,6 +476,14 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         self.store.list(prefix).await
     }
 
+    async fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> Result<VersionPage, StorageError> {
+        self.store.list_versions(prefix, after).await
+    }
+
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
         self.store.read(key, max).await
     }
@@ -543,6 +551,10 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         self.store.gives_urls(key)?;
         let vended = upload_key(self, request, key).await?;
         self.store.upload_start(&vended, key).await
+    }
+
+    fn gives_read_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.store.gives_urls(key)
     }
 
     async fn read_url(

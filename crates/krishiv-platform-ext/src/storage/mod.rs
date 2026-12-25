@@ -118,6 +118,36 @@ pub struct ObjectEntry {
     pub size: u64,
 }
 
+/// One object version of a versioned bucket, found by [`StorageBackend::list_versions`]. Delete markers are
+/// not listed: they hold no bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectVersion {
+    /// The object's key under the root.
+    pub key: String,
+    /// Its store version id (`null` for an object written before the bucket kept versions).
+    pub version_id: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Whether it is the key's current object.
+    pub latest: bool,
+}
+
+/// One page of a version listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionPage {
+    /// The versions of this page.
+    pub versions: Vec<ObjectVersion>,
+    /// Where the next page starts; `None` on the last one, so a listing that reached it was whole.
+    pub next: Option<VersionCursor>,
+}
+
+/// Where a version listing continues; only [`StorageBackend::list_versions`] makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionCursor {
+    pub(crate) key_marker: String,
+    pub(crate) version_id_marker: Option<String>,
+}
+
 /// What [`StorageBackend::stat`] finds at one exact key (reads (i) and (ii)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectStat {
@@ -136,6 +166,9 @@ pub struct ObjectStat {
     pub metadata: Vec<(String, String)>,
 }
 
+/// What a store without URLs of its own refuses.
+const NO_READ_URL: &str = "a read URL (the store has no HTTP endpoint)";
+
 /// A store under the platform's storage root. The catalog calls it after its access check; content never passes
 /// through it except the bounded cases of (server-side copies stay inside the store).
 pub trait StorageBackend: Send + Sync {
@@ -153,6 +186,22 @@ pub trait StorageBackend: Send + Sync {
         &self,
         prefix: &Prefix,
     ) -> impl Future<Output = Result<Vec<ObjectEntry>, StorageError>> + Send;
+
+    /// One page of the object versions under `prefix`, with the backend's own key; `after` is the last page's
+    /// [`VersionPage::next`]. [`StorageError::Unsupported`] on a store that keeps no versions, this default's
+    /// answer.
+    fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> impl Future<Output = Result<VersionPage, StorageError>> + Send {
+        let _ = after;
+        let refused = StorageError::Unsupported {
+            what: "a version listing (the store keeps no versions)",
+            key: prefix.to_string(),
+        };
+        async move { Err(refused) }
+    }
 
     /// Reads the whole object at one exact key, at most `max` bytes of it, with the backend's own key.
     /// [`StorageError::NotFound`] when it is not there, [`StorageError::TooLargeToRead`] when it is larger;
@@ -281,6 +330,20 @@ pub trait StorageBackend: Send + Sync {
         expires_secs: u32,
     ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send;
 
+    /// Whether [`StorageBackend::read_url`] can give a URL for `key` at all, without cutting a key or sending a request:
+    /// for a caller with something to wait for before it asks for the URL. `Ok` does not promise a URL:
+    /// [`StorageBackend::read_url`] may still refuse the key. A backend that overrides one of the two overrides both.
+    ///
+    /// # Errors
+    /// [`StorageError::Unsupported`] on a store with no URL of its own, this default's answer;
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`].
+    fn gives_read_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        Err(StorageError::Unsupported {
+            what: NO_READ_URL,
+            key: key.to_string(),
+        })
+    }
+
     /// A pre-signed URL that reads the object at the exact key `key` as a download named `file_name`, signed with a
     /// key cut for `request` (mode `read` on `key` alone) and valid `expires_secs` (at most [`MAX_PART_URL_SECS`]).
     /// The object is not looked for: a key with nothing at it answers the URL's reader `404`.
@@ -296,7 +359,7 @@ pub trait StorageBackend: Send + Sync {
         let _ = (file_name, expires_secs);
         let answer = check_read_url(request, key).and_then(|()| {
             Err(StorageError::Unsupported {
-                what: "a read URL (the store has no HTTP endpoint)",
+                what: NO_READ_URL,
                 key: key.to_string(),
             })
         });

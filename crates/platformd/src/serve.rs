@@ -1547,6 +1547,8 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
             let stop_relay = at(staged.clone(), 1);
+            let backfills =
+                crate::catalog_wiring::backfills(self.store.clone(), at(staged.clone(), 1));
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
@@ -1566,7 +1568,7 @@ impl Started {
                     Ok(Pass::Lost { .. }) => log("outbox_relay_lease_lost", table.name()),
                     Ok(Pass::Standby | Pass::Stamped { .. }) => {}
                 });
-                tokio::join!(passes, copying, relaying);
+                tokio::join!(passes, copying, relaying, backfills);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

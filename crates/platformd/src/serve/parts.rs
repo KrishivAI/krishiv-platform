@@ -108,6 +108,7 @@ pub(super) fn auth_api(
             .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
+    let auth = crate::catalog_wiring::wire(auth);
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {

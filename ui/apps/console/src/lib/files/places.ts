@@ -78,10 +78,23 @@ export async function walk(read: Reader, from: Cursor = START, budget = WALK_REQ
   return done ? { volumes } : { volumes, next: { cats, more, schemas } };
 }
 
-/** The volumes of the pages read so far, each once, by full name. */
-export function placesOf(pages: readonly Places[]): CatalogObject[] {
+/** The caller's own volume by the name every person may use for it: the server reads `me` as their personal schema. */
+export const MY_FILES = "me.files";
+
+export type Place = Pick<CatalogObject, "id" | "full_name"> & { mine: boolean };
+
+/**
+ * The person's own volume, then the volumes of the pages read so far by full name, each once. `mine` comes from the
+ * lookup of `MY_FILES` and never from a name: an admin's list holds other people's personal volumes too.
+ */
+export function placesOf(pages: readonly Places[], mine?: Pick<Place, "id" | "full_name">): Place[] {
   const byId = new Map(pages.flatMap((p) => p.volumes).map((v) => [v.id, v]));
-  return [...byId.values()].sort((a, b) => a.full_name.localeCompare(b.full_name));
+  if (mine) byId.delete(mine.id);
+  const rest = [...byId.values()].sort((a, b) => a.full_name.localeCompare(b.full_name));
+  return [
+    ...(mine ? [{ id: mine.id, full_name: mine.full_name, mine: true }] : []),
+    ...rest.map(({ id, full_name }) => ({ id, full_name, mine: false })),
+  ];
 }
 
 const reader = (ws: string): Reader => {

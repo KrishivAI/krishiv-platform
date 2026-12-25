@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! The upload routes of the files API (DI-1 C3), over [`crate::volumes::uploads`]:
 //! `files:upload` (`201`, one pre-signed URL per declared part), `files:complete` (`200`, the file),
-//! `files:abort` (`204`) and `GET .../uploads/{handle}` (an open upload's stored parts, and URLs for the rest). Each needs `write` on the volume; an upload's later calls must be its own principal's.
+//! `files:abort` (`204`) and `GET .../uploads/{handle}` (an open upload's stored parts, and URLs for the rest). Each needs `write` on the volume, or on a folder
+//! that holds the upload's path (`404` for a path the caller does not read, `403` for one it only reads); an upload's
+//! later calls must be its own principal's.
 //!
 //! **`Idempotency-Key`.** `:complete` and `:abort` store their answer in the transaction that commits or ends the
 //! handle, so a repeated request answers the same. **`files:upload` stores none:** its answer holds URLs that let
@@ -270,6 +272,22 @@ impl<B: StorageBackend> Files<B> {
         Ok((uploader, file))
     }
 
+    /// The gate admits a writer of any folder, so the call's own path is asked here. A path the caller does not read
+    /// is absent.
+    async fn writes(&self, call: &Call, path: &str) -> Result<(), ApiError> {
+        let (ws, vol) = (call.workspace_id, call.volume_id);
+        if self.holds_at(&call.caller, "write", ws, vol, path).await? {
+            return Ok(());
+        }
+        if self.holds_at(&call.caller, "read", ws, vol, path).await? {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "You may not write this path.",
+            ));
+        }
+        Err(ApiError::not_found())
+    }
+
     /// [`Self::opening`] for a call that names its upload's handle.
     async fn upload(
         &self,
@@ -278,6 +296,17 @@ impl<B: StorageBackend> Files<B> {
     ) -> Result<(Uploader, Target), ApiError> {
         let (kind, file) = self.opening(call, Some(handle)).await?;
         let file = file.ok_or_else(ApiError::not_found)?;
+        let mut tx = self
+            .store
+            .workspace(call.caller.org_id, call.workspace_id)
+            .await
+            .map_err(failed)?;
+        let path = uploads::path_of_upload(&mut tx, call.volume_id, file)
+            .await
+            .map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
+        self.writes(call, &path.ok_or_else(ApiError::not_found)?)
+            .await?;
         Ok((kind, call.target(file, handle.as_uuid())))
     }
 
@@ -326,6 +355,7 @@ impl<B: StorageBackend> Files<B> {
     ) -> Result<Response, ApiError> {
         let plan = body.plan().map_err(|e| plan_refusal(&e))?;
         let (kind, _) = self.opening(call, None).await?;
+        self.writes(call, path.as_str()).await?;
         let asker = call.asker(kind);
         let start = Start {
             volume_id: call.volume_id,

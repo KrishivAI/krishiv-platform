@@ -18,10 +18,12 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_catalog::api::routes::CATALOGS),
     ),
     ("sql", Some(&krishiv_platform_computes::statement_api::RUN)),
-    // The server creating volumes: until then no install has a volume to show. The page is written, at
-    // `files/[...volume]`, where the test below does not look, so the change that lets a server create volumes opens
-    // this entry and the console's (`WORKSPACE_PAGES`) itself.
-    ("files", None),
+    // The page lists volumes through the catalog's routes. The Files list route is one volume's, so it admits nobody
+    // when asked without a volume.
+    (
+        "files",
+        Some(&krishiv_platform_catalog::api::routes::CATALOGS),
+    ),
     (
         "dashboards",
         Some(&krishiv_platform_dashboards::routes::dashboards::LIST),
@@ -83,11 +85,7 @@ mod tests {
     use super::PAGES;
 
     /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
-    const CLOSED_ROUTES: &[(&str, &str)] = &[
-        ("files", "/volumes/{vol}/files"),
-        ("jobs", "/jobs"),
-        ("pipelines", "/pipelines"),
-    ];
+    const CLOSED_ROUTES: &[(&str, &str)] = &[("jobs", "/jobs"), ("pipelines", "/pipelines")];
 
     /// Whether `path` is `/api/v1/w/{ws}` + `under`, or lies below it.
     fn is_under(path: &str, under: &str) -> bool {

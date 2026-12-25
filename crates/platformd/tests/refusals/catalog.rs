@@ -30,6 +30,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_external_location", [400, 400, 404, 201]),
     ("create_schema", [404, 403, 404, 201]),
     ("create_storage_credential", [403, 403, 404, 201]),
+    ("create_volume", [404, 404, 404, 201]),
     ("delete_connection", [404, 404, 404, 404]),
     ("delete_context_item", [403, 403, 404, 404]),
     ("delete_external_location", [404, 404, 404, 404]),
@@ -194,7 +195,7 @@ fn query(_: &World, operation: &str) -> Option<String> {
 fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
         "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
-        "create_catalog" | "create_schema" => json!({"name": "walked"}),
+        "create_catalog" | "create_schema" | "create_volume" => json!({"name": "walked"}),
         "rename_object" => json!({"name": "walked"}),
         "create_branch" => json!({"name": "walk", "scope": "workspace"}),
         "create_context_item" | "update_context_item" => json!({

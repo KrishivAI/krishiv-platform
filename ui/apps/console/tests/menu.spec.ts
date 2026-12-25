@@ -33,6 +33,7 @@ test("the menu holds its groups, and says how many requests wait", async ({ page
     "Catalog",
     "SQL",
     "Dashboards",
+    "Files",
     "Activity",
     "Computes",
     "Access 2",

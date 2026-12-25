@@ -26,6 +26,8 @@ use axum::http::header::{SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::catalog_names::{CatalogNames, WorkspaceMade};
+use krishiv_platform_api::member_step::MemberStep;
 use krishiv_platform_api::workspace_admin::WorkspaceAdmin;
 use krishiv_platform_api::{ApiJson, ApiRouter, Audit, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::clock::{Clock, SystemClock};
@@ -87,10 +89,12 @@ pub struct AuthApi {
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
+    catalog: Option<Arc<dyn CatalogNames>>,
     mcp_signer: McpSigner,
     compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
     statement_tokens: Option<(Arc<dyn StatementCompute>, SignerSlot)>,
     workspace_admin: Option<Arc<dyn WorkspaceAdmin>>,
+    member_step: Option<Arc<dyn MemberStep>>,
     owned: Arc<Vec<OwnedKind>>,
 }
 
@@ -115,10 +119,12 @@ impl AuthApi {
             clock: Arc::new(SystemClock),
             passkeys: None,
             setup_compute: None,
+            catalog: None,
             mcp_signer: McpSigner::default(),
             compute_tokens: None,
             statement_tokens: None,
             workspace_admin: None,
+            member_step: None,
             owned: Arc::new(Vec::new()),
         }
     }
@@ -128,6 +134,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_setup_compute(mut self, maker: Arc<dyn SetupCompute>) -> Self {
         self.setup_compute = Some(maker);
+        self
+    }
+
+    /// The same state with the catalog, which gives the workspace setup makes its default catalogs; without one,
+    /// it gets none here.
+    #[must_use]
+    pub fn with_catalog(mut self, catalog: Arc<dyn CatalogNames>) -> Self {
+        self.catalog = Some(catalog);
         self
     }
 
@@ -162,6 +176,19 @@ impl AuthApi {
     /// The decision of [`Self::with_workspace_admin`].
     pub(crate) fn workspace_admin(&self) -> Option<&Arc<dyn WorkspaceAdmin>> {
         self.workspace_admin.as_ref()
+    }
+
+    /// The same state with what a workspace member gets in the transaction that adds them ([`MemberStep`]); without
+    /// one, an add makes the membership alone.
+    #[must_use]
+    pub fn with_member_step(mut self, step: Arc<dyn MemberStep>) -> Self {
+        self.member_step = Some(step);
+        self
+    }
+
+    /// The step of [`Self::with_member_step`].
+    pub(crate) fn member_step(&self) -> Option<&Arc<dyn MemberStep>> {
+        self.member_step.as_ref()
     }
 
     /// The same state with the kinds of object a principal owns, as the modules register them
@@ -495,6 +522,17 @@ async fn setup(
         .await
         .map_err(setup_refusal)?;
     let mut tx = redeemed.tx;
+    if let (Redemption::Setup, Some(workspace_id), Some(catalog)) =
+        (redeemed.kind, redeemed.workspace_id, &api.catalog)
+    {
+        let made = WorkspaceMade {
+            org_id: redeemed.org_id,
+            workspace_id,
+            name: setup::DEFAULT_WORKSPACE,
+            owner_id: redeemed.principal_id,
+        };
+        catalog.made(&mut tx, made).await.map_err(HttpError)?;
+    }
     if let (Redemption::Setup, Some(workspace_id), Some(maker)) =
         (redeemed.kind, redeemed.workspace_id, &api.setup_compute)
     {

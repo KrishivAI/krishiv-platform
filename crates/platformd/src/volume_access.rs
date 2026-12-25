@@ -16,6 +16,11 @@
 //! the volume (hidden otherwise). A volume that is hidden, in the trash or under a
 //! dropped catalog or schema has no path: the route answers `404`, as it does for a volume the caller does not see.
 //!
+//! **A folder grant** (`volume_path`, object `<volume>/<prefix>/`) reaches the files under the prefix, on the
+//! routes whose URL names the file, the listing of a prefix inside the folder and the uploads under it: the gate
+//! admits a reader (a writer, for uploads) of any folder, and the handler asks about the path ([`HoldsCheck`]). Another route that names no file is
+//! decided on the volume alone, and so is a move: its destination is in the body.
+//!
 //! **No decision is kept.** A kept decision must be dropped on the outbox event of a revoke or of a team member's
 //! removal, and nothing here reads the outbox for it yet. With a time to live of zero every request reads the grants
 //! as they are, and a removed team member loses a volume with the removal, not seconds later.
@@ -28,12 +33,17 @@ use krishiv_platform_access::check::{
     BODY_OBJECT, DecisionCheck, Resolve, ResolveFuture, workspace_node,
 };
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_access::decision::{Kind, Node};
-use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
-use krishiv_platform_catalog::volumes::files::{VolumeAt, volume_at};
+use krishiv_platform_catalog::volumes::files::{VolumeAt, granted_folders, volume_at};
+use krishiv_platform_catalog::volumes::move_route::MOVE_FILE;
+use krishiv_platform_catalog::volumes::route::LIST_FILES;
+use krishiv_platform_catalog::volumes::upload_route::{
+    ABORT_UPLOAD, COMPLETE_UPLOAD, GET_UPLOAD, START_UPLOAD,
+};
 use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{PlatformId as _, VolumeId};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use uuid::Uuid;
 
 use crate::connection_access::ConnectionResolver;
@@ -54,6 +64,7 @@ const LOCATION: &str = "external_location";
 /// The access check of the public router (see the module documentation).
 #[derive(Debug)]
 pub struct PublicCheck {
+    store: Store,
     objects: DecisionCheck,
     roles: RoleCheck,
 }
@@ -63,6 +74,7 @@ impl PublicCheck {
     #[must_use]
     pub fn new(store: &Store) -> Self {
         Self {
+            store: store.clone(),
             objects: volume_check(store)
                 .with(CONNECTION, Arc::new(ConnectionResolver))
                 .with(CREDENTIAL, Arc::new(CredentialResolver))
@@ -88,13 +100,124 @@ impl AccessCheck for PublicCheck {
         entry: &'static RouteEntry,
         params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
-        if [VOLUME, CONNECTION, CREDENTIAL, LOCATION, BODY_OBJECT].contains(&resource_kind) {
+        if resource_kind != VOLUME {
+            return if [CONNECTION, CREDENTIAL, LOCATION, BODY_OBJECT].contains(&resource_kind) {
+                self.objects
+                    .check(caller, verb, resource_kind, entry, params)
+            } else {
+                self.roles.check(caller, verb, resource_kind, entry, params)
+            };
+        }
+        if entry.path == LIST_FILES.path && verb == "read" {
+            return Box::pin(async move {
+                let params = self.folder_params(caller, verb, params).await?;
+                self.objects
+                    .check(caller, verb, resource_kind, entry, &params)
+                    .await
+            });
+        }
+        // An upload's path is in the body or behind its handle: the handler asks about it.
+        let uploads = [&START_UPLOAD, &COMPLETE_UPLOAD, &ABORT_UPLOAD, &GET_UPLOAD];
+        if uploads.iter().any(|upload| upload.path == entry.path) {
+            return Box::pin(async move {
+                let params = self.folder_params(caller, verb, params).await?;
+                self.objects
+                    .check(caller, verb, resource_kind, entry, &params)
+                    .await
+            });
+        }
+        // A move's destination is in the body, which no decision here sees, so no folder grant allows a move.
+        if entry.path != MOVE_FILE.path {
+            return self
+                .objects
+                .check(caller, verb, resource_kind, entry, params);
+        }
+        Box::pin(async move {
+            let volume_only: Vec<_> = params
+                .iter()
+                .filter(|(name, _)| name != "path")
+                .cloned()
+                .collect();
             self.objects
-                .check(caller, verb, resource_kind, entry, params)
+                .check(caller, verb, resource_kind, entry, &volume_only)
+                .await
+        })
+    }
+}
+
+impl HoldsCheck for PublicCheck {
+    fn holds<'a>(
+        &'a self,
+        caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        if resource_kind == VOLUME {
+            self.objects.holds(caller, verb, resource_kind, params)
         } else {
-            self.roles.check(caller, verb, resource_kind, entry, params)
+            self.roles.holds(caller, verb, resource_kind, params)
         }
     }
+}
+
+impl PublicCheck {
+    /// The parameters a listing or an upload call is decided on. A caller who holds `verb` on the volume is decided
+    /// on the volume. Another is decided on the first folder of the volume it holds it on, if there is one: the
+    /// handler then asks about the path. With none, the volume's decision refuses.
+    async fn folder_params(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        params: &[(String, String)],
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        let mut decided = params.to_vec();
+        if self.objects.holds(caller, verb, VOLUME, params).await? {
+            return Ok(decided);
+        }
+        for folder in folder_grants(&self.store, caller, verb, params).await? {
+            decided.push(("path".to_owned(), folder));
+            if self.objects.holds(caller, verb, VOLUME, &decided).await? {
+                return Ok(decided);
+            }
+            decided.pop();
+        }
+        Ok(decided)
+    }
+}
+
+/// The folders of the volume `{vol}` on which the caller or a team of the caller has a grant of `verb`
+/// ([`granted_folders`]).
+async fn folder_grants(
+    store: &Store,
+    caller: &Caller,
+    verb: &str,
+    params: &[(String, String)],
+) -> Result<Vec<String>, ApiError> {
+    let param = |wanted: &str| {
+        let found = params.iter().find(|(name, _)| name == wanted);
+        found.map(|(_, value)| value.as_str())
+    };
+    let workspace = param("ws").and_then(|v| v.parse::<WorkspaceId>().ok());
+    let volume = param("vol").and_then(|v| v.parse::<VolumeId>().ok());
+    let (Some(workspace), Some(volume)) = (workspace, volume) else {
+        return Ok(Vec::new());
+    };
+    let mut tx = store
+        .workspace(caller.org_id, workspace.as_uuid())
+        .await
+        .map_err(unanswered)?;
+    let (ws, vol) = (workspace.as_uuid(), volume.as_uuid());
+    let folders = granted_folders(&mut tx, ws, vol, caller.principal_id, verb)
+        .await
+        .map_err(|e| unanswered(StoreError::Database(e)))?;
+    tx.commit().await.map_err(unanswered)?;
+    Ok(folders)
+}
+
+/// The answer when the folder grants could not be read, without the store's text.
+fn unanswered(_: StoreError) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "The server failed to answer.")
 }
 
 /// The path of the volume a route names by `{vol}`.
@@ -122,7 +245,15 @@ impl Resolve for VolumeResolver {
                 .await
                 .map_err(StoreError::Database)?;
             tx.commit().await?;
-            Ok(found.map(|at| path(workspace, &at)))
+            // A file's route also names its folders, so a grant on one of them reaches the file.
+            let file = params.iter().find(|(name, _)| name == "path");
+            Ok(found.map(|at| {
+                let mut nodes = path(workspace, &at);
+                if let Some((_, file)) = file {
+                    nodes.extend(folder_nodes(&at.volume_id.to_string(), file));
+                }
+                nodes
+            }))
         })
     }
 }

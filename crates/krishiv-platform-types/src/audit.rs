@@ -540,7 +540,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "notebook_session.switch_compute",
         &["switch_notebook_compute"],
     ),
-    action("object.create", &[]),
+    action("object.create", &["create_volume"]),
     action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
     action("object.register", &[]),

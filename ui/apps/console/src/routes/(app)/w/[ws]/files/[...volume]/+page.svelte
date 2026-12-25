@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The Files page: `/w/{ws}/files`, the volumes the person may read, and `/w/{ws}/files/{cat}/{sch}/{volume}`, the
-     files of one (`?prefix=` is the open folder). The address holds names, as in Catalog. From 1,024 pixels the
-     volumes stand beside the files; below that each address shows one of the two. -->
+<!-- The Files page: `/w/{ws}/files`, the person's own volume ("My files") and the others they may read, and
+     `/w/{ws}/files/{cat}/{sch}/{volume}`, the files of one (`?prefix=` is the open folder). The address holds names,
+     as in Catalog. From 1,024 pixels the volumes stand beside the files; below that each address shows one of the
+     two. -->
 <script lang="ts">
   import { MediaQuery } from "svelte/reactivity";
   import { page } from "$app/state";
@@ -11,7 +12,7 @@
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { objectQuery } from "#lib/catalog/queries.ts";
-  import { placesOf, placesQuery } from "#lib/files/places.ts";
+  import { MY_FILES, placesOf, placesQuery } from "#lib/files/places.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as sh from "#lib/i18n/gen/share.ts";
@@ -34,7 +35,10 @@
   const listed = $derived(!narrow.current || !chosen);
 
   const places = createInfiniteQuery(() => ({ ...placesQuery(ws), enabled: listed }));
-  const volumes = $derived(placesOf(places.data?.pages ?? []));
+  /** The person's own volume. Not every person has one, and one that cannot be read must not cost them the others. */
+  const mine = createQuery(() => ({ ...lookupQuery(ws, MY_FILES, "volume"), retry: false }));
+  const own = $derived(mine.data?.items[0]);
+  const volumes = $derived(placesOf(places.data?.pages ?? [], own));
   const lookup = createQuery(() => ({
     ...lookupQuery(ws, name ?? "", "volume"),
     enabled: name !== undefined,
@@ -71,31 +75,32 @@
   <div class="fp" class:fp-two={chosen || volumes.length > 0}>
     {#if listed}
       <nav class="fp-places" aria-label={m.filesPlaces()}>
-        {#if places.isPending}
+        {#if volumes.length > 0}
+          <ul>
+            {#each volumes as v (v.id)}
+              {@const at = nameParts(v.full_name)}
+              {@const here = v.id === found?.id}
+              <li>
+                <a
+                  href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: pathOf(at) })}
+                  aria-current={here ? "page" : undefined}
+                  onclick={here ? again : undefined}
+                >
+                  <span class="fp-name">{v.mine ? m.filesMine() : at.at(-1)}</span>
+                  <span class="fp-in">{v.mine ? v.full_name : at.slice(0, -1).join(".")}</span>
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        {#if places.isPending || (volumes.length === 0 && mine.isPending)}
           <Loading stage={m.filesReading()} />
         {:else if places.isError && !places.isFetchNextPageError}
           <ErrorState read error={places.error} onRetry={() => places.refetch()} />
         {:else}
-          {#if volumes.length > 0}
-            <ul>
-              {#each volumes as v (v.id)}
-                {@const at = nameParts(v.full_name)}
-                {@const here = v.id === found?.id}
-                <li>
-                  <a
-                    href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: pathOf(at) })}
-                    aria-current={here ? "page" : undefined}
-                    onclick={here ? again : undefined}
-                  >
-                    <span class="fp-name">{v.name}</span>
-                    <span class="fp-in">{at.slice(0, -1).join(".")}</span>
-                  </a>
-                </li>
-              {/each}
-            </ul>
-          {:else if places.hasNextPage}
+          {#if volumes.length === 0 && places.hasNextPage}
             <Empty title={m.filesNoVolumesSoFar()} body={m.filesNoVolumesSoFarBody()} icon="folder" />
-          {:else}
+          {:else if volumes.length === 0}
             <Empty title={m.filesNoVolumes()} body={m.filesNoVolumesBody()} icon="folder" />
           {/if}
           <More list={places} label={m.filesMoreSchemas()} />
@@ -138,6 +143,7 @@
                 name={parts.at(-1) ?? ""}
                 fullName={found.full_name}
                 versioned={keepsVersions(volume.data?.details)}
+                emptyBody={found.id === own?.id ? m.filesMineEmptyBody() : undefined}
               />{/key}
           {:catch error}
             <ErrorState read {error} />

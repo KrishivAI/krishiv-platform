@@ -99,3 +99,15 @@ it("shows each volume once, by full name", () => {
     "main.raw.z",
   ]);
 });
+
+it("puts the person's own volume first, once, and calls no other volume theirs", () => {
+  const own = { id: "me", full_name: "users.asha.files" };
+  const walked = [vol("1", "main.raw.z"), vol("ben", "users.ben.files"), vol("me", "users.asha.files")];
+  const found = [
+    { ...own, mine: true },
+    { id: "1", full_name: "main.raw.z", mine: false },
+    { id: "ben", full_name: "users.ben.files", mine: false },
+  ];
+  expect(placesOf([{ volumes: walked }], own)).toEqual(found);
+  expect(placesOf([], own)).toEqual(found.slice(0, 1));
+});

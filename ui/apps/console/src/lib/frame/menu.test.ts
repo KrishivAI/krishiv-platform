@@ -68,6 +68,7 @@ describe("entries without a page in this build", () => {
       "catalog",
       "sql",
       "dashboards",
+      "files",
       "activity",
       "computes",
       "access",
@@ -88,8 +89,8 @@ describe("entries without a page in this build", () => {
   });
 
   // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
+  // row CN-E1, which moves the pin, removes it.
+  const HIDDEN_UNTIL_SERVED = ["jobs"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     for (const e of flatPages(WORKSPACE_MENU)) {

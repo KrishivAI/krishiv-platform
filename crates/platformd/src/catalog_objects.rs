@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use krishiv_platform_access::decision::{Kind, Node};
+use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
     Dropped, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, Removable, RemovableFuture,
@@ -18,8 +18,10 @@ use krishiv_platform_access::grant_routes::{
 };
 use krishiv_platform_catalog::api::securable::{Securable, securables};
 use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::volumes::path::{FilePath, VolumePathError};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use krishiv_platform_types::{ApiError, FieldProblem};
 use uuid::Uuid;
 
 use crate::trash_gate::node_kind;
@@ -42,6 +44,14 @@ const KINDS: [(Kind, SecurableKind); 11] = [
 /// `routes` with the catalog's securables among their objects.
 #[must_use]
 pub fn with_catalog_objects(routes: GrantRoutes) -> GrantRoutes {
+    let folders = VolumePathObject {
+        volumes: CatalogObject {
+            kind: Kind::Volume,
+            of: SecurableKind::Volume,
+            clock: Arc::new(SystemClock),
+        },
+    };
+    let routes = routes.with(Kind::VolumePath, Arc::new(folders));
     KINDS.into_iter().fold(routes, |routes, (kind, of)| {
         routes.with(
             kind,
@@ -153,6 +163,127 @@ impl ObjectPath for CatalogObject {
                         path: path.clone(),
                         name: one.name.clone(),
                     })
+                })
+                .collect())
+        })
+    }
+}
+
+/// The folders of volumes, named `<volume id>/<prefix>`. A folder has no row: it is there when its volume is, whether
+/// or not a file lies under it.
+struct VolumePathObject {
+    volumes: CatalogObject,
+}
+
+/// The volume and the normalised prefix (ending in `/`) of the folder `id`.
+fn folder_of(id: &str) -> Result<(&str, String), ApiError> {
+    let (volume, prefix) = id.split_once('/').unwrap_or((id, ""));
+    let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
+    let path = FilePath::new(prefix).map_err(|e| prefix_refusal(&e))?;
+    if !path.visible() {
+        return Err(prefix_refusal(&VolumePathError::Reserved(
+            prefix.to_owned(),
+        )));
+    }
+    Ok((volume, format!("{prefix}/")))
+}
+
+/// The `400` of a prefix no volume holds.
+fn prefix_refusal(error: &VolumePathError) -> ApiError {
+    let refusal = ApiError::invalid_fields(
+        "The folder's path is not one a volume holds.",
+        vec![FieldProblem {
+            field: "object".to_owned(),
+            problem: error.to_string(),
+        }],
+    );
+    match error.class() {
+        Some(class) => refusal.with_class(class, None),
+        None => refusal,
+    }
+}
+
+impl ObjectPath for VolumePathObject {
+    fn check_id(&self, id: &str) -> Result<(), ApiError> {
+        folder_of(id).map(|_| ())
+    }
+
+    fn path<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> PathFuture<'a> {
+        Box::pin(async move {
+            let found = self.removable(store, org, workspace, id).await?;
+            Ok(found.filter(|r| r.dropped.is_none()).map(|r| r.path))
+        })
+    }
+
+    fn removable<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> RemovableFuture<'a> {
+        Box::pin(async move {
+            let Ok((volume, prefix)) = folder_of(id) else {
+                return Ok(None);
+            };
+            let Ok(volume) = Uuid::parse_str(volume) else {
+                return Ok(None);
+            };
+            let volume = volume.to_string();
+            let found = self
+                .volumes
+                .removable(store, org, workspace, &volume)
+                .await?;
+            Ok(found.map(|mut found| {
+                found
+                    .path
+                    .extend(folder_nodes(&volume, &prefix).map(|node| Named {
+                        wire: node.id.clone(),
+                        node,
+                    }));
+                found
+            }))
+        })
+    }
+
+    fn listed<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        ids: &'a [String],
+    ) -> ListedFuture<'a> {
+        Box::pin(async move {
+            let folders: Vec<_> = ids.iter().map(|id| folder_of(id).ok()).collect();
+            // In the stored (lower-case) form, as `removable` renders it: a grant matches no other.
+            let volumes: Vec<String> = folders
+                .iter()
+                .map(|f| {
+                    let id = f.as_ref().and_then(|f| Uuid::parse_str(f.0).ok());
+                    id.map_or_else(String::new, |id| id.to_string())
+                })
+                .collect();
+            let found = self.volumes.listed(store, org, workspace, &volumes).await?;
+            Ok(folders
+                .into_iter()
+                .zip(volumes)
+                .zip(found)
+                .map(|((folder, id), volume)| {
+                    let ((_, prefix), mut volume) = folder.zip(volume)?;
+                    volume
+                        .path
+                        .extend(folder_nodes(&id, &prefix).map(|node| Named {
+                            wire: node.id.clone(),
+                            node,
+                        }));
+                    volume.name = format!("{}/{prefix}", volume.name);
+                    Some(volume)
                 })
                 .collect())
         })

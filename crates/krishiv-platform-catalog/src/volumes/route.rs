@@ -28,6 +28,7 @@ use std::time::Duration;
 
 use axum::extract::{Path, RawQuery};
 use axum::{Extension, Json};
+use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
@@ -43,7 +44,7 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{
     ApiError, DEFAULT_PAGE_SIZE, ErrorCode, ErrorEnvelope, FieldProblem, FileId, MAX_PAGE_SIZE,
     PageSize, PageToken, PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId,
-    TeamId, VolumeId,
+    TeamId, VolumeId, WorkspaceId,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -206,6 +207,31 @@ const COPY_WAITS: [Duration; 6] = [
 /// What a read's record says was done.
 const READ_ACTION: &str = "file.download";
 
+/// Why the store gives no URL to read a file with.
+fn url_refusal(error: &StorageError) -> ApiError {
+    match error {
+        StorageError::Unsupported { .. } => ApiError::new(
+            ErrorCode::NotReady,
+            "This install keeps its files in a folder, which gives no download URLs.",
+        )
+        .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+        .with_hint("Ask the person who runs the install to give it an object store."),
+        StorageError::NoPublicAddress { .. } => ApiError::new(
+            ErrorCode::NotReady,
+            "The public address of this install's object store is not set, so it gives no download URLs.",
+        )
+        .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+        .with_hint(NO_PUBLIC_ADDRESS_HINT),
+        StorageError::PatternInPath { .. } => ApiError::new(
+            ErrorCode::NotReady,
+            "This install's object store gives no download URL for a path with `*`, `?` or `${` in it.",
+        )
+        .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
+        .with_hint("Move the file to a path without them, then read it there."),
+        e => storage_refusal(e),
+    }
+}
+
 /// What a read answers from.
 struct ToRead {
     file: File,
@@ -217,13 +243,23 @@ struct ToRead {
     copy_pending: bool,
 }
 
-/// The routes' state: the database, and the store that holds the volumes' objects.
-#[derive(Debug)]
+/// The routes' state: the database, the store that holds the volumes' objects, and the access question a listing asks.
 pub struct Files<B> {
     pub(crate) store: Store,
     pub(crate) backend: Arc<B>,
+    holds: Arc<dyn HoldsCheck>,
     /// What the credentials route needs beside the store; without it the route gives no key.
     pub(crate) keys: Option<ClientKeys>,
+}
+
+impl<B: std::fmt::Debug> std::fmt::Debug for Files<B> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Files")
+            .field("store", &self.store)
+            .field("backend", &self.backend)
+            .field("keys", &self.keys)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<B> Clone for Files<B> {
@@ -231,18 +267,20 @@ impl<B> Clone for Files<B> {
         Self {
             store: self.store.clone(),
             backend: Arc::clone(&self.backend),
+            holds: Arc::clone(&self.holds),
             keys: self.keys.clone(),
         }
     }
 }
 
 impl<B: StorageBackend> Files<B> {
-    /// The routes over `store` and `backend`.
+    /// The routes over `store` and `backend`. The listing asks `holds` about the prefix it lists.
     #[must_use]
-    pub const fn new(store: Store, backend: Arc<B>) -> Self {
+    pub const fn new(store: Store, backend: Arc<B>, holds: Arc<dyn HoldsCheck>) -> Self {
         Self {
             store,
             backend,
+            holds,
             keys: None,
         }
     }
@@ -284,12 +322,55 @@ impl<B: StorageBackend> Files<B> {
         }
         let filters = page::filters_of(raw);
         let now = jiff::Timestamp::now();
+        // The route's decision admits a reader of one folder too: what it may list is asked here.
+        let whole = self
+            .holds_at(&caller, "read", workspace_id, volume_id, &query.prefix)
+            .await?;
         let after = query
             .page_token
             .as_ref()
             .map(|token| after_of(&page::decode(token, &filters, now)?))
             .transpose()?;
 
+        let prefix = query.prefix.as_str();
+        // Above the folders the caller reads, the list is those folders alone. Each is asked with no transaction
+        // open: the answer takes a connection of the same pool, and listings that each held one while waiting for
+        // another would stall all of it.
+        let under = if whole {
+            None
+        } else {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, workspace_id)
+                .await
+                .map_err(failed)?;
+            let granted = files::granted_folders(
+                &mut tx,
+                workspace_id,
+                volume_id,
+                caller.principal_id,
+                "read",
+            )
+            .await
+            .map_err(failed)?;
+            tx.commit().await.map_err(failed)?;
+            let mut held: Vec<String> = Vec::new();
+            for folder in granted {
+                let nested = held.last().is_some_and(|outer| folder.starts_with(outer));
+                if !nested
+                    && folder.starts_with(prefix)
+                    && self
+                        .holds_at(&caller, "read", workspace_id, volume_id, &folder)
+                        .await?
+                {
+                    held.push(folder);
+                }
+            }
+            if held.is_empty() {
+                return Err(ApiError::not_found());
+            }
+            Some(held)
+        };
         let mut tx = self
             .store
             .workspace(caller.org_id, workspace_id)
@@ -299,16 +380,22 @@ impl<B: StorageBackend> Files<B> {
             .await
             .map_err(failed)?
             .ok_or_else(ApiError::not_found)?;
-        let prefix = query.prefix.as_str();
+        let after = after.as_deref();
         let (found, folders, next) = if one_level {
-            let level = files::level(&mut tx, volume_id, prefix, after.as_deref(), limit)
-                .await
-                .map_err(failed)?;
+            let level = match &under {
+                None => files::level(&mut tx, volume_id, prefix, after, limit).await,
+                Some(held) => {
+                    files::level_folders(&mut tx, volume_id, prefix, held, after, limit).await
+                }
+            }
+            .map_err(failed)?;
             (level.files, level.folders, level.next)
         } else {
-            let page = files::list(&mut tx, volume_id, prefix, after.as_deref(), limit)
-                .await
-                .map_err(failed)?;
+            let page = match &under {
+                None => files::list(&mut tx, volume_id, prefix, after, limit).await,
+                Some(held) => files::list_folders(&mut tx, volume_id, held, after, limit).await,
+            }
+            .map_err(failed)?;
             let last = page.files.last().filter(|_| page.more);
             let next = last.map(|f| f.path.clone());
             (page.files, Vec::new(), next)
@@ -320,6 +407,24 @@ impl<B: StorageBackend> Files<B> {
             folders,
             next_page_token: next.map(|path| page::encode(vec![path.into()], &filters, now)),
         })
+    }
+
+    /// Whether the caller holds `verb` on what is under `path` in the volume.
+    pub(crate) async fn holds_at(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &str,
+    ) -> Result<bool, ApiError> {
+        let asked = [
+            ("ws", WorkspaceId::from_uuid(workspace_id).to_string()),
+            ("vol", VolumeId::from_uuid(volume_id).to_string()),
+            ("path", path.to_owned()),
+        ]
+        .map(|(name, value)| (name.to_owned(), value));
+        self.holds.holds(caller, verb, "volume", &asked).await
     }
 
     /// The file `read` answers, as it is now.
@@ -373,9 +478,16 @@ impl<B: StorageBackend> Files<B> {
         recorder: &Recorder,
     ) -> Result<FileRead, ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
+        let mut found = self.to_read(caller, workspace_id, volume_id, &path).await?;
+        if found.copy_pending {
+            // A store that gives no URL is refused now, not after the waits below.
+            let staged = Prefix::key(&found.file.head_object).map_err(|e| storage_refusal(&e))?;
+            self.backend
+                .gives_read_urls(&staged)
+                .map_err(|e| url_refusal(&e))?;
+        }
         // The copy worker deletes the staged object once it is copied, which ends a URL of it. So a read right
         // after a commit waits for the copy, with no transaction open, and looks the file up again.
-        let mut found = self.to_read(caller, workspace_id, volume_id, &path).await?;
         for wait in COPY_WAITS {
             if !found.copy_pending {
                 break;
@@ -408,27 +520,7 @@ impl<B: StorageBackend> Files<B> {
             .backend
             .read_url(&request, &key, file_name, MAX_PART_URL_SECS)
             .await
-            .map_err(|e| match e {
-                StorageError::Unsupported { .. } => ApiError::new(
-                    ErrorCode::NotReady,
-                    "This install keeps its files in a folder, which gives no download URLs.",
-                )
-                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
-                .with_hint("Ask the person who runs the install to give it an object store."),
-                StorageError::NoPublicAddress { .. } => ApiError::new(
-                    ErrorCode::NotReady,
-                    "The public address of this install's object store is not set, so it gives no download URLs.",
-                )
-                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
-                .with_hint(NO_PUBLIC_ADDRESS_HINT),
-                StorageError::PatternInPath { .. } => ApiError::new(
-                    ErrorCode::NotReady,
-                    "This install's object store gives no download URL for a path with `*`, `?` or `${` in it.",
-                )
-                .with_class(FILE_URL_UNAVAILABLE_CLASS, None)
-                .with_hint("Move the file to a path without them, then read it there."),
-                e => storage_refusal(&e),
-            })?;
+            .map_err(|e| url_refusal(&e))?;
         let of = records::Of {
             volume_id,
             file_id: Some(file.file_id),

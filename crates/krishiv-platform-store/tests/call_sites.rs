@@ -241,11 +241,25 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The default-catalog backfill lists, in every organization, the workspaces that lack a default catalog or a
+    // hidden volume: two ids, the workspace's name and an owner's id a row, no content; each is then filled in its
+    // own workspace's transaction.
+    (
+        "crates/krishiv-platform-catalog/src/defaults.rs",
+        ".cross_organization()",
+    ),
     // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
     // version in every organization: three ids a row, no content; each version is then run in its own workspace's
     // transactions.
     (
         "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
+        ".cross_organization()",
+    ),
+    // The personal-schema backfill (catalog.md section 4.2) lists the people of every organization who lack their
+    // schema: three ids a row, no content; each is then made in its own workspace's
+    // transaction.
+    (
+        "crates/krishiv-platform-catalog/src/personal.rs",
         ".cross_organization()",
     ),
     // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md

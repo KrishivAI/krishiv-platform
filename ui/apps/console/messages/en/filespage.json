@@ -1,5 +1,7 @@
 {
   "filesPlaces": "Volumes",
+  "filesMine": "My files",
+  "filesMineEmptyBody": "Your own files live here. Upload files, or copy them in with krishiv fs cp.",
   "filesPick": "Choose a volume",
   "filesPickBody": "Its files and folders show here.",
   "filesNoVolumes": "No volumes yet",
