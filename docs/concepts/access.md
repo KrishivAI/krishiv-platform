@@ -37,8 +37,9 @@ membership that gives it.
 
 Whoever makes an object owns it, and an owner has `MANAGE` on it.
 
-> **Draft.** The API and the console take grants on a workspace only for now. Grants on catalogs, schemas, tables and
-> computes are decided as this page says, but the routes that make them are not served yet.
+> **Draft.** For now the API takes grants on a workspace, a governed tag and a job; the console makes them on a
+> workspace only. Grants on catalogs, schemas, tables and computes are decided as this page says, but the routes that make
+> them are not served yet.
 
 ## Roles
 
@@ -73,7 +74,7 @@ The console, the API and MCP clients all go through the same steps:
 
 Changes, sign-ins and refusals are written to the audit log, with who, what and when.
 
-> **Draft.** On computes, jobs and the workspace's own pages, only membership and a principal's own role count so far. A
+> **Draft.** On computes and the workspace's own pages, only membership and a principal's own role count so far. A
 > role given to a team, or a grant on the workspace, has no effect there yet.
 
 ## Find out why

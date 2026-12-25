@@ -6,7 +6,8 @@
 //!
 //! **Who sees and changes a job.** A job's owner (its creator) holds `READ`, `WRITE` and `MANAGE` on it, as any
 //! object's creator does; anyone else needs the verb on jobs in the workspace, which [`HoldsCheck`] answers (the
-//! access module's; until per-job grants land, a workspace admin's). Hidden means absent: a job the caller may not
+//! access module's: a workspace admin's), or a grant on the job or the workspace, which [`JobGrants`] answers. Each verb
+//! is granted by itself: `RUN` or `WRITE` without `READ` leaves the job hidden. Hidden means absent: a job the caller may not
 //! read is `404` `KRISHIV_JOB_NOT_FOUND`, in the list as by id or name; one they may read but not change is `403`.
 //!
 //! **A change makes a version.** `PATCH` with a `definition` inserts version *n + 1* and points the job at it; the
@@ -21,7 +22,8 @@
 //! **Decisions of this module** *(mine; the API documents state them)*: a name is 1 to 128 characters with no
 //! control character, unique in the workspace by its lower case (`409` `KRISHIV_JOB_NAME_TAKEN`); `{job}` is a
 //! `job_…` id or a name; `run_as` other than the caller is refused (`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`) until `USE`
-//! on a service principal is checked (A2). `failing=false` lists the jobs `failing=true` does not.
+//! on a service principal is checked (A2). `failing=false` lists the jobs `failing=true` does not. `q` is the start of
+//! the name, in any case. A job's last result is that of its latest ended run that was not skipped.
 //!
 //! **Not here yet:** the limits are counted in the action's transaction, not locked (two creates at the 1,000th job can
 //! both pass).
@@ -42,7 +44,7 @@ use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
-    MountError, RouteEntry, VersionField, store_error, time_text,
+    MountError, RouteEntry, TextParam, VersionField, store_error, time_text,
 };
 use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx, outbox};
@@ -62,10 +64,11 @@ use crate::backfill::{CANCEL_BACKFILL, advance};
 
 use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
 use crate::cron::Schedule;
-use crate::definition::{JobDefinition, TriggerDefinition};
+use crate::definition::{JobDefinition, Problem, TriggerDefinition};
 pub(crate) use crate::errors::{
     bad_field, internal, not_found, signed_in, sql_error, workspace_of,
 };
+use crate::granted::{Granted, JobGrants};
 use crate::metrics::RunEnd;
 use crate::outcome;
 use crate::record::By;
@@ -118,11 +121,28 @@ pub static LIST_JOBS: RouteEntry = RouteEntry::new(
         "failing",
         "`true`: only jobs whose latest ended run failed or timed out; `false`: only the others; absent: both.",
     ),
+    QueryParam::optional("q", "Only jobs whose name starts with this text, in any case."),
+    QueryParam::boolean(
+        "paused",
+        "`true`: only paused jobs; `false`: only the others; absent: both.",
+    ),
+    QueryParam::one_of(
+        "shared",
+        "`with_me`: only jobs of other owners that a grant lets the caller read.",
+        &[SHARED_WITH_ME],
+    ),
 ])
+.text_query(&[TextParam {
+    name: "last_result",
+    description: "Only jobs whose latest ended run, skipped ones aside, ended in this state.",
+    values: LAST_RESULTS,
+    format: None,
+}])
 .doc(Doc {
     operation_id: "list_jobs",
     summary: "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; \
-              `failing=true` keeps the jobs whose latest ended run failed or timed out.",
+              `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of \
+              the name; `last_result`, `paused` and `shared` narrow the list further.",
     request: None,
     answers: &[Answer::json(200, "One page of jobs.", page_of::<Job>)],
 });
@@ -244,6 +264,7 @@ pub struct Jobs {
     holds: Arc<dyn HoldsCheck>,
     pub(crate) volumes: Arc<dyn VolumeReader>,
     pub(crate) metrics: Arc<Metrics>,
+    grants: Option<Arc<dyn JobGrants>>,
 }
 
 impl std::fmt::Debug for Jobs {
@@ -260,6 +281,10 @@ struct ListQuery {
     page_token: Option<PageToken>,
     owner: Option<String>,
     failing: Option<bool>,
+    q: Option<String>,
+    paused: Option<bool>,
+    last_result: Option<String>,
+    shared: Option<String>,
 }
 
 /// The delete's query.
@@ -297,6 +322,7 @@ pub(crate) struct Row {
     pub(crate) version_id: Uuid,
     pub(crate) definition: String,
     pub(crate) recent_runs: String,
+    pub(crate) next_run_us: Option<i64>,
 }
 
 /// A run of [`Row::recent_runs`], as [`ROW_SELECT`] writes it.
@@ -313,6 +339,10 @@ struct StoredBrief {
 const FAILING: &str = "(SELECT r.state IN ('failed', 'timed_out') FROM runs r \
      WHERE r.job_id = j.id AND r.ended_at IS NOT NULL AND r.state <> 'skipped' ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)";
 
+/// The state job `j`'s latest ended run ended in, by the same rule as [`FAILING`].
+const LAST_RESULT: &str = "(SELECT r.state FROM runs r \
+     WHERE r.job_id = j.id AND r.ended_at IS NOT NULL AND r.state <> 'skipped' ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)";
+
 /// The columns [`Row`] reads, over `jobs j` joined to its current version `v` and the principals. Who reads a job reads
 /// its runs, so its last 10 come with it (one read of the index `runs_job` per job).
 const ROW_SELECT: &str = "\
@@ -325,7 +355,10 @@ const ROW_SELECT: &str = "\
                        (extract(epoch FROM b.queued_at) * 1000000)::bigint) ORDER BY b.queued_at DESC, b.id DESC), '[]') \
             FROM (SELECT r.id, r.state, r.queued_at FROM runs r \
                   WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
-                  ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs \
+                  ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs, \
+            (SELECT (extract(epoch FROM min(t.next_fire_at)) * 1000000)::bigint FROM job_triggers t \
+             WHERE t.org_id = j.org_id AND t.workspace_id = j.workspace_id AND t.job_id = j.id AND t.enabled) \
+                AS next_run_us \
     FROM jobs j \
     JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id AND v.id = j.current_version_id \
     LEFT JOIN principals op ON op.org_id = j.org_id AND op.id = j.owner_principal \
@@ -350,6 +383,7 @@ pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
         version_id: r.try_get("version_id")?,
         definition: r.try_get("definition")?,
         recent_runs: r.try_get("recent_runs")?,
+        next_run_us: r.try_get("next_run_us")?,
     })
 }
 
@@ -427,6 +461,7 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
         created_at: time_text(row.created_us)?,
         updated_at: time_text(row.updated_us)?,
         recent_runs: briefs(&row.recent_runs)?,
+        next_run_at: row.next_run_us.map(time_text).transpose()?,
         version: row.version,
     })
 }
@@ -620,8 +655,24 @@ fn holds_nul(value: &Value) -> bool {
     }
 }
 
+/// Why `definition` cannot be saved, by field of the body that carries it.
+pub(crate) fn definition_problems(definition: &JobDefinition) -> Vec<FieldProblem> {
+    fields_of(&definition.check())
+}
+
+/// `problems` as the fields of an error.
+fn fields_of(problems: &[Problem]) -> Vec<FieldProblem> {
+    problems
+        .iter()
+        .map(|p| FieldProblem {
+            field: format!("/definition{}", p.pointer),
+            problem: p.message.clone(),
+        })
+        .collect()
+}
+
 /// The definition as stored JSON with its hash, or why it cannot be saved.
-fn checked_definition(definition: &JobDefinition) -> Result<(Value, Vec<u8>), ApiError> {
+pub(crate) fn checked_definition(definition: &JobDefinition) -> Result<(Value, Vec<u8>), ApiError> {
     let problems = definition.check();
     if !problems.is_empty() {
         let class = if problems.iter().any(|p| p.cycle) {
@@ -629,13 +680,7 @@ fn checked_definition(definition: &JobDefinition) -> Result<(Value, Vec<u8>), Ap
         } else {
             KRISHIV_JOB_DEFINITION_INVALID
         };
-        let fields = problems
-            .iter()
-            .map(|p| FieldProblem {
-                field: format!("/definition{}", p.pointer),
-                problem: p.message.clone(),
-            })
-            .collect();
+        let fields = fields_of(&problems);
         return Err(
             ApiError::invalid_fields("The job's definition cannot be saved.", fields)
                 .with_class(class, None),
@@ -684,6 +729,12 @@ fn principal_uuid(text: &str) -> Option<Uuid> {
         .ok()
 }
 
+/// The only value of the list's `shared`.
+const SHARED_WITH_ME: &str = "with_me";
+
+/// The values of the list's `last_result`: the states a run ends in, without `skipped`.
+const LAST_RESULTS: &[&str] = &["succeeded", "failed", "cancelled", "timed_out"];
+
 /// A trigger a save replaces: its id, the job it follows, its place in the events, its definition and when it last read
 /// (as the database writes it).
 type Followed = (
@@ -712,7 +763,45 @@ impl Jobs {
             holds,
             volumes: Arc::new(NoVolumes),
             metrics,
+            grants: None,
         }
+    }
+
+    /// Also lets in who `grants` answers for. Without it only a job's owner and who `holds` answers for get in.
+    #[must_use]
+    pub fn with_grants(mut self, grants: Arc<dyn JobGrants>) -> Self {
+        self.grants = Some(grants);
+        self
+    }
+
+    /// The jobs `caller` holds `verb` on by a grant.
+    async fn granted(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        ws: Uuid,
+    ) -> Result<Granted, ApiError> {
+        match &self.grants {
+            Some(grants) => grants.granted(caller, verb, ws).await,
+            None => Ok(Granted::Only(Vec::new())),
+        }
+    }
+
+    /// The jobs `caller` may `verb`: `None` is every job of the workspace, else those the first id owns and those
+    /// listed.
+    pub(crate) async fn reach(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        ws: Uuid,
+    ) -> Result<Option<(Uuid, Vec<Uuid>)>, ApiError> {
+        if self.holds(caller, verb, ws).await? {
+            return Ok(None);
+        }
+        Ok(match self.granted(caller, verb, ws).await? {
+            Granted::All => None,
+            Granted::Only(ids) => Some((caller.principal_id, ids)),
+        })
     }
 
     /// Answers who may read a volume. Without it a `file_arrived` trigger cannot be saved.
@@ -733,18 +822,22 @@ impl Jobs {
         self.holds.holds(caller, verb, "job", &params).await
     }
 
-    /// Whether `caller` may `verb` the job `row`: its owner may, anyone else as [`Self::holds`].
+    /// Whether `caller` may `verb` the job `job` of `owner`: the owner may, anyone else as [`Self::reach`] says.
     pub(crate) async fn may(
         &self,
         caller: &Caller,
         verb: &'static str,
         ws: Uuid,
         owner: Uuid,
+        job: Uuid,
     ) -> Result<bool, ApiError> {
         if owner == caller.principal_id {
             return Ok(true);
         }
-        self.holds(caller, verb, ws).await
+        Ok(self
+            .reach(caller, verb, ws)
+            .await?
+            .is_none_or(|(_, granted)| granted.contains(&job)))
     }
 
     /// The job `{job}` names (an id or a name), locked for a change when `lock`.
@@ -809,7 +902,7 @@ impl Jobs {
         let row = Self::find(tx, job, lock)
             .await?
             .ok_or_else(|| not_found(job))?;
-        if self.may(caller, "read", ws, row.owner).await? {
+        if self.may(caller, "read", ws, row.owner, row.id).await? {
             Ok(row)
         } else {
             Err(not_found(job))
@@ -898,7 +991,7 @@ impl Jobs {
                 locked = true;
             }
             let row = match Self::find(tx, name, false).await? {
-                Some(row) if self.may(caller, "read", ws, row.owner).await? => row,
+                Some(row) if self.may(caller, "read", ws, row.owner, row.id).await? => row,
                 _ => {
                     return Err(refused(
                         KRISHIV_JOB_DEFINITION_INVALID,
@@ -1294,11 +1387,27 @@ impl Jobs {
                 Some(after_of(&key).ok_or_else(|| bad_field("page_token", "is not valid"))?)
             }
         };
-        // Someone who holds READ on the workspace's jobs sees them all; anyone else their own.
-        let only = if self.holds(&caller, "read", ws).await? {
-            None
-        } else {
-            Some(caller.principal_id)
+        if let Some(state) = &query.last_result
+            && !LAST_RESULTS.contains(&state.as_str())
+        {
+            return Err(bad_field(
+                "last_result",
+                &format!("is one of {}", LAST_RESULTS.join(", ")),
+            ));
+        }
+        if query.shared.as_deref().is_some_and(|s| s != SHARED_WITH_ME) {
+            return Err(bad_field("shared", "is `with_me`"));
+        }
+        // No name holds a NUL, and the database refuses one in a text.
+        let prefix = match query.q.as_deref().filter(|q| !q.is_empty()) {
+            Some(q) if q.contains('\0') => return Ok(Page::last(Vec::new())),
+            q => q.map(names::name_key),
+        };
+        // Someone who holds READ on the workspace's jobs sees them all; anyone else their own and those granted to them.
+        let only = self.reach(&caller, "read", ws).await?;
+        let shared = match &query.shared {
+            None => None,
+            Some(_) => Some(self.granted(&caller, "read", ws).await?),
         };
         let mut text = format!("{ROW_SELECT} WHERE true");
         let mut n = 0;
@@ -1307,7 +1416,10 @@ impl Jobs {
             n
         };
         if only.is_some() {
-            text.push_str(&format!(" AND j.owner_principal = ${}", next()));
+            let (a, b) = (next(), next());
+            text.push_str(&format!(
+                " AND (j.owner_principal = ${a} OR j.id = ANY(${b}))"
+            ));
         }
         if owner.is_some() {
             text.push_str(&format!(" AND j.owner_principal = ${}", next()));
@@ -1322,6 +1434,21 @@ impl Jobs {
                 .as_str(),
             );
         }
+        if prefix.is_some() {
+            text.push_str(&format!(" AND starts_with(j.name_key, ${})", next()));
+        }
+        if query.paused.is_some() {
+            text.push_str(&format!(" AND j.paused = ${}", next()));
+        }
+        if query.last_result.is_some() {
+            text.push_str(&format!(" AND {LAST_RESULT} = ${}", next()));
+        }
+        if let Some(granted) = &shared {
+            text.push_str(&format!(" AND j.owner_principal <> ${}", next()));
+            if matches!(granted, Granted::Only(_)) {
+                text.push_str(&format!(" AND j.id = ANY(${})", next()));
+            }
+        }
         if after.is_some() {
             let (a, b) = (next(), next());
             text.push_str(&format!(
@@ -1333,11 +1460,26 @@ impl Jobs {
             u64::from(size) + 1
         ));
         let mut sql = sqlx::query(sqlx::AssertSqlSafe(text));
-        if let Some(only) = only {
-            sql = sql.bind(only);
+        if let Some((me, granted)) = only {
+            sql = sql.bind(me).bind(granted);
         }
         if let Some(owner) = owner {
             sql = sql.bind(owner);
+        }
+        if let Some(prefix) = prefix {
+            sql = sql.bind(prefix);
+        }
+        if let Some(paused) = query.paused {
+            sql = sql.bind(paused);
+        }
+        if let Some(state) = query.last_result.clone() {
+            sql = sql.bind(state);
+        }
+        if let Some(granted) = shared {
+            sql = sql.bind(caller.principal_id);
+            if let Granted::Only(ids) = granted {
+                sql = sql.bind(ids);
+            }
         }
         if let Some((micros, id)) = after {
             sql = sql.bind(micros).bind(id);
@@ -1431,7 +1573,7 @@ impl Jobs {
     ) -> Result<Job, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
-        if !self.may(caller, "write", ws, row.owner).await? {
+        if !self.may(caller, "write", ws, row.owner, row.id).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Changing this job needs WRITE on it.",
@@ -1568,7 +1710,7 @@ impl Jobs {
         // By id: the name may have moved to another job, whose backfills are not locked.
         let id = JobId::from_uuid(id).to_string();
         let row = self.readable(tx, caller, ws, &id, true).await?;
-        if !self.may(caller, "manage", ws, row.owner).await? {
+        if !self.may(caller, "manage", ws, row.owner, row.id).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Deleting this job needs MANAGE on it.",
@@ -1646,6 +1788,9 @@ impl Jobs {
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
+        if let Some(grants) = &self.grants {
+            grants.forget(tx, caller.org_id, ws, row.id).await?;
+        }
         // With the job gone, each backfill starts nothing more and ends once its runs do.
         for backfill in backfills {
             sqlx::query("UPDATE backfills SET state = 'stopping', force = true WHERE id = $1")
