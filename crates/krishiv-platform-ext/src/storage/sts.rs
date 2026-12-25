@@ -28,7 +28,7 @@ use super::xml;
 use super::{
     AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyCut, KeyGrant, KeyMode, KeyRecorder,
     KeyRequest, ObjectEntry, ObjectStat, Prefix, RecordError, StorageBackend, StorageError,
-    VendedKey, check_caller, check_put_new, within_write_timeout,
+    VendedKey, WRITE_TIMEOUT, check_caller, check_put_new,
 };
 
 /// A cached key is handed again only while more than this much of it remains.
@@ -162,6 +162,12 @@ impl<T: S3Transport, R: KeyRecorder> StsBackend<T, R> {
     pub fn after_probe(mut self) -> Self {
         self.open = AtomicBool::new(false);
         self
+    }
+
+    /// Whether keys are cut: `false` only for a backend made with [`Self::after_probe`] whose probe has not passed.
+    #[must_use]
+    pub fn cuts_keys(&self) -> bool {
+        self.open.load(Ordering::Acquire)
     }
 
     /// The same backend writing its session policies for `dialect` (MinIO's STS refuses the create-only
@@ -441,7 +447,7 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
     async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
         check_caller(request)?;
         check_ids(request)?;
-        if !self.open.load(Ordering::Acquire) {
+        if !self.cuts_keys() {
             return Err(StorageError::NotProbed);
         }
         let key = CacheKey::of(request);
@@ -499,15 +505,21 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         body: Vec<u8>,
     ) -> Result<(), StorageError> {
         check_put_new(request, key)?;
-        within_write_timeout(key, async {
-            match self.cut_key(request).await? {
-                KeyGrant::Key(vended) => self.store.put_new(&vended, key, body).await,
-                KeyGrant::None => Err(StorageError::Config {
-                    reason: "an S3 backend cut no key",
-                }),
-            }
-        })
-        .await
+        let until = tokio::time::Instant::now() + WRITE_TIMEOUT;
+        let cut = tokio::time::timeout_at(until, self.cut_key(request)).await;
+        let grant = cut.map_err(|_| StorageError::KeyTimeout {
+            key: key.to_string(),
+        })??;
+        let KeyGrant::Key(vended) = grant else {
+            return Err(StorageError::Config {
+                reason: "an S3 backend cut no key",
+            });
+        };
+        tokio::time::timeout_at(until, self.store.put_new(&vended, key, body))
+            .await
+            .map_err(|_| StorageError::WriteTimeout {
+                key: key.to_string(),
+            })?
     }
 
     async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {

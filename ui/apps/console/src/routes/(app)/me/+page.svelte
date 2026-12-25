@@ -9,12 +9,11 @@
 <script lang="ts">
   import "#lib/profile/profile.css";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import type { components } from "#lib/api/schema.gen.ts";
-  import { enrolPasskey, otpauthUri } from "#lib/auth/ceremony.ts";
+  import { enrolPasskey } from "#lib/auth/ceremony.ts";
   import { signInError } from "#lib/auth/errors.ts";
   import { ONE_TIME_CODES_SERVED } from "#lib/auth/served.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
@@ -22,7 +21,6 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { MIN_PASSWORD, tooShort } from "#lib/auth/password.ts";
   import { consolePath } from "#lib/nav.ts";
   import {
     type Credential,
@@ -34,15 +32,17 @@
     sortCredentials,
     sortSessions,
   } from "#lib/profile/model.ts";
+  import type { Naming } from "#lib/profile/names.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import Field from "#lib/ui/Field.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   type Enrolled = components["schemas"]["Enrolled"];
@@ -84,32 +84,22 @@
 
   // Recovery codes, shown once after the first second step.
   let codes = $state<string[]>([]);
+  const codesDialog = () => import("#lib/profile/CodesDialog.svelte");
+  let codesAsked = $state(false);
   let codesOpen = $state(false);
-  let copied = $state(false);
   function enrolled(answer: Enrolled, text: string) {
     report(text);
     // Codes this release cannot take are not shown: they would promise a way in that is not there.
     if (ONE_TIME_CODES_SERVED && answer.recovery_codes.length) {
       codes = answer.recovery_codes;
-      copied = false;
+      codesAsked = true;
       codesOpen = true;
     }
   }
   // Done (or Escape) takes the codes off the page and out of memory.
   $effect(() => {
-    if (!codesOpen) {
-      codes = [];
-      copied = false;
-    }
+    if (!codesOpen) codes = [];
   });
-  async function copyCodes() {
-    try {
-      await navigator.clipboard.writeText(codes.join("\n"));
-      copied = true;
-    } catch {
-      // No clipboard: the codes are on the page to select by hand.
-    }
-  }
 
   // A passkey: the browser's prompt between `:begin` and `:finish`.
   const addPasskey = createMutation(() => ({
@@ -124,53 +114,29 @@
     onSettled: refreshCredentials,
   }));
 
-  // An authenticator app: the key, then one code back.
+  // An authenticator app: the key, then one code back (`TotpDialog.svelte`).
+  const totpDialog = () => import("#lib/profile/TotpDialog.svelte");
   let totp = $state<Enrolment | undefined>();
   let totpOpen = $state(false);
-  let code = $state("");
-  const appUri = $derived.by(() => {
-    try {
-      return totp ? otpauthUri(totp.uri) : undefined;
-    } catch {
-      return undefined;
-    }
-  });
   const beginTotp = createMutation(() => ({
     ...SECRET,
     mutationFn: async () => body(await api.POST("/api/v1/me/credentials/totp:begin")),
     onMutate: () => report(""),
     onSuccess: (answer: Enrolment) => {
       totp = answer;
-      code = "";
       totpOpen = true;
       beginTotp.reset();
     },
     onError: (error: unknown) => fail(m.totpFailed({ reason: reason(error) }), error),
   }));
-  const finishTotp = createMutation(() => ({
-    ...SECRET,
-    mutationFn: async (sent: { challenge_id: string; code: string }) =>
-      body(await api.POST("/api/v1/me/credentials/totp:finish", { body: sent })),
-    onSuccess: (answer: Enrolled) => {
-      totpOpen = false;
-      totp = undefined;
-      enrolled(answer, m.totpAdded());
-      finishTotp.reset();
-    },
-    onSettled: refreshCredentials,
-  }));
-  // Cancel (or Escape) takes the key off the page and out of memory.
-  $effect(() => {
-    if (!totpOpen) {
-      totp = undefined;
-      code = "";
-      untrack(() => finishTotp.reset());
-    }
-  });
-  function confirmTotp() {
-    if (!totp || code.trim() === "") return;
-    finishTotp.mutate({ challenge_id: totp.challenge_id, code: code.trim() });
+  function totpEnrolled(answer: Enrolled) {
+    totpOpen = false;
+    enrolled(answer, m.totpAdded());
   }
+  // Done, Cancel or Escape takes the key off the page and out of memory.
+  $effect(() => {
+    if (!totpOpen) totp = undefined;
+  });
 
   // Remove a passkey or the app: asks once, naming it.
   type Removal = { credential: Credential; name: string };
@@ -198,47 +164,36 @@
   const lastStep = () => (ONE_TIME_CODES_SERVED ? m.lastSecondStep() : m.lastPasskey());
   const passkeyName = (c: Credential) => c.name || m.unnamedPasskey();
 
+  // The name and password forms are loaded when first opened (the page's size budget), and stay.
+  const nameForm = () => import("#lib/profile/NameDialog.svelte");
+  const passwordForm = () => import("#lib/profile/PasswordDialog.svelte");
+  let naming = $state.raw<Naming | undefined>();
+  let nameOpen = $state(false);
+  function askName(asked: Naming) {
+    naming = asked;
+    nameOpen = true;
+  }
+
   // Name a passkey, to tell the phone's from the laptop's.
-  let naming = $state<Credential | undefined>();
-  let passkeyNameOpen = $state(false);
-  let newPasskeyName = $state("");
-  let passkeyNameError = $state("");
-  const renamePasskey = createMutation(() => ({
-    mutationFn: async (r: { credential: Credential; name: string }) => {
-      await api.POST("/api/v1/me/credentials/{credential}:rename", {
-        params: { path: { credential: r.credential.id } },
-        body: { name: r.name },
-      });
-    },
-    onMutate: () => report(""),
-    onSuccess: (_: void, r: { credential: Credential; name: string }) => {
-      passkeyNameOpen = false;
-      report(m.passkeyRenamed({ name: r.name }));
-    },
-    onError: (error: unknown) => {
-      passkeyNameError = m.passkeyRenameFailed({ reason: reason(error) });
-      focusOn("pkname");
-    },
-    onSettled: refreshCredentials,
-  }));
-  function askPasskeyName(credential: Credential) {
-    naming = credential;
-    newPasskeyName = credential.name ?? "";
-    passkeyNameError = "";
-    renamePasskey.reset();
-    passkeyNameOpen = true;
-  }
-  function confirmPasskeyName() {
-    const name = newPasskeyName.trim();
-    if (!naming) return;
-    if (!nameFits(name)) {
-      passkeyNameError = m.nameRule();
-      focusOn("pkname");
-      return;
-    }
-    if (name === naming.name) passkeyNameOpen = false;
-    else renamePasskey.mutate({ credential: naming, name });
-  }
+  const askPasskeyName = (c: Credential) =>
+    askName({
+      title: m.renameTitle({ name: passkeyName(c) }),
+      current: () => c.name ?? "",
+      autocomplete: "off",
+      save: async (name) => {
+        report("");
+        try {
+          await api.POST("/api/v1/me/credentials/{credential}:rename", {
+            params: { path: { credential: c.id } },
+            body: { name },
+          });
+          report(m.passkeyRenamed({ name }));
+        } finally {
+          void refreshCredentials();
+        }
+      },
+      refused: (error) => m.passkeyRenameFailed({ reason: reason(error) }),
+    });
 
   // The theme: saved on the server (`PATCH /api/v1/me` with `If-Match`); the frame applies what `me` says.
   const theme = $derived(asTheme(me.data?.theme));
@@ -282,47 +237,25 @@
   // Only a person has an address and changes their own name; a service principal's is the admin's.
   const isPerson = $derived(me.data?.email !== undefined);
 
-  // A refused field gets the focus, so that a screen reader says it with its error.
-  const focusOn = (field: string) => document.getElementById(`${id}-${field}`)?.focus();
-
-  /** The server's rule for a trimmed name. */
-  const nameFits = (name: string) => name !== "" && [...name].length <= 255;
-  let nameOpen = $state(false);
-  let newName = $state("");
-  let nameError = $state("");
-  function openName() {
-    if (!me.data) return;
-    newName = me.data.name;
-    nameError = "";
-    rename.reset();
-    nameOpen = true;
-  }
-  const rename = createMutation(() => ({
-    mutationFn: (name: string) => patchMe({ name }),
-    onMutate: () => report(""),
-    onSuccess: (updated: Me) => {
-      client.setQueryData(keys.me(), updated);
-      nameOpen = false;
-      report(m.nameSaved({ name: updated.name }));
-    },
-    onError: (error: unknown) => {
-      // A 412: someone (another tab) changed the profile since it was read; the typed name stays for a second try.
-      nameError =
-        error instanceof ApiError && error.status === 412 ? m.nameStale() : m.nameSaveFailed({ reason: reason(error) });
-      focusOn("name");
-      void rereadMe();
-    },
-  }));
-  function confirmName() {
-    const name = newName.trim();
-    if (!nameFits(name)) {
-      nameError = m.nameRule();
-      focusOn("name");
-      return;
-    }
-    if (name === me.data?.name) nameOpen = false;
-    else rename.mutate(name);
-  }
+  const openName = () =>
+    askName({
+      title: m.nameTitle(),
+      current: () => me.data?.name ?? "",
+      autocomplete: "name",
+      save: async (name) => {
+        report("");
+        const updated = await patchMe({ name });
+        client.setQueryData(keys.me(), updated);
+        report(m.nameSaved({ name: updated.name }));
+      },
+      refused: (error) => {
+        void rereadMe();
+        // A 412: someone (another tab) changed the profile since it was read; the typed name stays for a second try.
+        return error instanceof ApiError && error.status === 412
+          ? m.nameStale()
+          : m.nameSaveFailed({ reason: reason(error) });
+      },
+    });
 
   // The time zone: the server's IANA name, or none for this browser's; every date in the console follows it.
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -351,61 +284,18 @@
     if (me.data && zone !== (me.data.time_zone ?? "")) saveZone.mutate(zone);
   }
 
-  // The password: the current one and the new one twice; the server ends the other sessions and CLI tokens.
+  let passwordAsked = $state(false);
   let passwordOpen = $state(false);
-  let current = $state("");
-  let next = $state("");
-  let repeat = $state("");
-  type PasswordField = "pw-now" | "pw-new" | "pw-again";
-  let passwordError = $state<{ at: PasswordField; text: string } | undefined>();
-  const errorAt = (at: PasswordField) => (passwordError?.at === at ? passwordError.text : undefined);
-  function refuse(at: PasswordField, text: string) {
-    passwordError = { at, text };
-    focusOn(at);
-  }
   function openPassword() {
-    passwordError = undefined;
+    passwordAsked = true;
     passwordOpen = true;
   }
-  // Closing the dialog, by a change or Cancel, empties the three fields; the mutation keeps no password either.
-  $effect(() => {
-    if (!passwordOpen) {
-      current = next = repeat = "";
-      untrack(() => changePassword.reset());
-    }
-  });
-  const changePassword = createMutation(() => ({
-    ...SECRET,
-    mutationFn: async (change: { current: string; new: string }) => {
-      await api.POST("/api/v1/me/credentials/password:change", { body: change });
-    },
-    onMutate: () => {
-      report("");
-      passwordError = undefined;
-    },
-    onSuccess: () => {
-      passwordOpen = false;
-      report(m.passwordChanged());
-      changePassword.reset();
-      // The change ends the other sessions and the CLI tokens.
-      void client.invalidateQueries({ queryKey: keys.mySessions() });
-      void client.invalidateQueries({ queryKey: keys.myTokens() });
-      void refreshCredentials();
-    },
-    onError: (error: unknown) => {
-      if (isCode(error, /^(krishiv_)?wrong_password$/i)) refuse("pw-now", m.passwordWrong());
-      else if (isCode(error, /^(krishiv_)?password_sign_in_off$/i)) refuse("pw-new", m.passwordOff());
-      else refuse("pw-new", m.passwordFailed({ reason: reason(error) }));
-      changePassword.reset();
-    },
-  }));
-  const isCode = (error: unknown, code: RegExp) =>
-    error instanceof ApiError && [error.errorClass, error.code].some((c) => code.test(c));
-  function confirmPassword() {
-    if (current === "") refuse("pw-now", m.passwordCurrentNeeded());
-    else if (tooShort(next)) refuse("pw-new", m.passwordShort({ count: MIN_PASSWORD }));
-    else if (next !== repeat) refuse("pw-again", m.passwordMismatch());
-    else changePassword.mutate({ current, new: next });
+  function passwordChanged() {
+    report(m.passwordChanged());
+    // The change ends the other sessions and the CLI tokens.
+    void client.invalidateQueries({ queryKey: keys.mySessions() });
+    void client.invalidateQueries({ queryKey: keys.myTokens() });
+    void refreshCredentials();
   }
 
   // Sessions: sign one out, or every one (this tab too, then the sign-in page from the server).
@@ -461,7 +351,7 @@
         <dd class="p-row">
           <span>{me.data.name}</span>
           {#if isPerson}
-            <button class="k-btn k-btn--sm" disabled={rename.isPending} onclick={openName}>{m.editName()}</button>
+            <button class="k-btn k-btn--sm" onclick={openName}>{m.editName()}</button>
           {/if}
         </dd>
         {#if isPerson}
@@ -485,7 +375,7 @@
         <dd class="p-row">
           {#if sorted.password}
             <span>{m.passwordSet({ date: day(sorted.password.created_at) })}</span>
-            <button class="k-btn k-btn--sm" disabled={changePassword.isPending} onclick={openPassword}>
+            <button class="k-btn k-btn--sm" onclick={openPassword}>
               {m.changePassword()}
             </button>
           {:else}
@@ -547,7 +437,7 @@
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.passkeysLabel()}>
-          <table class="k-grid k-grid--rows k-grid--btn">
+          <table class="k-grid k-grid--rows">
             <thead>
               <tr>
                 <th>{m.colPasskey()}</th>
@@ -563,22 +453,30 @@
                   <td data-label={m.colAdded()}>{day(c.created_at)}</td>
                   <td data-label={m.colLastUsed()}>{when(c.last_used_at)}</td>
                   <td class="acts">
-                    <button
-                      class="k-btn k-btn--sm"
-                      aria-label={m.renameName({ name: passkeyName(c) })}
-                      disabled={renamePasskey.isPending}
-                      onclick={() => askPasskeyName(c)}
-                    >
-                      {m.rename()}
-                    </button>
-                    <button
-                      class="k-btn k-btn--sm"
-                      aria-label={m.removeName({ name: passkeyName(c) })}
-                      disabled={remove.isPending}
-                      onclick={() => askRemove(c, passkeyName(c))}
-                    >
-                      {m.remove()}
-                    </button>
+                    <MoreMenu name={passkeyName(c)}>
+                      {#snippet items(close)}
+                        <button
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            askPasskeyName(c);
+                          }}
+                        >
+                          {m.rename()}
+                        </button>
+                        <button
+                          role="menuitem"
+                          class="danger"
+                          disabled={remove.isPending}
+                          onclick={() => {
+                            close();
+                            askRemove(c, passkeyName(c));
+                          }}
+                        >
+                          {m.remove()}
+                        </button>
+                      {/snippet}
+                    </MoreMenu>
                   </td>
                 </tr>
               {/each}
@@ -689,57 +587,20 @@
   </Confirm>
 {/if}
 
-<FormDialog bind:open={nameOpen} title={m.nameTitle()} action={m.save()} busy={rename.isPending} onsubmit={confirmName}>
-  <Field label={m.nameLabel()} id="{id}-name" error={nameError}>
-    {#snippet control(at)}
-      <input class="k-input" {...at} bind:value={newName} autocomplete="name" />
-    {/snippet}
-  </Field>
-</FormDialog>
+{#if naming}
+  {@const asked = naming}
+  <Lazy load={nameForm}>
+    {#snippet children(NameDialog)}<NameDialog bind:open={nameOpen} naming={asked} />{/snippet}
+  </Lazy>
+{/if}
 
-<FormDialog
-  bind:open={passkeyNameOpen}
-  title={m.renameTitle({ name: naming ? passkeyName(naming) : "" })}
-  action={m.save()}
-  busy={renamePasskey.isPending}
-  onsubmit={confirmPasskeyName}
->
-  <Field label={m.nameLabel()} id="{id}-pkname" error={passkeyNameError}>
-    {#snippet control(at)}
-      <input class="k-input" {...at} bind:value={newPasskeyName} autocomplete="off" />
+{#if passwordAsked}
+  <Lazy load={passwordForm}>
+    {#snippet children(PasswordDialog)}
+      <PasswordDialog bind:open={passwordOpen} onsend={() => report("")} onchanged={passwordChanged} />
     {/snippet}
-  </Field>
-</FormDialog>
-
-<FormDialog
-  bind:open={passwordOpen}
-  title={m.passwordTitle()}
-  action={m.changePassword()}
-  busy={changePassword.isPending}
-  onsubmit={confirmPassword}
->
-  <p>{m.passwordBody()}</p>
-  <Field label={m.passwordCurrent()} id="{id}-pw-now" error={errorAt("pw-now")}>
-    {#snippet control(at)}
-      <input class="k-input" type="password" {...at} bind:value={current} autocomplete="current-password" />
-    {/snippet}
-  </Field>
-  <Field
-    label={m.passwordNew()}
-    id="{id}-pw-new"
-    error={errorAt("pw-new")}
-    help={m.passwordShort({ count: MIN_PASSWORD })}
-  >
-    {#snippet control(at)}
-      <input class="k-input" type="password" {...at} bind:value={next} autocomplete="new-password" />
-    {/snippet}
-  </Field>
-  <Field label={m.passwordRepeat()} id="{id}-pw-again" error={errorAt("pw-again")}>
-    {#snippet control(at)}
-      <input class="k-input" type="password" {...at} bind:value={repeat} autocomplete="new-password" />
-    {/snippet}
-  </Field>
-</FormDialog>
+  </Lazy>
+{/if}
 
 <Confirm
   bind:open={everywhereOpen}
@@ -753,37 +614,16 @@
 </Confirm>
 
 {#if totp}
-  {@const t = totp}
-  <Confirm
-    bind:open={totpOpen}
-    title={m.totpTitle()}
-    action={m.confirm()}
-    busy={finishTotp.isPending || code.trim() === ""}
-    onconfirm={confirmTotp}
-  >
-    <p>{m.totpBody()}</p>
-    <div class="k-field">
-      <span class="k-label">{m.totpKey()}</span>
-      <code class="k-code p-secret">{t.secret}</code>
-    </div>
-    {#if appUri}
-      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an otpauth: address opens the person's app -->
-      <a class="k-btn" href={appUri}>{m.totpOpen()}</a>
-    {/if}
-    <div class="k-field">
-      <label for="{id}-code">{m.codeLabel()}</label>
-      <input id="{id}-code" class="k-input" bind:value={code} inputmode="numeric" autocomplete="one-time-code" />
-    </div>
-    {#if finishTotp.isError}<p class="k-field-msg" role="alert">{signInError(finishTotp.error, "code")}</p>{/if}
-  </Confirm>
+  {@const enrolment = totp}
+  <Lazy load={totpDialog}>
+    {#snippet children(TotpDialog)}
+      <TotpDialog bind:open={totpOpen} {enrolment} onenrolled={totpEnrolled} onsettled={refreshCredentials} />
+    {/snippet}
+  </Lazy>
 {/if}
 
-<Confirm bind:open={codesOpen} title={m.codesTitle()} action={m.codesDone()} onconfirm={() => (codesOpen = false)}>
-  <p>{m.codesBody()}</p>
-  <ul class="p-codes mono" aria-label={m.codesTitle()}>
-    {#each codes as c (c)}<li>{c}</li>{/each}
-  </ul>
-  <button class="k-btn" type="button" onclick={copyCodes}>
-    <Icon name={copied ? "check" : "copy"} />{copied ? m.codesCopied() : m.codesCopy()}
-  </button>
-</Confirm>
+{#if codesAsked}
+  <Lazy load={codesDialog}>
+    {#snippet children(CodesDialog)}<CodesDialog bind:open={codesOpen} {codes} />{/snippet}
+  </Lazy>
+{/if}

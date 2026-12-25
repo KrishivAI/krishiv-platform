@@ -20,6 +20,12 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sent = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
+/** Picks an action in a passkey's "…" menu. */
+async function choose(page: Page, passkey: string, action: string) {
+  await page.getByRole("button", { name: `More actions: ${passkey}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 test("the page shows the person, their sign-in, passkeys and sessions, this browser first", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
@@ -44,7 +50,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
     "MacBook Touch ID",
     "Sep 1, 2026",
     /^Nov 28, 2026, /,
-    /^Rename\s*Remove$/,
+    "",
   ]);
   await expect(passkeys.nth(2).getByRole("cell").nth(2)).toHaveText("Never");
   const sessions = page.getByRole("region", { name: "Your sessions" }).getByRole("row");
@@ -58,7 +64,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
 
 test("Remove asks once, naming the passkey, then deletes it and reads the list again", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Remove YubiKey 5C" }).click();
+  await choose(page, "YubiKey 5C", "Remove");
   const dialog = page.getByRole("dialog", { name: "Remove YubiKey 5C?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toBeVisible();
@@ -79,8 +85,8 @@ test("Rename sends the passkey's new name, and the list shows it", async ({ page
     { status: 503, json: ERROR("unavailable") },
     { json: { id: "cred_01jde6x3rgf8xsrbaebxn7q34c", kind: "passkey", name: "Desk key", created_at: NOW } },
   );
-  const opener = page.getByRole("button", { name: "Rename YubiKey 5C" });
-  await opener.click();
+  const opener = page.getByRole("button", { name: "More actions: YubiKey 5C" });
+  await choose(page, "YubiKey 5C", "Rename");
   const dialog = page.getByRole("dialog", { name: "Rename YubiKey 5C" });
   const name = dialog.getByRole("textbox");
   const save = dialog.getByRole("button", { name: "Save" });
@@ -94,8 +100,9 @@ test("Rename sends the passkey's new name, and the list shows it", async ({ page
   await name.fill("YubiKey 5C");
   await save.click();
   await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
   expect(sent(stubs, "POST", path)).toEqual([]);
-  await opener.click();
+  await choose(page, "YubiKey 5C", "Rename");
   await name.fill("  Desk key ");
   // A refusal keeps the dialog and what was typed.
   await save.click();
@@ -115,7 +122,7 @@ test("removing the last second step says to add another first", async ({ page })
       json: ERROR("last_second_step"),
     },
   });
-  await page.getByRole("button", { name: "Remove YubiKey 5C" }).click();
+  await choose(page, "YubiKey 5C", "Remove");
   await page.getByRole("dialog", { name: "Remove YubiKey 5C?" }).getByRole("button", { name: "Remove" }).click();
   await expect(
     page.getByText(

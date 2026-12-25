@@ -1,0 +1,1 @@
+- Internal: journey tests J24 to J28 for the newer console pages.

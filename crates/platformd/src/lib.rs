@@ -8,6 +8,7 @@
 pub mod access_check;
 mod access_mount;
 mod act_as;
+mod admin_trust;
 pub mod agent_sessions;
 mod capability_lists;
 pub mod catalog_objects;
@@ -45,6 +46,11 @@ pub mod probe;
 pub mod program_engine;
 pub mod run_as;
 pub mod s3_transport;
+pub mod sandbox_caller;
+pub mod sandbox_loop;
+mod sandbox_seams;
+pub mod sandbox_wall;
+mod sandboxes_mount;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
@@ -96,6 +102,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());

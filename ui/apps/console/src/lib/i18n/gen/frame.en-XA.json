@@ -86,5 +86,9 @@
   "moreActions": "[Möré áçtîöñš: {name} ······]",
   "filters": "[Fîltérš ·]",
   "filtersSet": "[Fîltérš ({n}) ····]",
-  "crumbs": "[Bréádçrümb ··]"
+  "crumbs": "[Bréádçrümb ··]",
+  "homeMorning": "[Gööd mörñîñg, {name} ······]",
+  "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
+  "homeEvening": "[Gööd évéñîñg, {name} ······]",
+  "homeNewQuery": "[Ñéw qüérý ··]"
 }

@@ -83,5 +83,9 @@
   "moreActions": "More actions: {name}",
   "filters": "Filters",
   "filtersSet": "Filters ({n})",
-  "crumbs": "Breadcrumb"
+  "crumbs": "Breadcrumb",
+  "homeMorning": "Good morning, {name}",
+  "homeAfternoon": "Good afternoon, {name}",
+  "homeEvening": "Good evening, {name}",
+  "homeNewQuery": "New query"
 }
