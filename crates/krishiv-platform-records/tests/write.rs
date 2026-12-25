@@ -535,6 +535,7 @@ async fn the_engines_events_of_a_statement_make_one_row_under_its_session() -> T
         let owner = statement(&f, &mut admin, "console", ids).await?;
         if platform_first {
             set_holder(&f, &mut admin).await?;
+            // One end time in both rows, as the platform writes it: the engine's end finds the history row by it.
             for table in [
                 "query_live (state, seq, state_seq, org_id, workspace_id, compute_id, session_id, query_id, \
                  principal_id, ended_by, ended_at) SELECT 'ended', 0, 1,",
@@ -542,7 +543,8 @@ async fn the_engines_events_of_a_statement_make_one_row_under_its_session() -> T
                  ended_by, ended_at) SELECT 'finished',",
             ] {
                 sqlx::query(sqlx::AssertSqlSafe(format!(
-                    "INSERT INTO {table} $1, $2, $3, $4, $5, $6, 'platform', now() - interval '1 second'"
+                    "INSERT INTO {table} $1, $2, $3, $4, $5, $6, 'platform', \
+                     to_timestamp($7::bigint / 1000.0)"
                 )))
                 .bind(f.member.org_id)
                 .bind(f.member.workspace_id)
@@ -550,6 +552,7 @@ async fn the_engines_events_of_a_statement_make_one_row_under_its_session() -> T
                 .bind(session.to_string())
                 .bind(operation.to_string())
                 .bind(PersonId::from_uuid(owner).to_string())
+                .bind(t - 1000)
                 .execute(&mut admin)
                 .await?;
             }
