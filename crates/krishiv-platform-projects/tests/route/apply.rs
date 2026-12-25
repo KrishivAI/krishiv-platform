@@ -585,6 +585,7 @@ async fn a_cancel_ends_the_wait_after_a_failed_step() -> TestResult {
         [
             row("schema/w.edited", "done", None),
             row("schema/w.new", "not_run", None),
+            row("schema/w.old", "not_run", None),
         ]
     );
     Ok(())
