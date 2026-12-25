@@ -5721,7 +5721,7 @@
             "type": "object"
           },
           "fingerprint": {
-            "description": "The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one\nby now.",
+            "description": "The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one\nby now. It is needed with `decisions`.",
             "type": [
               "string",
               "null"

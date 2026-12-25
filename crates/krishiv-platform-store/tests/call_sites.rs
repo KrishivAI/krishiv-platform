@@ -98,6 +98,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/statement_exchange.rs",
         ".cross_organization()",
     ),
+    // Which program certificates a member's engine takes, read by the member's id before a call to it, and the start's
+    // list of the live members without a record: both span every organization and only read.
+    (
+        "crates/platformd/src/admin_trust.rs",
+        ".cross_organization()",
+    ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
     // holder's settings.
     (

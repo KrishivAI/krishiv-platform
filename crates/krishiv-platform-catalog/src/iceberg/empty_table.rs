@@ -3,7 +3,7 @@
 //! [`create_empty_table`]: a managed table with columns and no rows, made by the platform for one of its features
 //! (a pipeline's table at deploy, an ingest's target) and owned by the principal the feature runs as.
 //!
-//! - **Every column is nullable at every level** ([`nullable`]): a struct's fields, a list's elements and a map's
+//! - **Every column is nullable at every level** (`nullable`): a struct's fields, a list's elements and a map's
 //!   values too, whatever the caller sent. Iceberg requires map keys, so those stay required. No constraint is made: a
 //!   run that finds a missing value must be able to write it.
 //! - **It runs as the owner**: the owner needs `CREATE TABLE` on the schema, and the first commit is the owner's, so
