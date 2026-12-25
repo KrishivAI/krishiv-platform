@@ -2,11 +2,11 @@
 // Copyright 2026 Krishiv AI
 //! `platformd restore`: a backup made into a new database beside the running one.
 //!
-//! [`prepare`] does all that can fail before anything stops: it reads the backup, loads it, checks it and applies the
-//! rules of a restore, so the database it leaves is one a service can start on, and is held. It never touches the
-//! running installation's database, but for the time a dry run found a backup good. `krishiv-host restore` makes the
-//! empty database before, and stops the services, renames the databases and puts the authority's folder in place
-//! ([`put_authority`]) after. When [`prepare`] fails, the new database is thrown away.
+//! [`Restorer::prepare`] does all that can fail before anything stops: it reads the backup, loads it, checks it and
+//! applies the rules of a restore, so the database it leaves is one a service can start on, and is held. It never
+//! touches the running installation's database, but for the time a dry run found a backup good. `krishiv-host restore`
+//! makes the empty database before, and stops the services, renames the databases and puts the authority's folder in
+//! place ([`put_authority`]) after. When [`Restorer::prepare`] fails, the new database is thrown away.
 
 use std::ffi::OsStr;
 use std::fmt;
