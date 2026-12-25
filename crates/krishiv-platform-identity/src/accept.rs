@@ -26,7 +26,8 @@
 //! the second finds none and answers `404`, and a code replaced meanwhile opens nothing.
 //!
 //! **Audit.** Each accept writes one `person.accept` record with the person as its principal, in the transaction
-//! that does the work.
+//! that does the work. A wrong current password on a reset link writes a `denied` one that names the person as its
+//! object, not its principal.
 
 use std::net::SocketAddr;
 
@@ -38,10 +39,12 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiJson, HttpError};
 use krishiv_platform_store::records::audit::{
-    AuditRecord, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
+    AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
 };
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
+use sha2::{Digest as _, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -219,12 +222,14 @@ impl Accepting<'_> {
             .await
             .map_err(|_| internal("the password did not verify"))?;
         if !right {
+            self.refused_password(person).await?;
             return Err(field(
                 "password",
                 "is not the current password",
                 "Enter the password you sign in with.",
             ));
         }
+        self.api.limits().succeeded(auth::ACCEPT.path, &tried);
         let mut tx = self.begin(PASSWORD_METHOD).await?;
         let coded = self.locked(&mut tx).await?;
         // The password may have changed since it was read, outside this transaction.
@@ -299,6 +304,55 @@ impl Accepting<'_> {
         .into_response();
         append_cookie(&mut response, &started.cookie)?;
         Ok(response)
+    }
+
+    /// Records a wrong current password on a reset link, counted by section 5.4 and committed before the answer.
+    /// The record has no principal (section 5.1 rule 3: nobody is proven); it names the person as its object.
+    async fn refused_password(&self, person: Uuid) -> Result<(), HttpError> {
+        let id = PersonId::from_uuid(person).to_string();
+        let mut record = AuditRecord::new(
+            Uuid::new_v4(),
+            RecordTable::Organization,
+            action(&auth::ACCEPT),
+            RecordOutcome::Denied {
+                chain: None,
+                reason_class: Some("wrong_password"),
+            },
+        );
+        record.object = Some(Object {
+            kind: "person",
+            id: Some(&id),
+            name: None,
+        });
+        record.details = &[
+            ("purpose", "reset"),
+            ("method", PASSWORD_METHOD),
+            ("state", "failed"),
+        ];
+        record.client_ip = self.from.address;
+        record.user_agent = self.from.user_agent.as_deref();
+        record.support_id = self.support.as_deref();
+        let mut tx = organization(self.api, self.org_id).await?;
+        let counted = match self.from.address {
+            Some(source_address) => count_denial(
+                &mut tx,
+                &Denial::SignIn {
+                    source_address,
+                    name_hash: Sha256::digest(id.as_bytes()).into(),
+                },
+                self.api.denial_minute(),
+                record.id,
+            )
+            .await
+            .map_err(|e| store_failure(&e))?,
+            None => Verdict::Write,
+        };
+        if counted == Verdict::Write {
+            write_record(&mut tx, &record)
+                .await
+                .map_err(|e| store_failure(&e))?;
+        }
+        commit(tx).await
     }
 
     /// The organization's transaction, in which the sign-in setting is still `method`.

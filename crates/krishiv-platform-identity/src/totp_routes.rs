@@ -71,6 +71,25 @@ async fn begin(
         id: Some(&person),
         name: None,
     };
+    // Each begin keeps a pending ceremony: the person's begins are throttled.
+    if let Err(refused) = api.limits().address(me::TOTP_ADD_BEGIN.path, &person) {
+        return Ok(refused.into_response());
+    }
+    // A begin that will be refused seals nothing. The refusal itself, and its record, come from the checks below.
+    let mut tx = api
+        .store()
+        .organization(org_id)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    let eligible = ways_in::allowed(&mut tx, org_id)
+        .await
+        .map_err(database)?
+        .totp
+        && totp::stored(&mut tx, org_id, principal_id)
+            .await
+            .map_err(database)?
+            .is_none();
+    drop(tx);
     let seed = totp::new_seed().map_err(|_| internal("the random source failed"))?;
     let credential_id = Uuid::new_v4();
     // Sealed before the transaction: the secrets store takes its own connection.
@@ -79,7 +98,11 @@ async fn begin(
         principal_id,
         credential_id,
     };
-    let sealed = sealer.seal(of, &seed).await.map_err(unavailable)?;
+    let sealed = if eligible {
+        Some(sealer.seal(of, &seed).await.map_err(unavailable)?)
+    } else {
+        None
+    };
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
@@ -101,6 +124,10 @@ async fn begin(
         .fetch_one(&mut **tx)
         .await
         .map_err(database)?;
+        // Not eligible a moment ago and eligible now: the person asks again.
+        let Some(sealed) = sealed else {
+            return Err(ended());
+        };
         let state = totp::state(&Pending {
             credential_id,
             sealed,

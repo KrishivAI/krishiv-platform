@@ -3,6 +3,8 @@
 //! Authenticator app codes (RFC 6238: HMAC-SHA-1, 30 seconds, six digits). The seed is stored only sealed
 //! ([`SeedSealer`], the install's secrets store): in `credentials.secret`, and in the ceremony between the
 //! enrolment's `:begin` and `:finish`. A code is accepted once: `parameters.last_step` only moves forward.
+//! Guessing is bounded by the step's five tries and the per-process throttle only; no durable counter is kept, so
+//! the bound is per control-plane process and starts again when it restarts.
 
 use std::fmt;
 use std::future::Future;

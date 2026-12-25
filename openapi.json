@@ -22831,7 +22831,7 @@
             }
           }
         },
-        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
