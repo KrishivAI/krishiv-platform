@@ -55,11 +55,8 @@ const WAITING: Record<string, readonly string[]> = {
   ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
-  // Connections to outside databases and their foreign catalogs.
+  // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
-    "GET /w/{}/connections",
-    "POST /w/{}/connections",
-    "GET /w/{}/connections/{}",
     "GET /w/{}/connections/{}/capabilities",
     "GET /w/{}/connections/{}/sessions",
     "POST /w/{}/connections/{}:test",

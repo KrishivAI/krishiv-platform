@@ -40,7 +40,7 @@
   "renameName": "[Réñámé {name} ····]",
   "renameTitle": "[Réñámé {name} ····]",
   "passkeyRenamed": "[Thé pášškéý îš ñöw çálléd {name}. ············]",
-  "passkeyRenameFailed": "[Thé pášškéý wáš ñöt réñáméd: {reason} ·············]",
+  "passkeyRenameFailed": "[Thé pášškéý wáš ñöt réñáméd. {reason} ·············]",
   "removeName": "[Rémövé {name} ····]",
   "removeTitle": "[Rémövé {name}? ····]",
   "removeBody": "[Yöü çáñ ñö löñgér šîgñ îñ wîth ît. Yöür öthér wáýš tö šîgñ îñ štáý. ·························]",

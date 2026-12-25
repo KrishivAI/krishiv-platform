@@ -21,8 +21,10 @@ use krishiv_platform_store::Store;
 
 use crate::capability_lists::{CREATES, PAGES};
 use crate::catalog_objects::with_catalog_objects;
+use crate::connection_access::with_connections;
 use crate::mounts;
 use crate::serve::ServeError;
+use crate::storage_access::with_storage;
 
 /// Mounts the access module's routes: grants, roles, governed tags and the caller's capabilities by `access`.
 pub(crate) fn access_routes(
@@ -31,10 +33,11 @@ pub(crate) fn access_routes(
     access: Arc<dyn AccessCheck>,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: governed tags (ID2-3a) and the catalog's securables are added here, and
-    // grants on any other kind answer `404`.
-    let grants =
-        with_catalog_objects(GrantRoutes::new(store.clone()).with(Kind::Tag, Arc::new(TagObject)));
+    // resolves the `workspace` kind only: governed tags (ID2-3a), the catalog's securables, connections, storage
+    // credentials and external locations are added here, and grants on any other kind answer `404`.
+    let grants = with_storage(with_connections(with_catalog_objects(
+        GrantRoutes::new(store.clone()).with(Kind::Tag, Arc::new(TagObject)),
+    )));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,

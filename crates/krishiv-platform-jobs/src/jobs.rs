@@ -47,7 +47,6 @@ use krishiv_platform_api::{
 use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx, outbox};
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names;
 use krishiv_platform_types::{
     ApiError, BackfillId, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId,
@@ -64,6 +63,9 @@ use crate::backfill::{CANCEL_BACKFILL, advance};
 use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
+pub(crate) use crate::errors::{
+    bad_field, internal, not_found, signed_in, sql_error, workspace_of,
+};
 use crate::metrics::RunEnd;
 use crate::outcome;
 use crate::record::By;
@@ -427,48 +429,6 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
         recent_runs: briefs(&row.recent_runs)?,
         version: row.version,
     })
-}
-
-pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
-    ApiError::new(
-        ErrorCode::Internal,
-        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
-    )
-    .with_cause(cause)
-}
-
-pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
-    store_error(krishiv_platform_store::StoreError::from(error))
-}
-
-pub(crate) fn not_found(job: &str) -> ApiError {
-    ApiError::not_found()
-        .with_class(KRISHIV_JOB_NOT_FOUND, None)
-        .with_cause(Cause::new("job ").length_of(job))
-}
-
-pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
-    ApiError::invalid_fields(
-        format!("`{field}` {problem}."),
-        vec![FieldProblem {
-            field: field.to_owned(),
-            problem: problem.to_owned(),
-        }],
-    )
-}
-
-pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
-    text.parse::<WorkspaceId>()
-        .map(|ws| ws.as_uuid())
-        .map_err(|_| {
-            ApiError::not_found().with_cause(Cause::new("not a workspace id: ").length_of(text))
-        })
-}
-
-pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
-    caller
-        .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// A JSON object body as `T` (serde decodes a struct from an array by position too, so that is refused first).
@@ -1994,16 +1954,5 @@ mod tests {
         let person = PersonId::from_uuid(id).to_string();
         assert_eq!(principal_uuid(&person), Some(id));
         assert_eq!(principal_uuid("job_x"), None);
-    }
-
-    #[test]
-    fn a_failure_says_what_to_do_and_keeps_its_cause() {
-        let error = internal("a cause");
-        assert_eq!(error.code(), ErrorCode::Internal);
-        assert_eq!(
-            error.message(),
-            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
-        );
-        assert_eq!(error.cause().map(Cause::as_str), Some("a cause"));
     }
 }
