@@ -85,12 +85,13 @@
   // Recovery codes, shown once after the first second step.
   let codes = $state<string[]>([]);
   const codesDialog = () => import("#lib/profile/CodesDialog.svelte");
-  let codesAsked = $state(false);
+  /** How often the dialog was asked for: each time it loads anew, so a failure does not stay in its place. */
+  let codesAsked = $state(0);
   let codesOpen = $state(false);
   // Loaded before a second step is added: a dialog that fails to load once the codes exist would lose them for good.
   async function codesReady() {
     if (!ONE_TIME_CODES_SERVED) return;
-    codesAsked = true;
+    codesAsked++;
     await loadPart(codesDialog);
   }
   function enrolled(answer: Enrolled, text: string) {
@@ -634,7 +635,9 @@
 {/if}
 
 {#if codesAsked}
-  <Lazy load={codesDialog}>
-    {#snippet children(CodesDialog)}<CodesDialog bind:open={codesOpen} {codes} />{/snippet}
-  </Lazy>
+  {#key codesAsked}
+    <Lazy load={codesDialog}>
+      {#snippet children(CodesDialog)}<CodesDialog bind:open={codesOpen} {codes} />{/snippet}
+    </Lazy>
+  {/key}
 {/if}

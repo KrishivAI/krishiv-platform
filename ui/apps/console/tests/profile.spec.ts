@@ -134,9 +134,8 @@ test("removing the last second step says to add another first", async ({ page })
   ).toBeVisible();
 });
 
-test("Add a passkey runs the ceremony, and shows recovery codes only where they are taken", async ({ page }) => {
-  await standInPasskey(page);
-  await open(page, { "GET /api/v1/me/credentials": { json: { items: [CREDENTIALS.items[0]] } } });
+/** The server takes a new passkey, and answers with ten recovery codes. */
+async function answerPasskey(page: Page) {
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:begin", {
     json: CHALLENGE({
       challenge: "Y2hhbGxlbmdl",
@@ -146,6 +145,12 @@ test("Add a passkey runs the ceremony, and shows recovery codes only where they 
     }),
   });
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
+}
+
+test("Add a passkey runs the ceremony, and shows recovery codes only where they are taken", async ({ page }) => {
+  await standInPasskey(page);
+  await open(page, { "GET /api/v1/me/credentials": { json: { items: [CREDENTIALS.items[0]] } } });
+  await answerPasskey(page);
   await expect(page.getByText("No passkeys yet.")).toBeVisible();
   const finish = await bodyOf(page, "/api/v1/me/credentials/passkey:finish", () =>
     page.getByRole("button", { name: "Add a passkey" }).click(),
@@ -161,7 +166,7 @@ test("Add a passkey runs the ceremony, and shows recovery codes only where they 
   await expect(codes).toBeHidden();
 });
 
-test("no second step is added when the dialog for its recovery codes does not load", async ({ page }) => {
+test("no second step is added until the dialog for its recovery codes has loaded", async ({ page }) => {
   test.skip(!ONE_TIME_CODES_SERVED, "this release takes no one-time codes");
   await standInPasskey(page);
   const chunks = await refuseNewChunks(page);
@@ -176,6 +181,12 @@ test("no second step is added when the dialog for its recovery codes does not lo
   expect(chunks.refused).toBeGreaterThan(0);
   expect(sent(stubs, "POST", "/api/v1/me/credentials/passkey:begin")).toHaveLength(0);
   expect(sent(stubs, "POST", "/api/v1/me/credentials/totp:begin")).toHaveLength(0);
+  // Once it loads, the next press adds the passkey and shows its codes.
+  chunks.failing = false;
+  await answerPasskey(page);
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByRole("dialog", { name: "Your recovery codes" })).toBeVisible();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
 });
 
 test("Set up an authenticator app shows the key and sends the code with its challenge", async ({ page }) => {
