@@ -4,8 +4,8 @@ description: "The Docker Compose form of an install: what runs on the host, what
 
 # Deployment
 
-0.1 has one form: Docker Compose on one host. `install.sh` sets it up. There is no Kubernetes form in 0.1, and
-the installer refuses `--form binary`.
+0.1 has one form: Docker Compose on one host. `install.sh` sets it up. There is no supported Kubernetes
+form in 0.1 ([a preview for testing](kubernetes.md) is in the repository), and the installer refuses `--form binary`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/deployment-dark.svg">
