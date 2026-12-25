@@ -1,9 +1,9 @@
 {
   "title": "[Çháñgéš öütšîdé thé pröjéçt ·········]",
-  "intro": "[Whéré thé wörkšpáçé dîfférš fröm whát wáš lášt déplöýéd tö {project}, tárgét {target}. ·································]",
+  "help": "[Thé šérvér çömpáréš whát wáš lášt déplöýéd wîth whát îš îñ thé wörkšpáçé ñöw, éáçh tîmé ýöü çhéçk. Thé ñéxt déplöýméñt çáñ üñdö á çháñgé. Tö kéép ît, püt ît îñ thé pröjéçt'š fîléš, théñ máké á pláñ tö šéé whát thé déplöýméñt wöüld dö. ····························································································]",
   "checkAgain": "[Çhéçk ágáîñ ···]",
-  "checked": "[Çhéçkéd {time} ····]",
-  "against": "[Çürréñt déplöýméñt: {version} ··········]",
+  "checked": "[Çhéçkéd ·]",
+  "against": "[Çömpáréd wîth ····]",
   "notDeployed": "[Ñöthîñg îš déplöýéd héré ýét, šö théré îš ñöthîñg tö çömpáré wîth. ·························]",
   "applying": "[Å déplöýméñt îš béîñg ápplîéd. Thîš págé çhéçkš ágáîñ üñtîl ît éñdš. ··························]",
   "partial": "[Thé lášt déplöýméñt éñdéd pártlý ápplîéd. Éáçh öbjéçt îš çömpáréd wîth whát wáš lášt ápplîéd tö ît. ······································]",
@@ -14,7 +14,6 @@
     "one": "[{count} öbjéçt wáš çháñgéd öütšîdé thé pröjéçt. ·················]",
     "other": "[{count} öbjéçtš wéré çháñgéd öütšîdé thé pröjéçt. ··················]"
   },
-  "next": "[Thé ñéxt déplöýméñt çáñ üñdö á çháñgé. Tö kéép ît, püt ît îñ thé pröjéçt'š fîléš, théñ máké á pláñ tö šéé whát thé déplöýméñt wöüld dö. ····················································]",
   "colObject": "[Öbjéçt ·]",
   "colField": "[Fîéld ·]",
   "colDeployed": "[Åš déplöýéd ···]",

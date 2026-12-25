@@ -66,6 +66,8 @@ test("a target the caller may not use reads as none", async ({ page }) => {
 test("an admin opens another person's row, and the person stays in the links", async ({ page }) => {
   const stubs = await open(page, "/w/acme/projects/sales/targets/dev");
   await expect(page.getByText("You have not deployed this target yet. Each person has their own.")).toBeVisible();
+  await page.getByRole("link", { name: /^People/ }).click();
+  await expect(page).toHaveURL(/\?tab=people$/);
   await page.getByRole("link", { name: "Priya Shah" }).click();
   await expect(page.getByText("You are looking at Priya Shah's deployments of this target.")).toBeVisible();
   await expect(page.getByRole("link", { name: "d4d4d4d4d4d4" }).first()).toHaveAttribute(
@@ -86,7 +88,8 @@ test("the version before is text, and the deployment a rollback went back to is 
   const back = { json: { ...DETAIL, rollback_to: "pdep_1" } };
   await open(page, `${PROD_PAGE}/deployments/pdep_3`, { [`${PROD_API}/deployments/pdep_3`]: back });
   const facts = page.locator(".jb-facts");
-  await expect(facts).toContainText("The version before it: b2b2b2b2b2b2");
+  await expect(page.locator(".k-facts")).toContainText("Version before");
+  await expect(page.locator(".k-facts")).toContainText("b2b2b2b2b2b2");
   await expect(facts.getByRole("link")).toHaveCount(1);
   await expect(facts.getByRole("link", { name: "The deployment it went back to" })).toHaveAttribute(
     "href",

@@ -32,6 +32,8 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const project = $derived(page.params.project ?? "");
@@ -78,37 +80,35 @@
   </a>
 {/snippet}
 
+{#snippet state()}
+  {#if d}
+    {@const v = deploymentView(d, d.state)}
+    <span class="qy-head-line" role="status">
+      <span class={badgeClass(v.tone)} class:live={v.busy}>{v.word}</span>
+      {#if d.rollback_to}<span class="k-badge">{pm.isRollback()}</span>{/if}
+      {#if d.resources.length > 0}
+        <span>{m.progress({ done: nf.format(done), total: nf.format(d.resources.length) })}</span>
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet download()}
+  <button class="k-btn" disabled={files.isPending} onclick={() => d && files.mutate(d.version)}>{m.download()}</button>
+{/snippet}
+
 <svelte:head><title>{title} · {project} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{pm.title()}</a>
-    <span aria-hidden="true">/</span>
-    <a href={resolve(up, { ws, project, target }) + personSearch(person)}>{project} / {target}</a>
-    <span aria-hidden="true">/</span>
-    <span>{d ? shortVersion(d.version) : id}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{missing ? m.notFoundTitle() : title}</h1>
-      {#if d}
-        {@const v = deploymentView(d, d.state)}
-        <p class="sub qy-head-line" role="status">
-          <span class={badgeClass(v.tone)} class:live={v.busy}>{v.word}</span>
-          {#if d.rollback_to}<span class="k-badge">{pm.isRollback()}</span>{/if}
-          {#if d.resources.length > 0}
-            <span>{m.progress({ done: nf.format(done), total: nf.format(d.resources.length) })}</span>
-          {/if}
-        </p>
-      {/if}
-    </div>
-    {#if d?.stored}
-      <div class="actions">
-        <button class="k-btn" disabled={files.isPending} onclick={() => files.mutate(d.version)}>
-          {m.download()}
-        </button>
-      </div>
-    {/if}
-  </div>
+  <PageHead
+    title={missing ? m.notFoundTitle() : title}
+    help={d ? m.help() : undefined}
+    crumbs={[
+      { href: resolve("/(app)/w/[ws]/projects", { ws }), label: pm.title() },
+      { href: resolve(up, { ws, project, target }) + personSearch(person), label: `${project} / ${target}` },
+    ]}
+    badge={d ? state : undefined}
+    actions={d?.stored ? download : undefined}
+  />
 
   {#if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
@@ -122,6 +122,7 @@
     <Loading lines={6} />
   {:else}
     {@const took = deployTook(d, now)}
+    {@const endedAs = d.state === "superseded" && d.outcome !== "done" ? deploymentView(d, d.outcome).word : undefined}
     {#if files.isError}<ErrorState error={files.error} title={m.downloadFailed()} />{/if}
     {#if failed.length > 0}
       <section class="jb-failure" aria-labelledby="pj-failure">
@@ -138,18 +139,21 @@
     {/if}
     {#if inactive}<p class="k-callout k-callout--warn">{pm.inactive({ who: inactive })}</p>{/if}
 
-    <ul class="jb-facts">
-      <li>{m.by({ who: d.by })}</li>
-      {#if d.run_as}<li>{m.runAs({ who: d.run_as.name })}</li>{/if}
-      <li>{m.started({ time: startedText(d.created_at, now, loc) })}</li>
-      {#if d.ended_at}<li>{m.ended({ time: startedText(d.ended_at, now, loc) })}</li>{/if}
-      {#if took !== undefined}<li>{m.took({ took: durationText(took, loc) })}</li>{/if}
-      {#if d.state === "superseded" && d.outcome !== "done"}
-        <li>{m.endedAs({ state: deploymentView(d, d.outcome).word })}</li>
-      {/if}
-      {#if d.previous}<li>{m.previous({ version: shortVersion(d.previous) })}</li>{/if}
-      {#if d.rollback_to}<li>{@render other(d.rollback_to, m.rollbackTo())}</li>{/if}
-    </ul>
+    <Facts
+      items={[
+        { label: pm.colBy(), value: d.by },
+        ...(d.run_as ? [{ label: pm.runAs(), value: d.run_as.name }] : []),
+        { label: pm.colStarted(), value: startedText(d.created_at, now, loc) },
+        ...(took !== undefined ? [{ label: pm.colTook(), value: durationText(took, loc) }] : []),
+        ...(d.previous ? [{ label: m.previous(), value: shortVersion(d.previous) }] : []),
+      ]}
+    />
+    {#if endedAs || d.rollback_to}
+      <ul class="jb-facts">
+        {#if endedAs}<li>{m.endedAs({ state: endedAs })}</li>{/if}
+        {#if d.rollback_to}<li>{@render other(d.rollback_to, m.rollbackTo())}</li>{/if}
+      </ul>
+    {/if}
     {#if !d.stored}<p class="jb-quiet">{m.filesRemoved()}</p>{/if}
 
     <section aria-labelledby="pj-resources">
@@ -159,7 +163,7 @@
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.resourcesLabel()}>
-          <table class="k-grid k-grid--cards">
+          <table class="k-grid k-grid--rows">
             <thead>
               <tr>
                 <th>{m.colResource()}</th>
@@ -173,16 +177,16 @@
                 {@const rv = resourceView(r.state)}
                 {@const job = jobOf(r)}
                 <tr>
-                  <td class="lead" data-label={m.colResource()}>
+                  <td class="lead">
                     {#if job}
                       <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job })}>{r.address}</a>
                     {:else}
                       {r.address}
                     {/if}
                   </td>
-                  <td data-label={m.colAction()}>{actionText(r.action)}</td>
-                  <td data-label={m.colState()}><span class={badgeClass(rv.tone)}>{rv.word}</span></td>
-                  <td class="jb-error" data-label={m.colError()}>
+                  <td>{actionText(r.action)}</td>
+                  <td class="state"><span class={badgeClass(rv.tone)}>{rv.word}</span></td>
+                  <td class="jb-error" class:wide={!r.error_class}>
                     {#if r.error_class}<code class="qy-error">{r.error_class}</code>{:else}{m.noValue()}{/if}
                   </td>
                 </tr>

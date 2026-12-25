@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A target of a project, `/w/{ws}/projects/{project}/targets/{target}`: what is deployed, whose it is, and the
      deployments, newest first. On a per-person target it is the caller's own row; an admin sees who has one and opens
-     theirs with `?person=`. Reads again while a deployment is being applied. -->
+     theirs with `?person=`, from the People tab (`?tab=people`). Reads again while a deployment is being applied. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- resolve() makes each address; personSearch adds `?person=` */
   import "#lib/computes/computes.css";
@@ -32,6 +32,10 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const project = $derived(page.params.project ?? "");
@@ -65,6 +69,33 @@
   });
   const title = $derived(m.targetTitle({ project, target: name }));
   const route = "/(app)/w/[ws]/projects/[project]/targets/[target]";
+
+  // Only an admin is told who has a deployment of their own.
+  const tabs = $derived([
+    { id: "deployments", label: m.historyTitle() },
+    ...(t?.people?.length
+      ? [{ id: "people", label: m.colPeople(), count: t.people_truncated ? undefined : t.people.length }]
+      : []),
+  ]);
+  const tab = $derived(tabs.length > 1 ? openTab(page.url, ["deployments", "people"]) : "deployments");
+  const facts = $derived.by(() => {
+    if (!t) return [];
+    const c = t.current;
+    return [
+      { label: m.colOwner(), value: t.owner?.name ?? (t.per_person ? m.perPerson() : m.shared()) },
+      {
+        label: m.currentTitle(),
+        value: c ? currentLink : t.per_person && !t.owner ? m.notDeployedByYou() : m.notDeployed(),
+      },
+      ...(c
+        ? [
+            { label: m.colBy(), value: c.by },
+            { label: m.colStarted(), value: startedText(c.created_at, now, loc) },
+          ]
+        : []),
+      ...(c?.run_as ? [{ label: m.runAs(), value: c.run_as.name }] : []),
+    ];
+  });
 </script>
 
 {#snippet version(id: string, text: string)}
@@ -76,31 +107,24 @@
   </a>
 {/snippet}
 
+{#snippet currentLink()}
+  {#if t?.current}{@render version(t.current.id, shortVersion(t.current.version))}{/if}
+{/snippet}
+
+{#snippet drift()}
+  <a class="k-btn" href={resolve(`${route}/drift`, { ws, project, target: name }) + personSearch(person)}>
+    {m.seeDrift()}
+  </a>
+{/snippet}
+
 <svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{m.title()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{project} / {name}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{missing ? m.notFoundTitle() : title}</h1>
-      {#if t}
-        <p class="sub qy-head-line">
-          <span>{t.per_person ? m.perPerson() : m.shared()}</span>
-          {#if t.owner}<span>{m.headOwner({ who: t.owner.name })}</span>{/if}
-        </p>
-      {/if}
-    </div>
-    {#if DRIFT_SERVED && t?.current}
-      <div class="actions">
-        <a class="k-btn" href={resolve(`${route}/drift`, { ws, project, target: name }) + personSearch(person)}>
-          {m.seeDrift()}
-        </a>
-      </div>
-    {/if}
-  </div>
+  <PageHead
+    title={missing ? m.notFoundTitle() : title}
+    help={t?.per_person ? m.perPersonHelp() : undefined}
+    back={{ href: resolve("/(app)/w/[ws]/projects", { ws }), label: m.title() }}
+    actions={DRIFT_SERVED && t?.current ? drift : undefined}
+  />
 
   {#if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
@@ -121,31 +145,21 @@
     {/if}
     {#if inactive}<p class="k-callout k-callout--warn">{m.inactive({ who: inactive })}</p>{/if}
 
-    <section aria-labelledby="pj-current">
-      <h2 id="pj-current">{m.currentTitle()}</h2>
-      {#if t.current}
-        <ul class="jb-facts">
-          <li>{@render version(t.current.id, shortVersion(t.current.version))}</li>
-          <li>{m.currentBy({ who: t.current.by, time: startedText(t.current.created_at, now, loc) })}</li>
-          {#if t.current.run_as}<li>{m.currentRunAs({ who: t.current.run_as.name })}</li>{/if}
-        </ul>
-      {:else}
-        <p class="jb-quiet">{t.per_person && !t.owner ? m.notOwn() : m.notShared()}</p>
-      {/if}
-    </section>
+    <Facts items={facts} />
+    {#if tabs.length > 1}<Tabs {tabs} current={tab} label={m.views({ target: title })} />{/if}
 
-    <section aria-labelledby="pj-history">
-      <h2 id="pj-history">{m.historyTitle()}</h2>
+    {#if tab === "deployments"}
+      {#if tabs.length === 1}<h2>{m.historyTitle()}</h2>{/if}
       {#if history.isPending}
         <Loading lines={3} />
       {:else if history.isError}
         <ErrorState read error={history.error} onRetry={() => history.refetch()} />
       {:else if items.length === 0}
-        <p class="jb-quiet">{m.historyEmpty()}</p>
+        <p class="jb-quiet">{t.per_person && !t.owner ? m.notOwn() : m.notShared()}</p>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.historyLabel()}>
-          <table class="k-grid k-grid--cards">
+          <table class="k-grid k-grid--rows">
             <thead>
               <tr>
                 <th>{m.colDeployment()}</th>
@@ -160,17 +174,17 @@
                 {@const v = deploymentView(d, d.state)}
                 {@const took = deployTook(d, now)}
                 <tr>
-                  <td class="lead" data-label={m.colDeployment()}>
+                  <td class="lead">
                     {@render version(d.id, shortVersion(d.version))}
                     {#if d.id === t.current?.id}<span class="k-badge k-badge--ok">{m.isCurrent()}</span>{/if}
                     {#if d.rollback_to}<span class="k-badge">{m.isRollback()}</span>{/if}
                   </td>
-                  <td data-label={m.colState()}>
+                  <td class="state">
                     <span class={badgeClass(v.tone)} class:live={v.busy}>{v.word}</span>
                   </td>
                   <td data-label={m.colBy()}>{d.by}</td>
-                  <td data-label={m.colStarted()}>{startedText(d.created_at, now, loc)}</td>
-                  <td class="c-opt" data-label={m.colTook()}>
+                  <td>{startedText(d.created_at, now, loc)}</td>
+                  <td class="c-opt" class:wide={took === undefined} data-label={m.colTook()}>
                     {took === undefined ? m.noValue() : durationText(took, loc)}
                   </td>
                 </tr>
@@ -191,47 +205,42 @@
           </div>
         </div>
       {/if}
-    </section>
-
-    {#if t.people && t.people.length > 0}
-      <section aria-labelledby="pj-people">
-        <h2 id="pj-people">{m.peopleTitle()}</h2>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.peopleLabel()}>
-          <table class="k-grid k-grid--cards">
-            <thead>
+    {:else if t.people}
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.peopleLabel()}>
+        <table class="k-grid k-grid--rows">
+          <thead>
+            <tr>
+              <th>{m.colPerson()}</th>
+              <th>{m.colDeployed()}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each t.people as p (p.person.id)}
               <tr>
-                <th>{m.colPerson()}</th>
-                <th>{m.colDeployed()}</th>
+                <td class="lead">
+                  <a class="jb-name" href={resolve(route, { ws, project, target: name }) + personSearch(p.person.id)}>
+                    {p.person.name}
+                  </a>
+                  {#if !p.person.active}
+                    <span class="k-badge k-badge--warn">{m.personInactive()}</span>
+                  {/if}
+                </td>
+                <td class="state">
+                  {#if p.current_deployment}
+                    <span class="k-badge">{m.deployed()}</span>
+                  {:else}
+                    <span class="jb-quiet">{m.notDeployed()}</span>
+                  {/if}
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {#each t.people as p (p.person.id)}
-                <tr>
-                  <td class="lead" data-label={m.colPerson()}>
-                    <a class="jb-name" href={resolve(route, { ws, project, target: name }) + personSearch(p.person.id)}>
-                      {p.person.name}
-                    </a>
-                    {#if !p.person.active}
-                      <span class="k-badge k-badge--warn">{m.personInactive()}</span>
-                    {/if}
-                  </td>
-                  <td data-label={m.colDeployed()}>
-                    {#if p.current_deployment}
-                      <span class="k-badge">{m.deployed()}</span>
-                    {:else}
-                      <span class="jb-quiet">{m.notDeployed()}</span>
-                    {/if}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          {#if t.people_truncated}
-            <div class="k-grid-foot"><span>{m.peopleMore({ shown: nf.format(t.people.length) })}</span></div>
-          {/if}
-        </div>
-      </section>
+            {/each}
+          </tbody>
+        </table>
+        {#if t.people_truncated}
+          <div class="k-grid-foot"><span>{m.peopleMore({ shown: nf.format(t.people.length) })}</span></div>
+        {/if}
+      </div>
     {/if}
   {/if}
 </div>
