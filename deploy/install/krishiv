@@ -292,9 +292,20 @@ restore_stores() {
 
 restore_drop() { printf 'DROP DATABASE IF EXISTS "%s";\n' "$1" | restore_sql >/dev/null 2>&1; }
 
+# The two databases that $RESTORE names, in $new and $old: they go into SQL, so only names that a restore makes.
+restore_names() {
+  new=$(restore_field new) old=$(restore_field old)
+  case ${new#krishiv_restore_} in "$new" | '' | *[!0-9a-z]*) new= ;; esac
+  case ${old#krishiv_before_} in "$old" | '' | *[!0-9]*) old= ;; esac
+  [ -n "$new" ] && [ -n "$old" ] && return 0
+  say_err "restore: $RESTORE does not name the two databases of a restore; nothing was changed"
+  return 1
+}
+
 # The part that changes the install. Each step may run again, so a run that was stopped is finished by the next.
 restore_switch() {
-  kit=$1 id=$(restore_field backup) new=$(restore_field new) old=$(restore_field old)
+  kit=$1 id=$(restore_field backup)
+  restore_names || return 1
   again="restore: not finished. Run the same command again to go on, or: krishiv-host restore --undo"
   dcb stop platformd backup-worker >/dev/null 2>&1 || { say_err "$again"; return 1; }
   there=$(databases) || { say_err "$again"; return 1; }
@@ -396,7 +407,8 @@ restore_backup() {
 
 restore_undo() {
   [ -e "$RESTORE" ] || { say_err 'restore --undo: no restore to undo'; return 1; }
-  id=$(restore_field backup) new=$(restore_field new) old=$(restore_field old)
+  id=$(restore_field backup)
+  restore_names || return 1
   restore_stores || return 1
   again='restore --undo: not finished; run it again'
   there=$(databases) || { say_err "$again"; return 1; }

@@ -16,7 +16,8 @@
 # here; crates/platformd/tests/restore_files.rs compares those.
 #
 # Prints a new admin's token and nothing else on stdout, the steps on stderr. It DELETES the install's database: for
-# a scan's own, throwaway install only.
+# a scan's own, throwaway install only, and it stops before it changes anything when the database of the install in DIR
+# does not have the person that scan-token.sh makes.
 set -eu
 
 say() { printf 'restore-check: %s\n' "$1" >&2; }
@@ -56,6 +57,11 @@ call() {
   fi
 }
 want() { [ "$status" = "$1" ] || fail "$2 answered $status: $(head -c 400 "$tmp/out")"; }
+
+# TOKEN only shows that whatever answers at $base knows it. What is emptied below is DIR's, so ask DIR's own database.
+scan=$(dc exec -T postgres psql -q -At -v ON_ERROR_STOP=1 -U krishiv -d krishiv \
+  -c "SELECT 1 FROM principals WHERE email = '$email' LIMIT 1" </dev/null) || fail "the database of $dir did not answer"
+[ "$scan" = 1 ] || fail "the install in $dir is not one that scan-token.sh set up; nothing was changed"
 
 "$dir/krishiv" backup init "$tmp/kit" </dev/null >&2 || fail 'backup init failed'
 call POST /api/v1/org/system/backups

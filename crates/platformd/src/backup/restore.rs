@@ -426,6 +426,10 @@ pub fn put_authority(
 
 /// Renames the copy that an earlier, finished restore of the same backup left, so that [`put_authority`] keeps the
 /// present authority and an undo does not bring back the older one. It is a private key, so it is not deleted.
+///
+/// Done while the restore is prepared, although the operator may still say no: `put_authority` runs again when a restore
+/// goes on, and could not tell this restore's copy from an older one. `krishiv-host restore` begins none while an earlier
+/// one can still be undone, so nothing reads the older copy by then.
 fn set_aside(folder: &Path, backup: Uuid) -> Result<(), ServeError> {
     let before = before(folder, backup);
     let mut aside = before.clone().into_os_string();

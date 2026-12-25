@@ -51,7 +51,8 @@ The old database is not deleted; the command prints its name.
 ## While the install is held
 
 People sign in, read and query. Until you end the hold, no file is deleted, nothing expires and no schedule fires, so
-you can look around and still go back.
+you can look around and still go back. One exception: finished statements still leave the list of recent statements when
+their results expire.
 
 **API tokens, agent credentials and OAuth consents are suspended**, because the backup cannot know which of them were
 revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`

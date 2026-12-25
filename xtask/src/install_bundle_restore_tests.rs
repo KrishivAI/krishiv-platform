@@ -209,6 +209,48 @@ fn a_restore_that_stopped_half_way_goes_on_or_is_undone() {
     }
 }
 
+/// The names go into SQL that the database's superuser runs.
+#[test]
+fn a_state_file_with_other_database_names_changes_nothing() {
+    let r = Restoring::new("rst-names");
+    r.m.set("rename_fails", "");
+    assert_eq!(code(&r.restore()), 1);
+    ok(std::fs::remove_file(r.m.stub.join("rename_fails")));
+    let good = read(&r.state());
+    let before = r.databases();
+    let sql = r.m.log("docker.log").matches(" psql ").count();
+    for (field, value) in [
+        ("new", "postgres"),
+        ("new", "krishiv_restore_"),
+        ("new", "krishiv_restore_a\"; DROP DATABASE krishiv; --"),
+        ("old", "krishiv"),
+        ("old", "krishiv_before_1\"x"),
+    ] {
+        let bad: String = good
+            .lines()
+            .map(|line| match line.split_once('=') {
+                Some((name, _)) if name == field => format!("{field}={value}\n"),
+                _ => format!("{line}\n"),
+            })
+            .collect();
+        assert_ne!(bad, good);
+        ok(std::fs::write(r.state(), bad));
+        for o in [r.restore(), r.run(&["--undo"], "")] {
+            assert_eq!(code(&o), 1, "{value}");
+            assert!(
+                stderr(&o).contains("does not name the two databases"),
+                "{value}: {}",
+                stderr(&o)
+            );
+        }
+    }
+    assert_eq!(r.databases(), before);
+    assert_eq!(r.m.log("docker.log").matches(" psql ").count(), sql);
+    ok(std::fs::write(r.state(), good));
+    let o = r.restore();
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+}
+
 #[test]
 fn a_restore_without_the_tool_that_compares_kits_is_refused() {
     let r = Restoring::new("rst-cksum");
