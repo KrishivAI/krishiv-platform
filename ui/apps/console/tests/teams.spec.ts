@@ -253,7 +253,7 @@ test("an empty team says so, and its delete says nobody is in it", async ({ page
 });
 
 test("a team on a person's page opens the team", async ({ page }) => {
-  await open(page, `/org/people/${PRIYA?.id}`);
+  await open(page, `/org/people/${PRIYA?.id}?tab=teams`);
   await page.getByRole("list", { name: "Teams of Priya Shah" }).getByRole("link", { name: "data-eng" }).click();
   await expect(page).toHaveURL(`/org/teams/${DATA_ENG?.id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
