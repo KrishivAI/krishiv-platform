@@ -79,7 +79,8 @@ export async function fitsEverywhere(page: Page, part: Locator, { modal = false,
       const at = `${colorScheme} ${width}x${height}`;
       await page.setViewportSize({ width, height });
       await expect(part, at).toBeVisible();
-      expect(await partProblems(part), at).toEqual([]);
+      // The columns of some pages are chosen in script, which redraws just after the size changes; a real fault stays.
+      await expect.poll(() => partProblems(part), { message: at, timeout: 2000 }).toEqual([]);
       if (modal) {
         const box = await part.boundingBox();
         expect(box, at).not.toBeNull();
