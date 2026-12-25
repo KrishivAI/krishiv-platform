@@ -2659,6 +2659,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/job-definitions/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Checks a job definition as a save does, and saves nothing. The jobs and volumes it names are not looked up. A body that is not a definition, and one over a size limit, are refused as a save refuses them. */
+        post: operations["check_job_definition"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/jobs": {
         parameters: {
             query?: never;
@@ -2666,7 +2683,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out. */
+        /** The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused` and `shared` narrow the list further. */
         get: operations["list_jobs"];
         put?: never;
         /** Creates a job and its version 1; the creator owns it and its runs execute as the creator. */
@@ -3512,6 +3529,23 @@ export interface paths {
         };
         /** The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`, `backfill` (a `bf_…` id). */
         get: operations["list_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/runs/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest attempt of every task of several runs. A run that is missing, or that the caller may not read, is left out. */
+        get: operations["list_tasks_of_runs"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5622,6 +5656,11 @@ export interface components {
         };
         /** @description What a change did. */
         ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
+        /** @description `POST /job-definitions/check`. */
+        CheckDefinition: {
+            /** @description The definition to check. */
+            definition: Record<string, never>;
+        };
         /** @description What the consent page shows before the person answers. */
         ClientConsent: {
             /** @description The client's name, as it states it: nobody verified it. */
@@ -6718,6 +6757,14 @@ export interface components {
              */
             reassign_to?: string;
         };
+        /** @description The answer of [`CHECK_JOB_DEFINITION`]. */
+        DefinitionProblems: {
+            /**
+             * @description Every problem, each with its field's JSON pointer in the body (`/definition/tasks/0/key`). Empty when the
+             *     definition can be saved.
+             */
+            problems: components["schemas"]["FieldProblem"][];
+        };
         /**
          * @description The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
          *     an undelete (`:restore` with `file_id`) names.
@@ -7531,6 +7578,8 @@ export interface components {
             managed_by: string;
             /** @description The name. */
             name: string;
+            /** @description When its next scheduled run is due (RFC 3339, UTC); null when it is paused or has no schedule. */
+            next_run_at?: string | null;
             /** @description Who owns it: its creator. */
             owner: components["schemas"]["JobPrincipal"];
             /** @description Whether its triggers are off. */
@@ -10350,6 +10399,18 @@ export interface components {
         TagPolicyId: string;
         /** @description What a tag's policy does. */
         TagPolicyKind: ("mask" | "row_filter") | string;
+        /** @description The tasks of one run. */
+        TasksOfRun: {
+            /** @description The run (`run_…`). */
+            run_id: string;
+            /** @description The latest attempt of each task, by task key. Empty before the run's first attempt. */
+            tasks: components["schemas"]["Attempt"][];
+        };
+        /** @description The answer of [`LIST_TASKS_OF_RUNS`]. */
+        TasksOfRuns: {
+            /** @description One entry per run found. */
+            items: components["schemas"]["TasksOfRun"][];
+        };
         /** @description A team. */
         Team: {
             /**
@@ -20581,6 +20642,51 @@ export interface operations {
             };
         };
     };
+    check_job_definition: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckDefinition"];
+            };
+        };
+        responses: {
+            /** @description The definition's problems; none when it can be saved. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionProblems"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_jobs: {
         parameters: {
             query?: {
@@ -20592,6 +20698,14 @@ export interface operations {
                 owner?: string;
                 /** @description `true`: only jobs whose latest ended run failed or timed out; `false`: only the others; absent: both. */
                 failing?: boolean;
+                /** @description Only jobs whose name starts with this text, in any case. */
+                q?: string;
+                /** @description `true`: only paused jobs; `false`: only the others; absent: both. */
+                paused?: boolean;
+                /** @description `with_me`: only jobs of other owners that a grant lets the caller read. */
+                shared?: "with_me";
+                /** @description Only jobs whose latest ended run, skipped ones aside, ended in this state. */
+                last_result?: "succeeded" | "failed" | "cancelled" | "timed_out";
             };
             header?: never;
             path: {
@@ -23481,6 +23595,45 @@ export interface operations {
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_tasks_of_runs: {
+        parameters: {
+            query: {
+                /** @description The runs, as ids with commas between them, at most 25. */
+                runs: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs found, in the order asked. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TasksOfRuns"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

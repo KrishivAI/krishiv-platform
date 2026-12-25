@@ -130,6 +130,10 @@ one call, in the order asked. Runs you may not read are left out.
 | Edit it | `WRITE` |
 | Pause, resume or delete it | `MANAGE` |
 
+A workspace `operator` or `admin` holds `RUN` on every job of the workspace, and so does anybody granted `RUN` on the
+workspace itself. It opens nothing alone: they still need `READ` on the job. An `operator` cannot edit, pause or delete
+a job without a grant.
+
 `READ` opens the job, its runs, their tasks and logs. The job's backfills follow the same verbs. Each verb is granted by
 itself: without `READ` the job does not exist for you, even if you hold `RUN` or `WRITE` on it. The job's owner needs no
 grant.

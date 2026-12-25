@@ -28,23 +28,19 @@
 //! **Not here yet:** the limits are counted in the action's transaction, not locked (two creates at the 1,000th job can
 //! both pass).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use axum::Extension;
-use axum::body::Bytes;
-use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::HoldsCheck;
-use krishiv_platform_api::audited::{Attempt, Recorder};
-use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
+use krishiv_platform_api::audited::Attempt;
+use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
-    MountError, RouteEntry, TextParam, VersionField, store_error, time_text,
+    ApiJson, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method, RouteEntry, TextParam,
+    VersionField, store_error, time_text,
 };
 use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{Store, TenantTx, outbox};
@@ -56,7 +52,6 @@ use krishiv_platform_types::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use sqlx::Row as _;
 use uuid::Uuid;
 
@@ -64,7 +59,7 @@ use crate::backfill::{CANCEL_BACKFILL, advance};
 
 use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
 use crate::cron::Schedule;
-use crate::definition::{JobDefinition, Problem, TriggerDefinition};
+use crate::definition::{JobDefinition, TriggerDefinition};
 pub(crate) use crate::errors::{
     bad_field, internal, not_found, signed_in, sql_error, workspace_of,
 };
@@ -74,6 +69,13 @@ use crate::outcome;
 use crate::record::By;
 use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
+
+mod checks;
+mod mount;
+
+pub(crate) use checks::{checked_definition, definition_problems, object_body, parameters_fit};
+use checks::{name_key, path_key};
+pub use mount::mount_jobs;
 
 /// `KRISHIV_JOB_NOT_FOUND`: no job of that id or name the caller may read.
 pub const KRISHIV_JOB_NOT_FOUND: &str = "KRISHIV_JOB_NOT_FOUND";
@@ -466,74 +468,6 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
     })
 }
 
-/// A JSON object body as `T` (serde decodes a struct from an array by position too, so that is refused first).
-pub(crate) fn object_body<T: serde::de::DeserializeOwned>(
-    body: &[u8],
-    what: &str,
-) -> Result<T, ApiError> {
-    if body.trim_ascii_start().first() != Some(&b'{') {
-        return Err(ApiError::new(
-            ErrorCode::InvalidRequest,
-            format!("The body is not {what}: a JSON object is needed."),
-        ));
-    }
-    serde_json::from_slice(body).map_err(|e| {
-        ApiError::new(
-            ErrorCode::InvalidRequest,
-            format!("The body is not {what}: {}.", body_problem(&e)),
-        )
-    })
-}
-
-/// What an answer may say of a body that does not read. A type or value error of serde quotes the submitted value,
-/// which may be a credential, so only the place is given; a field's name is not a value.
-fn body_problem(e: &serde_json::Error) -> String {
-    let text = e.to_string();
-    let names_a_field = ["missing field ", "unknown field ", "duplicate field "]
-        .iter()
-        .any(|start| text.starts_with(start));
-    if e.is_data() && !names_a_field {
-        format!(
-            "a value does not fit at line {} column {}",
-            e.line(),
-            e.column()
-        )
-    } else {
-        text
-    }
-}
-
-/// A name's key, or the field's refusal.
-fn name_key(name: &str) -> Result<String, ApiError> {
-    let chars = name.chars().count();
-    if name.trim().is_empty() || chars > MAX_NAME_CHARS || name.chars().any(char::is_control) {
-        return Err(bad_field(
-            "name",
-            "is 1 to 128 characters, not only spaces, with no control character",
-        ));
-    }
-    // A router reads these as path steps, so a job of that name could not be reached by it.
-    if name == "." || name == ".." {
-        return Err(bad_field("name", "is reserved: choose another"));
-    }
-    let key = names::name_key(name);
-    // `/jobs/fires` is a route of its own, so a job of that name could not be reached by it.
-    if key == RESERVED_NAME {
-        return Err(bad_field("name", "is reserved: choose another"));
-    }
-    // A path takes a job's id or its name, and reads the id first.
-    if has_id_form(name) {
-        return Err(bad_field("name", "has the form of an id: choose another"));
-    }
-    Ok(key)
-}
-
-/// The key to look a path's name up by. `None`, which matches no row, for text with U+0000: the database refuses
-/// it and no job's name holds it.
-fn path_key(name: &str) -> Option<String> {
-    (!name.contains('\0')).then(|| names::name_key(name))
-}
-
 /// The `job` filter of a list: a job by its id or its name. A name no job has matches nothing, as an unknown id does.
 pub(crate) struct JobFilter {
     pub(crate) id: Option<Uuid>,
@@ -587,26 +521,6 @@ fn next_fire(trigger: &TriggerDefinition, now: jiff::Timestamp) -> Result<Option
     Ok(schedule.next_after(now).map(|fire| fire.at.as_second()))
 }
 
-/// Refuses parameters over [`MAX_PARAMETERS_BYTES`].
-pub(crate) fn parameters_fit(parameters: &BTreeMap<String, String>) -> Result<(), ApiError> {
-    if parameters
-        .iter()
-        .any(|(name, value)| name.contains('\0') || value.contains('\0'))
-    {
-        return Err(bad_field("parameters", "must not hold a NUL character"));
-    }
-    let bytes =
-        serde_json::to_vec(parameters).map_err(|_| internal("run parameters do not serialize"))?;
-    if bytes.len() > MAX_PARAMETERS_BYTES {
-        return Err(ApiError::new(
-            ErrorCode::QuotaExceeded,
-            "A run's parameters are at most 64 KiB, the job's defaults included.",
-        )
-        .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None));
-    }
-    Ok(())
-}
-
 /// The id and the name of the job a path names, for the record of a change that fails. Read before the change, whose
 /// error may leave the transaction unusable.
 pub(crate) struct Target(Option<(String, String)>);
@@ -643,66 +557,6 @@ impl Target {
             name: self.0.as_ref().map(|(_, name)| name.as_str()),
         }
     }
-}
-
-/// Whether a key or a string of `value` holds U+0000, which `jsonb` refuses.
-fn holds_nul(value: &Value) -> bool {
-    match value {
-        Value::String(s) => s.contains('\0'),
-        Value::Array(items) => items.iter().any(holds_nul),
-        Value::Object(map) => map.iter().any(|(k, v)| k.contains('\0') || holds_nul(v)),
-        _ => false,
-    }
-}
-
-/// Why `definition` cannot be saved, by field of the body that carries it.
-pub(crate) fn definition_problems(definition: &JobDefinition) -> Vec<FieldProblem> {
-    fields_of(&definition.check())
-}
-
-/// `problems` as the fields of an error.
-fn fields_of(problems: &[Problem]) -> Vec<FieldProblem> {
-    problems
-        .iter()
-        .map(|p| FieldProblem {
-            field: format!("/definition{}", p.pointer),
-            problem: p.message.clone(),
-        })
-        .collect()
-}
-
-/// The definition as stored JSON with its hash, or why it cannot be saved.
-pub(crate) fn checked_definition(definition: &JobDefinition) -> Result<(Value, Vec<u8>), ApiError> {
-    let problems = definition.check();
-    if !problems.is_empty() {
-        let class = if problems.iter().any(|p| p.cycle) {
-            KRISHIV_JOB_CYCLE
-        } else {
-            KRISHIV_JOB_DEFINITION_INVALID
-        };
-        let fields = fields_of(&problems);
-        return Err(
-            ApiError::invalid_fields("The job's definition cannot be saved.", fields)
-                .with_class(class, None),
-        );
-    }
-    let bytes = serde_json::to_vec(definition)
-        .map_err(|_| internal("a job definition does not serialize"))?;
-    if bytes.len() > MAX_DEFINITION_BYTES {
-        return Err(ApiError::new(
-            ErrorCode::QuotaExceeded,
-            "A job's definition is at most 1 MiB.",
-        )
-        .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None));
-    }
-    // Every run starts from the defaults, a scheduled one too.
-    parameters_fit(&definition.parameters)?;
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| internal("a job definition does not parse back"))?;
-    if holds_nul(&value) {
-        return Err(bad_field("definition", "must not hold a NUL character"));
-    }
-    Ok((value, Sha256::digest(&bytes).to_vec()))
 }
 
 /// The unique name index's refusal is `409` `KRISHIV_JOB_NAME_TAKEN`; any other error is ours.
@@ -1931,173 +1785,5 @@ pub(crate) fn with_etag(job: Job) -> Response {
     (tag, ApiJson(job)).into_response()
 }
 
-/// Mounts the job routes.
-///
-/// # Errors
-/// [`MountError`] as [`ApiRouter::mount`].
-pub fn mount_jobs<S>(router: ApiRouter<S>, jobs: &Jobs) -> Result<ApiRouter<S>, MountError>
-where
-    S: Clone + Send + Sync + 'static,
-{
-    let (list, create, get, patch, delete, versions) = (
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-        jobs.clone(),
-    );
-    router
-        .mount(
-            &LIST_JOBS,
-            move |caller: Option<Extension<Caller>>,
-                  Path(ws): Path<String>,
-                  RawQuery(raw): RawQuery,
-                  ApiQuery(query): ApiQuery<ListQuery>| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                list.list(caller, ws, &query, raw.as_deref())
-                    .await
-                    .map(|page| ApiJson(page).into_response())
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &CREATE_JOB,
-            move |caller: Option<Extension<Caller>>,
-                  recorder: Recorder,
-                  Path(ws): Path<String>,
-                  IdempotentRequest(reservation): IdempotentRequest,
-                  body: Bytes| async move {
-                let by = By::of(caller, recorder).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                create
-                    .create(by, ws, &body, reservation)
-                    .await
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &GET_JOB,
-            move |caller: Option<Extension<Caller>>, Path((ws, job)): Path<(String, String)>| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                get.get(caller, ws, &job)
-                    .await
-                    .map(with_etag)
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &PATCH_JOB,
-            move |caller: Option<Extension<Caller>>,
-                  recorder: Recorder,
-                  Path((ws, job)): Path<(String, String)>,
-                  if_match: IfMatch,
-                  body: Bytes| async move {
-                let by = By::of(caller, recorder).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                patch
-                    .patch(by, ws, &job, &if_match, &body)
-                    .await
-                    .map(with_etag)
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &DELETE_JOB,
-            move |caller: Option<Extension<Caller>>,
-                  recorder: Recorder,
-                  Path((ws, job)): Path<(String, String)>,
-                  ApiQuery(query): ApiQuery<DeleteQuery>,
-                  if_match: IfMatch| async move {
-                let by = By::of(caller, recorder).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                delete
-                    .delete(by, ws, &job, &if_match, query.cancel_runs)
-                    .await
-                    .map(|()| StatusCode::NO_CONTENT.into_response())
-                    .map_err(HttpError)
-            },
-        )?
-        .mount(
-            &LIST_VERSIONS,
-            move |caller: Option<Extension<Caller>>,
-                  Path((ws, job)): Path<(String, String)>,
-                  RawQuery(raw): RawQuery,
-                  ApiQuery(query): ApiQuery<PageQuery>| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
-                let ws = workspace_of(&ws).map_err(HttpError)?;
-                versions
-                    .versions(caller, ws, &job, &query, raw.as_deref())
-                    .await
-                    .map(|page| ApiJson(page).into_response())
-                    .map_err(HttpError)
-            },
-        )
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_body_error_names_no_submitted_value() {
-        #[derive(Debug, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Body {
-            #[expect(dead_code, reason = "read by serde only")]
-            timeout_seconds: u32,
-        }
-        let said = |body: &str| {
-            object_body::<Body>(body.as_bytes(), "a job")
-                .err()
-                .map(|e| format!("{e:?}"))
-                .unwrap_or_default()
-        };
-        let typed = said(r#"{"timeout_seconds": "s3cret"}"#);
-        assert!(!typed.contains("s3cret"), "{typed}");
-        assert!(typed.contains("line 1 column"), "{typed}");
-        assert!(said("{}").contains("missing field `timeout_seconds`"));
-        assert!(said(r#"{"other": 1}"#).contains("unknown field `other`"));
-    }
-
-    #[test]
-    fn a_name_is_checked_and_folded() {
-        assert_eq!(
-            name_key("Nightly Load").ok().as_deref(),
-            Some("nightly load")
-        );
-        for bad in ["", "   ", "a\nb", &"x".repeat(129)] {
-            assert_eq!(
-                name_key(bad).err().map(|e| e.status()),
-                Some(400),
-                "{bad:?}"
-            );
-        }
-        assert!(name_key(&"é".repeat(128)).is_ok());
-    }
-
-    #[test]
-    fn a_list_token_key_round_trips_and_a_bad_one_is_refused() {
-        let id = Uuid::nil();
-        assert_eq!(after_of(&[json!(5), json!(id.to_string())]), Some((5, id)));
-        assert_eq!(after_of(&[json!("5"), json!(id.to_string())]), None);
-        assert_eq!(after_of(&[json!(5), json!("x")]), None);
-        assert_eq!(after_of(&[]), None);
-        assert_eq!(after_of(&[json!(-1), json!(id.to_string())]), None);
-        assert_eq!(after_of(&[json!(i64::MAX), json!(id.to_string())]), None);
-    }
-
-    #[test]
-    fn a_principal_reads_by_its_kind() {
-        let id = Uuid::nil();
-        assert!(principal(id, Some("service"), None).id.starts_with("sp_"));
-        assert!(principal(id, None, None).id.starts_with("usr_"));
-        assert_eq!(principal(id, None, Some(String::new())).name, None);
-        assert_eq!(principal(id, Some("agent"), None).kind, "agent");
-        let person = PersonId::from_uuid(id).to_string();
-        assert_eq!(principal_uuid(&person), Some(id));
-        assert_eq!(principal_uuid("job_x"), None);
-    }
-}
+mod tests;
