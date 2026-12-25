@@ -19,13 +19,13 @@ use std::{fs, io};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_sandbox_backend::{
-    BootstrapCredential, Egress, Endpoint, Image, IngressRole, InstallId, Isolation, Mount,
-    MountSource, Observed, ObservedState, Profile, SandboxBackend, SandboxError, SandboxRef,
-    SandboxSize, SandboxSpec,
+    BootstrapCredential, CheckState, Egress, Endpoint, Image, IngressRole, InstallId, InstallKind,
+    Isolation, Mount, MountSource, Observed, ObservedState, Profile, SandboxBackend, SandboxError,
+    SandboxRef, SandboxSize, SandboxSpec,
 };
 use krishiv_platform_sandbox_conformance::{self as suite, Caller, Harness, Stream};
 use krishiv_platform_sandbox_docker::{
-    AgentIdentity, Callers, DockerConfig, DockerSandboxes, PinnedImage,
+    AgentIdentity, Callers, DockerConfig, DockerSandboxes, HostPorts, PinnedImage, doctor,
 };
 use krishiv_platform_sandboxes::credential::ControlKey;
 use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
@@ -245,6 +245,7 @@ impl Docker {
                 socket: socket(),
                 proxy: None,
                 wall_ports: Vec::new(),
+                host_ports: None,
             },
             image: image().await?,
             gvisor: std::env::var_os(GVISOR).is_some(),
@@ -496,6 +497,48 @@ async fn capabilities_say_what_is_enforced() -> Result {
     Ok(())
 }
 
+/// What this machine lacks is not known here, but every check gets an answer, and none is left open.
+#[tokio::test]
+async fn the_checks_for_doctor_are_completed() -> Result {
+    let Some(mut docker) = Docker::new().await? else {
+        return Ok(());
+    };
+    docker.config.probe_image = Some(docker.probe_image());
+    docker.config.wall_ports = vec![1];
+    let checks = doctor::check(&docker.config, InstallKind::MultiPerson).await;
+    for check in &checks {
+        eprintln!("note: {check:?}");
+    }
+    let state = |name: &str| {
+        let full = format!("sandbox.docker.{name}");
+        let check = checks.iter().find(|check| check.name == full);
+        check.map(|check| check.state)
+    };
+    assert_eq!(state("engine"), Some(CheckState::Ok));
+    // The check reports what the engine has, whichever runtime this run of the tests asked for.
+    let runtimes = Command::new("docker")
+        .args(["info", "-f", "{{json .Runtimes}}"])
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    assert!(runtimes.status.success(), "docker info failed");
+    let installed = String::from_utf8(runtimes.stdout)?.contains("\"runsc\"");
+    assert!(installed || !docker.gvisor, "this run needs gVisor");
+    let gvisor = if installed {
+        CheckState::Ok
+    } else {
+        CheckState::Failure
+    };
+    assert_eq!(state("gvisor"), Some(gvisor));
+    assert!(matches!(
+        state("disk_limit"),
+        Some(CheckState::Ok | CheckState::Failure)
+    ));
+    assert_eq!(state("wall"), Some(CheckState::Failure), "no proxy is set");
+    assert!(state("listeners").is_some());
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_the_sandboxs_own_key_and_the_managers_certificate_open_the_channel() -> Result {
     let Some(docker) = Docker::new().await? else {
@@ -598,5 +641,51 @@ async fn mounted(docker: &Docker) -> Result {
         matches!(&refused, Err(SandboxError::Invalid { reason }) if reason.contains("/srv/link is a link")),
         "{refused:?}"
     );
+    Ok(())
+}
+
+/// Whether the firewall of the machine under test lets sandboxes in is not known here, so both answers are right, but
+/// a check that was not completed is not.
+#[tokio::test]
+async fn the_check_of_this_machines_listeners_is_completed() -> Result {
+    let Some(mut docker) = Docker::new().await? else {
+        return Ok(());
+    };
+    let free = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = free.local_addr()?.port();
+    drop(free);
+    let listening = Arc::new(Mutex::new(None));
+    docker.config.probe_image = Some(docker.probe_image());
+    docker.config.host_ports = Some(HostPorts {
+        ports: vec![port],
+        open: {
+            let listening = Arc::clone(&listening);
+            Arc::new(move |address| {
+                let listening = Arc::clone(&listening);
+                Box::pin(async move {
+                    let opened = tokio::net::TcpListener::bind((address, port)).await;
+                    let opened = opened.map_err(|error| error.to_string())?;
+                    let mut now = listening.lock().unwrap_or_else(PoisonError::into_inner);
+                    *now = Some(opened);
+                    Ok(())
+                })
+            })
+        },
+    });
+    let backend = docker.open().await?;
+    let opened = listening.lock().unwrap_or_else(PoisonError::into_inner);
+    let address = opened
+        .as_ref()
+        .ok_or("no listener was opened")?
+        .local_addr()?;
+    assert!(!address.ip().is_unspecified());
+    if let Some(limit) = backend.host_limit() {
+        let dropped = format!("port {port} of {} (timeout)", address.ip());
+        let rejected = format!("port {port} of {} (refused)", address.ip());
+        let unreachable = format!("port {port} of {} (unreachable)", address.ip());
+        let said = [dropped, rejected, unreachable];
+        assert!(said.iter().any(|said| limit.contains(said)), "{limit}");
+        eprintln!("note: {limit}");
+    }
     Ok(())
 }
