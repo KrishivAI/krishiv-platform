@@ -8,6 +8,8 @@
 //! The upload's declared plan is checked by [`UploadRequest::plan`] with the same rules as `uploads::Plan::new`, so
 //! a route turns a bad plan into `400` before any handle is cut.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -101,6 +103,65 @@ pub const ROUTES: &[FilesRoute] = &[
         week: 3,
     },
 ];
+
+/// What a key of a volume may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialsMode {
+    /// Read the files and list them.
+    Read,
+    /// Write files. Needs `write` on the volume, and room in its schema's storage limit.
+    WriteFiles,
+    /// Delete files. Needs `write` on the volume.
+    DeleteFiles,
+}
+
+/// `POST /volumes/{vol}:credentials`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialsRequest {
+    /// The place in the volume: a folder when it ends in `/`, one exact file otherwise; empty or absent for the whole
+    /// volume.
+    #[serde(default)]
+    pub prefix: String,
+    /// What the key may do.
+    pub mode: CredentialsMode,
+}
+
+/// A short-lived key of the object store. It works until `expires_at`, also when the caller's access is taken away
+/// before.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CredentialsAnswer {
+    /// The object store's address.
+    pub endpoint: String,
+    /// The region to sign for.
+    pub region: String,
+    /// The bucket.
+    pub bucket: String,
+    /// The prefix in the bucket the key covers: everything below it when it ends in `/`, one exact key otherwise.
+    pub prefix: String,
+    /// The access key's id.
+    pub access_key_id: String,
+    /// The secret key.
+    pub secret_access_key: String,
+    /// The session token, sent with every request.
+    pub session_token: String,
+    /// When the key stops working.
+    #[schema(format = DateTime)]
+    pub expires_at: String,
+}
+
+impl fmt::Debug for CredentialsAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CredentialsAnswer")
+            .field("endpoint", &self.endpoint)
+            .field("region", &self.region)
+            .field("bucket", &self.bucket)
+            .field("prefix", &self.prefix)
+            .field("expires_at", &self.expires_at)
+            .finish_non_exhaustive()
+    }
+}
 
 /// One declared part of an upload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]

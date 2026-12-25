@@ -16,7 +16,7 @@
 //! **Parameters:** `group_by` is a comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>`
 //! (none: totals only); `from` and `to` are RFC 3339 times, `[from, to)`, by default the 30 days before now; the
 //! range is at most [`MAX_RANGE_DAYS`] days. An admin's read of a whole year scans every daily partition of
-//! `query_history` in it: its point cost is set when PL3 assigns the costs.
+//! `query_history` in it, and costs one request point like every read ([`crate::limits`]).
 
 mod cost;
 
