@@ -137,9 +137,12 @@ impl Notebooks {
 }
 
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caller
-        .map(|Extension(caller)| caller)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caller.map(|Extension(caller)| caller).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
@@ -306,4 +309,18 @@ pub(crate) async fn record(
     record.details = &all;
     audit::write_record(tx, &record).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_without_a_caller_is_told_to_sign_in() {
+        let refused = signed_in(None).err().map(|HttpError(e)| e);
+        assert_eq!(
+            refused.as_ref().map(|e| (e.code(), e.message())),
+            Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
+    }
 }

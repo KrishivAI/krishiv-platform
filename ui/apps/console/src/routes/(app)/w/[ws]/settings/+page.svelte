@@ -20,7 +20,6 @@
   import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import MaintenancePanel from "#lib/maintenance/MaintenancePanel.svelte";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
@@ -211,7 +210,7 @@
 </script>
 
 <svelte:head>
-  <title>{caps.isSuccess && !allowed ? st.notFoundTitle() : m.title()} · {frame.productName()}</title>
+  <title>{caps.isSuccess && !allowed ? frame.notFoundTitle() : m.title()} · {frame.productName()}</title>
 </svelte:head>
 
 {#snippet input(f: Exclude<Field, "compute">, label: string, help: string, mode: "decimal" | "numeric" | undefined)}
@@ -236,8 +235,8 @@
   {#if caps.isPending}
     <Loading lines={5} />
   {:else if !allowed}
-    <div class="k-page-head"><h1>{st.notFoundTitle()}</h1></div>
-    <Empty title={st.notFoundTitle()} body={st.notFoundBody()} icon="sliders">
+    <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="sliders">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}

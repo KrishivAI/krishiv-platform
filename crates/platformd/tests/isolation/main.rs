@@ -39,6 +39,7 @@ use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::limits::mount_limits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation::{ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -682,6 +683,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_onboarding(router, &db.store)?;
     let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
@@ -1086,7 +1088,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 22, "the workspace GETs served");
+    assert_eq!(tested, 23, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

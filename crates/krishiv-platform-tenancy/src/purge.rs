@@ -139,7 +139,7 @@ const TREE: [(&str, &str); 24] = tables![
     "table_scan_stats",
     "table_quality_state",
     "maintenance_runs",
-    "table_loads",
+    "table_loads" whole,
     "schema_byte_deltas",
     "object_versions",
     "file_write_handles",

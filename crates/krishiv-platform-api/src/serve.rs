@@ -107,10 +107,10 @@ async fn ready(State(probe): State<Arc<dyn OpsProbe>>) -> Response {
         (StatusCode::OK, "ready\n").into_response()
     } else {
         // In the one error shape: the frame turns an error answer without it into `500 internal`.
-        HttpError(
-            ApiError::new(ErrorCode::Unavailable, "The process is not ready.")
-                .with_hint("Retry later."),
-        )
+        HttpError(ApiError::new(
+            ErrorCode::Unavailable,
+            "Krishiv is not available right now. Try again in a minute.",
+        ))
         .into_response()
     }
 }

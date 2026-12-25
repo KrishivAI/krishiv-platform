@@ -118,7 +118,12 @@ impl Planner {
                 Ok(false) => {}
                 // One workspace's failure must not stop the others.
                 Err(error) => {
-                    tracing::warn!(%org, %workspace, %error, "maintenance runs not planned");
+                    tracing::warn!(
+                        org_id = %org,
+                        workspace_id = %workspace,
+                        cause = %krishiv_platform_api::store_cause(&error),
+                        "maintenance runs not planned"
+                    );
                 }
             }
             after = (org, workspace);

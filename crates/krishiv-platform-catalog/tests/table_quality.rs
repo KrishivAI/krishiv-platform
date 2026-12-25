@@ -258,14 +258,14 @@ async fn no_rule_speaks_before_there_are_five_earlier_loads() -> TestResult {
 #[tokio::test]
 async fn commits_of_a_stream_are_one_load_and_silence_after_them_is_late() -> TestResult {
     let bed = Bed::new().await?;
-    // Every minute for six hours: a load ends an hour after it began.
-    for m in 0..=360 {
+    // Every minute for six hours: a load ends an hour after it began, and the last one is as full as the others.
+    for m in 0..360 {
         bed.commit(&stats("append", m + 1, 1), at(0, m)).await?;
     }
-    assert_eq!(bed.left().await?, (1, 1, 7));
-    bed.pass(at(8, 59)).await?;
+    assert_eq!(bed.left().await?, (1, 1, 6));
+    bed.pass(at(8, 58)).await?;
     assert_eq!(bed.kinds().await?, []);
-    bed.pass(at(9, 0)).await?;
+    bed.pass(at(8, 59)).await?;
     assert_eq!(bed.kinds().await?, [event("table_late", true)]);
     Ok(())
 }
@@ -357,7 +357,7 @@ async fn the_trash_ends_a_tables_events_and_its_delete_takes_them() -> TestResul
     bed.pass(at(40, 0)).await?;
 
     bed.run(
-        "UPDATE objects SET deleted_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
     .await?;
     let kinds = bed.kinds().await?;
@@ -443,11 +443,11 @@ async fn after_an_unmute_or_an_undrop_the_next_commit_starts_the_rules_again() -
     assert_eq!(bed.left().await?.0, 1);
 
     bed.run(
-        "UPDATE objects SET deleted_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
     .await?;
     bed.run(
-        "UPDATE objects SET deleted_at = NULL WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        "UPDATE objects SET deleted_at = NULL, purge_after = NULL WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
     .await?;
     bed.pass(at(40, 0)).await?;

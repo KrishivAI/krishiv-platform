@@ -669,7 +669,8 @@ async fn the_safety_stop_holds_a_run_over_fifty_tables_and_a_kept_folder_keeps_i
     let view = object(&mut tx, &w, w.schema, "view", "v").await?;
     trash.drop_object(&mut tx, view, w.owner, now, DAY).await?;
     tx.commit().await?;
-    let due = now.checked_add(DAY * 2)?;
+    // A view stays a week whatever the period of the tables.
+    let due = now.checked_add(OPEN_EDITION_PERIOD + PURGE_MARGIN)?;
     let with_files = trash.clone().with_folder_purge(Arc::new(Folders(true)));
     purge(&db, &with_files, due).await?;
     let mut tx = db.store.workspace(w.org, w.ws).await?;

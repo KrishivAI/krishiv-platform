@@ -225,7 +225,7 @@ fn write(root: &Path, folder: &str, names: &[&str]) -> TestResult {
 
 fn root_in(dir: &Path) -> Result<StorageRoot, Box<dyn Error>> {
     let folder = dir.join("lake");
-    let root = StorageRoot::parse(folder.to_str().ok_or("not UTF-8")?)?;
+    let root = StorageRoot::parse(&format!("file://{}", folder.to_str().ok_or("not UTF-8")?))?;
     root.prepare()?;
     Ok(root)
 }
