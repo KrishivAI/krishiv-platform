@@ -15,9 +15,9 @@ use super::sts::PROBE_PREFIX;
 use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, check_upload, upload_key};
 use super::xml;
 use super::{
-    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, Prefix,
-    StorageBackend, StorageError, TargetCondition, VendedKey, check_caller, check_put_new,
-    within_write_timeout,
+    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, ObjectVersion,
+    Prefix, StorageBackend, StorageError, TargetCondition, VendedKey, VersionCursor, VersionPage,
+    check_caller, check_put_new, within_write_timeout,
 };
 
 /// An HTTP answer. Its `Debug` prints the body's length only (an `AssumeRole` answer holds a secret key and a
@@ -390,6 +390,90 @@ impl<T: S3Transport> S3Store<T> {
         }
         out.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(out)
+    }
+
+    /// One page of `ListObjectVersions` under `prefix`; folder markers and delete markers are left out.
+    ///
+    /// # Errors
+    /// [`StorageError::Refused`], [`StorageError::BadResponse`] or [`StorageError::Io`].
+    pub async fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> Result<VersionPage, StorageError> {
+        const OP: &str = "ListObjectVersions";
+        let full = self.in_bucket(prefix)?;
+        let bad = |reason| StorageError::BadResponse {
+            operation: OP,
+            key: prefix.to_string(),
+            reason,
+        };
+        let mut request = self.request(Method::Get, None);
+        request.query = vec![
+            ("versions".to_owned(), String::new()),
+            ("prefix".to_owned(), full.as_str().to_owned()),
+            ("encoding-type".to_owned(), "url".to_owned()),
+        ];
+        if let Some(cursor) = after {
+            request
+                .query
+                .push(("key-marker".to_owned(), cursor.key_marker.clone()));
+            if let Some(id) = &cursor.version_id_marker {
+                request
+                    .query
+                    .push(("version-id-marker".to_owned(), id.clone()));
+            }
+        }
+        let response = self.send(request, prefix.as_str()).await?;
+        if response.status != 200 {
+            return Err(StorageError::Refused {
+                operation: OP,
+                key: prefix.to_string(),
+                status: response.status,
+                code: error_code(&response.body),
+            });
+        }
+        let doc = std::str::from_utf8(&response.body).map_err(|_| bad("not UTF-8"))?;
+        let decoded = |raw: &str| xml::url_decode(raw).ok_or(bad("a key is not URL-encoded UTF-8"));
+        let mut versions = Vec::new();
+        for entry in xml::elements(doc, "Version") {
+            let key = decoded(&xml::first(entry, "Key").ok_or(bad("a version has no key"))?)?;
+            let version_id = xml::first(entry, "VersionId")
+                .filter(|id| !id.is_empty())
+                .ok_or(bad("a version has no id"))?;
+            let size = xml::first(entry, "Size")
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or(bad("a version has no size"))?;
+            let latest = match xml::first(entry, "IsLatest").as_deref() {
+                Some("true") => true,
+                Some("false") => false,
+                _ => return Err(bad("a version does not say whether it is the latest")),
+            };
+            let Some(rel) = key.strip_prefix(&self.root) else {
+                return Err(bad("a key outside the asked prefix"));
+            };
+            if !full.covers(&key) || rel.ends_with('/') {
+                continue;
+            }
+            versions.push(ObjectVersion {
+                key: rel.to_owned(),
+                version_id,
+                size,
+                latest,
+            });
+        }
+        let next = if xml::first(doc, "IsTruncated").as_deref() == Some("true") {
+            let marker = xml::first(doc, "NextKeyMarker")
+                .filter(|m| !m.is_empty())
+                .ok_or(bad("a truncated page has no key marker"))?;
+            Some(VersionCursor {
+                key_marker: decoded(&marker)?,
+                version_id_marker: xml::first(doc, "NextVersionIdMarker").filter(|m| !m.is_empty()),
+            })
+        } else {
+            None
+        };
+        Ok(VersionPage { versions, next })
     }
 
     /// Deletes one exact key; a key that is not there is not an error.
@@ -1160,6 +1244,14 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
 
     async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
         self.store.list(prefix).await
+    }
+
+    async fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> Result<VersionPage, StorageError> {
+        self.store.list_versions(prefix, after).await
     }
 
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {

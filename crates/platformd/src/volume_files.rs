@@ -24,9 +24,10 @@
 //! [`VolumeCopies`] must run beside the routes: an uploaded file reaches its path, and a deleted one leaves it, by
 //! that worker only. Its marks are made with the install's own key
 //! ([`krishiv_platform_store::install::volume_copy_key`]). Over the object store it also runs the sweep that aborts
-//! uploads left open for a day ([`UploadSweep`]) and the one that clears the staging folders ([`StagingSweep`]); a
-//! folder takes no uploads. With a managed storage root it runs the one that clears the table loads' files
-//! ([`LoadSweep`]) over either store: loads bring their source to that root.
+//! uploads left open for a day ([`UploadSweep`]), the one that clears the staging folders ([`StagingSweep`]) and the
+//! one that keeps the old versions of versioned volumes ([`VersionKeeper`]) and the one that removes those past the
+//! volume's retention ([`VersionTrim`]); a folder takes no uploads and keeps no versions. With a managed storage root it runs the one that clears the table loads' files ([`LoadSweep`]) over either
+//! store: loads bring their source to that root.
 
 use std::error::Error;
 use std::fmt;
@@ -41,6 +42,9 @@ use krishiv_platform_catalog::volumes::copy_mark::CopyKeys;
 use krishiv_platform_catalog::volumes::copy_worker::CopyError;
 use krishiv_platform_catalog::volumes::credentials_route::ClientKeys;
 use krishiv_platform_catalog::volumes::handles::HandleError;
+use krishiv_platform_catalog::volumes::keeper::{
+    self, KeeperError, KeeperPass, UnkeptVolume, VersionKeeper,
+};
 use krishiv_platform_catalog::volumes::load_copy::LoadCopyError;
 use krishiv_platform_catalog::volumes::load_sweep::{self, LoadPass, LoadSweep, UnsweptLoads};
 use krishiv_platform_catalog::volumes::route::{self, Files, mount_files};
@@ -50,6 +54,9 @@ use krishiv_platform_catalog::volumes::staging_sweep::{
 };
 use krishiv_platform_catalog::volumes::upload_sweep::{self, SweepPass, Unswept, UploadSweep};
 use krishiv_platform_catalog::volumes::uploads::UploadError;
+use krishiv_platform_catalog::volumes::version_trim::{
+    self, TrimError, TrimPass, UntrimmedVolume, VersionTrim,
+};
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::folder::scratch::ScratchFolders;
 use krishiv_platform_ext::storage::{
@@ -302,6 +309,10 @@ pub struct BucketWork<B> {
     sweep: UploadSweep<B>,
     /// The sweep of the staging folders.
     staging: StagingSweep<B>,
+    /// The keeper of old versions.
+    versions: VersionKeeper<B>,
+    /// The trim of versions past their retention.
+    trim: VersionTrim<B>,
     /// The sweep of the table loads' files; `None` without a managed storage root.
     loads: Option<Box<LoadSweep<B>>>,
     /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
@@ -331,12 +342,26 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             Arc::clone(&backend),
             Uuid::new_v4(),
         );
+        let versions = VersionKeeper::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::clone(&backend),
+            Uuid::new_v4(),
+        );
+        let trim = VersionTrim::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            Arc::clone(&backend),
+            Uuid::new_v4(),
+        );
         let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
         let (router, copies) = over(backend, keys, router, store, client)?;
         let work = Self {
             copies,
             sweep,
             staging,
+            versions,
+            trim,
             loads,
             to_make,
         };
@@ -347,6 +372,8 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
         self.copies.start().await?;
         self.sweep.start().await?;
         self.staging.start().await?;
+        self.versions.start().await?;
+        self.trim.start().await?;
         match &self.loads {
             Some(loads) => loads.start().await,
             None => Ok(()),
@@ -372,6 +399,8 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             () = self.copies.run(shutdown, report) => {}
             () = self.sweep.run(report_sweep) => {}
             () = self.staging.run(report_staging) => {}
+            () = self.versions.run(report_keeper) => {}
+            () = self.trim.run(report_trim) => {}
             () = loading => {}
             () = making => {}
         }
@@ -419,8 +448,8 @@ impl VolumeCopies {
     }
 
     /// Runs the worker until `shutdown` resolves; each file it could not move is logged and tried again. Beside it
-    /// the uploads left open are aborted, the staging folders and the table loads' files are cleared, and the install's
-    /// own bucket is made.
+    /// the uploads left open are aborted, the staging folders and the table loads' files are cleared, old versions are
+    /// kept and the install's own bucket is made.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) {
         match self {
             Self::Bucket(work) => work.run(shutdown).await,
@@ -579,6 +608,66 @@ fn not_cleared<'a>(
     }
 }
 
+/// Logs what went wrong in a pass of the version keeper: one line for all its volumes, as a store that is down fails
+/// each of them.
+fn report_keeper(pass: Result<KeeperPass, StoreError>) {
+    const EVENT: &str = "volume_versions_not_kept";
+    let pass = match pass {
+        Err(e) => return log_error("volume_version_keeper_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.unkept.first() else {
+        return;
+    };
+    let (text, driver) = not_kept(&pass.unkept, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
+/// Logs what went wrong in a pass of the version trim: one line for all its volumes.
+fn report_trim(pass: Result<TrimPass, StoreError>) {
+    const EVENT: &str = "volume_versions_not_trimmed";
+    let pass = match pass {
+        Err(e) => return log_error("volume_version_trim_failed", None, &e),
+        Ok(pass) => pass,
+    };
+    let Some(first) = pass.untrimmed.first() else {
+        return;
+    };
+    let (text, driver) = not_trimmed(&pass.untrimmed, first);
+    match driver {
+        Some(driver) => log_error(EVENT, Some(&text), driver),
+        None => log(EVENT, &text),
+    }
+}
+
+/// What to say of the volumes not wholly trimmed.
+fn not_trimmed<'a>(
+    all: &[UntrimmedVolume],
+    first: &'a UntrimmedVolume,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "volumes left: {}, the first is volume {} workspace {}",
+        all.len(),
+        first.volume_id,
+        first.workspace_id
+    );
+    match &first.error {
+        Some(TrimError::Store(e)) => (context, Some(e)),
+        Some(TrimError::Db(e)) => (context, Some(e)),
+        None => (
+            format!(
+                "{context}: the store did not delete {} of its versions, next try in {} h",
+                first.failed,
+                version_trim::PERIOD.as_hours()
+            ),
+            None,
+        ),
+    }
+}
+
 /// Logs what went wrong in a pass of the table loads' sweep: one line for all its workspaces.
 fn report_loads(pass: Result<LoadPass, StoreError>) {
     const EVENT: &str = "table_load_files_not_cleared";
@@ -593,6 +682,32 @@ fn report_loads(pass: Result<LoadPass, StoreError>) {
     match driver {
         Some(driver) => log_error(EVENT, Some(&text), driver),
         None => log(EVENT, &text),
+    }
+}
+
+/// What to say of the volumes whose versions are not all kept, as [`not_cleared`] says it of staging folders.
+fn not_kept<'a>(
+    all: &[UnkeptVolume],
+    first: &'a UnkeptVolume,
+) -> (String, Option<&'a (dyn Error + 'static)>) {
+    let context = format!(
+        "volumes left: {}, the first is volume {} workspace {}",
+        all.len(),
+        first.volume_id,
+        first.workspace_id
+    );
+    match &first.error {
+        Some(KeeperError::Store(e)) => (context, Some(e)),
+        Some(KeeperError::Db(e)) => (context, Some(e)),
+        Some(KeeperError::Storage(e)) => (format!("{context}: {}", storage_cause(e)), None),
+        None => (
+            format!(
+                "{context}: the store did not copy {} of its versions, next try in {} h",
+                first.failed,
+                keeper::PERIOD.as_hours()
+            ),
+            None,
+        ),
     }
 }
 
@@ -737,6 +852,50 @@ mod tests {
             }));
         }
         report_staging(Err(StoreError::Database(sqlx::Error::PoolClosed)));
+    }
+
+    #[test]
+    fn versions_not_kept_are_told_in_one_line_without_a_key() {
+        let left = |failed, error| UnkeptVolume {
+            org_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            volume_id: Uuid::nil(),
+            failed,
+            error,
+        };
+        let id = Uuid::nil();
+        let told = |all: &[UnkeptVolume]| {
+            let (text, driver) = not_kept(all, &all[0]);
+            (text, driver.is_some())
+        };
+        let start = format!("volumes left: 1, the first is volume {id} workspace {id}");
+        let down = KeeperError::Storage(StorageError::WriteTimeout {
+            key: "o/1/w/2/v/3/files/salaries.csv".to_owned(),
+        });
+        assert_eq!(
+            told(&[left(0, Some(down))]),
+            (format!("{start}: the store did not answer in time"), false)
+        );
+        assert_eq!(
+            told(&[left(3, None)]),
+            (
+                format!("{start}: the store did not copy 3 of its versions, next try in 24 h"),
+                false
+            )
+        );
+        for error in [
+            KeeperError::Db(sqlx::Error::PoolClosed),
+            KeeperError::Store(StoreError::Database(sqlx::Error::PoolClosed)),
+        ] {
+            assert_eq!(told(&[left(0, Some(error))]), (start.clone(), true));
+        }
+        for unkept in [vec![], vec![left(3, None)]] {
+            report_keeper(Ok(KeeperPass {
+                unkept,
+                ..KeeperPass::default()
+            }));
+        }
+        report_keeper(Err(StoreError::Database(sqlx::Error::PoolClosed)));
     }
 
     #[test]

@@ -13,8 +13,8 @@ use std::sync::Mutex;
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, HASH_RANGE, HttpResponse, KeyCut, KeyRecorder, KeyRequest, ObjectStat,
-    Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend, StorageError,
-    StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
+    ObjectVersion, Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend,
+    StorageError, StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -946,4 +946,101 @@ async fn a_listing_of_parts_that_cannot_be_read_is_refused() {
         matches!(&got, Err(StorageError::Refused { status: 404, code, .. }) if code == "NoSuchUpload"),
         "{got:?}"
     );
+}
+
+fn versions_page(more: Option<(&str, &str)>, entries: &str) -> HttpResponse {
+    let tail = more.map_or_else(
+        || "<IsTruncated>false</IsTruncated>".to_owned(),
+        |(key, id)| {
+            format!(
+                "<IsTruncated>true</IsTruncated><NextKeyMarker>{key}</NextKeyMarker>\
+                 <NextVersionIdMarker>{id}</NextVersionIdMarker>"
+            )
+        },
+    );
+    answer(
+        200,
+        &[],
+        &format!("<ListVersionsResult>{entries}{tail}</ListVersionsResult>"),
+    )
+}
+
+fn version_of(key: &str, id: &str, latest: bool, size: u64) -> String {
+    format!(
+        "<Version><Key>{key}</Key><VersionId>{id}</VersionId><IsLatest>{latest}</IsLatest>\
+         <Size>{size}</Size></Version>"
+    )
+}
+
+#[tokio::test]
+async fn versions_are_listed_page_by_page_without_delete_markers() {
+    let marker = "<DeleteMarker><Key>root/v/a</Key><VersionId>d1</VersionId>\
+                  <IsLatest>true</IsLatest></DeleteMarker>";
+    let first = format!(
+        "{marker}{}{}",
+        version_of("root/v/a", "a1", false, 3),
+        version_of("root/v/dir/", "f1", true, 0),
+    );
+    let script = script(vec![
+        versions_page(Some(("root/v/a+b", "a1")), &first),
+        versions_page(None, &version_of("root/v/a+b", "null", true, 7)),
+    ]);
+    let backend = StaticBackend::new(store(&script));
+    let volume = Prefix::folder("v").unwrap();
+
+    let page = backend.list_versions(&volume, None).await.unwrap();
+    assert_eq!(
+        page.versions,
+        [ObjectVersion {
+            key: "v/a".to_owned(),
+            version_id: "a1".to_owned(),
+            size: 3,
+            latest: false,
+        }]
+    );
+    let next = page.next.ok_or("a second page").unwrap();
+    let page = backend.list_versions(&volume, Some(&next)).await.unwrap();
+    assert_eq!(page.versions.len(), 1);
+    assert_eq!(page.versions[0].key, "v/a b");
+    assert!(page.versions[0].latest);
+    assert!(page.next.is_none());
+
+    let sent = script.sent();
+    let has = |request: &HttpRequest, name: &str, value: &str| {
+        request.query.iter().any(|(k, v)| k == name && v == value)
+    };
+    assert!(has(&sent[0], "versions", ""));
+    assert!(has(&sent[0], "prefix", "root/v/"));
+    assert!(has(&sent[0], "encoding-type", "url"));
+    assert!(!sent[0].query.iter().any(|(k, _)| k == "key-marker"));
+    assert!(has(&sent[1], "key-marker", "root/v/a b"));
+    assert!(has(&sent[1], "version-id-marker", "a1"));
+}
+
+#[tokio::test]
+async fn a_version_listing_refuses_what_it_cannot_read() {
+    let volume = Prefix::folder("v").unwrap();
+    for body in [
+        "<Version><Key>root/v/a</Key><IsLatest>true</IsLatest><Size>1</Size></Version>",
+        "<Version><Key>root/v/a</Key><VersionId>a</VersionId><Size>1</Size></Version>",
+        "<Version><Key>elsewhere/a</Key><VersionId>a</VersionId><IsLatest>true</IsLatest>\
+         <Size>1</Size></Version>",
+        "<IsTruncated>true</IsTruncated>",
+    ] {
+        let script = script(vec![versions_page(None, body)]);
+        let backend = StaticBackend::new(store(&script));
+        let refused = backend.list_versions(&volume, None).await.unwrap_err();
+        assert!(
+            matches!(refused, StorageError::BadResponse { .. }),
+            "{body}: {refused}"
+        );
+    }
+    let script = script(vec![answer(
+        403,
+        &[],
+        "<Error><Code>AccessDenied</Code></Error>",
+    )]);
+    let backend = StaticBackend::new(store(&script));
+    let refused = backend.list_versions(&volume, None).await.unwrap_err();
+    assert!(matches!(refused, StorageError::Refused { status: 403, .. }));
 }

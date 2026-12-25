@@ -118,6 +118,36 @@ pub struct ObjectEntry {
     pub size: u64,
 }
 
+/// One object version of a versioned bucket, found by [`StorageBackend::list_versions`]. Delete markers are
+/// not listed: they hold no bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectVersion {
+    /// The object's key under the root.
+    pub key: String,
+    /// Its store version id (`null` for an object written before the bucket kept versions).
+    pub version_id: String,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Whether it is the key's current object.
+    pub latest: bool,
+}
+
+/// One page of a version listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionPage {
+    /// The versions of this page.
+    pub versions: Vec<ObjectVersion>,
+    /// Where the next page starts; `None` on the last one, so a listing that reached it was whole.
+    pub next: Option<VersionCursor>,
+}
+
+/// Where a version listing continues; only [`StorageBackend::list_versions`] makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionCursor {
+    pub(crate) key_marker: String,
+    pub(crate) version_id_marker: Option<String>,
+}
+
 /// What [`StorageBackend::stat`] finds at one exact key (reads (i) and (ii)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectStat {
@@ -153,6 +183,22 @@ pub trait StorageBackend: Send + Sync {
         &self,
         prefix: &Prefix,
     ) -> impl Future<Output = Result<Vec<ObjectEntry>, StorageError>> + Send;
+
+    /// One page of the object versions under `prefix`, with the backend's own key; `after` is the last page's
+    /// [`VersionPage::next`]. [`StorageError::Unsupported`] on a store that keeps no versions, this default's
+    /// answer.
+    fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> impl Future<Output = Result<VersionPage, StorageError>> + Send {
+        let _ = after;
+        let refused = StorageError::Unsupported {
+            what: "a version listing (the store keeps no versions)",
+            key: prefix.to_string(),
+        };
+        async move { Err(refused) }
+    }
 
     /// Reads the whole object at one exact key, at most `max` bytes of it, with the backend's own key.
     /// [`StorageError::NotFound`] when it is not there, [`StorageError::TooLargeToRead`] when it is larger;

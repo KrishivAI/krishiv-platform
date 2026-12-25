@@ -167,6 +167,8 @@ macro_rules! head {
     };
 }
 
+pub(super) use {head, held};
+
 /// Where the bytes of `file_id`'s version `name` are.
 ///
 /// # Errors
