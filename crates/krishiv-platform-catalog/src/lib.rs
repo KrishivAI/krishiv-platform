@@ -8,6 +8,7 @@
 
 pub mod api;
 pub mod branches;
+pub mod connections;
 pub mod context;
 pub mod defaults;
 pub mod fold_version;
@@ -19,6 +20,7 @@ pub mod personal;
 pub mod proposals;
 pub mod quota;
 pub mod samples;
+pub mod storage;
 pub mod trash;
 pub mod vended_keys;
 pub mod volumes;
@@ -36,9 +38,9 @@ pub use trash::{
 
 use krishiv_platform_store::owned::OwnedKind;
 
-/// The catalog's owned kinds (each module registers its owned kinds): catalogs,
-/// schemas and the objects in them (`objects.kind` is the kind word), each with its `owner_id`; a change of owner
-/// raises the row's `version` like any other change (TA4.15).
+/// The catalog's owned kinds (each module registers its owned kinds): catalogs, schemas, the objects in them
+/// (`objects.kind` is the kind word), connections, storage credentials and external locations, each with its
+/// `owner_id`; a change of owner raises the row's `version` like any other change (TA4.15).
 /// The system's own schemas and volumes (names under [`names::RESERVED_PREFIX`]) are nobody's: never listed or moved.
 pub const OWNED_KINDS: &[OwnedKind] = &[
     OwnedKind {
@@ -61,5 +63,26 @@ pub const OWNED_KINDS: &[OwnedKind] = &[
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
         live: "deleted_at IS NULL AND NOT starts_with(name, '__')",
+    },
+    OwnedKind {
+        table: "connections",
+        kind: "'connection'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+        live: "true",
+    },
+    OwnedKind {
+        table: "storage_credentials",
+        kind: "'storage_credential'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+        live: "true",
+    },
+    OwnedKind {
+        table: "external_locations",
+        kind: "'external_location'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+        live: "true",
     },
 ];

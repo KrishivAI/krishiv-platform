@@ -2435,6 +2435,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats":
         return DAILY;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats/backfills":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs":
         // `job=` takes an id alone, as the server does: a name is answered with a 400 (here: nothing to serve).
         return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;

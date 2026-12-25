@@ -412,9 +412,14 @@ impl CertificationRoutes {
         }
         let allowed = Allowed { path };
         // The object was resolved before this transaction: a drop or a purge may have committed since.
-        match lock_securable(&mut tx, target.kind, &allowed.node_id())
-            .await
-            .map_err(|e| failure(&e))?
+        match lock_securable(
+            &mut tx,
+            (caller.org_id, workspace),
+            target.kind,
+            &allowed.node_id(),
+        )
+        .await
+        .map_err(|e| failure(&e))?
         {
             Securable::Live | Securable::NoTrash => {}
             Securable::Gone | Securable::InTrash | Securable::ValueGone => {

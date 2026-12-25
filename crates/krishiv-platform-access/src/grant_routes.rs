@@ -650,6 +650,7 @@ impl GrantRoutes {
         let written = write::grant_write(
             tx,
             &GrantWrite {
+                org: call.caller.org_id,
                 workspace: call.workspace,
                 kind: call.kind,
                 object_id: &call.object.node.id,
@@ -947,7 +948,10 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
-        Verb::Create(_) => matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema),
+        Verb::Create(_) => matches!(
+            kind,
+            Kind::Workspace | Kind::Catalog | Kind::Schema | Kind::StorageCredential
+        ),
         Verb::Read => matches!(kind, Kind::Tag) || kind.takes(verb),
         _ => kind.takes(verb),
     }
@@ -979,9 +983,11 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::Project
         | Kind::Branch
         | Kind::Tag => matches!(kind, Kind::Workspace),
-        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing,
-        // and a folder of a volume is made by writing a file, not by a `CREATE`.
-        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace | Kind::VolumePath => false,
+        // A location is made with a right on the credential that reaches it.
+        Kind::ExternalLocation => matches!(kind, Kind::StorageCredential),
+        // A right on a connection, which takes no `CREATE` yet; a workspace is in nothing, and a folder of a volume
+        // is made by writing a file, not by a `CREATE`.
+        Kind::ForeignCatalog | Kind::Workspace | Kind::VolumePath => false,
     }
 }
 

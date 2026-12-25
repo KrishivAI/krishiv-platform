@@ -2,10 +2,14 @@
 // Copyright 2026 Krishiv AI
 //! The public listener's access check ([`PublicCheck`]) and the path of a volume in it ([`VolumeResolver`]).
 //!
-//! **The check.** A route of the kind `volume` is decided by the access module's [`DecisionCheck`] on the volume's
-//! path: roles, grants, teams and ownership count. Every other kind keeps [`RoleCheck`]'s answer, the kind
-//! `workspace` too: [`DecisionCheck`] would also decide that one, and there an organization admin outside the
-//! workspace holds `USE`, which [`RoleCheck`] refuses (`403`).
+//! **The check.** A route of the kind `volume`, `connection`, `storage_credential` or `external_location` is
+//! decided by the access module's [`DecisionCheck`] on the object's path ([`ConnectionResolver`] has a
+//! connection's, [`CredentialResolver`] and [`LocationResolver`] the other two's): roles, grants, teams and
+//! ownership count. So is the kind `object` of the grants routes ([`BODY_OBJECT`]): `USE` on the workspace here,
+//! and the handler decides `MANAGE` on the object the body names, so an owner may share an object without being an
+//! admin of the workspace. Every other kind keeps [`RoleCheck`]'s answer, the kind `workspace` too:
+//! [`DecisionCheck`] would also decide that one, and there an organization admin outside the workspace holds `USE`,
+//! which [`RoleCheck`] refuses (`403`).
 //!
 //! **A volume's path** is its workspace, catalog, schema and the volume itself, each below the workspace with its
 //! owner, so a grant on any of them reaches the volume's files, for a caller who also holds `USE` on each node above
@@ -25,7 +29,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_access::cache::Cache;
-use krishiv_platform_access::check::{DecisionCheck, Resolve, ResolveFuture, workspace_node};
+use krishiv_platform_access::check::{
+    BODY_OBJECT, DecisionCheck, Resolve, ResolveFuture, workspace_node,
+};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
@@ -40,14 +46,26 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
 use uuid::Uuid;
 
+use crate::connection_access::ConnectionResolver;
+use crate::storage_access::{CredentialResolver, LocationResolver};
+
 /// The routes' kind of a volume.
 const VOLUME: &str = "volume";
+
+/// The routes' kind of a connection.
+const CONNECTION: &str = "connection";
+
+/// The routes' kind of a storage credential.
+const CREDENTIAL: &str = "storage_credential";
+
+/// The routes' kind of an external location.
+const LOCATION: &str = "external_location";
 
 /// The access check of the public router (see the module documentation).
 #[derive(Debug)]
 pub struct PublicCheck {
     store: Store,
-    volumes: DecisionCheck,
+    objects: DecisionCheck,
     roles: RoleCheck,
 }
 
@@ -57,7 +75,10 @@ impl PublicCheck {
     pub fn new(store: &Store) -> Self {
         Self {
             store: store.clone(),
-            volumes: volume_check(store),
+            objects: volume_check(store)
+                .with(CONNECTION, Arc::new(ConnectionResolver))
+                .with(CREDENTIAL, Arc::new(CredentialResolver))
+                .with(LOCATION, Arc::new(LocationResolver)),
             roles: RoleCheck::new(store.clone()),
         }
     }
@@ -80,12 +101,17 @@ impl AccessCheck for PublicCheck {
         params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
         if resource_kind != VOLUME {
-            return self.roles.check(caller, verb, resource_kind, entry, params);
+            return if [CONNECTION, CREDENTIAL, LOCATION, BODY_OBJECT].contains(&resource_kind) {
+                self.objects
+                    .check(caller, verb, resource_kind, entry, params)
+            } else {
+                self.roles.check(caller, verb, resource_kind, entry, params)
+            };
         }
         if entry.path == LIST_FILES.path && verb == "read" {
             return Box::pin(async move {
                 let params = self.folder_params(caller, verb, params).await?;
-                self.volumes
+                self.objects
                     .check(caller, verb, resource_kind, entry, &params)
                     .await
             });
@@ -95,7 +121,7 @@ impl AccessCheck for PublicCheck {
         if uploads.iter().any(|upload| upload.path == entry.path) {
             return Box::pin(async move {
                 let params = self.folder_params(caller, verb, params).await?;
-                self.volumes
+                self.objects
                     .check(caller, verb, resource_kind, entry, &params)
                     .await
             });
@@ -103,7 +129,7 @@ impl AccessCheck for PublicCheck {
         // A move's destination is in the body, which no decision here sees, so no folder grant allows a move.
         if entry.path != MOVE_FILE.path {
             return self
-                .volumes
+                .objects
                 .check(caller, verb, resource_kind, entry, params);
         }
         Box::pin(async move {
@@ -112,7 +138,7 @@ impl AccessCheck for PublicCheck {
                 .filter(|(name, _)| name != "path")
                 .cloned()
                 .collect();
-            self.volumes
+            self.objects
                 .check(caller, verb, resource_kind, entry, &volume_only)
                 .await
         })
@@ -128,7 +154,7 @@ impl HoldsCheck for PublicCheck {
         params: &'a [(String, String)],
     ) -> HoldsFuture<'a> {
         if resource_kind == VOLUME {
-            self.volumes.holds(caller, verb, resource_kind, params)
+            self.objects.holds(caller, verb, resource_kind, params)
         } else {
             self.roles.holds(caller, verb, resource_kind, params)
         }
@@ -146,12 +172,12 @@ impl PublicCheck {
         params: &[(String, String)],
     ) -> Result<Vec<(String, String)>, ApiError> {
         let mut decided = params.to_vec();
-        if self.volumes.holds(caller, verb, VOLUME, params).await? {
+        if self.objects.holds(caller, verb, VOLUME, params).await? {
             return Ok(decided);
         }
         for folder in folder_grants(&self.store, caller, verb, params).await? {
             decided.push(("path".to_owned(), folder));
-            if self.volumes.holds(caller, verb, VOLUME, &decided).await? {
+            if self.objects.holds(caller, verb, VOLUME, &decided).await? {
                 return Ok(decided);
             }
             decided.pop();

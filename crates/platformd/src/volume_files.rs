@@ -657,6 +657,7 @@ fn not_trimmed<'a>(
     match &first.error {
         Some(TrimError::Store(e)) => (context, Some(e)),
         Some(TrimError::Db(e)) => (context, Some(e)),
+        Some(TrimError::Git(e)) => (context, Some(e)),
         None => (
             format!(
                 "{context}: the store did not delete {} of its versions, next try in {} h",
