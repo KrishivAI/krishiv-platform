@@ -19,6 +19,16 @@ pub struct XorgGrant {
 /// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
+        table: "session_grants",
+        privilege: "UPDATE (closed_at)",
+        why: "the end of a gone member's sessions and of an expired grant's (computes.md section 10, session.changed)",
+    },
+    XorgGrant {
+        table: "session_grants",
+        privilege: "UPDATE (version)",
+        why: "the seq of the same session.changed event (computes.md section 10)",
+    },
+    XorgGrant {
         table: "workspaces",
         privilege: "UPDATE (state)",
         why: "workspace create, creating to active (tenancy.md section 6 Create)",

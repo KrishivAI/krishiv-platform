@@ -617,6 +617,22 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         ],
     ),
     ("alert_evaluations", &["org_id", "workspace_id"]),
+    // The end of a gone member's sessions and of the grants long not renewed, and their `session.changed`: never a
+    // grant's hash or whom it acts for.
+    (
+        "session_grants",
+        &[
+            "org_id",
+            "workspace_id",
+            "member_id",
+            "id",
+            "version",
+            "session_id",
+            "principal_id",
+            "renewed_at",
+            "closed_at",
+        ],
+    ),
     // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
     // retire step (the secrets' store note, sections 3, 5, 7.2).
     (

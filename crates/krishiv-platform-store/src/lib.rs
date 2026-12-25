@@ -36,6 +36,7 @@ pub mod owned;
 pub mod queue;
 pub mod records;
 pub mod roles;
+pub mod session_grants;
 pub mod settings;
 mod store;
 pub mod table_stats;

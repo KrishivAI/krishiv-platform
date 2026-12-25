@@ -148,6 +148,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000008a1'', ''sql'', ''{}'', ''1'', '
          'gen_random_uuid())', 'security = ''invoker''', false, NULL, false, NULL),
+        ('connections', 'org_id', 'workspace',
+         'INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, '
+         'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''postgres'', '
+         '''00000000-0000-4000-8000-0000000000c1'', ''db:5432/x'', gen_random_uuid())',
+         'updated_at = now()', false, NULL, false, NULL),
+        ('storage_credentials', 'org_id', 'workspace',
+         'INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, '
+         'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''aws'', ''{}'', '
+         '''00000000-0000-4000-8000-0000000000c1'', gen_random_uuid())',
+         'updated_at = now()', false, 'name = ''spare''', false, NULL),
+        ('external_locations', 'org_id', 'workspace',
+         'INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, '
+         'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''s3://x/x'', '
+         '''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', gen_random_uuid())',
+         'updated_at = now()', false, NULL, false, NULL),
         ('volumes', 'org_id', 'workspace',
          'INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000ca1'', ''managed'', ''s3://x/v'', '
@@ -202,6 +217,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, accepts_new) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000009a1'', ''small'', ''start'', '
          'true)', 'address = ''x''', false, NULL, false, NULL),
+        ('session_grants', 'org_id', 'workspace',
+         'INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000aa1'', '
+         'replace(gen_random_uuid()::text, ''-'', ''''), decode(repeat(''00'', 32), ''hex''), gen_random_uuid())',
+         'acting_app = ''x''', false, NULL, false, NULL),
         ('compute_intervals', 'org_id', 'workspace',
          'INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, '
          'started_at, billable, bill_reason) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', '
@@ -887,6 +907,10 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mb_' || w), tap_tests.id('cm_' || w), 'small', 'start',
            true
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mb_' || w), repeat('s', 22),
+           decode(repeat('00', 32), 'hex'), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, started_at,
                                    billable, bill_reason, start_kind, start_path)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), 'default',
@@ -990,6 +1014,25 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o, unnest(ARRAY['t', 'u']) AS t;
     INSERT INTO team_members (org_id, team_id, principal_id)
     SELECT tap_tests.id(o), tap_tests.id('t' || o), tap_tests.id('p' || o) FROM unnest(ARRAY['a', 'b']) AS o;
+    -- A connection per workspace; its owner is a principal of the organization.
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'shop', 'shop', 'postgres', tap_tests.id('p' || o),
+           'db:5432/shop', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- A storage credential per workspace, with the workspace's own id, and an external location on it; and a spare
+    -- one that no location names.
+    INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'lake', 'lake', 'aws', '{}', tap_tests.id('p' || o),
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'spare', 'spare', 'aws', '{}', tap_tests.id('p' || o),
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'landing', 'landing', 's3://x/landing',
+           tap_tests.id(w), tap_tests.id('p' || o), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO credentials (org_id, id, principal_id, kind, secret)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'password', '\x00'
     FROM unnest(ARRAY['a', 'b']) AS o;

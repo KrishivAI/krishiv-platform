@@ -473,6 +473,13 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
            '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
+    WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                                created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
+    INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, created_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), 'landing', 'landing', 's3://x/landing', id, {p}, {p} FROM c; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
     SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
@@ -533,7 +540,10 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
-    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
+    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1; \
+    INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
+    SELECT {org}, {ws}, id, repeat('s', 22), decode(repeat('00', 32), 'hex'), {p} FROM compute_members \
+    WHERE org_id = {org} AND workspace_id = {ws}";
 
 /// One row of every workspace table of the jobs module: a job with a version and a trigger, and
 /// a run with an attempt, a task value and an event, owned by `{p}`.
@@ -672,6 +682,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
+    ("session_grants", "org_id", "acting_app = 'x'"),
     ("compute_intervals", "org_id", "billable = false"),
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
@@ -704,6 +715,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ),
     ("proposals", "org_id", "error_class = 'renamed'"),
     ("context_items", "org_id", "state = 'published'"),
+    // After `principals`: its owner is one.
+    ("connections", "org_id", "read_default = true"),
+    ("storage_credentials", "org_id", "cloud = 'other'"),
+    // After `storage_credentials`: it names one.
+    ("external_locations", "org_id", "read_only = true"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),

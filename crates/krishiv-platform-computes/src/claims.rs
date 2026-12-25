@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::CLOCK_SLACK;
-use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError, session_grants};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -1283,7 +1283,7 @@ impl Fenced {
 
     /// Writes the loop's columns of a member as `m` holds them and bumps its generation; `updated_at` is `at`, the
     /// pass's clock (the drain grace, the delete bound and the crash backoff compare it with that clock, never with
-    /// the database's `now()`). `false` when the row is not there.
+    /// the database's `now()`). A final state ends the member's open sessions. `false` when the row is not there.
     ///
     /// # Errors
     /// The database.
@@ -1325,6 +1325,9 @@ impl Fenced {
         )
         .execute(&mut *self.tx)
         .await?;
+        if m.state.is_final() {
+            session_grants::close_member(&mut self.tx, (k.org_id, k.workspace_id, m.id)).await?;
+        }
         Ok(done.rows_affected() == 1)
     }
 

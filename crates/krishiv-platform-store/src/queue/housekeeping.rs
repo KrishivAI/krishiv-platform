@@ -23,7 +23,7 @@ use super::{CHANNEL, Claim, Fenced};
 use crate::clock::Clock;
 use crate::listen::Wakes;
 use crate::outbox::Hold;
-use crate::{CrossOrgTx, Store, StoreError};
+use crate::{CrossOrgTx, Store, StoreError, session_grants};
 
 /// A boxed future, so [`Work`] can be held as a trait object.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -70,7 +70,8 @@ pub struct PassReport {
 
 /// The store's own work, registered by every process that runs the loop: the removal of expired setup and
 /// recovery links (`tenancy.md` section 5, `setup_links`), of ended sign-in steps, passkey ceremonies, consents to
-/// MCP clients and API tokens ([`ExpiredSignIns`]) and of the outbox's old rows
+/// MCP clients and API tokens ([`ExpiredSignIns`]), of the session grants long not renewed ([`ExpiredSessionGrants`])
+/// and of the outbox's old rows
 /// ([`OutboxRemoval`](crate::outbox::OutboxRemoval), which keeps what a webhook endpoint has not been sent:
 /// [`EndpointHold`](crate::webhooks::EndpointHold)).
 #[must_use]
@@ -90,6 +91,7 @@ pub fn store_work_holding(holds: Vec<Arc<dyn Hold>>) -> Vec<Arc<dyn Work>> {
     vec![
         Arc::new(ExpiredSetupLinks),
         Arc::new(ExpiredSignIns::default()),
+        Arc::new(ExpiredSessionGrants::default()),
         Arc::new(removal),
         Arc::new(crate::webhooks::DeliveriesRemoval),
         Arc::new(crate::table_stats::StatsRetention::default()),
@@ -200,6 +202,109 @@ impl ExpiredSignIns {
             .execute(&mut **tx)
             .await?;
         Ok(any)
+    }
+}
+
+/// How long after its last renewal a session grant can still be renewed (`ai-gateway.md` section 4.0).
+pub const SESSION_GRANT_KEPT: SignedDuration = SignedDuration::from_hours(24);
+
+/// Deletes the session grants not renewed for [`SESSION_GRANT_KEPT`], every ten minutes: `platformd` answers such a
+/// grant as an unknown one already, so the sweep bounds the table and says that the sessions still open expired
+/// (`session.changed`). A step takes the workspaces of the first
+/// `batch` ended rows and deletes all their ended rows, each workspace's under its own settings; it answers
+/// [`Step::More`] while it deleted any.
+#[derive(Debug, Clone, Copy)]
+pub struct ExpiredSessionGrants {
+    batch: i64,
+}
+
+impl Default for ExpiredSessionGrants {
+    fn default() -> Self {
+        Self { batch: 1000 }
+    }
+}
+
+impl ExpiredSessionGrants {
+    /// A sweep whose step reads the workspaces of at most `batch` ended rows (at least one).
+    #[must_use]
+    pub fn with_batch(batch: i64) -> Self {
+        Self {
+            batch: batch.max(1),
+        }
+    }
+}
+
+impl Work for ExpiredSessionGrants {
+    fn name(&self) -> &'static str {
+        "store.session_grants_expired"
+    }
+
+    fn period(&self) -> SignedDuration {
+        SignedDuration::from_mins(10)
+    }
+
+    fn run<'a>(
+        &'a self,
+        tx: &'a mut CrossOrgTx,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        const HOLD: &str = "SELECT set_config('krishiv.org_id', $1, true), \
+             set_config('krishiv.workspace_id', $2, true)";
+        Box::pin(async move {
+            let before = now
+                .as_microsecond()
+                .saturating_sub(SESSION_GRANT_KEPT.as_secs().saturating_mul(1_000_000));
+            let workspaces: Vec<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT DISTINCT org_id, workspace_id FROM (SELECT org_id, workspace_id FROM session_grants \
+                 WHERE renewed_at < to_timestamp($1::bigint / 1000000.0) ORDER BY renewed_at LIMIT $2) ended",
+            )
+            .bind(before)
+            .bind(self.batch)
+            .fetch_all(&mut **tx)
+            .await?;
+            let mut any = false;
+            for (org, workspace) in &workspaces {
+                sqlx::query(HOLD)
+                    .bind(org.to_string())
+                    .bind(workspace.to_string())
+                    .execute(&mut **tx)
+                    .await?;
+                session_grants::expire(tx, (*org, *workspace), before).await?;
+                let deleted = sqlx::query(
+                    "DELETE FROM session_grants WHERE org_id = $1 AND workspace_id = $2 \
+                     AND renewed_at < to_timestamp($3::bigint / 1000000.0)",
+                )
+                .bind(org)
+                .bind(workspace)
+                .bind(before)
+                .execute(&mut **tx)
+                .await?
+                .rows_affected();
+                any |= deleted > 0;
+                // As in `ExpiredSignIns`: rows that are still there were refused, not raced.
+                if deleted == 0
+                    && sqlx::query_scalar::<_, bool>(
+                        "SELECT EXISTS (SELECT 1 FROM session_grants WHERE org_id = $1 AND workspace_id = $2 \
+                         AND renewed_at < to_timestamp($3::bigint / 1000000.0))",
+                    )
+                    .bind(org)
+                    .bind(workspace)
+                    .bind(before)
+                    .fetch_one(&mut **tx)
+                    .await?
+                {
+                    return Err(StoreError::Refused(format!(
+                        "session grant sweep: no ended row was deleted for workspace {workspace}"
+                    )));
+                }
+            }
+            sqlx::query(HOLD)
+                .bind("")
+                .bind("")
+                .execute(&mut **tx)
+                .await?;
+            Ok(if any { Step::More } else { Step::Done })
+        })
     }
 }
 

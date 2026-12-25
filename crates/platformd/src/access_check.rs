@@ -21,6 +21,12 @@
 //! as allowed. A compute hidden from the principal is `no_run` too, recorded with no chain, as the statement route's
 //! access check records it. Every refusal's reason goes to the compute, never to a person.
 //!
+//! **With `grant: true`** an allowed session gets a grant (`crate::session_grants`), and the answer names the principal
+//! for both kinds and what the request sent of `actor`, `delegated_by` and `acting_app`, refused or not. A principal
+//! known here that is deactivated, deleted or gone from the workspace is then `deactivated`. The token of a `program`
+//! session whose grant is known was checked at its open and is not checked again. Without `grant: true` the answer is
+//! what it was before there were grants.
+//!
 //! `groups` is empty: the store has no groups of a principal yet. The role is always `user`.
 
 use std::sync::Arc;
@@ -47,6 +53,7 @@ use uuid::Uuid;
 use crate::act_as::principal_uuid;
 use crate::install_authority::InstallAuthority;
 use crate::serve::ServeError;
+use crate::session_grants::{Bound, Named, SessionGrant};
 use crate::statement_access::{DecisionStatements, commit, failure};
 
 /// The engine's word for a platform bearer token it verified.
@@ -54,7 +61,7 @@ const METHOD_BEARER: &str = "oidc";
 /// The engine's word for a client certificate.
 const METHOD_CERTIFICATE: &str = "mtls";
 /// The body's limit: ids and short names.
-const BODY_LIMIT: usize = 16 * 1024;
+pub(crate) const BODY_LIMIT: usize = 16 * 1024;
 
 static ANSWERS: &[Answer] = &[Answer::json(
     200,
@@ -149,6 +156,12 @@ pub struct AccessRequest {
     /// The program.
     #[serde(default)]
     pub program: Option<AccessProgram>,
+    /// Whether the compute asks for a grant of the session.
+    #[serde(default)]
+    pub grant: bool,
+    /// The app the session is for, recorded with the grant; it decides nothing.
+    #[serde(default)]
+    pub acting_app: Option<String>,
 }
 
 /// Why a session may not open.
@@ -165,9 +178,21 @@ pub enum AccessReason {
     ActorMismatch,
     /// This program may not open sessions.
     ProgramNotAllowed,
+    /// The principal is known here and is deactivated, deleted or no member of the workspace any more; only when a
+    /// grant is asked for or renewed.
+    Deactivated,
+    /// A renewal of a grant that is unknown, closed, another session's or too long not renewed.
+    UnknownGrant,
 }
 
-/// The principal of a `program` session.
+impl AccessReason {
+    /// The reason of a refused `RUN`; `left`: the principal is no member of the workspace any more.
+    pub(crate) const fn no_run(left: bool) -> Self {
+        if left { Self::Deactivated } else { Self::NoRun }
+    }
+}
+
+/// The principal of a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct AccessPrincipal {
     /// The principal's id.
@@ -180,8 +205,20 @@ pub struct AccessPrincipal {
     pub role: String,
 }
 
-/// The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+impl AccessPrincipal {
+    pub(crate) fn of(org_id: Uuid, principal: Uuid) -> Self {
+        Self {
+            name: principal.to_string(),
+            tenant: OrgId::from_uuid(org_id).to_string(),
+            groups: Vec::new(),
+            role: "user".to_owned(),
+        }
+    }
+}
+
+/// The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is. With a grant asked for
+/// or renewed, `principal` whenever it is known, and `actor`, `delegated_by` and `acting_app` as sent.
+#[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct AccessAnswer {
     /// Whether the session may open.
     pub allowed: bool,
@@ -194,24 +231,39 @@ pub struct AccessAnswer {
     /// The OAuth client acting for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
+    /// The certificate's name that acted for the subject.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delegated_by: Option<String>,
+    /// The app the session is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acting_app: Option<String>,
+    /// The session's grant, when it was asked for or renewed and the session is allowed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grant: Option<SessionGrant>,
 }
 
 impl AccessAnswer {
-    const fn allowed() -> Self {
+    pub(crate) const fn allowed() -> Self {
         Self {
             allowed: true,
             reason: None,
             principal: None,
             actor: None,
+            delegated_by: None,
+            acting_app: None,
+            grant: None,
         }
     }
 
-    const fn refused(reason: AccessReason) -> Self {
+    pub(crate) const fn refused(reason: AccessReason) -> Self {
         Self {
             allowed: false,
             reason: Some(reason),
             principal: None,
             actor: None,
+            delegated_by: None,
+            acting_app: None,
+            grant: None,
         }
     }
 }
@@ -263,86 +315,127 @@ impl SessionAccess {
         Ok(certificate.map(|c| c.authority().program_uri(ROLE_STATEMENTS)))
     }
 
-    async fn check(
+    /// The workspace of `member`, and its compute, which must be the one `compute_id` names.
+    pub(crate) async fn begin(
         &self,
-        caller: &InternalCaller,
-        recorder: &Recorder,
-        request: &AccessRequest,
-    ) -> Result<AccessAnswer, ApiError> {
-        let InternalCaller::Token(member) = caller else {
-            return Err(not_this_compute());
-        };
-        if member.kind != TokenKind::Compute {
-            return Err(not_this_compute());
-        }
-        let program = program_fields(request)?;
-        // Read before the transaction: the first read after a start may make the certificate.
-        let trusted = match (&program, request.subject.method.as_deref()) {
-            (None, Some(METHOD_CERTIFICATE)) => self.statements_program().await?,
-            _ => None,
-        };
+        member: &TokenCaller,
+        compute_id: &str,
+    ) -> Result<(TenantTx, Uuid), ApiError> {
         let mut tx = self
             .store
             .workspace(member.org_id, member.workspace_id)
             .await
             .map_err(|e| failure(&e))?;
         let compute = own_compute(&mut tx, member).await?;
-        if request.compute_id != compute_name(member.workspace_id, compute) {
+        if compute_id != compute_name(member.workspace_id, compute) {
             return Err(not_this_compute());
         }
-        if let Some((_, _, name)) = program {
-            if name != confirmed_program() {
-                return Ok(AccessAnswer::refused(AccessReason::ProgramNotAllowed));
-            }
-        } else if !proven(request, trusted.as_deref()) {
-            return Ok(AccessAnswer::refused(AccessReason::UnknownSubject));
-        }
-        let Some(principal) =
-            active_principal(&mut tx, member.org_id, &request.subject.name).await?
-        else {
-            return Ok(AccessAnswer::refused(AccessReason::UnknownSubject));
-        };
-        if let Some((actor, jti, _)) = program
-            && let Some(reason) = token_refusal(&mut tx, member, principal, actor, jti).await?
-        {
-            return Ok(AccessAnswer::refused(reason));
-        }
+        Ok((tx, compute))
+    }
+
+    /// `RUN` on `compute` for `principal`; a refusal is recorded in `tx`, which the caller commits before it answers.
+    pub(crate) async fn decide(
+        &self,
+        tx: &mut TenantTx,
+        principal: Uuid,
+        recorder: &Recorder,
+        jti: Option<&str>,
+        member: &TokenCaller,
+        compute: Uuid,
+    ) -> Result<RunDecision, ApiError> {
         let decision = self
             .decisions
-            .decide_and_record(
-                &mut tx,
-                principal,
-                recorder,
-                program.map(|(_, jti, _)| jti),
-                member.workspace_id,
-                compute,
-            )
+            .decide_and_record(tx, principal, recorder, jti, member.workspace_id, compute)
             .await?;
         if matches!(decision, RunDecision::Hidden) {
             self.decisions
-                .record_hidden(
-                    &mut tx,
-                    principal,
-                    recorder,
-                    program.map(|(_, jti, _)| jti),
-                    compute,
-                )
+                .record_hidden(tx, principal, recorder, jti, compute)
                 .await?;
         }
-        let refused = !matches!(decision, RunDecision::Allowed { .. });
-        commit(tx, refused).await?;
-        if refused {
-            return Ok(AccessAnswer::refused(AccessReason::NoRun));
+        Ok(decision)
+    }
+
+    async fn check(
+        &self,
+        caller: &InternalCaller,
+        recorder: &Recorder,
+        request: &AccessRequest,
+    ) -> Result<AccessAnswer, ApiError> {
+        let member = member_of(caller)?;
+        let program = program_fields(request)?;
+        let bound = bound(member, request)?;
+        // Read before the transaction: the first read after a start may make the certificate.
+        let trusted = match (&program, request.subject.method.as_deref()) {
+            (None, Some(METHOD_CERTIFICATE)) => self.statements_program().await?,
+            _ => None,
+        };
+        let refused = |reason, principal| {
+            let answer = AccessAnswer::refused(reason);
+            Ok(match &bound {
+                Some(bound) => bound.answer(answer, principal),
+                None => answer,
+            })
+        };
+        let (mut tx, compute) = self.begin(member, &request.compute_id).await?;
+        if let Some((_, _, name)) = program {
+            if name != confirmed_program() {
+                return refused(AccessReason::ProgramNotAllowed, None);
+            }
+        } else if !proven(request, trusted.as_deref()) {
+            return refused(AccessReason::UnknownSubject, None);
         }
+        let named = match &bound {
+            Some(bound) => bound.named(&mut tx, &request.subject.name).await?,
+            None => active_principal(&mut tx, member.org_id, &request.subject.name)
+                .await?
+                .map_or(Named::Unknown, Named::Active),
+        };
+        let principal = match named {
+            Named::Active(id) => id,
+            Named::Ended(id) => return refused(AccessReason::Deactivated, Some(id)),
+            Named::Unknown => return refused(AccessReason::UnknownSubject, None),
+        };
+        let jti = program.map(|(_, jti, _)| jti);
+        // Allowed for the grant the session has, not for its token.
+        let mut known = false;
+        if let Some((actor, jti, _)) = program {
+            known = match &bound {
+                Some(bound) => bound.is_known(&mut tx, principal).await?,
+                None => false,
+            };
+            if !known
+                && let Some(reason) = token_refusal(&mut tx, member, principal, actor, jti).await?
+            {
+                return refused(reason, Some(principal));
+            }
+        }
+        let decision = self
+            .decide(&mut tx, principal, recorder, jti, member, compute)
+            .await?;
+        if !matches!(decision, RunDecision::Allowed { .. }) {
+            let left = match &bound {
+                Some(bound) if matches!(decision, RunDecision::Hidden) => {
+                    bound.has_left(&mut tx, principal).await?
+                }
+                _ => false,
+            };
+            commit(tx, true).await?;
+            return refused(AccessReason::no_run(left), Some(principal));
+        }
+        if let Some(bound) = &bound {
+            let grant = bound.open(&mut tx, principal, known).await?;
+            commit(tx, false).await?;
+            let answer = AccessAnswer {
+                grant: Some(grant),
+                ..AccessAnswer::allowed()
+            };
+            return Ok(bound.answer(answer, Some(principal)));
+        }
+        commit(tx, false).await?;
         Ok(match program {
             None => AccessAnswer::allowed(),
             Some((actor, _, _)) => AccessAnswer {
-                principal: Some(AccessPrincipal {
-                    name: principal.to_string(),
-                    tenant: OrgId::from_uuid(member.org_id).to_string(),
-                    groups: Vec::new(),
-                    role: "user".to_owned(),
-                }),
+                principal: Some(AccessPrincipal::of(member.org_id, principal)),
                 actor: Some(actor.to_owned()),
                 ..AccessAnswer::allowed()
             },
@@ -400,6 +493,30 @@ fn program_fields(request: &AccessRequest) -> Result<Option<(&str, &str, &str)>,
     }
 }
 
+/// What the grant of the session is bound to, when one is asked for; `400` when it cannot be.
+fn bound<'a>(
+    member: &'a TokenCaller,
+    request: &'a AccessRequest,
+) -> Result<Option<Bound<'a>>, ApiError> {
+    if !request.grant {
+        return match request.acting_app {
+            None => Ok(None),
+            Some(_) => Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "`acting_app` goes with `grant` only.",
+            )),
+        };
+    }
+    Bound::new(
+        member,
+        &request.session_id,
+        request.actor.as_deref(),
+        request.delegated_by.as_deref(),
+        request.acting_app.as_deref(),
+    )
+    .map(Some)
+}
+
 /// Whether a `token` request's subject was proven in a way `platformd` takes; `trusted`: its statements program's name.
 fn proven(request: &AccessRequest, trusted: Option<&str>) -> bool {
     match (
@@ -409,6 +526,14 @@ fn proven(request: &AccessRequest, trusted: Option<&str>) -> bool {
         (Some(METHOD_BEARER), None) => true,
         (Some(METHOD_CERTIFICATE), Some(by)) => trusted == Some(by),
         _ => false,
+    }
+}
+
+/// The member that calls, `403` when the caller is none.
+pub(crate) fn member_of(caller: &InternalCaller) -> Result<&TokenCaller, ApiError> {
+    match caller {
+        InternalCaller::Token(member) if member.kind == TokenKind::Compute => Ok(member),
+        _ => Err(not_this_compute()),
     }
 }
 
