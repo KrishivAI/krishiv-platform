@@ -49,7 +49,8 @@ pub struct RunDashboard {
     pub variables: BTreeMap<String, String>,
     /// The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a
     /// `/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not
-    /// included; every panel of a run has the same two instants.
+    /// included; every panel of a run has the same two instants. When it is absent and
+    /// the document's own does not read, the run is refused with `400` on `document`.
     #[serde(default)]
     pub time_range: Option<String>,
     /// Only these panels, by `id`; every panel when absent.

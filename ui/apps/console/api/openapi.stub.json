@@ -1787,6 +1787,98 @@
         }
       }
     },
+    "/api/v1/me/credentials/{credential}:rename": {
+      "post": {
+        "operationId": "rename_my_credential",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "credential",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CredentialRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Credential"
+                }
+              }
+            },
+            "description": "Renamed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Names a passkey or the one-time code app; another kind is `400 not_renamable`, a bad name `400 name`. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/me/sessions": {
       "get": {
         "operationId": "list_my_sessions",
@@ -4526,6 +4618,170 @@
           }
         },
         "summary": "Renames a service principal.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}:deactivate": {
+      "post": {
+        "operationId": "deactivate_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deactivates a service principal: its tokens and MCP token ids are deleted, and the decision denies it whatever it holds; an already deactivated one is answered as it is, with no record.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}:reactivate": {
+      "post": {
+        "operationId": "reactivate_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a deactivated service principal active again; its old tokens stay deleted, so it needs a new one. An active one is answered as it is, with no record.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -10507,13 +10763,13 @@
     },
     "/api/v1/w/{ws}/onboarding": {
       "get": {
-        "operationId": "wsOnboarding",
-        "summary": "The caller's onboarding steps in the workspace, each computed on read from the install's records (AO1-2). No route sets a step. Not yet routed (AO1-2): the shape is section 3a's.",
-        "description": "Live: a change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{\"type\": \"onboarding\", \"id\": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.",
+        "operationId": "get_onboarding",
+        "description": "A change to a step (made in the agent, away from the page) is an event on the workspace stream (GET /api/v1/w/{ws}/events) with topic and type `onboarding.changed` and subject `{\"type\": \"onboarding\", \"id\": <member id>}`, its data this body. The console re-reads this route on it; an event without that subject moves nothing.",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id or its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
@@ -10522,14 +10778,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Onboarding"
                 }
               }
-            }
+            },
+            "description": "The caller's setup steps."
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -10541,17 +10797,22 @@
               }
             }
           }
+        },
+        "summary": "The caller's setup steps in the workspace, each computed on read from the install's records, and the workspace's sample. No route sets a step.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
     "/api/v1/w/{ws}/onboarding:dismiss": {
       "post": {
-        "operationId": "wsOnboardingDismiss",
-        "summary": "Hides the page for the caller (member preference onboarding.dismissed); sets no step. Not yet routed (AO1-2).",
+        "operationId": "dismiss_onboarding",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id or its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
@@ -10560,7 +10821,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Done, no body."
+            "description": "Hidden; also when it already was."
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -10572,17 +10833,22 @@
               }
             }
           }
+        },
+        "summary": "Hides the setup page for the caller in the workspace. Sets no step.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
     "/api/v1/w/{ws}/onboarding:restore": {
       "post": {
-        "operationId": "wsOnboardingRestore",
-        "summary": "Undoes :dismiss. Not yet routed (AO1-2).",
+        "operationId": "restore_onboarding",
         "parameters": [
           {
-            "name": "ws",
+            "description": "The workspace's id or its name.",
             "in": "path",
+            "name": "ws",
             "required": true,
             "schema": {
               "type": "string"
@@ -10591,7 +10857,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Done, no body."
+            "description": "Shown; also when it already was."
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -10603,6 +10869,11 @@
               }
             }
           }
+        },
+        "summary": "Shows the caller the setup page again: undoes `:dismiss`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },
@@ -15469,6 +15740,76 @@
         }
       }
     },
+    "/api/v1/w/{ws}/failure-causes": {
+      "get": {
+        "operationId": "get_failure_causes",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many weeks to answer, the current one included: 1 to 12, 4 when absent.",
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCoverage"
+                }
+              }
+            },
+            "description": "The weeks with kept history, the current one first.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "How many of a workspace's failed queries the diagnosis rules explained, by week, with the causes and the most frequent error classes of the failures no rule explained.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/health": {
       "get": {
         "operationId": "get_workspace_health",
@@ -17538,7 +17879,7 @@
             }
           }
         },
-        "summary": "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`.",
+        "summary": "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`, which leaves no audit record.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -25242,8 +25583,24 @@
           },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/InvitationPurpose"
           }
         }
+      },
+      "InvitationPurpose": {
+        "description": "What an invitation's code is for (`invitations.kind`): the page words a reset as a reset, never as \"you were\nadded\".",
+        "x-krishiv-open": true,
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": ["invite", "reset"]
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "Theme": {
         "description": "Open value (TA4a.3): system, light or dark.",
@@ -28341,58 +28698,79 @@
         }
       },
       "OnboardingStep": {
+        "description": "One setup step.",
         "type": "object",
-        "required": ["step", "done", "at"],
+        "required": ["step", "done", "at", "from"],
         "properties": {
           "step": {
-            "type": "string",
-            "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"]
+            "$ref": "#/components/schemas/OnboardingStepName",
+            "description": "Its name."
           },
           "done": {
+            "description": "Whether it is done.",
             "type": "boolean"
           },
           "at": {
+            "description": "When it was done (RFC 3339); null while it is not.",
             "type": ["string", "null"],
-            "format": "date-time",
-            "description": "When the step was done; null while it is not."
+            "format": "date-time"
           },
           "from": {
-            "type": "string",
-            "description": "The record the step reads (for people, not parsed)."
+            "description": "The record the step reads (for people, not parsed).",
+            "type": "string"
           }
         }
       },
+      "OnboardingStepName": {
+        "description": "A setup step's name.",
+        "type": "string",
+        "enum": ["installed", "organization", "mcp_connected", "data_connected", "first_query"],
+        "x-krishiv-open": true
+      },
+      "OnboardingSample": {
+        "description": "The workspace's sample.",
+        "type": "object",
+        "required": ["state", "operation"],
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/OnboardingSampleState",
+            "description": "Where it stands."
+          },
+          "operation": {
+            "description": "The install's operation id while one runs or after it failed.",
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "OnboardingSampleState": {
+        "description": "Where the workspace's sample stands.",
+        "type": "string",
+        "enum": ["absent", "installing", "installed", "failed"],
+        "x-krishiv-open": true
+      },
       "Onboarding": {
+        "description": "The answer of `GET /api/v1/w/{ws}/onboarding`.",
         "type": "object",
         "required": ["workspace_id", "steps", "sample", "dismissed"],
         "properties": {
           "workspace_id": {
+            "description": "The workspace (`ws_...`).",
             "type": "string"
           },
           "steps": {
+            "description": "The five steps in the page's order.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OnboardingStep"
-            },
-            "description": "The five steps in the page's order."
-          },
-          "sample": {
-            "type": "object",
-            "required": ["state", "operation"],
-            "properties": {
-              "state": {
-                "type": "string",
-                "enum": ["absent", "installing", "installed", "failed"]
-              },
-              "operation": {
-                "type": ["string", "null"],
-                "description": "The install's operation id while one runs or after it failed."
-              }
             }
           },
+          "sample": {
+            "$ref": "#/components/schemas/OnboardingSample",
+            "description": "The workspace's sample."
+          },
           "dismissed": {
-            "type": "boolean",
-            "description": "The caller hid the page (:dismiss)."
+            "description": "The caller hid the page (`:dismiss`).",
+            "type": "boolean"
           }
         }
       },
@@ -30203,6 +30581,112 @@
         "description": "Why a part is in its state (a closed list; adding one is an API change).",
         "x-krishiv-open": true
       },
+      "CauseCount": {
+        "description": "How many failures had a cause.",
+        "properties": {
+          "cause": {
+            "description": "The cause's fixed word (`query_error`, `time_limit`).",
+            "type": "string"
+          },
+          "count": {
+            "description": "The failures with it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["cause", "count"],
+        "type": "object"
+      },
+      "CoverageWeek": {
+        "description": "One week's failures.",
+        "properties": {
+          "causes": {
+            "description": "The causes of the explained failures, the most frequent first.",
+            "items": {
+              "$ref": "#/components/schemas/CauseCount"
+            },
+            "type": "array"
+          },
+          "current": {
+            "description": "Whether the week is still running.",
+            "type": "boolean"
+          },
+          "ends_at": {
+            "description": "The next Monday, 00:00 UTC (RFC 3339).",
+            "type": "string"
+          },
+          "explained": {
+            "description": "Failures a rule explained, by the rules of the time each was diagnosed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "failures": {
+            "description": "Every failure: `explained`, `unexplained` and `undiagnosed` together.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "partly_kept": {
+            "description": "Whether part of the week is older than the kept history, so its counts are too low.",
+            "type": "boolean"
+          },
+          "starts_at": {
+            "description": "The week's Monday, 00:00 UTC (RFC 3339).",
+            "type": "string"
+          },
+          "undiagnosed": {
+            "description": "Failures without a diagnosis yet.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unexplained": {
+            "description": "Failures no rule explained when they were diagnosed (their cause is `unknown`).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "starts_at",
+          "ends_at",
+          "current",
+          "partly_kept",
+          "failures",
+          "explained",
+          "unexplained",
+          "undiagnosed",
+          "causes"
+        ],
+        "type": "object"
+      },
+      "RuleCoverage": {
+        "description": "How many failures the rules explained, by week.",
+        "properties": {
+          "checked_at": {
+            "description": "When it was read (RFC 3339).",
+            "type": "string"
+          },
+          "kept_days": {
+            "description": "How many days of query history are certain to be here still (at most 30); absent when all of it is kept.",
+            "format": "int32",
+            "type": ["integer", "null"]
+          },
+          "unexplained_classes": {
+            "description": "The most frequent error classes of the failures no rule explained, over all these weeks, the most frequent\nfirst.",
+            "items": {
+              "$ref": "#/components/schemas/FailureCount"
+            },
+            "type": "array"
+          },
+          "weeks": {
+            "description": "The weeks with kept history, the current one first.",
+            "items": {
+              "$ref": "#/components/schemas/CoverageWeek"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["checked_at", "weeks", "unexplained_classes"],
+        "type": "object"
+      },
       "FailureCount": {
         "description": "An error class and how many failed queries had it.",
         "properties": {
@@ -30622,7 +31106,7 @@
             "type": ["array", "null"]
           },
           "time_range": {
-            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants.",
+            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants. When it is absent and\nthe document's own does not read, the run is refused with `400` on `document`.",
             "type": ["string", "null"]
           },
           "variables": {
@@ -33974,6 +34458,18 @@
         ],
         "description": "The state of an access request.",
         "x-krishiv-open": true
+      },
+      "CredentialRename": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/me/credentials/{credential}:rename`.",
+        "properties": {
+          "name": {
+            "description": "The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`).",
+            "type": "string"
+          }
+        },
+        "required": ["name"],
+        "type": "object"
       }
     }
   }
