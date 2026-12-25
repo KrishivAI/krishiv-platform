@@ -522,7 +522,7 @@ pub(crate) fn release_identity(file: &str, text: &str) -> Vec<String> {
 /// Our own workflow rules, beside `zizmor`: no `pull_request_target`; every action pinned to a full commit (or
 /// local); a self-hosted runner only as `vps2`, never on a workflow a stranger can start (but as exactly
 /// [`CLA_GUARD`] in `cla.yml`), on a `pull_request` workflow only as exactly [`SAME_REPO_GUARD`] or
-/// [`CELESTO_GUARD`]; a Celesto runner only as exactly [`CELESTO_GUARD`], never on a workflow a stranger can start;
+/// [`CELESTO_GUARD`]; a Celesto runner only as exactly [`CELESTO_GUARD`], never on a workflow a stranger can start.
 /// Line-based over our own workflow style; `zizmor` reads the
 /// YAML properly.
 pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {

@@ -6,7 +6,7 @@
 # per-file summary are artifacts, and the lcov file goes to Codecov (informational, `codecov.yml`).
 # Its own workflow, not a job of nightly.yml: nightly.yml calls ci.yml, whose jobs do not collect coverage, and an
 # instrumented build must not share the PR gate's target folder (a different RUSTFLAGS would rebuild it every night).
-# It runs on vps2 from main only (a dispatch on another branch is refused: it would put that branch's numbers on main's
+# It runs on a GitHub-hosted runner from main only (a dispatch on another branch is refused: it would put that branch's numbers on main's
 # baseline), at a time inside the 18:00-06:00 UTC window, after nightly.yml's 19:17 run.
 name: coverage
 
@@ -50,6 +50,8 @@ jobs:
       - name: instrumented target folder
         run: echo "CARGO_LLVM_COV_TARGET_DIR=$RUNNER_TEMP/llvm-cov-target" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
+        with:
+          tools: nextest
       - name: cargo-llvm-cov and its llvm tools
         run: |
           rustup component add llvm-tools-preview
