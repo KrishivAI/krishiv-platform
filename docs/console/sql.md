@@ -47,6 +47,9 @@ A statement sent to a stopped compute starts it and waits. While it waits, the r
 Rows show while the statement still runs, and more are read as you scroll. **Cancel** stops the statement and keeps
 the rows already read.
 
+Above the rows are their number and the statement's time. While the end of the result is not read yet, it gives
+the rows read so far, for example **First 10,000 rows**, and says that there may be more: scroll down to read on.
+
 | Limit | Value |
 |---|---|
 | Rows the console holds | The first 100,000 |

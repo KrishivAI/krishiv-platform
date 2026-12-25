@@ -32,6 +32,10 @@
     "one": "[{count} röw îñ {time}. ·······]",
     "other": "[{count} röwš îñ {time}. ········]"
   },
+  "firstRowsIn": {
+    "one": "[Fîršt {count} röw îñ {time}. Théré máý bé möré. ·················]",
+    "other": "[Fîršt {count} röwš îñ {time}. Théré máý bé möré. ··················]"
+  },
   "readBytes": "[Réád {bytes}. ····]",
   "commandDone": "[Štátéméñt döñé îñ {time}. ········]",
   "commandNoRows": "[Thîš štátéméñt rétürñš ñö röwš. ···········]",
@@ -43,6 +47,7 @@
   "expiredBody": "[Å réšült îš képt för áñ höür áftér îtš lášt págé wáš réád. Rüñ thé štátéméñt ágáîñ tö šéé ît. ····································]",
   "truncated": "[Šhöwîñg thé fîršt {rows} röwš, thé möšt thé çöñšölé höldš; thé réšt öf thé réšült wáš ñöt réád. ····································]",
   "oversizedRow": "[Öñé röw öf thîš réšült îš lárgér tháñ 16 MîB áñd îš šhöwñ álöñé. ························]",
+  "loadingRows": "[Löádîñg röwš ···]",
   "loadingMore": "[Löádîñg möré röwš ·····]",
   "rowsSoFar": "[Théšé áré thé röwš šö fár. Möré áré réád áš ýöü šçröll. ····················]",
   "truncatedRunning": "[Çáñçél thé štátéméñt îf théšé áré éñöügh. ···············]",

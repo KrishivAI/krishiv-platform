@@ -525,6 +525,8 @@ async fn each_refusal_of_the_engine_is_told_apart_and_closes_the_row() -> TestRe
         ("mcp6a", ENGINE_NOT_READ_ONLY),
         ("mcp6b", READ_ONLY),
         ("mcp6c", "UNRESOLVED_COLUMN"),
+        // An administrator's kill is not the person's cancel.
+        ("mcp6d", "KRISHIV_QUERY_KILLED"),
     ] {
         let w = World::serving(label, Vec::new()).await?;
         w.engine.script().submit = Some(Submitted::Refused(failure(class)));
@@ -571,6 +573,41 @@ async fn a_statement_that_fails_while_it_is_read_answers_its_own_failure() -> Te
         (state.as_str(), class.as_deref()),
         ("failed", Some("DIVIDE_BY_ZERO"))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_cancelled_while_it_is_read_is_recorded_as_cancelled() -> TestResult {
+    let w = World::serving(
+        "mcp7c",
+        vec![
+            PageRead::Page(page(0, 2, Some("c1"))),
+            PageRead::Ended("OPERATION_CANCELED".to_owned()),
+        ],
+    )
+    .await?;
+    w.engine.script().progress = Some(Progress::Cancelled);
+    let refused = w.run(w.statement(10, 1_000, AMPLE)).await;
+    assert!(
+        matches!(&refused, Err(McpRefused::Engine(f)) if f.class == "OPERATION_CANCELED"),
+        "{refused:?}"
+    );
+    let (state, class, _) = w.closed().await?;
+    assert_eq!((state.as_str(), class.as_deref()), ("cancelled", None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_cancelled_while_it_is_submitted_is_recorded_as_cancelled() -> TestResult {
+    let w = World::serving("mcp7d", Vec::new()).await?;
+    w.engine.script().submit = Some(Submitted::Refused(failure("OPERATION_CANCELED")));
+    let refused = w.run(w.statement(10, 1_000, AMPLE)).await;
+    assert!(
+        matches!(&refused, Err(McpRefused::Engine(f)) if f.class == "OPERATION_CANCELED"),
+        "{refused:?}"
+    );
+    let (state, class, _) = w.closed().await?;
+    assert_eq!((state.as_str(), class.as_deref()), ("cancelled", None));
     Ok(())
 }
 

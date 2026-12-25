@@ -582,10 +582,7 @@ impl Task {
                 }
             }
             Ok(Submitted::Refused(failure)) => {
-                let end = End::Failed {
-                    error: Some(failure.detail()),
-                    class: failure.class.clone(),
-                };
+                let end = failure.end();
                 // Before the row's end, which a waiting call or a state read answers with it.
                 api.refusals.remember(id, &failure);
                 let ended =

@@ -1504,6 +1504,25 @@ async fn an_engine_error_keeps_its_class_and_never_its_message() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_cancelled_while_it_is_submitted_is_cancelled() -> TestResult {
+    let w = World::new("stmtapicanc").await?;
+    serving(&w).await?;
+    w.engine
+        .script()
+        .submits
+        .push_back(Submitted::Refused(failure(
+            "OPERATION_CANCELED",
+            "cancelled",
+        )));
+    let (_, body) = w.run(select("SELECT n"), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.state_until(&id, |b| b["state"] == "cancelled").await?;
+    let (_, _, class, error) = w.stored(&id).await?;
+    assert_eq!((class, error), (None, None));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_statement_that_fails_while_its_pages_are_read_answers_its_failure() -> TestResult {
     let w = World::new("stmtapiended").await?;
     serving(&w).await?;

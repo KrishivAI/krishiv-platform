@@ -58,6 +58,7 @@
     EMPTY_PAGE_PAUSE_MS,
     HOLD_ROWS,
     nextPageRead,
+    rowsLine,
     resultProblem,
     isTerminal,
     progressText,
@@ -624,7 +625,12 @@
   const waitsOn = $derived(failedCompute(s, usable.data?.items ?? []));
   const doneLine = $derived.by(() => {
     if (!s) return "";
-    const rows = m.rowsIn({ count: s.row_count ?? held.rows.length, time });
+    const rows = rowsLine({
+      rowCount: s.row_count,
+      held: held.rows.length,
+      ended: pages.length > 0 && !result.hasNextPage,
+      time,
+    });
     const read = s.bytes_read != null ? ` ${m.readBytes({ bytes: dataBytes(s.bytes_read, locale()) })}` : "";
     const cost = costText(s);
     return `${rows}${read}${cost ? ` ${cost}.` : ""}`;
@@ -858,7 +864,7 @@
                   <!-- One note that stays while pages come: "loading" would flicker at each read. -->
                   {#if result.hasNextPage && !held.truncated}<p class="sqlx-note">{m.rowsSoFar()}</p>{/if}
                 {:else if readable && (result.isFetching || problem === "wait")}
-                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
+                  <p class="sqlx-note" role="status">{held.rows.length > 0 ? m.loadingMore() : m.loadingRows()}</p>
                 {/if}
               {/snippet}
             </ResultTabs>

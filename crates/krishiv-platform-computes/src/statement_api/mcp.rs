@@ -33,13 +33,13 @@ use super::engine::{
 };
 use super::read::release;
 use super::run::{gate_error, refusal_message};
-use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
+use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
 use super::{StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::{AskError, Outside};
 use crate::statements::{
     self, End, ErrorDetail, Inserted, MCP_CALLS_AT_ONCE, NOT_RUN, NewStatement, NotRun,
-    OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, StatementError, Submitting,
+    OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, Sqlstate, StatementError, Submitting,
     Unsubmitted, Waiting,
 };
 
@@ -636,6 +636,17 @@ impl Work {
         .await;
         match asked {
             Ok(Ok(Progress::Failed(failure))) => failed(failure),
+            // The caller did not cancel it, so it is told in the engine's class; the record says `cancelled`.
+            Ok(Ok(Progress::Cancelled)) => (
+                Err(McpRefused::Engine(EngineFailure {
+                    class: OPERATION_CANCELED.to_owned(),
+                    sqlstate: Sqlstate::new("HY008"),
+                    start: None,
+                    stop: None,
+                    message: "The statement was cancelled.".to_owned(),
+                })),
+                Stopped::Ended(End::Cancelled),
+            ),
             Ok(Err(NoAnswer(cause))) => (Err(McpRefused::NoAnswer(cause)), Stopped::Unknown),
             Ok(Ok(_)) | Err(_) => (
                 Err(McpRefused::NoAnswer(Cause::new(
@@ -711,10 +722,7 @@ impl Work {
 
 /// The engine's own failure: the answer and the row's end.
 fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
-    let end = End::Failed {
-        class: failure.class.clone(),
-        error: Some(failure.detail()),
-    };
+    let end = failure.end();
     (Err(McpRefused::engine(failure)), Stopped::Ended(end))
 }
 

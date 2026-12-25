@@ -724,6 +724,19 @@ async fn a_failure_whose_error_is_gone_is_still_a_failure() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_operation_that_a_cancel_failed_is_cancelled() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    engine
+        .submit(&submission(&target, "CANCELLED LATE"))
+        .await?;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Cancelled
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_repeated_cancel_of_a_terminating_operation_is_cancelled() -> TestResult {
     let (fake, engine, target) = engine().await?;
     engine.submit(&submission(&target, "RUNNING")).await?;

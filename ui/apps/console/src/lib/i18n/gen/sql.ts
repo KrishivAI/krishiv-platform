@@ -36,6 +36,7 @@ export const stateSucceeded = (): string => msg("sql", "stateSucceeded", "Succee
 export const stateFailed = (): string => msg("sql", "stateFailed", "Failed");
 export const stateCancelled = (): string => msg("sql", "stateCancelled", "Cancelled");
 export const rowsIn = (values: { count: number; time: string | number }): string => plural("sql", "rowsIn", {"one":"{count} row in {time}.","other":"{count} rows in {time}."} as { other: string }, values);
+export const firstRowsIn = (values: { count: number; time: string | number }): string => plural("sql", "firstRowsIn", {"one":"First {count} row in {time}. There may be more.","other":"First {count} rows in {time}. There may be more."} as { other: string }, values);
 export const readBytes = (values: { bytes: string | number }): string => msg("sql", "readBytes", "Read {bytes}.", values);
 export const commandDone = (values: { time: string | number }): string => msg("sql", "commandDone", "Statement done in {time}.", values);
 export const commandNoRows = (): string => msg("sql", "commandNoRows", "This statement returns no rows.");
@@ -47,6 +48,7 @@ export const expiredTitle = (): string => msg("sql", "expiredTitle", "This resul
 export const expiredBody = (): string => msg("sql", "expiredBody", "A result is kept for an hour after its last page was read. Run the statement again to see it.");
 export const truncated = (values: { rows: string | number }): string => msg("sql", "truncated", "Showing the first {rows} rows, the most the console holds; the rest of the result was not read.", values);
 export const oversizedRow = (): string => msg("sql", "oversizedRow", "One row of this result is larger than 16 MiB and is shown alone.");
+export const loadingRows = (): string => msg("sql", "loadingRows", "Loading rows");
 export const loadingMore = (): string => msg("sql", "loadingMore", "Loading more rows");
 export const rowsSoFar = (): string => msg("sql", "rowsSoFar", "These are the rows so far. More are read as you scroll.");
 export const truncatedRunning = (): string => msg("sql", "truncatedRunning", "Cancel the statement if these are enough.");
