@@ -3,8 +3,10 @@
 //! The workspace lifecycle through the frame on a real Postgres (`tenancy.md` section 9: names, delete and
 //! restore, visibility). The caller is inserted as the authentication layer would insert it.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -19,6 +21,8 @@ use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
     WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
+use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
+use krishiv_platform_tenancy::sandbox_settings::{SandboxSettings, sandbox_settings};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
@@ -685,17 +689,11 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
     let f = fixture().await?;
     let ws = f.create_active("sales").await?;
     let read = f
-        .call(
-            f.admin,
-            "GET",
-            &setting(ws, "schema.personal_quota_bytes"),
-            None,
-            None,
-        )
+        .call(f.admin, "GET", &setting(ws, "kernel_internet"), None, None)
         .await?;
     assert_eq!(read.status, StatusCode::OK);
-    assert_eq!(read.body["key"], "schema.personal_quota_bytes");
-    assert_eq!(read.body["value"], 100_000_000_000_i64);
+    assert_eq!(read.body["key"], "kernel_internet");
+    assert_eq!(read.body["value"], true);
     assert_eq!(read.body["version"], 0);
     assert_eq!(read.etag.as_deref(), Some("\"0\""));
     let ws_read = f.call(f.admin, "GET", &path(ws), None, None).await?;
@@ -705,13 +703,77 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
         .call(
             f.admin,
             "GET",
-            "/api/v1/w/Sales/settings/compute.default",
+            "/api/v1/w/Sales/settings/run_code",
             None,
             None,
         )
         .await?;
-    assert_eq!(by_name.status, StatusCode::OK);
-    assert_eq!(by_name.body["value"], Value::Null);
+    assert_eq!(by_name.body["value"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let unset = sandbox_settings(&f.db.store, f.org, ws).await?;
+    assert_eq!(
+        unset,
+        SandboxSettings {
+            internet: true,
+            hosts: BTreeSet::new(),
+            min_isolation: None,
+            session_idle: Duration::from_secs(3_600),
+        }
+    );
+    for (key, value) in [
+        ("kernel_internet", json!(false)),
+        (
+            "kernel_internet.hosts",
+            json!(["pypi.org", "db.example:5432"]),
+        ),
+        ("sandbox.min_isolation", json!("microvm")),
+        ("sandbox.idle_limits", json!({"session": 600})),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(ws, key),
+                Some(json!({ "value": value })),
+                None,
+            )
+            .await?;
+        assert_eq!(put.status, StatusCode::OK, "{key}");
+    }
+    let refused = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "kernel_internet.hosts"),
+            Some(json!({"value": ["10.0.0.1"]})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        sandbox_settings(&f.db.store, f.org, ws).await?,
+        SandboxSettings {
+            internet: false,
+            hosts: BTreeSet::from([
+                AllowedHost::web("pypi.org"),
+                AllowedHost {
+                    name: "db.example".to_owned(),
+                    port: Some(5432),
+                },
+            ]),
+            min_isolation: Some(Isolation::Microvm),
+            session_idle: Duration::from_secs(600),
+        }
+    );
+    // Another workspace has its own.
+    let other = f.create_active("other").await?;
+    assert_eq!(sandbox_settings(&f.db.store, f.org, other).await?, unset);
     Ok(())
 }
 
@@ -719,28 +781,28 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
 async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestResult {
     let f = fixture().await?;
     let ws = f.create_active("sales").await?;
-    let url = setting(ws, "schema.personal_quota_bytes");
+    let url = setting(ws, "run_code");
     let first = f
         .call(
             f.admin,
             "PUT",
             &url,
-            Some(json!({"value": 1000})),
+            Some(json!({"value": true})),
             Some("\"0\""),
         )
         .await?;
     assert_eq!(first.status, StatusCode::OK);
-    assert_eq!(first.body["value"], 1000);
+    assert_eq!(first.body["value"], true);
     assert_eq!(first.body["version"], 1);
     let read = f.call(f.admin, "GET", &url, None, None).await?;
-    assert_eq!(read.body["value"], 1000);
+    assert_eq!(read.body["value"], true);
     assert_eq!(read.etag.as_deref(), Some("\"1\""));
     let stale = f
         .call(
             f.admin,
             "PUT",
             &url,
-            Some(json!({"value": 2000})),
+            Some(json!({"value": false})),
             Some("\"0\""),
         )
         .await?;
@@ -749,22 +811,22 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
         .call(
             f.admin,
             "PUT",
-            &setting(ws, "compute.default"),
-            Some(json!({"value": null})),
+            &setting(ws, "kernel_secrets"),
+            Some(json!({"value": true})),
             Some("\"4\""),
         )
         .await?;
     assert_eq!(ahead.status, StatusCode::PRECONDITION_FAILED);
     let second = f
-        .call(f.admin, "PUT", &url, Some(json!({"value": 2000})), None)
+        .call(f.admin, "PUT", &url, Some(json!({"value": false})), None)
         .await?;
     assert_eq!(second.body["version"], 2);
     let other = f
         .call(
             f.admin,
             "PUT",
-            &setting(ws, "compute.default"),
-            Some(json!({"value": null})),
+            &setting(ws, "kernel_secrets"),
+            Some(json!({"value": true})),
             None,
         )
         .await?;
@@ -781,7 +843,7 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
     assert_eq!(
         f.count(
             "SELECT count(DISTINCT subject_id) FROM outbox WHERE type = 'workspace_setting.set' \
-             AND data::jsonb ->> 'key' = 'schema.personal_quota_bytes'"
+             AND data::jsonb ->> 'key' = 'run_code'"
         )
         .await?,
         1
@@ -796,7 +858,7 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
     assert_eq!(
         f.count(
             "SELECT count(*) FROM outbox WHERE type = 'workspace_setting.set' \
-             AND data::jsonb ->> 'key' = 'schema.personal_quota_bytes' AND seq = (data::jsonb ->> 'value' = '2000')::int + 1"
+             AND data::jsonb ->> 'key' = 'run_code' AND seq = (data::jsonb ->> 'value' = 'false')::int + 1"
         )
         .await?,
         2
@@ -814,15 +876,21 @@ async fn raced_put(
     let mut other = f.db.store.workspace(f.org, ws).await?;
     sqlx::query(
         "INSERT INTO workspace_settings (org_id, workspace_id, key, value, version) \
-         VALUES ($1, $2, 'schema.personal_quota_bytes', '1000', 1)",
+         VALUES ($1, $2, 'run_code', 'true', 1)",
     )
     .bind(f.org)
     .bind(ws)
     .execute(&mut *other)
     .await?;
-    let url = setting(ws, "schema.personal_quota_bytes");
+    let url = setting(ws, "run_code");
     let (answer, committed) = tokio::join!(
-        f.call(f.admin, "PUT", &url, Some(json!({"value": 2000})), if_match),
+        f.call(
+            f.admin,
+            "PUT",
+            &url,
+            Some(json!({"value": false})),
+            if_match
+        ),
         async {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             other.commit().await
@@ -841,7 +909,7 @@ async fn a_raced_first_put_is_412_with_if_match_and_written_after_without() -> T
     let plain = raced_put(&f, "race-b", None).await?;
     assert_eq!(plain["status"], 200, "{plain}");
     assert_eq!(plain["body"]["version"], 2);
-    assert_eq!(plain["body"]["value"], 2000);
+    assert_eq!(plain["body"]["value"], false);
     Ok(())
 }
 
@@ -874,12 +942,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             json!(-1),
             StatusCode::BAD_REQUEST,
         ),
-        (
-            "schema.personal_quota_bytes",
-            json!("10 GB"),
-            StatusCode::BAD_REQUEST,
-        ),
-        ("schema.personal_quota_bytes", json!(0), StatusCode::OK),
         (
             "results.download_max_rows",
             json!(0),
@@ -979,22 +1041,17 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .call(
             f.admin,
             "PUT",
-            &setting(ws, "schema.personal_quota_bytes"),
+            &setting(ws, "run_code"),
             Some(json!({"value": "yes"})),
             None,
         )
         .await?;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.body["error"]["details"][0]["field"], "value");
-    // `run_code` and the others were on the list while nothing read them.
-    for key in [
-        "colour",
-        "run_code",
-        "kernel_secrets",
-        "kernel_internet",
-        "statement.read_threshold_bytes",
-    ] {
-        for (method, body) in [("GET", None), ("PUT", Some(json!({"value": 1000})))] {
+    // `statement.read_threshold_bytes` was on the list while nothing read it.
+    for key in ["colour", "statement.read_threshold_bytes"] {
+        for method in ["GET", "PUT"] {
+            let body = (method == "PUT").then(|| json!({"value": true}));
             let unknown = f
                 .call(f.admin, method, &setting(ws, key), body, None)
                 .await?;
@@ -1006,8 +1063,8 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .call(
             f.admin,
             "PUT",
-            &setting(new, "schema.personal_quota_bytes"),
-            Some(json!({"value": 1000})),
+            &setting(new, "run_code"),
+            Some(json!({"value": true})),
             None,
         )
         .await?;
@@ -1024,11 +1081,7 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         [json!([
             "workspace_setting.set",
             "not_ready",
-            [
-                "workspace_setting",
-                "schema.personal_quota_bytes",
-                "schema.personal_quota_bytes"
-            ]
+            ["workspace_setting", "run_code", "run_code"]
         ])]
     );
     Ok(())
@@ -1042,21 +1095,15 @@ async fn a_member_reads_settings_but_only_an_admin_sets_them() -> TestResult {
     let theirs = f.create_active("theirs").await?;
     f.join(member, mine).await?;
     let read = f
-        .call(
-            member,
-            "GET",
-            &setting(mine, "schema.personal_quota_bytes"),
-            None,
-            None,
-        )
+        .call(member, "GET", &setting(mine, "run_code"), None, None)
         .await?;
     assert_eq!(read.status, StatusCode::OK);
     let refused = f
         .call(
             member,
             "PUT",
-            &setting(mine, "schema.personal_quota_bytes"),
-            Some(json!({"value": 1000})),
+            &setting(mine, "run_code"),
+            Some(json!({"value": true})),
             None,
         )
         .await?;
@@ -1068,35 +1115,23 @@ async fn a_member_reads_settings_but_only_an_admin_sets_them() -> TestResult {
         .call(
             member,
             "PUT",
-            &setting(mine, "schema.personal_quota_bytes"),
-            Some(json!({"value": 1000})),
+            &setting(mine, "run_code"),
+            Some(json!({"value": true})),
             None,
         )
         .await?;
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     for method in ["GET", "PUT"] {
-        let body = (method == "PUT").then(|| json!({"value": 1000}));
+        let body = (method == "PUT").then(|| json!({"value": true}));
         let hidden = f
-            .call(
-                member,
-                method,
-                &setting(theirs, "schema.personal_quota_bytes"),
-                body,
-                None,
-            )
+            .call(member, method, &setting(theirs, "run_code"), body, None)
             .await?;
         assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{method}");
     }
     // A deleted workspace has no settings to read.
     f.call(f.admin, "DELETE", &path(theirs), None, None).await?;
     let gone = f
-        .call(
-            f.admin,
-            "GET",
-            &setting(theirs, "schema.personal_quota_bytes"),
-            None,
-            None,
-        )
+        .call(f.admin, "GET", &setting(theirs, "run_code"), None, None)
         .await?;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     Ok(())
@@ -1311,8 +1346,8 @@ async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestR
         .call(
             bound,
             "PUT",
-            &setting(ws, "schema.personal_quota_bytes"),
-            Some(json!({"value": 1000})),
+            &setting(ws, "run_code"),
+            Some(json!({"value": true})),
             None,
         )
         .await?;
@@ -1612,13 +1647,13 @@ async fn every_change_leaves_one_record_and_a_refused_one_leaves_none_allowed() 
         )
         .await?;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
-    let key = "schema.personal_quota_bytes";
+    let key = "run_code";
     let set = f
         .call(
             f.admin,
             "PUT",
             &setting(id, key),
-            Some(json!({"value": 1000})),
+            Some(json!({"value": true})),
             None,
         )
         .await?;
@@ -1711,7 +1746,7 @@ async fn every_change_leaves_one_record_and_a_refused_one_leaves_none_allowed() 
     assert_eq!(allowed[3]["object"], json!(["workspace_setting", key, key]));
     assert_eq!(
         allowed[3]["details"],
-        json!({"value": "1000", "version": "1"})
+        json!({"value": "true", "version": "1"})
     );
     assert_eq!(
         allowed[6]["changes"],
@@ -1745,8 +1780,8 @@ async fn a_change_that_fails_leaves_one_failed_record_and_no_change() -> TestRes
         ("POST", retry, None, None, 409),
         (
             "PUT",
-            setting(id, "schema.personal_quota_bytes"),
-            Some(json!({"value": 1000})),
+            setting(id, "run_code"),
+            Some(json!({"value": true})),
             stale,
             412,
         ),
@@ -1804,11 +1839,7 @@ async fn a_change_that_fails_leaves_one_failed_record_and_no_change() -> TestRes
             of(
                 "workspace_setting.set",
                 "conflict",
-                json!([
-                    "workspace_setting",
-                    "schema.personal_quota_bytes",
-                    "schema.personal_quota_bytes"
-                ])
+                json!(["workspace_setting", "run_code", "run_code"])
             ),
             of(
                 "organization.update",

@@ -8,5 +8,6 @@
   "reverse-proxy": "Behind a reverse proxy",
   "network-allowlist": "Network allowlist",
   "tenancy": "Tenancy",
+  "sandboxes": "Sandboxes",
   "system": "System tables"
 }

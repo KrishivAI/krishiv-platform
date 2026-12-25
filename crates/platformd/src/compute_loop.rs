@@ -213,7 +213,8 @@ impl LocalComputes {
     }
 }
 
-fn boolean(name: &str, text: &str) -> Result<bool, ServeError> {
+/// `true` or `false`, the text of the variable `name`.
+pub(crate) fn boolean(name: &str, text: &str) -> Result<bool, ServeError> {
     match text {
         "false" => Ok(false),
         "true" => Ok(true),
