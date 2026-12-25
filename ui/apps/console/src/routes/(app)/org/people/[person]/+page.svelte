@@ -36,9 +36,8 @@
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import Field from "#lib/ui/Field.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -75,13 +74,14 @@
   // Rename: the name only, based on the version read when the form opened (`base`). Someone else's change in
   // between is a 412: the page reads the person again, says so and bases the typed name, which stays in the box, on
   // that read.
+  const forms = () => import("#lib/ui/forms.ts");
   let renaming = $state(false);
   let base = $state<Person | undefined>();
   let newName = $state("");
   let nameError = $state("");
   let stale = $state(false);
   // Each opening of the form has its own number; a save carries the one it was sent from.
-  let opened = 0;
+  let opened = $state(0);
   type Rename = { person: Person; name: string; form: number };
   const rename = createMutation(() => ({
     mutationFn: async ({ person, name }: Rename) =>
@@ -429,26 +429,33 @@
       </div>
     {/if}
 
-    <FormDialog
-      bind:open={renaming}
-      title={m.rename()}
-      action={m.save()}
-      busy={rename.isPending}
-      onsubmit={submitRename}
-    >
-      {#snippet notice()}
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: p.name })}
-          </div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-      {/snippet}
-      <Field label={m.renameLabel()} error={nameError}>
-        {#snippet control(at)}<input class="k-input" {...at} bind:value={newName} autocomplete="off" />{/snippet}
-      </Field>
-    </FormDialog>
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={renaming}
+            title={m.rename()}
+            action={m.save()}
+            busy={rename.isPending}
+            onsubmit={submitRename}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />{m.renameStale({ name: p.name })}
+                </div>
+              {:else if rename.isError}
+                <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+              {/if}
+            {/snippet}
+            <ui.Field label={m.renameLabel()} error={nameError}>
+              {#snippet control(at)}<input class="k-input" {...at} bind:value={newName} autocomplete="off" />{/snippet}
+            </ui.Field>
+          </ui.FormDialog>
+        {/snippet}
+      </Lazy>
+    {/if}
 
     {#if asking === "suspend"}
       {@const count = owned.data?.length ?? 0}

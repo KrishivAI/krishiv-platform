@@ -382,6 +382,24 @@ test("Tokens and Trust rules are tabs with their own address; a new secret is st
   await expect(secret).toHaveValue("ksat_example_example_example");
 });
 
+test("Back while a trust rule is filled in closes the form with its tab, and the page can be used", async ({
+  page,
+}) => {
+  await open(page, PAGE);
+  const tabs = page.getByRole("navigation", { name: "Views of the service principal" });
+  await tabs.getByRole("link", { name: "Trust rules" }).click();
+  await page.getByRole("button", { name: "New trust rule" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(PAGE);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.getByRole("button", { name: "New token" }).click();
+  await expect(page.getByRole("textbox", { name: "Name" })).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("button", { name: "New trust rule" })).toBeVisible();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+});
+
 test("a page that goes to another service principal shows nothing a rename or a delete of the first answered", async ({
   page,
 }) => {

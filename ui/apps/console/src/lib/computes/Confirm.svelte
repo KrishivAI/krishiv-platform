@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import * as m from "#lib/i18n/gen/states.ts";
+  import { followHidden } from "#lib/ui/hidden.ts";
 
   let {
     open = $bindable(false),
@@ -43,6 +44,13 @@
       dialog.showModal();
     } else if (!open && dialog.open) dialog.close();
   });
+  $effect(
+    () =>
+      dialog &&
+      followHidden(dialog, (hidden) => {
+        if (hidden) open = false;
+      }),
+  );
 
   const ready = $derived(!busy && (typed === undefined || word === typed));
 </script>

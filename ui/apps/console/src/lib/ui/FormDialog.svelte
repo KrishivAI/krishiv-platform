@@ -7,6 +7,7 @@
 <script lang="ts">
   import { type Snippet, tick } from "svelte";
   import * as m from "#lib/i18n/gen/states.ts";
+  import { followHidden } from "./hidden.ts";
 
   let {
     open = $bindable(false),
@@ -52,6 +53,12 @@
       // The browser would start at the first label's help button.
       dialog.querySelector<HTMLElement>(".body :is(input, select, textarea)")?.focus();
     } else if (!open && dialog.open) dialog.close();
+  });
+
+  let hidden = $state(false);
+  $effect(() => dialog && followHidden(dialog, (now) => (hidden = now)));
+  $effect(() => {
+    if (hidden && !locked) open = false;
   });
 </script>
 
