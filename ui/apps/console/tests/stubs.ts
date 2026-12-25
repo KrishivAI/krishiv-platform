@@ -1448,6 +1448,47 @@ export const METRIC_VIEW_PAGE: Overrides = {
   ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
 };
+/** A view and a function as a person who may read, run and manage them sees them. */
+export const VIEW = {
+  ...OBJECT_ORDER,
+  id: "vw_daily",
+  kind: "view",
+  name: "daily_totals",
+  full_name: "main.sales.daily_totals",
+  comment: "Sales by day.",
+  details: {
+    security: "definer",
+    dialects: {
+      duckdb: "SELECT day, sum(amount) FROM main.sales.order GROUP BY ALL",
+      spark: "SELECT day, sum(amount) AS total\nFROM main.sales.order\nGROUP BY day",
+    },
+  },
+};
+export const VIEW_READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vw_daily";
+export const VIEW_PAGE: Overrides = {
+  ...lookedUp("vw_daily", "view", "main.sales.daily_totals"),
+  [VIEW_READ]: { json: VIEW },
+};
+export const FUNCTION = {
+  ...OBJECT_ORDER,
+  id: "fun_tax",
+  kind: "function",
+  name: "tax",
+  full_name: "main.sales.tax",
+  comment: "The tax on an amount.",
+  columns: undefined,
+  details: {
+    language: "sql",
+    security: "invoker",
+    signature: { params: [{ name: "amount", type: "decimal(12,2)" }], returns: "decimal(12,2)" },
+    body: "amount * 0.21",
+  },
+};
+export const FUNCTION_READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/fun_tax";
+export const FUNCTION_PAGE: Overrides = {
+  ...lookedUp("fun_tax", "function", "main.sales.tax"),
+  [FUNCTION_READ]: { json: FUNCTION },
+};
 /** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
 const volume = (id: string, schema: string, name: string) => ({
   ...object(id, "volume", name, { managed: true }),
