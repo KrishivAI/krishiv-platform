@@ -5,6 +5,7 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/teams.ts";
+import { roleWord } from "#lib/people/model.ts";
 import type { Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 
@@ -22,7 +23,7 @@ export function filterTeams(teams: readonly Team[], search: string): Team[] {
 export function workspaceRoles(t: Team): string[] {
   return [...t.workspaces]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => m.workspaceRole({ workspace: w.name, role: w.role }));
+    .map((w) => m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }));
 }
 
 /** A member's kind as the page says it; a kind the console does not know yet as the server wrote it. */

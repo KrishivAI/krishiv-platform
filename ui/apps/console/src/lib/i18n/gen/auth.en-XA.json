@@ -14,6 +14,7 @@
   },
   "rateLimitedLater": "[Töö máñý áttémptš. Trý ágáîñ látér. ············]",
   "failed": "[Thát dîd ñöt wörk. Trý ágáîñ. ··········]",
+  "failedServer": "[Thîš çöüld ñöt bé döñé rîght ñöw. Trý ágáîñ îñ á möméñt. ·····················]",
   "passkeyCancelled": "[Thé pášškéý prömpt wáš çlöšéd. Trý ágáîñ, ör üšé áñöthér wáý. ·······················]",
   "secondTitle": "[Twö-štép šîgñ-îñ ·····]",
   "secondBody": "[Çöñfîrm ît îš ýöü wîth ýöür šéçöñd štép. ··············]",

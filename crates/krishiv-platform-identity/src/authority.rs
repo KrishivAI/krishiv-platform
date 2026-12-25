@@ -113,6 +113,8 @@ const FLIGHT_SQL_KEY: &str = "krishiv.flightSql.enabled";
 pub const ROLE_STATEMENTS: &str = "statements";
 /// The data plane's program name, in its certificates' subject and SPIFFE id.
 const DATAPLANE: &str = "krishiv-dataplane";
+/// The role of the program certificate the sandbox manager presents to the agents of sandboxes.
+pub const ROLE_SANDBOX_CONTROL: &str = "sandbox-control";
 /// The role of the program certificate for a member's admin service: activity, probe, resource groups, sessions.
 pub const ROLE_MANAGER: &str = "manager";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).

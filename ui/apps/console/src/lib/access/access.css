@@ -30,6 +30,13 @@
     justify-content: flex-end;
   }
 }
+.a-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space-2);
+  min-width: 0;
+}
 .a-bar input {
   width: 16rem;
   max-width: 100%;

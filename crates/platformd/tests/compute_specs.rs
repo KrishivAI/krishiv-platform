@@ -33,7 +33,7 @@ use krishiv_platform_identity::authority::{
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
-    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
+    COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -188,11 +188,6 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
         .filter(|setting| !without.contains(setting))
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let id = format!(
-        "{}/{}",
-        WorkspaceId::from_uuid(key.workspace_id),
-        ComputeId::from_uuid(key.compute_id)
-    );
     assert_eq!(
         added,
         [
@@ -201,7 +196,6 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
                 "krishiv-dataplane/platform-mcp"
             ),
             ("krishiv.auth.program.trustedRoles", "platformd/statements"),
-            ("krishiv.compute.id", id.as_str()),
             ("krishiv.platform.accessCheck.tokenFile", "<member-token>"),
             (
                 "krishiv.platform.accessCheck.url",
@@ -214,6 +208,13 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
         without.len() + added.len(),
         "nothing else changes"
     );
+    // The check's question names the compute: set once, with the flag and without it.
+    for config in [&without, &with] {
+        assert_eq!(
+            config.iter().filter(|(k, _)| k == COMPUTE_ID_KEY).count(),
+            1
+        );
+    }
     Ok(())
 }
 
@@ -296,6 +297,19 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
     assert!(
         keys.contains(&"krishiv.auth.clientCertificates"),
         "{keys:?}"
+    );
+    assert_eq!(keys.iter().filter(|k| **k == COMPUTE_ID_KEY).count(), 1);
+    // The compute's name, which its query events carry: records ingest takes no other.
+    let name = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        ComputeId::from_uuid(key.compute_id)
+    );
+    assert!(
+        spec.engine_config
+            .contains(&(COMPUTE_ID_KEY.to_owned(), name)),
+        "{:?}",
+        spec.engine_config
     );
     assert!(
         !keys.contains(&MEMBER_ID_KEY),

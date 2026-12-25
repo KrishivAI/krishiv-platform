@@ -16,6 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+mod sandbox;
+
+pub use sandbox::{SANDBOX_ACTIVE, SANDBOX_ORPHANS, SANDBOX_START_DURATION, SANDBOX_STOPS};
+
 /// The content type of [`Metrics::render`]'s text: Prometheus text exposition 0.0.4.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -69,6 +73,10 @@ pub enum Label {
     Backend,
     /// How something ended.
     Result,
+    /// What a sandbox is for.
+    Profile,
+    /// Which way something was made.
+    Path,
     /// The class of a compute's start in the queue of starts.
     Class,
     /// Why something was refused, or why a run waits, a word of a closed list.
@@ -95,6 +103,8 @@ impl Label {
             Self::Role => "role",
             Self::Backend => "backend",
             Self::Result => "result",
+            Self::Profile => "profile",
+            Self::Path => "path",
             Self::Class => "class",
             Self::Reason => "reason",
             Self::Knob => "knob",
@@ -342,6 +352,16 @@ pub static JOBS_WAITING: MetricDef = MetricDef {
            whole install's number: take one copy's, not the sum.",
 };
 
+/// How far the event triggers are behind.
+pub static JOBS_TRIGGER_LAG: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_trigger_lag_seconds",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Seconds since the oldest event that a job's event trigger has still to read; 0 when every one is read. Every \
+           copy that runs the scheduler reports the whole install's number: take one copy's, not the sum. A copy that \
+           cannot read it keeps its last value.",
+};
+
 /// Leases a copy lost.
 pub static JOBS_LEASES_LOST: MetricDef = MetricDef {
     name: "krishiv_platform_jobs_leases_lost_total",
@@ -387,6 +407,10 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &SANDBOX_ACTIVE,
+    &SANDBOX_START_DURATION,
+    &SANDBOX_STOPS,
+    &SANDBOX_ORPHANS,
     &AGENT_SESSIONS_ENDED,
     &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
@@ -404,6 +428,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &JOBS_RUN_DURATION,
     &JOBS_DISPATCH_LATENCY,
     &JOBS_WAITING,
+    &JOBS_TRIGGER_LAG,
     &JOBS_LEASES_LOST,
     &JOBS_LEASES_TAKEN_OVER,
     &STATEMENT_EXCHANGES_LIMITED,
@@ -482,6 +507,7 @@ struct JobSeries {
     dispatch_latency: Distribution,
     /// By reason; empty until the scheduler runs here.
     waiting: BTreeMap<&'static str, u64>,
+    trigger_lag: Option<Duration>,
     leases_lost: u64,
     leases_taken_over: u64,
 }
@@ -493,6 +519,7 @@ impl Default for JobSeries {
             run_duration: Distribution::new(RUN_BUCKETS),
             dispatch_latency: Distribution::new(BUCKETS),
             waiting: BTreeMap::new(),
+            trigger_lag: None,
             leases_lost: 0,
             leases_taken_over: 0,
         }
@@ -504,6 +531,7 @@ impl Default for JobSeries {
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    sandboxes: Mutex<sandbox::Sandboxes>,
     agent_sessions_ended: AtomicU64,
     product_events_dropped: AtomicU64,
     starts: Mutex<Starts>,
@@ -591,14 +619,13 @@ impl Metrics {
         code: &'static str,
         took: Duration,
     ) {
-        let seconds = took.as_secs_f64();
         let mut requests = self.requests();
         let by_route = match requests.get_mut(route) {
             Some(by_route) => by_route,
             None => requests.entry(route.to_owned()).or_default(),
         };
         let series = by_route.entry((method, code)).or_default();
-        series.observe(seconds);
+        series.observe(took.as_secs_f64());
     }
 
     fn starts(&self) -> MutexGuard<'_, Starts> {
@@ -693,6 +720,11 @@ impl Metrics {
         self.jobs().waiting = waiting;
     }
 
+    /// Sets how long the oldest event a job trigger has still to read has waited.
+    pub fn job_trigger_lag(&self, behind: Duration) {
+        self.jobs().trigger_lag = Some(behind);
+    }
+
     /// Counts a task attempt this program had to let go.
     pub fn job_lease_lost(&self) {
         self.jobs().leases_lost += 1;
@@ -734,6 +766,7 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        self.render_sandboxes(&mut out);
         let ended = self.agent_sessions_ended.load(Ordering::Relaxed);
         if ended > 0 {
             let def = &AGENT_SESSIONS_ENDED;
@@ -914,6 +947,11 @@ fn render_jobs(out: &mut String, jobs: &JobSeries) {
             number(out, JOBS_WAITING.name, &labels, *count);
         }
     }
+    if let Some(behind) = jobs.trigger_lag {
+        header(out, &JOBS_TRIGGER_LAG);
+        let seconds = behind.as_secs_f64().to_string();
+        line(out, JOBS_TRIGGER_LAG.name, "", &seconds);
+    }
     for (def, count) in [
         (&JOBS_LEASES_LOST, jobs.leases_lost),
         (&JOBS_LEASES_TAKEN_OVER, jobs.leases_taken_over),
@@ -1057,6 +1095,8 @@ mod tests {
             Label::Role,
             Label::Backend,
             Label::Result,
+            Label::Profile,
+            Label::Path,
             Label::Class,
             Label::Reason,
             Label::State,
@@ -1073,6 +1113,8 @@ mod tests {
                 "role",
                 "backend",
                 "result",
+                "profile",
+                "path",
                 "class",
                 "reason",
                 "state",
@@ -1172,6 +1214,8 @@ mod tests {
         metrics.job_attempt_started(Duration::from_millis(500));
         metrics.job_runs_waiting([("overlap", 4), ("quota", 1)]);
         metrics.job_runs_waiting([("overlap", 3), ("quota", 0)]);
+        metrics.job_trigger_lag(Duration::from_secs(9));
+        metrics.job_trigger_lag(Duration::from_millis(1500));
         metrics.job_leases_taken_over(2);
         let text = metrics.render();
         for wanted in [
@@ -1186,6 +1230,8 @@ mod tests {
             "# TYPE krishiv_platform_jobs_waiting_runs gauge",
             "krishiv_platform_jobs_waiting_runs{reason=\"overlap\"} 3",
             "krishiv_platform_jobs_waiting_runs{reason=\"quota\"} 0",
+            "# TYPE krishiv_platform_jobs_trigger_lag_seconds gauge",
+            "krishiv_platform_jobs_trigger_lag_seconds 1.5",
             "krishiv_platform_jobs_leases_lost_total 0",
             "krishiv_platform_jobs_leases_taken_over_total 2",
         ] {

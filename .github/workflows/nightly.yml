@@ -4,6 +4,7 @@
 # leaves out included, and the `ui` gate with its Playwright run (ci.yml calls ui.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
+# `real-engine` is the one job of its own: tests that need an engine binary, which no pull request runs.
 name: nightly
 
 on:
@@ -29,3 +30,56 @@ jobs:
       contents: read
       pull-requests: read
       statuses: read
+
+  real-engine:
+    # The install authority against a real `krishiv server`: the tests of `platformd`'s `real_engine_authority` binary,
+    # which are ignored everywhere else because they need an engine binary. The engine is the release
+    # engine-version.toml names, taken out of its image as release.yml's `engine` step does: by digest, and only with
+    # the build-provenance attestation the engine's publish-docker.yml pushed beside it. A step that gets no engine
+    # fails the job, and so does a filter that matches no test: this job never passes without having run them.
+    # GitHub-hosted: it builds one crate's tests and needs neither Postgres nor Docker, so it does not hold vps2.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings
+      SQLX_OFFLINE: "true"
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest
+      - name: the pinned engine, with its provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINE_IMAGE_REPO: ghcr.io/krishivai/krishiv
+          ENGINE_REPO: KrishivAI/krishiv-engine
+        run: |
+          # The registry credential is this step's only: in the job's temp folder, removed when the step ends.
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          CRANE="$(.github/scripts/ci-tool.sh crane)"
+          export CRANE
+          "$CRANE" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
+          [ -n "$version" ] || { echo "::error::engine-version.toml names no version"; exit 1; }
+          digest=$("$CRANE" digest "$ENGINE_IMAGE_REPO:$version")
+          gh attestation verify "oci://$ENGINE_IMAGE_REPO@$digest" -R "$ENGINE_REPO" --bundle-from-oci \
+            --signer-workflow "$ENGINE_REPO/.github/workflows/publish-docker.yml" --source-ref "refs/tags/v$version" > /dev/null
+          deploy/images/engine-files.sh "$ENGINE_IMAGE_REPO@$digest" "$RUNNER_TEMP/engine"
+          "$RUNNER_TEMP/engine/amd64/krishiv" --version
+      # Not the `ci` profile: it ends a test after 60 seconds, and these start a real engine. The job's own time
+      # limit ends one that hangs.
+      - name: tests against the engine
+        run: >-
+          KRISHIV_PLATFORM_TEST_ENGINE="$RUNNER_TEMP/engine/amd64/krishiv"
+          cargo nextest run -p platformd --all-features --locked --no-fail-fast --no-tests=fail
+          --run-ignored only -E 'binary(real_engine_authority)'

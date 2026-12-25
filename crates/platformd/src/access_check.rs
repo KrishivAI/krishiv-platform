@@ -44,6 +44,7 @@ use krishiv_platform_api::internal::{
     CallerKind, InternalCaller, Object, Program, TokenCaller, TokenKind,
 };
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::workspace_token::compute_name;
 use krishiv_platform_api::{ApiJson, Audit, HttpError, Listener, Method, RouteEntry, store_cause};
 use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision};
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
@@ -327,7 +328,12 @@ impl SessionAccess {
             .await
             .map_err(|e| failure(&e))?;
         let compute = own_compute(&mut tx, member).await?;
-        if request.compute_id != compute_name(member.workspace_id, compute) {
+        if request.compute_id
+            != compute_name(
+                WorkspaceId::from_uuid(member.workspace_id),
+                ComputeId::from_uuid(compute),
+            )
+        {
             return Err(not_this_compute());
         }
         if let Some((_, _, name)) = program {
@@ -410,15 +416,6 @@ pub(crate) async fn check_access(
         state.metrics.access_check_refused(reason.as_str());
     }
     Ok(ApiJson(answer))
-}
-
-/// The compute's name on the wire, as in its tokens' audience and its `krishiv.compute.id`.
-pub(crate) fn compute_name(workspace_id: Uuid, compute_id: Uuid) -> String {
-    format!(
-        "{}/{}",
-        WorkspaceId::from_uuid(workspace_id),
-        ComputeId::from_uuid(compute_id)
-    )
 }
 
 /// The one program whose sessions are confirmed here: the data plane's platform MCP.
