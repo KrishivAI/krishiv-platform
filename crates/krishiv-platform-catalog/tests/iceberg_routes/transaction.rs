@@ -9,10 +9,10 @@ use super::*;
 const T_UUID: &str = "9c12d441-03fe-4693-9a96-a0705ddf69c1";
 const U_UUID: &str = "1b7e1a52-7c0e-4f0c-8d0e-3a1f0f6b2c11";
 
-/// The tables `n.t` and `n.u`, each with its metadata file in memory.
+/// The tables `n.t` and `u`, which is in `n` too unless a test says otherwise, each with its metadata file in memory.
 struct Two {
     t: Table,
-    /// Where `n.u` lies, and its first metadata file.
+    /// Where `u` lies, and its first metadata file.
     location: String,
     base: String,
 }
@@ -26,12 +26,16 @@ fn every() -> Fixed {
 
 /// One table's change: the requirement that it is the table `uuid`, and a property to set unless `keep`.
 fn change(name: &str, uuid: &str, keep: bool) -> Value {
+    change_in("n", name, uuid, keep)
+}
+
+fn change_in(namespace: &str, name: &str, uuid: &str, keep: bool) -> Value {
     let updates = if keep {
         json!([])
     } else {
         json!([{"action": "set-properties", "updates": {"k": "v"}}])
     };
-    json!({"identifier": {"namespace": ["n"], "name": name},
+    json!({"identifier": {"namespace": [namespace], "name": name},
            "requirements": [{"type": "assert-table-uuid", "uuid": uuid}], "updates": updates})
 }
 
@@ -41,8 +45,20 @@ fn both() -> Vec<Value> {
 
 impl Two {
     async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with_u_in("n").await
+    }
+
+    /// `u` in the namespace `namespace`, which is made when it is not `n`.
+    async fn with_u_in(namespace: &str) -> Result<Self, Box<dyn Error>> {
         let t = Table::new().await?;
-        t.w.table("n", "u").await?;
+        if namespace != "n" {
+            let app = router(t.w.state(every())).layer(Extension(t.w.caller));
+            let uri = format!("/iceberg/v1/{}/namespaces", t.w.prefix());
+            let asked = json!({"namespace": [namespace]});
+            let (status, body) = call(&app, Method::POST, &uri, Some(asked)).await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        t.w.table(namespace, "u").await?;
         let mut tx = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
         let (location, base): (String, String) =
             sqlx::query_as("SELECT location, metadata_location FROM tables WHERE location <> $1")
@@ -236,6 +252,8 @@ async fn a_quota_holds_for_what_the_tables_add_together() -> TestResult {
     }];
     let (status, body) = two.send(every(), both()).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    // No one table is the reason, so none is named.
+    assert_eq!(body["error"]["details"].get("table"), None, "{body}");
     assert_eq!(two.state().await?, before);
     // Each of them has room alone.
     for one in both() {
@@ -325,9 +343,15 @@ async fn a_table_the_caller_may_not_write_or_see_refuses_all() -> TestResult {
         hidden: BTreeSet::from(["u".to_owned()]),
         ..every()
     };
+    let (before, _) = two.t.w.traces().await?;
     let (status, hidden) = two.send(blind, both()).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{hidden}");
     assert_eq!(refused_for(&hidden), "Acme.n.u");
+    let (after, _) = two.t.w.traces().await?;
+    assert_eq!(
+        after.get(before.len()..).unwrap_or_default(),
+        ["table.commit denied table Acme.n.u WRITE"]
+    );
     // A table that is not there answers alike.
     let absent = vec![change("t", T_UUID, false), change("x", U_UUID, false)];
     let (status, body) = two.send(every(), absent).await?;
@@ -378,23 +402,33 @@ async fn a_staged_create_commits_with_an_update_of_another_table() -> TestResult
 
 #[tokio::test]
 async fn two_transactions_in_opposite_order_do_not_block_each_other() -> TestResult {
-    let two = Two::new().await?;
-    for round in 0..10 {
-        let mut turned = both();
+    // In one schema, and in two: a commit locks the schemas too.
+    for namespace in ["n", "m"] {
+        let two = Two::with_u_in(namespace).await?;
+        let changes = vec![
+            change("t", T_UUID, false),
+            change_in(namespace, "u", U_UUID, false),
+        ];
+        let mut turned = changes.clone();
         turned.reverse();
-        let (a, b) = tokio::join!(two.send(every(), both()), two.send(every(), turned));
-        let answers = [a?, b?];
-        // Both when one came after the other, or one with the other told to try again; never a deadlock's 500.
-        assert!(
-            answers.iter().any(|(s, _)| *s == StatusCode::NO_CONTENT),
-            "{round}: {answers:?}"
-        );
-        assert!(
-            answers
-                .iter()
-                .all(|(s, _)| [StatusCode::NO_CONTENT, StatusCode::CONFLICT].contains(s)),
-            "{round}: {answers:?}"
-        );
+        for round in 0..10 {
+            let (a, b) = tokio::join!(
+                two.send(every(), changes.clone()),
+                two.send(every(), turned.clone())
+            );
+            let answers = [a?, b?];
+            // Both when one came after the other, or one with the other told to try again; never a deadlock's 500.
+            assert!(
+                answers.iter().any(|(s, _)| *s == StatusCode::NO_CONTENT),
+                "{namespace} {round}: {answers:?}"
+            );
+            assert!(
+                answers
+                    .iter()
+                    .all(|(s, _)| [StatusCode::NO_CONTENT, StatusCode::CONFLICT].contains(s)),
+                "{namespace} {round}: {answers:?}"
+            );
+        }
     }
     Ok(())
 }
