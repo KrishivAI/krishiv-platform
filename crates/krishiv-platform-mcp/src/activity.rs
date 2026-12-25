@@ -24,7 +24,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, SupportId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::errors::{SECRET_IN_ARGUMENT, STATEMENT_NOT_ALLOWED, invalid_argument};
+use crate::errors::{SECRET_IN_ARGUMENT, STATEMENT_NOT_ALLOWED, TOOL_DISABLED, invalid_argument};
 use crate::internal::{BackendFuture, CALLERS, StatementBackends};
 use crate::redact::sha256_hex;
 use crate::spool::Spool;
@@ -151,6 +151,9 @@ fn refusal(error: &ApiError) -> Option<ReasonClass> {
     ) {
         return Some(ReasonClass::Class);
     }
+    if error.class() == Some(TOOL_DISABLED) {
+        return Some(ReasonClass::Switch);
+    }
     match error.code() {
         ErrorCode::PermissionDenied => Some(ReasonClass::Grant),
         ErrorCode::RateLimited | ErrorCode::QuotaExceeded => Some(ReasonClass::Limit),
@@ -272,6 +275,7 @@ mod tests {
                 client_id: "c".to_owned(),
                 jti: "j".to_owned(),
                 audience: "a".to_owned(),
+                data_tools: crate::token::DataTools::On,
             },
             session: "session-id".to_owned(),
             tool: "run_query".to_owned(),
@@ -419,6 +423,12 @@ mod tests {
         assert_eq!(rows[0].1["outcome"], "refused");
         assert_eq!(rows[0].1["reason_class"], "limit");
         Ok(())
+    }
+
+    #[test]
+    fn a_refusal_by_the_data_tools_setting_is_the_switchs() {
+        let error = crate::errors::tool_disabled("run_query", "off");
+        assert_eq!(refusal(&error), Some(ReasonClass::Switch));
     }
 
     #[test]

@@ -127,9 +127,20 @@ never from the tool's name.
 
 ## Data tools setting
 
-*(design)* A workspace setting, `mcp_data_tools`, decides what callers from outside may get: `on` (the default),
-`metadata_only` (tools that return table data are refused) or `off` (no data tools). A refused tool answers
-`KRISHIV_MCP_TOOL_DISABLED`.
+A workspace setting, `mcp_data_tools`, decides what callers over the platform MCP may get:
+
+| Value | What is served |
+|---|---|
+| `on` (the default) | Every tool. |
+| `metadata_only` | No tool that returns table data. Today that leaves out `run_query`. |
+| `off` | No data tools. Today that leaves out `run_query` and `query_history`. |
+
+A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
+without running anything. A change applies from the next request.
+
+When the value is not `on`, the SQL of a verified query is answered with every quoted string and number as `?` and
+without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote or comment), the
+whole statement is `?`. The question of a verified query is answered as written, so keep row values out of it.
 
 ## Planned tools *(design)*
 

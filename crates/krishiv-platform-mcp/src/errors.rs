@@ -25,6 +25,8 @@ pub const TOKEN_NOT_LIVE: &str = "KRISHIV_MCP_TOKEN_NOT_LIVE";
 pub const READ_ONLY_UNAVAILABLE: &str = "KRISHIV_MCP_READ_ONLY_UNAVAILABLE";
 /// A statement the read-only session refuses (ON-E1).
 pub const STATEMENT_NOT_ALLOWED: &str = "KRISHIV_MCP_STATEMENT_NOT_ALLOWED";
+/// A tool the workspace's `mcp_data_tools` setting does not serve.
+pub const TOOL_DISABLED: &str = "KRISHIV_MCP_TOOL_DISABLED";
 /// A vocabulary version or major address not served.
 pub const VOCABULARY_VERSION_UNSUPPORTED: &str = "KRISHIV_MCP_VOCABULARY_VERSION_UNSUPPORTED";
 /// The activity spool of the workspace is full or cannot be written: its calls are refused until it drains.
@@ -125,6 +127,19 @@ pub fn records_backlog() -> ApiError {
          Try again shortly.",
     )
     .with_class(RECORDS_BACKLOG, None)
+}
+
+/// [`TOOL_DISABLED`]: names the tool and the setting's value.
+#[must_use]
+pub fn tool_disabled(tool: &str, setting: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::PermissionDenied,
+        format!(
+            "This workspace's `mcp_data_tools` setting is `{setting}`, which does not serve `{tool}`. \
+             A workspace admin can change the setting."
+        ),
+    )
+    .with_class(TOOL_DISABLED, None)
 }
 
 /// An argument error, worded as the engine words it.
