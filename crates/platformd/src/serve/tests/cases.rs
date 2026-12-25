@@ -576,3 +576,49 @@ fn docker_sandboxes_of_several_people_are_kept_off_this_machine_s_ports()
     assert!(matches!(wall_ports(&[])?, Err(ServeError::Config(text)) if text.contains("port 0")));
     Ok(())
 }
+
+/// Members that are to ask `platformd` need its listener: `from_vars` refuses the start without one, and [`start`]
+/// refuses the same config built by hand before it reaches the store.
+#[tokio::test]
+async fn members_that_ask_without_a_listener_refuse_the_start()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::compute_loop::{
+        LOCAL_ENGINE, LOCAL_ENGINE_ACCESS_CHECK, LOCAL_ENGINE_MEMBER_ID, LOCAL_ENGINE_VERSION,
+        LOCAL_PORTS, LOCAL_ROOT,
+    };
+    let refused = |e: &ServeError| {
+        matches!(e, ServeError::Config(text)
+            if text.contains(LOCAL_ENGINE_ACCESS_CHECK) && text.contains(LISTEN_COMPUTE_INTERNAL))
+    };
+    let mut vars = vec![
+        (LOCAL_ENGINE, "/bin/krishiv"),
+        (LOCAL_ENGINE_VERSION, "0.3.1"),
+        (LOCAL_ENGINE_MEMBER_ID, "true"),
+        (LOCAL_ROOT, "/r"),
+        (LOCAL_PORTS, "20000-20099"),
+        (LOCAL_ENGINE_ACCESS_CHECK, "true"),
+        (AUTHORITY_DIR, "/nonexistent/krishiv-authority"),
+    ];
+    // An empty address is no listener.
+    for listener in [None, Some((LISTEN_COMPUTE_INTERNAL, ""))] {
+        let mut all = vars.clone();
+        all.extend(listener);
+        let read = config_with(&all)?;
+        assert!(
+            read.as_ref().is_err_and(refused),
+            "{listener:?}: {:?}",
+            read.as_ref().err()
+        );
+    }
+
+    vars.push((LISTEN_COMPUTE_INTERNAL, "127.0.0.1:0"));
+    let mut config = config_with(&vars)??;
+    config.compute_internal = None;
+    let started = start(&config).await;
+    assert!(
+        started.as_ref().is_err_and(refused),
+        "{:?}",
+        started.as_ref().err()
+    );
+    Ok(())
+}

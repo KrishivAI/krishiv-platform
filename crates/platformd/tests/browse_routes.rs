@@ -533,6 +533,12 @@ async fn what_the_platform_keeps_staged_dropped_or_for_itself_is_absent_to_its_o
         "main.sales.staged",
     ] {
         assert_eq!(w.get(w.boss, &format!("lookup?name={name}")).await?.0, 404);
+        let found = w.ok(w.boss, &format!("search?q={name}")).await?;
+        assert_eq!(found, json!({"items": [], "more": false}), "{name}");
+    }
+    for q in ["__", "files", "staged", "dropped"] {
+        let found = w.ok(w.boss, &format!("search?q={q}")).await?;
+        assert_eq!(found, json!({"items": [], "more": false}), "{q}");
     }
     Ok(())
 }
@@ -740,6 +746,160 @@ async fn a_lookup_finds_every_visible_securable_of_the_name() -> TestResult {
     let seen = w.ok(w.reader, "lookup?name=main.sales.orders").await?;
     assert_eq!(ids(&seen), [table.to_string()]);
     assert_eq!(w.get(w.reader, "lookup?name=me").await?.0, 404);
+    Ok(())
+}
+
+/// The full names of a search's answer, and whether there are more.
+fn found(answer: &Value) -> (Vec<&str>, bool) {
+    let items = answer["items"].as_array().into_iter().flatten();
+    (
+        items.filter_map(|i| i["full_name"].as_str()).collect(),
+        answer["more"] == true,
+    )
+}
+
+#[tokio::test]
+async fn a_search_finds_a_part_of_a_name_the_closest_first() -> TestResult {
+    let w = world().await?;
+    w.table("2.json").await?;
+    for name in ["reorders", "orders_2026", "a.b`c", "50%_off"] {
+        w.object(w.schema, "view", "relation", name).await?;
+    }
+    w.object(w.schema, "function", "function", "order").await?;
+    let ops = Uuid::new_v4();
+    w.schema(ops, w.catalog, "orders_ops", None).await?;
+    w.object(ops, "volume", "volume", "inbox").await?;
+
+    let full =
+        |names: &[&str]| -> Vec<String> { names.iter().map(|n| format!("main.{n}")).collect() };
+    for (q, names) in [
+        (
+            "ORDER",
+            &[
+                "sales.order",
+                "sales.Orders",
+                "sales.orders_2026",
+                "orders_ops",
+                "sales.reorders",
+            ][..],
+        ),
+        (
+            "%20orders%20",
+            &[
+                "sales.Orders",
+                "sales.orders_2026",
+                "orders_ops",
+                "sales.reorders",
+            ],
+        ),
+        ("order&kind=function", &["sales.order"]),
+        ("order&kind=schema", &["orders_ops"]),
+        ("order&kind=catalog", &[]),
+        ("sal.reo", &["sales.reorders"]),
+        ("ai.ops", &["orders_ops"]),
+        ("ai.sal.reo", &["sales.reorders"]),
+        ("ops.", &["orders_ops.inbox"]),
+        ("ai.ops.", &["orders_ops.inbox"]),
+        ("%60a.b%60%60c%60", &["sales.`a.b``c`"]),
+        ("0%25_", &["sales.`50%_off`"]),
+        ("%25", &["sales.`50%_off`"]),
+        ("nothing", &[]),
+        ("other.orders", &[]),
+    ] {
+        let answer = w.ok(w.boss, &format!("search?q={q}")).await?;
+        let (seen, more) = found(&answer);
+        assert_eq!(seen, full(names), "{q}");
+        assert!(!more, "{q}");
+    }
+    let catalog = w.ok(w.boss, "search?q=mai").await?;
+    assert_eq!(
+        catalog,
+        json!({
+            "items": [{"id": w.catalog.to_string(), "kind": "catalog", "full_name": "main"}],
+            "more": false,
+        })
+    );
+    // A page holds the closest and says that there are more; one that holds them all does not.
+    let page = w.ok(w.boss, "search?q=order&page_size=4").await?;
+    let first = [
+        "sales.order",
+        "sales.Orders",
+        "sales.orders_2026",
+        "orders_ops",
+    ];
+    assert_eq!(found(&page).0, full(&first));
+    assert!(found(&page).1);
+    assert!(!found(&w.ok(w.boss, "search?q=order&page_size=5").await?).1);
+
+    let long = "a".repeat(1_025);
+    for bad in [
+        "q=",
+        "q=%20",
+        "q=.",
+        "q=a.b.c.d",
+        "q=a%00",
+        "q=a&kind=tables",
+        "q=a&page_size=0",
+        "q=a&page_token=x",
+        "name=a",
+        &format!("q={long}"),
+    ] {
+        assert_eq!(
+            w.get(w.boss, &format!("search?{bad}")).await?.0,
+            400,
+            "{bad:.40}"
+        );
+    }
+    Ok(())
+}
+
+/// A hidden match changes nothing in the answer: not its rows, not `more`, and not whether it is an error.
+#[tokio::test]
+async fn a_search_says_nothing_of_what_the_caller_may_not_see() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    // More than one round of a list, all of them hidden from the reader, before and after the one they may see.
+    w.run(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), schema_id, 'view', 'relation', n, n, owner_id, created_by \
+         FROM objects, LATERAL (SELECT p || i AS n FROM generate_series(1, 1500) i, unnest(ARRAY['a_orders', 'orders_']) p) x \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        table,
+    )
+    .await?;
+    let nothing = json!({"items": [], "more": false});
+    let hidden = ["orders", "nothing", "main.sales.", "orders&page_size=1"];
+    for q in hidden.into_iter().chain(["sales", "main", "main."]) {
+        assert_eq!(
+            w.ok(w.reader, &format!("search?q={q}")).await?,
+            nothing,
+            "{q}"
+        );
+    }
+    // `USE` shows the catalog and the schema themselves, and still nothing of what lies in the schema.
+    w.enter().await?;
+    for q in hidden {
+        assert_eq!(
+            w.ok(w.reader, &format!("search?q={q}")).await?,
+            nothing,
+            "{q}"
+        );
+    }
+    for (q, name) in [
+        ("main", "main"),
+        ("sales", "main.sales"),
+        ("main.", "main.sales"),
+    ] {
+        let answer = w.ok(w.reader, &format!("search?q={q}")).await?;
+        assert_eq!(found(&answer), (vec![name], false), "{q}");
+    }
+    w.grant(w.reader, "READ", "table", table).await?;
+    for q in ["orders", "main.sales.", "sal.ord", "orders&page_size=1"] {
+        let answer = w.ok(w.reader, &format!("search?q={q}")).await?;
+        assert_eq!(found(&answer), (vec!["main.sales.Orders"], false), "{q}");
+    }
+    let boss = w.ok(w.boss, "search?q=orders&page_size=1").await?;
+    assert_eq!(found(&boss), (vec!["main.sales.Orders"], true));
     Ok(())
 }
 

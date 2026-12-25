@@ -7,7 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("tokens", { "en-XA": () => import("./tokens.en-XA.json") });
 
 export const title = (): string => msg("tokens", "title", "My tokens");
-export const intro = (): string => msg("tokens", "intro", "For tools that cannot sign in. On your laptop, “krishiv login” needs no token.");
+export const intro = (): string => msg("tokens", "intro", "For tools that cannot sign in.");
+export const helpLogin = (): string => msg("tokens", "helpLogin", "Your laptop needs no token: run “krishiv login” there.");
 export const newToken = (): string => msg("tokens", "newToken", "New token");
 export const formTitle = (): string => msg("tokens", "formTitle", "New token");
 export const name = (): string => msg("tokens", "name", "Name");
@@ -55,4 +56,4 @@ export const revokeBody = (): string => msg("tokens", "revokeBody", "Anything us
 export const revokeFailed = (values: { name: string | number; reason: string | number }): string => msg("tokens", "revokeFailed", "{name} was not revoked. {reason}", values);
 export const revoked = (values: { name: string | number }): string => msg("tokens", "revoked", "{name} is revoked.", values);
 export const emptyTitle = (): string => msg("tokens", "emptyTitle", "No tokens");
-export const emptyBody = (): string => msg("tokens", "emptyBody", "Create one for a BI tool, a scheduler or an agent. Your laptop needs none: run “krishiv login”.");
+export const emptyBody = (): string => msg("tokens", "emptyBody", "Create one for a BI tool, a scheduler or an agent.");
