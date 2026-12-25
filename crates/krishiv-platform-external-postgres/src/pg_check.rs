@@ -6,8 +6,10 @@
 //! The statements run in one read-only transaction with its own statement timeout. A `SET` on the session would
 //! outlive the task on the server connection of a transaction pooler, which other clients of the customer share.
 
+use std::pin::pin;
 use std::time::Duration;
 
+use futures_util::StreamExt as _;
 use tokio_postgres::{Client, SimpleQueryMessage, SimpleQueryRow};
 
 use crate::reason::Reason;
@@ -234,17 +236,20 @@ pub(crate) async fn run(client: &Client, sql: &str) -> Result<(), Reason> {
 
 /// The one row of `sql`, by the simple protocol: it leaves no prepared statement on a pooler.
 async fn row(client: &Client, sql: &str) -> Result<SimpleQueryRow, Reason> {
-    let messages = client
-        .simple_query(sql)
-        .await
-        .map_err(|e| Reason::of_query(&e))?;
-    messages
-        .into_iter()
-        .find_map(|message| match message {
-            SimpleQueryMessage::Row(row) => Some(row),
-            _ => None,
-        })
-        .ok_or_else(broken)
+    let mut messages = pin!(
+        client
+            .simple_query_raw(sql)
+            .await
+            .map_err(|e| Reason::of_query(&e))?
+    );
+    // The answer is read to its end for a late error; only the first row is kept.
+    let mut first = None;
+    while let Some(message) = messages.next().await {
+        if let SimpleQueryMessage::Row(row) = message.map_err(|e| Reason::of_query(&e))? {
+            first.get_or_insert(row);
+        }
+    }
+    first.ok_or_else(broken)
 }
 
 /// An answer that is not the one the statement has.

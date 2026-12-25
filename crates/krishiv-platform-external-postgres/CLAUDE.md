@@ -10,7 +10,7 @@ No other crate depends on `tokio-postgres` (`xtask/layers.toml`); take `Client`,
   **A new message or method is refused until somebody adds it here with a test.**
 - `tls.rs` `ServerTls`: `verify-full` or `verify-ca` over rustls (aws-lc-rs), the certificate's hash for channel binding.
 - `connect.rs` `connect`: a socket in, a `Client` and its `Driver` out. The caller resolves the name and applies the
-  egress rule; this crate opens no socket. `Transport::Loopback` checks the socket's peer, not a name.
+  egress rule; `connect` takes the open socket (`egress.rs` opens one). `Transport::Loopback` checks the socket's peer, not a name.
   The `Driver` drops the server's notices: the driver's own future would log their words.
 - `error.rs` `ConnectError`: no text from the server in any of them. A server's own `message`, if a later caller
   needs it, is a field of its own and never part of `Display`.

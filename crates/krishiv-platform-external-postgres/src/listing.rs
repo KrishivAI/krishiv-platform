@@ -6,8 +6,10 @@
 //! A listing is cut at [`TABLES_PER_SCHEMA`] tables in a schema and at [`MAX_BYTES`] of text in all, and says so on
 //! each schema it cut.
 
+use std::pin::pin;
 use std::time::Duration;
 
+use futures_util::StreamExt as _;
 use tokio_postgres::{Client, SimpleQueryMessage};
 
 use crate::pg_check::{begin, broken, run};
@@ -15,8 +17,11 @@ use crate::reason::Reason;
 
 /// Most tables read from one schema.
 pub const TABLES_PER_SCHEMA: usize = 10_000;
-/// Most bytes of names and comments one listing may hold: what `platformd`'s cache holds in all.
+/// Most bytes one listing may hold, names, comments and [`ROW_BYTES`] for each row: what `platformd`'s cache holds in
+/// all.
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// What a row costs besides its text, so that rows of empty values fill a listing too.
+const ROW_BYTES: usize = 64;
 /// Rows of one `FETCH`, so that a long listing is left as soon as it is full.
 const BATCH: usize = 1_000;
 
@@ -134,7 +139,7 @@ impl Assembler {
     /// Takes the bytes of one row. False when the listing is full.
     fn take(&mut self, row: &[Option<&str>]) -> bool {
         let bytes: usize = row.iter().flatten().map(|value| value.len()).sum();
-        self.bytes = self.bytes.saturating_add(bytes);
+        self.bytes = self.bytes.saturating_add(bytes).saturating_add(ROW_BYTES);
         self.bytes <= self.max_bytes
     }
 
@@ -282,17 +287,23 @@ async fn read(
     .await?;
     let fetch = format!("FETCH FORWARD {BATCH} FROM listing");
     let all = loop {
-        let messages = client
-            .simple_query(&fetch)
-            .await
-            .map_err(|e| Reason::of_query(&e))?;
+        // Row by row: a server decides how much it answers, and nothing of it may pile up here before it is counted.
+        let mut messages = pin!(
+            client
+                .simple_query_raw(&fetch)
+                .await
+                .map_err(|e| Reason::of_query(&e))?
+        );
         let mut rows = 0;
         let mut full = false;
-        for message in &messages {
-            let SimpleQueryMessage::Row(row) = message else {
+        while let Some(message) = messages.next().await {
+            let SimpleQueryMessage::Row(row) = message.map_err(|e| Reason::of_query(&e))? else {
                 continue;
             };
             rows += 1;
+            if rows > BATCH {
+                return Err(broken());
+            }
             let values = (0..row.len())
                 .map(|column| row.try_get(column).map_err(|_| broken()))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -397,9 +408,10 @@ mod tests {
             column("b", "two", "x", None, None),
             column("b", "two", "y", None, None),
         ];
-        let bytes = |row: &[Option<&str>]| row.iter().flatten().map(|v| v.len()).sum::<usize>();
+        let bytes =
+            |row: &[Option<&str>]| ROW_BYTES + row.iter().flatten().map(|v| v.len()).sum::<usize>();
         // Room for the schemas and two rows.
-        let room = 6 + bytes(&rows[0]) + bytes(&rows[1]);
+        let room = 3 * (ROW_BYTES + 2) + bytes(&rows[0]) + bytes(&rows[1]);
         let mut assembler = with_schemas(room, &["a", "b", "c"]);
         assert_eq!(assembler.column(&rows[0]), Ok(true));
         assert_eq!(assembler.column(&rows[1]), Ok(true));
@@ -409,5 +421,14 @@ mod tests {
         assert_eq!(cut, [false, true, true]);
         assert_eq!(schemas[1].tables.len(), 1);
         assert_eq!(schemas[1].tables[0].name, "one");
+    }
+
+    #[test]
+    fn rows_of_empty_values_fill_a_listing() {
+        let mut assembler = Assembler::new(2 * ROW_BYTES);
+        let row = [Some(""), None, Some("")];
+        assert_eq!(assembler.schema(&row), Ok(true));
+        assert_eq!(assembler.schema(&row), Ok(true));
+        assert_eq!(assembler.schema(&row), Ok(false));
     }
 }
