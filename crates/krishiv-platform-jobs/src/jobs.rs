@@ -763,6 +763,15 @@ type Followed = (
 /// What a `file_arrived` trigger watches: the volume (`vol_…`) and the folder inside it.
 type Watched = (String, String);
 
+/// A checked change: the patch, its name's key, the owner team it asks for
+/// (`Some(None)` clears it), and what the new definition watches.
+type CheckedPatch<'a> = (
+    &'a PatchJob,
+    Option<&'a str>,
+    Option<Option<Uuid>>,
+    Vec<Option<Watched>>,
+);
+
 impl Jobs {
     /// Over `store`; `holds` answers whether a caller holds a verb on jobs in a workspace, and `metrics` counts the
     /// runs a request ends.
@@ -1538,12 +1547,7 @@ impl Jobs {
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
-        (patch, key, team, watched): (
-            &PatchJob,
-            Option<&str>,
-            Option<Option<Uuid>>,
-            Vec<Option<Watched>>,
-        ),
+        (patch, key, team, watched): CheckedPatch<'_>,
     ) -> Result<Job, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
