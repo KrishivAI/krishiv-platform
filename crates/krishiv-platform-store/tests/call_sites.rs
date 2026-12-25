@@ -43,6 +43,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The pipeline reads are built from fixed column lists and fixed fragments per filter; every value the caller
+    // gives is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/pipelines.rs",
+        "AssertSqlSafe",
+    ),
     // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
     // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
     ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
@@ -223,6 +229,13 @@ const ALLOWED: &[(&str, &str)] = &[
     // due claims with no holder set and claims and writes each compute under that compute's settings.
     (
         "crates/krishiv-platform-computes/src/claims.rs",
+        ".cross_organization()",
+    ),
+    // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
+    // organization, with no holder set: ids, states and the compute's name. It frees a member's user and writes the
+    // event under that compute's settings.
+    (
+        "crates/krishiv-platform-computes/src/orphans.rs",
         ".cross_organization()",
     ),
     // The sample sweep at start (AO1-5) lists the installs a stopped `platformd` left `installing` in every

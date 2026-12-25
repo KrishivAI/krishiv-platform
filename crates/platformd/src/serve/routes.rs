@@ -114,6 +114,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(system_health_entries());
     entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
     entries
 }

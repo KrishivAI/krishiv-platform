@@ -494,6 +494,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         task_logs.clone(),
     );
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
+    let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
+    let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
         commits,
         bundle,

@@ -95,7 +95,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). "table" (Table from a file) has its
+ * The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). "table" (Load data) has its
  * entry when the server loads a file into a table.
  */
 export const NEW_PAGES: ReadonlySet<string> = new Set([
