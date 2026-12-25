@@ -513,6 +513,9 @@ fn body(s: &Statement, compute: &str, live: Live) -> StatementBody {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_api::access::capped;
+    use krishiv_platform_api::{CapScope, TokenCap};
+
     use super::*;
 
     // A row read after its engine's message is gone: the whole text, as a person reads it.
@@ -522,14 +525,30 @@ mod tests {
             fixed_message(READ_ONLY, None),
             "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
              or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
-             the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
-             last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not \
-             last to the next statement. If the request had a \
+             the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart a \
+             compute that was started before the last upgrade. Each statement runs in a session of its own, so a \
+             setting or a temporary view would not last to the next statement. If the request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );
         let kept = serde_json::json!({ "message": "kept" });
         assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
         assert_eq!(fixed_message(NOT_BY_NAME, None), NOT_BY_NAME_MESSAGE);
+    }
+
+    // The token rule knows the run and the cancel by their audit actions: a renamed action would shut out every token
+    // without the scope `write`.
+    #[test]
+    fn a_token_of_every_scope_passes_the_gate_of_every_statement_route() {
+        for scope in [CapScope::Read, CapScope::Run, CapScope::Write] {
+            let cap = TokenCap {
+                scope,
+                workspaces: Arc::from([]),
+            };
+            for entry in entries() {
+                let refused = capped(&cap, entry, "use", "workspace", &[]);
+                assert!(refused.is_none(), "{scope:?} on {}", entry.path);
+            }
+        }
     }
 }

@@ -703,8 +703,7 @@ macro_rules! read_sql {
                     END AS scope_name \
              FROM budgets b WHERE b.org_id = $1 AND b.workspace_id = $2 \
                AND ($3 OR (b.dimension = 'team' AND b.value IN \
-                           (SELECT t.team_id::text FROM team_members t \
-                            WHERE t.org_id = $1 AND t.principal_id = $4))) ",
+                           (SELECT t.team_id::text FROM active_teams_of($4) t))) ",
             $rest
         )
     };

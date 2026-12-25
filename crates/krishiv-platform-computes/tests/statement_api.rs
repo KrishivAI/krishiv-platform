@@ -26,7 +26,9 @@ use krishiv_platform_api::statement_read::{
 use krishiv_platform_api::statement_start::{
     StartStatement, StartStatements, StatementStarts as _,
 };
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_api::{
+    ApiRouter, Caller, CapScope, FrameConfig, Listener, RouteEntry, RouteTable, TokenCap,
+};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
@@ -314,6 +316,19 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
         request.extensions_mut().insert(Caller {
             org_id,
             principal_id,
+        });
+    }
+    let scope = request.headers().get("x-test-scope").map(|v| v.as_bytes());
+    let scope = match scope {
+        Some(b"read") => Some(CapScope::Read),
+        Some(b"run") => Some(CapScope::Run),
+        Some(b"write") => Some(CapScope::Write),
+        _ => None,
+    };
+    if let Some(scope) = scope {
+        request.extensions_mut().insert(TokenCap {
+            scope,
+            workspaces: Vec::new().into(),
         });
     }
     next.run(request).await
@@ -824,6 +839,134 @@ async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> T
         let script = w.engine.script();
         let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
         assert_eq!((modes, script.modes_asked), (vec![mode], asked), "{n}");
+    }
+    Ok(())
+}
+
+/// A token's scope caps its statements: only `write` lets one of a caller who may write do so, and the member is not
+/// asked about the others. Each scope may run statements, and cancel one that has ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> TestResult {
+    for (scope, mode, asked) in [
+        ("read", SessionMode::Read, 0),
+        ("run", SessionMode::Read, 0),
+        ("write", SessionMode::Write, 1),
+    ] {
+        let w = World::new(&format!("stmtscope{scope}")).await?;
+        serving(&w).await?;
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Succeeded { row_count: None });
+            script.takes_writes = true;
+        }
+        let send = |uri: String, body: Value| {
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("x-test-org", w.key.org_id.to_string())
+                .header("x-test-principal", w.principal.to_string())
+                .header("x-test-scope", scope)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+        };
+        let uri = format!("/api/v1/w/{}/statements", w.ws());
+        let run = send(
+            uri.clone(),
+            json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT}),
+        )?;
+        let response = w.app.clone().oneshot(run).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{scope}");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body: Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(body["state"], json!("succeeded"), "{scope}: {body}");
+        {
+            let script = w.engine.script();
+            let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+            assert_eq!((modes, script.modes_asked), (vec![mode], asked), "{scope}");
+        }
+        let cancel = send(format!("{uri}/{}:cancel", id_of(&body)?), json!({}))?;
+        let response = w.app.clone().oneshot(cancel).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{scope}");
+    }
+    Ok(())
+}
+
+/// A token without the scope `write` cancels an open statement that only reads, and none that may write: neither one that
+/// waits for a member nor one that runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_without_the_scope_write_cancels_no_open_statement_that_may_write() -> TestResult {
+    for scope in ["read", "run"] {
+        let w = World::new(&format!("stmtcancelscope{scope}")).await?;
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Running);
+            script.cancel = Some(CancelAnswer::Cancelled);
+            script.takes_writes = true;
+        }
+        let send = async |uri: String, scope: &str, body: Value| {
+            let request = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("x-test-org", w.key.org_id.to_string())
+                .header("x-test-principal", w.principal.to_string())
+                .header("x-test-scope", scope)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))?;
+            let response = w.app.clone().oneshot(request).await?;
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+            Ok::<(StatusCode, Value), Box<dyn Error>>((status, serde_json::from_slice(&bytes)?))
+        };
+        let uri = format!("/api/v1/w/{}/statements", w.ws());
+        let statement = json!({"text": "SELECT 1", "compute": "ETL", "wait_timeout": 0});
+
+        // No member serves yet, so both wait; the one of the token `write` is to get a session that may write.
+        let (_, body) = send(uri.clone(), "write", statement.clone()).await?;
+        let writing = id_of(&body)?;
+        let (_, body) = send(uri.clone(), scope, statement.clone()).await?;
+        let reading = id_of(&body)?;
+        let refused = async |id: &str| -> TestResult {
+            let (status, body) = send(format!("{uri}/{id}:cancel"), scope, json!({})).await?;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{scope}: {body}");
+            assert_eq!(body["error"]["class"], "KRISHIV_TOKEN_SCOPE", "{scope}");
+            Ok(())
+        };
+        refused(&writing).await?;
+        let (status, body) = send(format!("{uri}/{reading}:cancel"), scope, json!({})).await?;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("cancelled")),
+            "{scope}"
+        );
+
+        serving(&w).await?;
+        w.state_until(&writing, |b| b["state"] == "running").await?;
+        refused(&writing).await?;
+        assert!(
+            w.engine.script().cancelled.is_empty(),
+            "{scope}: the engine is not asked"
+        );
+        let (_, body) = send(uri.clone(), scope, statement).await?;
+        let reading = id_of(&body)?;
+        w.state_until(&reading, |b| b["state"] == "running").await?;
+        for (id, by) in [(&reading, scope), (&writing, "write")] {
+            let (status, body) = send(format!("{uri}/{id}:cancel"), by, json!({})).await?;
+            assert_eq!(
+                (status, &body["state"]),
+                (StatusCode::OK, &json!("cancelled")),
+                "{by}"
+            );
+        }
     }
     Ok(())
 }

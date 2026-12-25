@@ -873,10 +873,12 @@ pub const DEFINER_TRIGGERS: &[&str] = &[
     "usage_late_record()",
 ];
 
-/// The functions that run with their caller's rights and that trigger functions call, by signature, and the one role
-/// that may execute each. A trigger function runs as the writer, so the writer needs `EXECUTE` on what it calls; the
-/// function gives the role nothing that its own grants and the row policies don't.
+/// The functions that run with their caller's rights and that trigger functions or the platform's own statements call,
+/// by signature, and the one role that may execute each. A trigger function runs as the writer, so the writer needs
+/// `EXECUTE` on what it calls; the function gives the role nothing that its own grants and the row policies don't.
 pub const INVOKER_HELPERS: &[(&str, &str)] = &[
+    ("active_teams_of(uuid)", APP),
+    ("workspace_memberships_of(uuid,uuid)", APP),
     ("lineage_mark_name(uuid,uuid,text,text,text)", APP),
     ("lineage_mark_views(uuid,uuid,uuid[],text)", APP),
 ];

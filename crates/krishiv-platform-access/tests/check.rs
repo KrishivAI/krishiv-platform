@@ -258,7 +258,7 @@ async fn a_workspace_route_takes_the_full_decision_and_the_rest_keep_role_check(
     let w = world().await?;
     let check = DecisionCheck::new(w.db.store.clone(), Arc::new(Cache::default()));
     let ws = [ws_param(&w)];
-    // The full decision: a team's role and a grant row count; RoleCheck reads neither.
+    // The full decision: a team's role and a grant row count; RoleCheck reads the role only.
     assert_eq!(ask(&check, &w, w.me, &WS_USE, &ws).await?, "ok");
     assert_eq!(ask(&check, &w, w.me, &WS_MANAGE, &ws).await?, "403");
     assert_eq!(ask(&check, &w, w.granted, &WS_MANAGE, &ws).await?, "ok");
@@ -277,7 +277,8 @@ async fn a_workspace_route_takes_the_full_decision_and_the_rest_keep_role_check(
     assert_eq!(ask(&check, &w, w.stranger, &ORG_USE, &[]).await?, "ok");
     let compute = Uuid::new_v4();
     let at = [ws_param(&w), ("compute", compute.to_string())];
-    assert_eq!(ask(&check, &w, w.me, &COMPUTE_RUN, &at).await?, "404");
+    assert_eq!(ask(&check, &w, w.me, &COMPUTE_RUN, &at).await?, "ok");
+    assert_eq!(ask(&check, &w, w.granted, &COMPUTE_RUN, &at).await?, "404");
     Ok(())
 }
 

@@ -47,10 +47,10 @@
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
 //! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
 //! ([`crate::catalog_objects::with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
-//! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
-//! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
-//! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
-//! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
+//! write:** they write and explain by the full decision, the gate reads memberships and roles, the caller's own and
+//! those of the active teams it is in. So `USE` granted to a person who is not a member, and `MANAGE` on the workspace
+//! given by a grant, have no effect on the gate until it decides with the full decision, although `access:explain`
+//! says they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
 //! grants. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of

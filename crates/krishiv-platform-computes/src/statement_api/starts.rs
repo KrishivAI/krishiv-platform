@@ -20,7 +20,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::engine::CONSOLE_PAGE;
-use super::read::{cancel_one, follow, not_succeeded, page_of};
+use super::read::{Cancels, cancel_one, follow, not_succeeded, page_of};
 use super::run::{Allowed, NewRun, allowed, begin};
 use super::{StatementApi, internal};
 use crate::home::DEFAULT_COMPUTE;
@@ -117,7 +117,7 @@ impl StatementApi {
                 // Detached: an engine slow to answer the cancel does not hold the answer, and a caller gone does not
                 // stop the cancel.
                 let cancel = tokio::spawn(async move {
-                    if let Err(e) = cancel_one(&api, &owner, id, &recorder).await {
+                    if let Err(e) = cancel_one(&api, &owner, id, &recorder, Cancels::Any).await {
                         let cause = Cause::new("statement ")
                             .plain(&id.to_string())
                             .words(": ")

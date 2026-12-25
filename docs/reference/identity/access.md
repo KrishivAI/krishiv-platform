@@ -19,7 +19,7 @@ no deny rules.
 | Verb | Meaning | On data (SQL) | On resources |
 |---|---|---|---|
 | `USE` | See and enter | catalog, schema | workspace, compute, connection |
-| `READ` | Read | table, view, volume (`SELECT`, `READ FILES`) | job and pipeline definitions and runs; a secret (use it, never see the value) |
+| `READ` | Read | table, view, volume (`SELECT`, `READ FILES`); catalog, schema: everything in it that can be read, also what is added later, and the use of its secrets | job and pipeline definitions and runs; a secret (use it, never see the value) |
 | `WRITE` | Change content | table, volume (`MODIFY`, `WRITE FILES`) | job, pipeline (edit) |
 | `RUN` | Execute | function (`EXECUTE`) | job, pipeline, compute (run queries on it), app |
 | `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP`, `CREATE PROJECT` |
@@ -101,7 +101,13 @@ was already handed out works to its own end, at most 15 minutes later.
 
 ## Roles
 
-A role is a named set of grants. A role has no end: it holds until someone changes or removes it.
+A role is a named set of grants. A role has no end: it holds until someone changes or removes it. A team's role in a
+workspace is the role of everyone in the team, for as long as they are in it; they do not have to be members of the
+workspace themselves. A team that is a member and has no role lets its people enter the workspace and nothing more:
+`USE` on the workspace. Wherever membership is asked for (a person that something runs as, sign-in over MCP, the owner
+of a webhook), being in a member team is enough. Only the person who takes over a deactivated person's objects has to be
+a member themselves. A role given to a person directly also counts only while that person is a member themselves. A
+deactivated team gives nothing, and an agent gets nothing through a team.
 
 | Role | Where | What it is |
 |---|---|---|
@@ -168,6 +174,7 @@ write:
 |---|---|
 | Workspace `operator` or `admin`, person or service principal | read, and write what the caller's grants allow |
 | Everybody else: `viewer`, a member without a role, an organization admin without one, an agent | read only |
+| A token with the scope `read` or `run`, whoever holds it | read only |
 
 - **A session that only reads** refuses writing, creating and dropping objects, `GRANT` and `REVOKE` with the class
   `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0, or

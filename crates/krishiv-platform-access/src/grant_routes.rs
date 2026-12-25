@@ -931,13 +931,19 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 
 /// Whether an object of `kind` takes a grant of `verb` *(mine)*: the verbs that flow to it ([`Kind::takes`],
 /// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, `CREATE` on the containers (workspace,
-/// catalog, schema), and `READ` on a tag, which reads what carries the tag and nothing of the tag itself.
+/// catalog, schema), and `READ` where it reads other objects and nothing of the object itself: on a tag, what carries
+/// it; on a catalog or a schema, all that lies in it, now and later. Not on the workspace, where a role says that.
 #[must_use]
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
         Verb::Create(_) => matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema),
-        Verb::Read => matches!(kind, Kind::Tag) || kind.takes(verb),
+        Verb::Read => {
+            matches!(
+                kind,
+                Kind::Tag | Kind::Catalog | Kind::ForeignCatalog | Kind::Schema
+            ) || kind.takes(verb)
+        }
         _ => kind.takes(verb),
     }
 }
