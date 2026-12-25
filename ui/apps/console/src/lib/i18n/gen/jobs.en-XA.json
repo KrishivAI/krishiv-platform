@@ -75,6 +75,7 @@
   "kindSql": "[ŠQL ·]",
   "kindPython": "[Pýthöñ ·]",
   "kindCondition": "[Çöñdîtîöñ ··]",
+  "kindRunJob": "[Rüñ á jöb ··]",
   "statementsLine": "[Štátéméñtš: {count} ······]",
   "noTriggers": "[Ñö šçhédülé: thé jöb rüñš whéñ šöméöñé štártš ît. ··················]",
   "cronLine": "[Çröñ {expression} îñ {zone}. ··········]",

@@ -33,6 +33,7 @@ pub mod python_task;
 pub mod reaper;
 mod record;
 pub mod repair;
+pub mod run_job_task;
 pub mod run_tasks;
 pub mod runs;
 pub mod scheduler;

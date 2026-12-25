@@ -8,7 +8,9 @@
 //! no record. A delete with `cancel_runs=true` leaves a `run.cancel` record of each run it cancels beside its own,
 //! tied by the support id. A repair leaves one `run.repair` record. A run the Trigger starts is recorded with the
 //! principal it runs as and `actor` `scheduler`; a skipped fire is not recorded, it is a row of the run history. What the
-//! platform does to a job or a run by itself (the pause, the cancel of a replaced run) names no principal.
+//! platform does to a job or a run by itself (the pause, the cancel of a replaced run) names no principal. A
+//! `run_job` task records a `job.run` of the child as the parent run's principal, and a `run.cancel` without a
+//! principal when it cancels that child.
 //!
 //! A refused call's record is the access check's (`krishiv_platform_api::denials`), also for a refusal of a handler here.
 //! An allowed call that then fails (a name already taken, a stale `If-Match`, a limit) leaves one `failed` record: the
@@ -20,6 +22,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{Caller, HttpError, RouteEntry};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Change, Object, Outcome, Party, PrincipalKind, RecordTable, write_held_record,
+    write_record,
 };
 use krishiv_platform_store::{CrossOrgTx, StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, JobId, PlatformId, RunId, TriggerId};
@@ -208,4 +211,63 @@ pub(crate) async fn replaced(
     });
     record.details = &details;
     write_held_record(tx, &record).await.map(drop)
+}
+
+/// The audit record of a run that a `run_job` task started, as the principal `by` its own run runs as.
+pub(crate) async fn child_run(
+    tx: &mut TenantTx,
+    job: (Uuid, &str),
+    by: Party<'_, PrincipalKind>,
+    run: Uuid,
+    parent: Uuid,
+) -> Result<(), StoreError> {
+    let job_id = JobId::from_uuid(job.0).to_string();
+    let run = RunId::from_uuid(run).to_string();
+    let parent = RunId::from_uuid(parent).to_string();
+    let details = [
+        ("parent_run_id", parent.as_str()),
+        ("run_id", run.as_str()),
+        ("trigger", "manual"),
+    ];
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        "job.run",
+        Outcome::Allowed,
+    );
+    record.principal = Some(by);
+    record.object = Some(Object {
+        kind: "job",
+        id: Some(&job_id),
+        name: Some(job.1),
+    });
+    record.details = &details;
+    write_record(tx, &record).await?;
+    Ok(())
+}
+
+/// The audit record of a run that was cancelled because the `run_job` task of the run `parent` ended. It names no
+/// principal.
+pub(crate) async fn child_cancelled(
+    tx: &mut TenantTx,
+    run: Uuid,
+    parent: Uuid,
+) -> Result<(), StoreError> {
+    let run_id = RunId::from_uuid(run).to_string();
+    let parent = RunId::from_uuid(parent).to_string();
+    let details = [("parent_run_id", parent.as_str())];
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        "run.cancel",
+        Outcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind: "run",
+        id: Some(&run_id),
+        name: None,
+    });
+    record.details = &details;
+    write_record(tx, &record).await?;
+    Ok(())
 }

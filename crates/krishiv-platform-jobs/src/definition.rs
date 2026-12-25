@@ -88,6 +88,12 @@ pub struct TaskDefinition {
     /// A `condition` task's expression ([`crate::condition`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression: Option<String>,
+    /// A `run_job` task's job, its id or its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// A `run_job` task's parameters for the run it starts, over that job's defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, String>,
     /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
     /// condition was the given value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -280,11 +286,13 @@ impl JobDefinition {
                 TaskKind::Sql => "statements",
                 TaskKind::Python => "file",
                 TaskKind::Condition => "expression",
+                TaskKind::RunJob => "job",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
                 ("file", task.file.is_some()),
                 ("expression", task.expression.is_some()),
+                ("job", task.job.is_some()),
             ] {
                 if given != (field == needed) {
                     let verb = if given { "has no" } else { "needs" };
@@ -293,6 +301,12 @@ impl JobDefinition {
                         format!("a {} task {verb} `{field}`", task.kind.as_str()),
                     ));
                 }
+            }
+            if task.kind != TaskKind::RunJob && !task.parameters.is_empty() {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/parameters"),
+                    format!("a {} task has no `parameters`", task.kind.as_str()),
+                ));
             }
         }
         for (i, task) in self.tasks.iter().enumerate() {
@@ -544,6 +558,8 @@ mod tests {
             statements: vec![String::from("SELECT 1")],
             file: None,
             expression: None,
+            job: None,
+            parameters: BTreeMap::new(),
             when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,

@@ -6740,13 +6740,19 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition";
+      kind: "sql" | "python" | "condition" | "run_job";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
       /** @description A condition task's expression. */
       expression?: string | null;
+      /** @description A run_job task's job, by id or name. */
+      job?: string | null;
+      /** @description A run_job task's parameters for the run it starts. */
+      parameters?: {
+        [key: string]: string;
+      };
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
       when?: {
         [key: string]: boolean;
