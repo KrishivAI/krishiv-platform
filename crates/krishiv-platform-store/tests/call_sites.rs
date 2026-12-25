@@ -15,6 +15,12 @@ const ALLOWED: &[(&str, &str)] = &[
     ("crates/platformd/src/backup/routes.rs", "AssertSqlSafe"),
     ("crates/platformd/src/backup/health.rs", "AssertSqlSafe"),
     ("crates/platformd/src/backup/dump.rs", "AssertSqlSafe"),
+    // `platformd doctor` reads `schema_compat`, the one row that belongs to no organization, in a transaction
+    // it rolls back (CLI-n).
+    (
+        "crates/krishiv-platform-store/src/doctor.rs",
+        ".cross_organization()",
+    ),
     // The housekeeping loop crosses organizations by design (TN1-4): its claims, fenced steps and
     // registration run as the cross-organization role.
     (
@@ -474,6 +480,10 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // compute member (RT-T1).
     ("crates/krishiv-router/src/stream.rs", "::connect("),
     ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The router's TLS client to `platformd`'s program listener (`TcpStream::connect`), and that listener's test
+    // clients; no database (KB1-d3).
+    ("crates/krishiv-router/src/tls.rs", "::connect("),
+    ("crates/platformd/src/programs_tls/tests.rs", "::connect("),
     // The sandbox agent's `dial` sees which TCP ports answer, no database: the check that the machine's firewall
     // closes them to sandboxes (NB1-4).
     ("crates/krishiv-sandboxd/src/dial.rs", "::connect("),
@@ -510,6 +520,12 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // The sandbox manager's control channel to an agent: a Unix socket or TCP with TLS; no database (NB1-4).
     (
         "crates/krishiv-platform-sandboxes/src/agents.rs",
+        "::connect(",
+    ),
+    // The socket to a workspace's external PostgreSQL server (`TcpStream::connect` to an address `egress` checked),
+    // not the platform's database (CR2-2).
+    (
+        "crates/krishiv-platform-external-postgres/src/egress.rs",
         "::connect(",
     ),
 ];
