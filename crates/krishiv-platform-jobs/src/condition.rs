@@ -14,8 +14,8 @@
 //! ```
 //!
 //! **Where it is stricter than CEL.** Values of two different types are never compared (an integer and a decimal
-//! included); only `null` may be compared with anything, with `==` and `!=`. A comparison is not chained. A
-//! parameter is a string.
+//! included); only `null` may be compared with anything, with `==` and `!=`. Booleans are not ordered. A
+//! comparison is not chained. A parameter is a string.
 
 use serde_json::Value;
 
