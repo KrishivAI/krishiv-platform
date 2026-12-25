@@ -132,6 +132,7 @@ pub(crate) fn folder(name: &str) -> Result<(), ApiError> {
     if name.is_empty()
         || name == "."
         || name == ".."
+        || name.eq_ignore_ascii_case(".git")
         || name != name.trim()
         || name
             .chars()
@@ -146,7 +147,8 @@ pub(crate) fn folder(name: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Checks the files a request names: some, each once, each a path inside the folder.
+/// Checks the files a request names: some, each once, each a path inside the folder and none of Git's own.
+/// A name may start with `-`, so a runner passes paths to Git after `--`.
 pub(crate) fn paths(paths: &[String]) -> Result<(), ApiError> {
     let bad = |problem| invalid("The list of files is not valid.", "paths", problem);
     if paths.is_empty() {
@@ -158,8 +160,10 @@ pub(crate) fn paths(paths: &[String]) -> Result<(), ApiError> {
     let mut seen = std::collections::HashSet::with_capacity(paths.len());
     for path in paths {
         if path.len() > PATH_BYTES
-            || path.contains('\0')
-            || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+            || path.chars().any(char::is_control)
+            || path
+                .split('/')
+                .any(|part| matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git"))
         {
             return Err(bad("not a path in the copy's folder"));
         }
@@ -242,17 +246,20 @@ mod tests {
     #[test]
     fn a_folder_is_one_name_and_a_path_stays_inside() {
         folder("sales").unwrap();
-        for name in ["", ".", "..", "a/b", "a\\b", " a", "a\n"] {
+        for name in ["", ".", "..", ".Git", "a/b", "a\\b", " a", "a\n"] {
             assert!(folder(name).is_err(), "{name:?}");
         }
         assert!(folder(&"a".repeat(101)).is_err());
-        paths(&["a/b.py".to_owned()]).unwrap();
+        paths(&["a/b.py".to_owned(), ".gitignore".to_owned()]).unwrap();
         for list in [
             vec![],
             vec!["../a"],
             vec!["/a"],
             vec!["a//b"],
             vec!["a", "a"],
+            vec![".git/config"],
+            vec!["a/.GIT/hooks/pre-commit"],
+            vec!["a\nb"],
         ] {
             let list: Vec<String> = list.into_iter().map(str::to_owned).collect();
             assert!(paths(&list).is_err(), "{list:?}");

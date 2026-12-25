@@ -9,14 +9,17 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
+use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_git::Git;
+use krishiv_platform_git::housekeeping::AgedOperations;
 use krishiv_platform_git::routes::{entries, mount_git};
 use krishiv_platform_git::seams::{
     Folders, QueuedOperation, Runner, SeamFuture, SecretFacts, Secrets, Sides, TakenSide, Work,
 };
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::queue::housekeeping::Work as _;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ErrorCode, GitCopyId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
@@ -384,4 +387,35 @@ fn text<'a>(value: &'a Value, name: &str) -> TestResult<&'a str> {
 fn refusal((status, answer): &(u16, Value)) -> (u16, &str) {
     let class = answer.pointer("/error/class").and_then(Value::as_str);
     (*status, class.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn an_open_merge_keeps_its_pull_past_the_time_ended_operations_are_kept() -> TestResult {
+    let w = world().await?;
+    let id = w.merging().await?;
+    // The pull of the open merge, and one more operation, both ended long ago.
+    w.on_copy(
+        &id,
+        "INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind, state, ended_at) \
+         SELECT org_id, workspace_id, merge_operation_id, id, 'pull', 'done', now() - interval '31 days' \
+         FROM git_copies WHERE id = $1",
+    )
+    .await?;
+    w.on_copy(
+        &id,
+        "INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind, state, ended_at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'status', 'done', now() - interval '31 days' \
+         FROM git_copies WHERE id = $1",
+    )
+    .await?;
+    let work = AgedOperations::new(w.db.store.clone());
+    let mut tx = w.db.store.cross_organization().await?;
+    work.run(&mut tx, Timestamp::now()).await?;
+    tx.commit().await?;
+    let old = "SELECT count(*) FROM git_operations WHERE ended_at < now() - interval '30 days'";
+    assert_eq!(w.count(old).await?, 1);
+    let pull =
+        "SELECT count(*) FROM git_operations o JOIN git_copies c ON c.merge_operation_id = o.id";
+    assert_eq!(w.count(pull).await?, 1);
+    Ok(())
 }

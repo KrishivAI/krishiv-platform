@@ -74,7 +74,9 @@ impl AgedOperations {
             "DELETE FROM git_operations WHERE id IN (SELECT id FROM git_operations \
              WHERE NOT put_back_pending AND ended_at < ",
             at!("$1"),
-            " LIMIT $2 FOR UPDATE SKIP LOCKED)"
+            // An open merge still reads its pull.
+            " AND NOT EXISTS (SELECT 1 FROM git_copies c WHERE c.merge_operation_id = git_operations.id) \
+             LIMIT $2 FOR UPDATE SKIP LOCKED)"
         ))
         .bind(before(now, ENDED_KEPT))
         .bind(self.batch)
@@ -114,7 +116,8 @@ impl Work for AgedOperations {
                 at!("$1"),
                 " UNION SELECT org_id, workspace_id FROM git_operations WHERE NOT put_back_pending AND ended_at < ",
                 at!("$2"),
-                ") due LIMIT $3"
+                // In no fixed order: a workspace whose only old rows are the pulls of open merges stays listed.
+                ") due ORDER BY random() LIMIT $3"
             ))
             .bind(before(now, QUEUED))
             .bind(before(now, ENDED_KEPT))
