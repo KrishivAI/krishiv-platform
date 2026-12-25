@@ -180,6 +180,7 @@ impl World {
             forwarded: None,
             console_url: "https://console.krishiv.test".to_owned(),
             programs_socket: None,
+            programs_tls: None,
             compute_internal: None,
             sandboxes: None,
             authority_dir: None,
