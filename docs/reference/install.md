@@ -173,7 +173,9 @@ The `url` must be `https://`, unless `same_machine` is `true`.
 
 Mount the file into both the `platformd` and the `backup-worker` container and set `KRISHIV_PLATFORMD_CONFIG` in both.
 
-If you run `platformd backup-worker` without the compose file, set `KRISHIV_BACKUP_STATE_DIR` to a folder that stays
+If you run `platformd` without the compose file, `platformd backup init` prints the worker's key (the first line) and the
+kit (the rest). Run `umask 077` before you write either to a file, so that only your user can read it.
+`KRISHIV_BACKUP_KEY_FILE` names the file with the worker's key. `KRISHIV_BACKUP_STATE_DIR` names a folder that stays
 across restarts, that the worker can write and that the `platformd` service cannot.
 Mount the credentials file into `backup-worker` alone. Backups lie under `_krishiv_backups/` in the bucket.
 
