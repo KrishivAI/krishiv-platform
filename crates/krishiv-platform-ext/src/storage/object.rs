@@ -9,7 +9,10 @@ use sha2::{Digest as _, Sha256};
 
 use super::s3::{S3Store, S3Transport, error_code, exact, header};
 use super::sigv4::{HttpRequest, Method};
-use super::{HttpResponse, ObjectStat, Prefix, StorageError, VendedKey, xml};
+use super::{
+    HttpResponse, ObjectStat, Prefix, StorageError, VendedKey, check_put_new_data,
+    check_staged_events, within_write_timeout, xml,
+};
 
 impl<T: S3Transport> S3Store<T> {
     /// The whole object at one exact key, with the store's own key, when it is at most `max` bytes.
@@ -402,6 +405,31 @@ impl<T: S3Transport> S3Store<T> {
     pub async fn put_if_absent(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
         exact(key)?;
         self.put_new(self.key(), key, body).await
+    }
+
+    /// Writes `body` at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is there), signed
+    /// with the store's own key: the sample install's copy of one bundle file into a catalog table's `data/`,
+    /// checked by `check_put_new_data`. Not on [`StorageBackend`](super::StorageBackend), so no client or compute
+    /// path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as
+    /// [`StorageBackend::put_new`](super::StorageBackend::put_new).
+    pub async fn put_new_data(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        check_put_new_data(key)?;
+        within_write_timeout(key, self.put_new(self.key(), key, body)).await
+    }
+
+    /// Writes one batch of product-analytics events at the new key `key`, a file directly under
+    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only, signed with the store's own key. Not on
+    /// [`StorageBackend`](super::StorageBackend), so no client or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as
+    /// [`StorageBackend::put_new`](super::StorageBackend::put_new).
+    pub async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        check_staged_events(key)?;
+        within_write_timeout(key, self.put_new(self.key(), key, body)).await
     }
 
     /// Writes `body` to the new key `key`, signed with `vended`: one `PutObject` with `If-None-Match: *`, which

@@ -43,6 +43,7 @@ where
                 size: snap.compute.size.clone(),
                 start_cause: cause,
                 accepts_new: false,
+                admin_trust: self.specs.admin_trust(),
                 created_at: now,
             },
             None,

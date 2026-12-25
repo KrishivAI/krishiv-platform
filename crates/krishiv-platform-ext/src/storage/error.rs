@@ -150,6 +150,12 @@ pub enum StorageError {
         /// The key.
         key: String,
     },
+    /// A write's key was not cut within [`WRITE_TIMEOUT`](super::WRITE_TIMEOUT), so nothing was sent to the store.
+    #[error("no key for the storage write of {key:?} was cut in time, so nothing was written")]
+    KeyTimeout {
+        /// The key of the object.
+        key: String,
+    },
     /// A request could not be signed.
     #[error("signing a storage request failed: {reason}")]
     Signing {

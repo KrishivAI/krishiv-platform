@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use krishiv_platform_ext::storage::{S3Store, StorageError, VendedKey};
 use serde::Deserialize;
 
+use crate::managed::is_bucket;
 use crate::object_store::{
-    CREDENTIALS_FILE, DEFAULT_REGION, ObjectStoreConfig, bucket_name_ok, credentials, endpoint,
+    CREDENTIALS_FILE, DEFAULT_REGION, ObjectStoreConfig, credentials, endpoint,
 };
 use crate::s3_transport::StoreTransport;
 use crate::serve::ServeError;
@@ -94,7 +95,7 @@ impl BackupSettings {
             if target.url.starts_with("http://") && !target.same_machine {
                 return wrong("url must be https:// unless same_machine is true");
             }
-            if !bucket_name_ok(&target.bucket) {
+            if !is_bucket(&target.bucket) {
                 return wrong("bucket is not 3 to 63 lower-case letters, digits, `-` or `.`");
             }
             if target.region.is_empty() {

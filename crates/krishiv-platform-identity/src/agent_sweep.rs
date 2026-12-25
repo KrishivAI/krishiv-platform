@@ -52,6 +52,8 @@ pub struct EngineMember {
     pub address: Option<String>,
     /// What its backend keeps about it.
     pub backend_ref: Option<Value>,
+    /// The program certificates it takes, as its row records them; the one who connects reads the word.
+    pub admin_trust: Option<String>,
 }
 
 /// Ends sessions on an engine.
@@ -130,7 +132,7 @@ impl Work for SuspendedSessions {
             // In another order each time: members that do not answer can use up a sweep's time, and what it did not reach
             // a later one should.
             let members: Vec<MemberOf> = sqlx::query_as(
-                "SELECT org_id, id, address, backend_ref FROM compute_members \
+                "SELECT org_id, id, address, backend_ref, admin_trust FROM compute_members \
                  WHERE org_id = ANY($1) AND state IN ('running', 'draining') \
                  ORDER BY random()",
             )
