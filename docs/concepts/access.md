@@ -53,6 +53,9 @@ A **role** is a ready-made set of rights in one workspace:
 A role does not hand out data by itself: a viewer or an operator still needs `USE` on a schema and `READ` on its tables.
 A member without a role can enter the workspace and sees only what was granted to them.
 
+> **Draft.** Only an `admin` can make saved queries, dashboards and alerts for now. An operator gets `403`, and a grant
+> does not change that yet. A branch of a whole workspace needs `CREATE BRANCH` on the workspace, which can be granted.
+
 The **organization administrator** is a role of the organization. It manages people, teams and workspaces and gives no
 right to read data.
 
