@@ -51,11 +51,13 @@ The old database is not deleted; the command prints its name.
 ## While the install is held
 
 People sign in, read and query. Until you end the hold, no file of a table or volume is deleted, no schedule fires, and
-sandboxes started after the backup keep running, so you can look around and still go back. These things go on:
+no sandbox is destroyed because of the restore, so you can look around and still go back. A sandbox that was open at the
+time of the backup shows as failed, and is destroyed when you end the hold. These things go on:
 
 - finished statements leave the list of recent statements when their results expire;
 - a job that somebody starts by hand runs, and writes what it writes. Its timeout holds, and a job that keeps failing is
   paused as always;
+- computes that were running are stopped, and one starts again when a statement needs it;
 - the engine sessions of suspended agents are ended.
 
 **API tokens, agent credentials and OAuth consents are suspended**, because the backup cannot know which of them were

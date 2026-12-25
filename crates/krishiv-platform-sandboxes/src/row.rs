@@ -34,7 +34,10 @@ pub const STOPPED: &str = "KRISHIV_SANDBOX_STOPPED";
 /// It could not be made.
 pub const FAILED: &str = "KRISHIV_SANDBOX_FAILED";
 
-const CLASSES: [&str; 5] = [NO_BACKEND, LIMIT, TIMEOUT, STOPPED, FAILED];
+/// It was open in the backup that the install was restored from.
+pub const RESTORED: &str = "KRISHIV_RESTORED";
+
+const CLASSES: [&str; 6] = [NO_BACKEND, LIMIT, TIMEOUT, STOPPED, FAILED, RESTORED];
 
 /// The most characters `sandboxes.problem` holds.
 const PROBLEM_CHARS: usize = 2000;

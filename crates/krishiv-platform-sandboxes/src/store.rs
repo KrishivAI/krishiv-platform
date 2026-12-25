@@ -761,10 +761,10 @@ impl Fenced {
     }
 }
 
-/// Whether the install is held after a restore: the orphan sweep destroys nothing then.
+/// Whether the install is held after a restore: nothing that `restore --undo` needs is destroyed then.
 ///
 /// # Errors
-/// [`StoreError`]. The sweep destroys nothing then either.
+/// [`StoreError`]. The caller destroys nothing then either.
 pub async fn held(store: &Store) -> Result<bool, StoreError> {
     let mut tx = store.cross_organization().await?;
     let held = krishiv_platform_store::restore::held(&mut tx).await?;

@@ -32,7 +32,7 @@ use super::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object
 use crate::credential::ControlKey;
 use crate::manager::{Config, Manager, Parts, invalid};
 use crate::network::WorkspaceNetwork;
-use crate::row::Row;
+use crate::row::{RESTORED, Row};
 use crate::seams::{IdentityError, SettingsUnavailable};
 use crate::store::{self, SessionLimits};
 
@@ -1119,6 +1119,35 @@ async fn the_sweep_keeps_sandboxes_without_a_row_while_the_install_is_held() -> 
     bench.db.release(bench.now()).await?;
     assert_eq!(manager.0.sweep().await, 1);
     assert!(!bench.world.state().objects.contains_key(&id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    bench.db.hold(bench.now()).await?;
+    // What the restore rule of `sandboxes` writes.
+    let mut admin = bench.db.connect_admin().await?;
+    let ended = sqlx::query(
+        "UPDATE sandboxes SET state = 'failed', problem_class = 'KRISHIV_RESTORED', problem = 'restored',
+             claim_owner = NULL, claim_until = NULL",
+    )
+    .execute(&mut admin)
+    .await?;
+    assert_eq!(ended.rows_affected(), 1);
+    bench.advance(60);
+    assert_eq!(pass(&manager).await?, 1);
+    assert_eq!(bench.world.state().objects.len(), 1);
+    // The row can still be read, so it shows as failed.
+    let row = bench.row(key).await?;
+    assert_eq!(row.state, SandboxState::Failed);
+    assert_eq!(row.problem.map(|p| p.class), Some(RESTORED));
+    bench.db.release(bench.now()).await?;
+    bench.advance(60);
+    assert_eq!(pass(&manager).await?, 1);
+    assert!(bench.world.state().objects.is_empty());
     Ok(())
 }
 
