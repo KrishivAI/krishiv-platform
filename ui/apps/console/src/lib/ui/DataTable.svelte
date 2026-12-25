@@ -9,11 +9,11 @@
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
   import { goto } from "$app/navigation";
-  import { page } from "$app/state";
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import * as m from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { chosenColumns, rememberColumns } from "#lib/prefs.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -72,7 +72,7 @@
 
   // The server sorts as soon as one column says it can: the browser then leaves the order alone.
   const loaded = $derived({ complete: list.complete, server: columns.some((c) => c.serverSort) });
-  const sort = $derived(parseSort(page.url.searchParams, columns, loaded, param) ?? first);
+  const sort = $derived(parseSort(shownUrl().searchParams, columns, loaded, param) ?? first);
   const sortColumn = $derived(columns.find((c) => c.id === sort?.id));
   const rows = $derived(
     list.rows && sort && sortColumn && !loaded.server && sortable(sortColumn, loaded)
@@ -97,9 +97,10 @@
   });
 
   function setSort(next: Sort) {
-    const search = sortSearch(page.url.searchParams, next, first, param);
+    const url = shownUrl();
+    const search = sortSearch(url.searchParams, next, first, param);
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(`${page.url.pathname}${search}`, { replace: true, shallow: true });
+    void goto(`${url.pathname}${search}`, { replace: true, shallow: true });
   }
 
   function setChosen(next: Chosen) {

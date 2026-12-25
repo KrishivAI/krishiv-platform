@@ -1317,6 +1317,11 @@ code {
     visibility: hidden;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .k-table-wait {
+    animation: none;
+  }
+}
 .k-sort {
   display: inline-flex;
   align-items: center;
