@@ -6,6 +6,7 @@ import {
   messageLines,
   nextPageRead,
   resultProblem,
+  rowsLine,
   planLines,
   tabAfterKey,
   canRun,
@@ -156,6 +157,16 @@ describe("result pages", () => {
     expect(shouldReadMore({ ...at, lastVisible: 9_850, fetching: true })).toBe(false);
     expect(shouldReadMore({ ...at, lastVisible: 9_850, failed: true })).toBe(false);
     expect(shouldReadMore({ ...at, loaded: HOLD_ROWS, lastVisible: HOLD_ROWS - 1 })).toBe(false);
+  });
+
+  it("counts the rows only when all are read or the engine counted them", () => {
+    const at = { rowCount: null, held: 10_000, ended: false, time: "2.2 s" };
+    expect(rowsLine(at)).toBe("First 10,000 rows in 2.2 s. There may be more.");
+    expect(rowsLine({ ...at, held: 1 })).toBe("First 1 row in 2.2 s. There may be more.");
+    expect(rowsLine({ ...at, held: 0 })).toBe("Statement done in 2.2 s.");
+    expect(rowsLine({ ...at, held: 0, ended: true })).toBe("0 rows in 2.2 s.");
+    expect(rowsLine({ ...at, held: 12_000, ended: true })).toBe("12,000 rows in 2.2 s.");
+    expect(rowsLine({ ...at, rowCount: 15_000 })).toBe("15,000 rows in 2.2 s.");
   });
 
   it("holds at most HOLD_ROWS rows and says when more were left unread", () => {

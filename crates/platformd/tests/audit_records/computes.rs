@@ -13,7 +13,7 @@ pub(crate) const AREA: Area = Area {
     operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
-    elsewhere: &[],
+    elsewhere: &[&ELSEWHERE],
 };
 
 #[test]
@@ -26,7 +26,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 17] = [
+const OPERATIONS: [&str; 18] = [
     "cancel_operation",
     "cancel_statement",
     "close_compute_session",
@@ -37,6 +37,7 @@ const OPERATIONS: [&str; 17] = [
     "delete_compute",
     "delete_compute_policy",
     "get_statement_result",
+    "put_network_allowlist",
     "resize_compute",
     "restart_compute",
     "run_statement",
@@ -45,6 +46,9 @@ const OPERATIONS: [&str; 17] = [
     "update_compute",
     "update_compute_policy",
 ];
+
+/// Its record is held by the computes crate's `network_allowlist` tests.
+const ELSEWHERE: [&str; 1] = ["put_network_allowlist"];
 
 /// No allowed call here: they need an operation that can be cancelled, a running compute and a loaded signer. The
 /// tests of their crates make them.

@@ -38,6 +38,7 @@ export const stateSucceeded = (): string => msg("sql", "stateSucceeded", "Succee
 export const stateFailed = (): string => msg("sql", "stateFailed", "Failed");
 export const stateCancelled = (): string => msg("sql", "stateCancelled", "Cancelled");
 export const rowsIn = (values: { count: number; time: string | number }): string => plural("sql", "rowsIn", {"one":"{count} row in {time}.","other":"{count} rows in {time}."} as { other: string }, values);
+export const firstRowsIn = (values: { count: number; time: string | number }): string => plural("sql", "firstRowsIn", {"one":"First {count} row in {time}. There may be more.","other":"First {count} rows in {time}. There may be more."} as { other: string }, values);
 export const readBytes = (values: { bytes: string | number }): string => msg("sql", "readBytes", "Read {bytes}.", values);
 export const commandDone = (values: { time: string | number }): string => msg("sql", "commandDone", "Statement done in {time}.", values);
 export const commandNoRows = (): string => msg("sql", "commandNoRows", "This statement returns no rows.");
@@ -55,6 +56,7 @@ export const downloadParquet = (): string => msg("sql", "downloadParquet", "Parq
 export const downloadAll = (): string => msg("sql", "downloadAll", "Download all as CSV");
 export const downloadAllRefused = (): string => msg("sql", "downloadAllRefused", "If the download fails, run the statement again and download the result before you scroll.");
 export const downloadKept = (): string => msg("sql", "downloadKept", "A result can be downloaded for an hour after its last page was read; after that, run the statement again.");
+export const loadingRows = (): string => msg("sql", "loadingRows", "Loading rows");
 export const loadingMore = (): string => msg("sql", "loadingMore", "Loading more rows");
 export const rowsSoFar = (): string => msg("sql", "rowsSoFar", "These are the rows so far. More are read as you scroll.");
 export const truncatedRunning = (): string => msg("sql", "truncatedRunning", "Cancel the statement if these are enough.");

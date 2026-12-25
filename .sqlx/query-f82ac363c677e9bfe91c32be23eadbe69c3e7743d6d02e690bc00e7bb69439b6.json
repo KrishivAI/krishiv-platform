@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO network_allowlist_entries (org_id, workspace_id, allowlist_id, cidr, label, created_by) SELECT $1, $2, $3, n::cidr, l, $6 FROM unnest($4::text[], $5::text[]) AS given (n, l) ON CONFLICT (org_id, workspace_id, allowlist_id, cidr) DO UPDATE SET label = excluded.label",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "TextArray",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f82ac363c677e9bfe91c32be23eadbe69c3e7743d6d02e690bc00e7bb69439b6"
+}

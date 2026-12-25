@@ -16,6 +16,7 @@
 
 pub mod admission;
 pub mod adopt;
+pub mod allowlist;
 pub mod auto;
 pub mod auto_concurrency;
 pub mod auto_idle;
@@ -41,6 +42,7 @@ pub mod registered;
 pub mod registered_url;
 pub mod replace;
 pub mod resource_groups;
+pub mod router_records;
 pub mod router_stream;
 pub mod router_table;
 pub mod serve;

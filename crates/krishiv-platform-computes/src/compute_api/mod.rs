@@ -39,6 +39,9 @@
 //!
 //! **Trust roots** (the `trust_roots` module): `GET /trust-roots.pem`, what a client's one connection trusts.
 //!
+//! **The network allowlist** (the `network` module): the workspace's list, `MANAGE` on the
+//! workspace for all three routes.
+//!
 //! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
 
 mod act;
@@ -51,6 +54,7 @@ mod enforce;
 mod engine_views;
 mod events;
 mod job;
+mod network;
 mod policies;
 mod read;
 mod sessions;
@@ -97,6 +101,11 @@ pub use engine_views::{
 };
 pub use events::{ComputeEvent, ComputeEventList};
 pub use job::{JobCompute, JobRefused, MOST_JOB_COMPUTES, NewJobCompute, Started};
+pub use network::{
+    KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL, KRISHIV_NETWORK_ALLOWLIST_INVALID,
+    KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT, NetworkAllowlist, NetworkAllowlistEntry,
+    NetworkAllowlistMode, NetworkAllowlistPut, NetworkAllowlistTest, NetworkAllowlistTested,
+};
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
 pub use sessions::{ComputeSession, ComputeSessionList, SessionPrincipal};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
@@ -556,7 +565,7 @@ pub static TRUST_ROOTS: RouteEntry = RouteEntry::new(
     answers: &[Answer::bytes(200, "The PEM bundle.", trust_roots::PEM)],
 });
 
-/// What the policy routes need: `manage` on the path's workspace.
+/// What the policy and allowlist routes need: `manage` on the path's workspace.
 const WORKSPACE_MANAGE: Credential = Credential::Needs {
     verb: "manage",
     resource_kind: "workspace",
@@ -664,6 +673,59 @@ pub static POLICY_DELETE: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "Deleted.")],
 });
 
+/// `GET /api/v1/w/{ws}/network/allowlist`.
+pub static ALLOWLIST: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/network/allowlist",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_network_allowlist",
+    summary: "The workspace's network allowlist: the mode and the networks that may connect to its computes; \
+              mode `off` and version 0 before the first save.",
+    request: None,
+    answers: &[Answer::json(200, "The list.", schema::<NetworkAllowlist>)],
+});
+
+/// `PUT /api/v1/w/{ws}/network/allowlist`.
+pub static ALLOWLIST_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/network/allowlist",
+    WORKSPACE_MANAGE,
+    Audit::Action(network::UPDATE_ACTION),
+)
+.phase(1)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "put_network_allowlist",
+    summary: "Replaces the whole network allowlist; open connections are never cut. `If-Match` takes the \
+              `version` (stale: `412`). An empty list in mode `allowlist` needs `confirm: true`.",
+    request: Some(schema::<NetworkAllowlistPut>),
+    answers: &[Answer::json(200, "The list.", schema::<NetworkAllowlist>)],
+});
+
+/// `POST /api/v1/w/{ws}/network/allowlist:test`.
+pub static ALLOWLIST_TEST: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/network/allowlist:test",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "test_network_allowlist",
+    summary: "Whether the saved network allowlist lets a public connection from an address in. Changes nothing.",
+    request: Some(schema::<NetworkAllowlistTest>),
+    answers: &[Answer::json(
+        200,
+        "What the list does with the address.",
+        schema::<NetworkAllowlistTested>,
+    )],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
@@ -691,6 +753,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &POLICY_GET,
         &POLICY_PATCH,
         &POLICY_DELETE,
+        &ALLOWLIST,
+        &ALLOWLIST_PUT,
+        &ALLOWLIST_TEST,
     ]
 }
 
@@ -726,7 +791,10 @@ where
         .mount(&POLICY_CREATE, policies::create)?
         .mount(&POLICY_GET, policies::get)?
         .mount(&POLICY_PATCH, policies::patch)?
-        .mount(&POLICY_DELETE, policies::delete)
+        .mount(&POLICY_DELETE, policies::delete)?
+        .mount(&ALLOWLIST, network::get)?
+        .mount(&ALLOWLIST_PUT, network::put)?
+        .mount(&ALLOWLIST_TEST, network::test)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {

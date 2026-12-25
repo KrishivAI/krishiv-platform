@@ -1782,6 +1782,45 @@ class Named(TypedDict):
     name: Required[str]
 
 
+class NetworkAllowlist(TypedDict):
+    """The workspace's network allowlist."""
+
+    entries: Required[list["NetworkAllowlistEntry"]]
+    mode: Required["NetworkAllowlistMode"]
+    version: Required[int]
+
+
+class NetworkAllowlistEntry(TypedDict):
+    """One network of the list."""
+
+    cidr: Required[str]
+    label: NotRequired[str]
+
+
+class NetworkAllowlistPut(TypedDict):
+    """A whole new list."""
+
+    confirm: NotRequired[bool]
+    entries: Required[list["NetworkAllowlistEntry"]]
+    mode: Required[Literal["off", "allowlist", "private_link_only"]]
+
+
+class NetworkAllowlistTest(TypedDict):
+    """An address to check."""
+
+    address: Required[str]
+
+
+class NetworkAllowlistTested(TypedDict):
+    """What the saved list does with a public connection from the address."""
+
+    address: Required[str]
+    allowed: Required[bool]
+    matched: NotRequired[Union[str, None]]
+    mode: Required["NetworkAllowlistMode"]
+    version: Required[int]
+
+
 class NewAlertRule(TypedDict):
     """The body of a create."""
 
@@ -3455,6 +3494,8 @@ McpClientId: TypeAlias = str
 
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
 
+NetworkAllowlistMode: TypeAlias = Union[Literal["off", "allowlist", "private_link_only"], str]
+
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
 OidcProviderId: TypeAlias = str
@@ -3801,6 +3842,12 @@ __all__ = [
     "MoveRequest",
     "MuteAnswer",
     "Named",
+    "NetworkAllowlist",
+    "NetworkAllowlistEntry",
+    "NetworkAllowlistMode",
+    "NetworkAllowlistPut",
+    "NetworkAllowlistTest",
+    "NetworkAllowlistTested",
     "NewAlertRule",
     "NewCredential",
     "NewFlagRule",
@@ -4152,6 +4199,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_limits": ("GET", "/api/v1/limits"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
+    "get_network_allowlist": ("GET", "/api/v1/w/{ws}/network/allowlist"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
     "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
@@ -4272,6 +4320,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
     "purge_object": ("POST", "/api/v1/w/{ws}/objects/{id}:purge"),
     "purge_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:purge"),
+    "put_network_allowlist": ("PUT", "/api/v1/w/{ws}/network/allowlist"),
     "put_project_bundle": ("PUT", "/api/v1/w/{ws}/projects/{project}/bundles/{version}"),
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
@@ -4329,6 +4378,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "test_network_allowlist": ("POST", "/api/v1/w/{ws}/network/allowlist:test"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),

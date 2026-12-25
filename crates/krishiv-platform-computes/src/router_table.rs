@@ -17,12 +17,15 @@
 //!
 //! A deleted compute is `deleted` while members drain; with none left its names are removed (the stream's `remove`).
 //!
-//! `allowlist_ref` is null until the allowlist's tables exist (RT-T3); `wake` is `on_connect` until `PATCH {wake}`.
+//! `allowlist_ref` is the workspace's list ([`crate::allowlist`]), null before its first save; a save rewrites every
+//! row of the workspace ([`put_allowlist`]). `wake` is `on_connect` until `PATCH {wake}`.
 
 use krishiv_platform_store::StoreError;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
+use uuid::Uuid;
 
+use crate::allowlist::{self, Allowlist};
 use crate::claims::ComputeKey;
 use crate::compute_state::{ComputeView, LastEnded, LiveMember, RouterState, derive};
 use crate::member::MemberState;
@@ -80,6 +83,7 @@ fn content(
     state: RouterState,
     start_refusal: Option<&str>,
     members: &[Member],
+    allowlist_ref: &Value,
 ) -> Value {
     json!({
         "org_id": k.org_id.to_string(),
@@ -89,7 +93,7 @@ fn content(
         "start_refusal": start_refusal,
         "wake": "on_connect",
         "targets": targets(members),
-        "allowlist_ref": null,
+        "allowlist_ref": allowlist_ref,
     })
 }
 
@@ -101,6 +105,9 @@ fn content(
 /// # Errors
 /// A stored word that does not parse, or the database.
 pub async fn publish(tx: &mut PgConnection, k: &ComputeKey) -> Result<usize, StoreError> {
+    // Held shared to the commit, so a list saved meanwhile is never overwritten with an older one. Taken before
+    // anything here touches the counter, the order a save takes the two in.
+    allowlist::lock_shared(&mut *tx, k).await?;
     let Some(wanted) = wanted(&mut *tx, k).await? else {
         return Ok(0);
     };
@@ -122,21 +129,7 @@ pub async fn publish(tx: &mut PgConnection, k: &ComputeKey) -> Result<usize, Sto
         if old.remove(name).as_ref() == Some(row) {
             continue;
         }
-        let version = change(&mut *tx, k, name, Some(row)).await?;
-        sqlx::query!(
-            "INSERT INTO router_rows (org_id, workspace_id, compute_id, name, content, version) \
-             VALUES ($1, $2, $3, $4, $5::text::jsonb, $6) \
-             ON CONFLICT (org_id, workspace_id, name) \
-             DO UPDATE SET content = excluded.content, version = excluded.version",
-            k.org_id,
-            k.workspace_id,
-            k.compute_id,
-            name,
-            row.to_string(),
-            version,
-        )
-        .execute(&mut *tx)
-        .await?;
+        write(&mut *tx, k, name, row).await?;
         changed += 1;
     }
     for name in old.keys() {
@@ -151,12 +144,76 @@ pub async fn publish(tx: &mut PgConnection, k: &ComputeKey) -> Result<usize, Sto
         .await?;
         changed += 1;
     }
+    notify(&mut *tx, changed).await?;
+    Ok(changed)
+}
+
+/// Puts the saved `list` into every router row of the workspace (one version a row) and notifies [`CHANNEL`].
+/// The caller holds [`allowlist::lock`], so no other writer of the workspace's rows is between its read and its
+/// commit, and commits next. Returns how many rows changed.
+pub(crate) async fn put_allowlist(
+    tx: &mut PgConnection,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    list: &Allowlist,
+) -> Result<usize, StoreError> {
+    let wanted = list.router_ref();
+    let stored = sqlx::query!(
+        "SELECT name, compute_id, content::text AS \"content!\" FROM router_rows \
+         WHERE org_id = $1 AND workspace_id = $2 ORDER BY name",
+        org_id,
+        workspace_id,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut changed = 0;
+    for r in stored {
+        let mut row = parse(&r.content)?;
+        row["allowlist_ref"] = wanted.clone();
+        let k = ComputeKey {
+            org_id,
+            workspace_id,
+            compute_id: r.compute_id,
+        };
+        write(&mut *tx, &k, &r.name, &row).await?;
+        changed += 1;
+    }
+    notify(&mut *tx, changed).await?;
+    Ok(changed)
+}
+
+async fn notify(tx: &mut PgConnection, changed: usize) -> Result<(), StoreError> {
     if changed > 0 {
         sqlx::query!("SELECT pg_notify($1, '')", CHANNEL)
             .execute(&mut *tx)
             .await?;
     }
-    Ok(changed)
+    Ok(())
+}
+
+/// Writes a changed row and its change, at the next version.
+async fn write(
+    tx: &mut PgConnection,
+    k: &ComputeKey,
+    name: &str,
+    row: &Value,
+) -> Result<(), StoreError> {
+    let version = change(&mut *tx, k, name, Some(row)).await?;
+    sqlx::query!(
+        "INSERT INTO router_rows (org_id, workspace_id, compute_id, name, content, version) \
+         VALUES ($1, $2, $3, $4, $5::text::jsonb, $6) \
+         ON CONFLICT (org_id, workspace_id, name) \
+         DO UPDATE SET content = excluded.content, version = excluded.version",
+        k.org_id,
+        k.workspace_id,
+        k.compute_id,
+        name,
+        row.to_string(),
+        version,
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 pub(crate) fn parse(text: &str) -> Result<Value, StoreError> {
@@ -255,7 +312,14 @@ async fn wanted(
         last_ended: LastEnded::NotFailed,
     })
     .router;
-    let row = content(k, state, c.start_refusal.as_deref(), &members);
+    let list = allowlist::read(&mut *tx, k.org_id, k.workspace_id).await?;
+    let row = content(
+        k,
+        state,
+        c.start_refusal.as_deref(),
+        &members,
+        &list.router_ref(),
+    );
     let zone = format!("{}.{}", c.workspace_label, c.region).to_ascii_lowercase();
     Ok(Some(vec![
         (format!("{}.{zone}", c.endpoint_label), row.clone()),

@@ -25,6 +25,8 @@ pub const fn groups(mode: SessionMode) -> &'static [&'static str] {
 
 /// The class of a statement the engine says failed and whose error it no longer has.
 pub const ERROR_LOST: &str = "KRISHIV_STATEMENT_ERROR_LOST";
+/// The engine's class of an operation that a cancel ended.
+pub(super) const OPERATION_CANCELED: &str = "OPERATION_CANCELED";
 
 /// The class of a statement refused because its session only reads (the engine's
 /// `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`, whose name and text are not for a person here).

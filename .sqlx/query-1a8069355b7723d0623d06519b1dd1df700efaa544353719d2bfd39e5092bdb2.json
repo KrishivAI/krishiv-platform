@@ -1,0 +1,72 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.id, a.version, a.mode, e.cidr::text AS \"cidr?\", e.label AS \"label?\" FROM network_allowlists a LEFT JOIN network_allowlist_entries e ON e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.allowlist_id = a.id WHERE a.org_id = $1 AND a.workspace_id = $2 ORDER BY e.cidr",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "network_allowlists",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "network_allowlists",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "network_allowlists",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "cidr?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "label?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "network_allowlist_entries",
+            "name": "label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "1a8069355b7723d0623d06519b1dd1df700efaa544353719d2bfd39e5092bdb2"
+}
