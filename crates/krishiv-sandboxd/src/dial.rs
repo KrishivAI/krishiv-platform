@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Krishiv AI
 //! `krishiv-sandboxd dial <address> <port>…`: which TCP ports of an address a sandbox's network reaches. A launcher runs
-//! it in a container of its own, to learn whether the machine's firewall keeps sandboxes away from the machine itself.
+//! it in a container of its own, to learn whether the machine's firewall keeps sandboxes away from the machine itself,
+//! or lets them reach the ports that they need. In place of the address there can be a name of `/etc/hosts`, which is
+//! how a sandbox knows the machine; no resolver is asked.
 //!
 //! It prints one line with a `port=word` for each port, in the order asked. The word is `connected`, `refused`,
 //! `timeout`, `unreachable` or `error`; what that means is the launcher's to decide. Nothing is sent over a connection.
@@ -18,9 +20,27 @@ use crate::{NOT_RUN, note, usage};
 /// How long one connection may take. A firewall that drops says nothing, so this is the normal end.
 const LIMIT: Duration = Duration::from_secs(2);
 
+const HOSTS: &str = "/etc/hosts";
+
 pub(crate) fn run(args: impl Iterator<Item = OsString>) -> u8 {
-    let Some((address, ports)) = read(args) else {
+    let Some((to, ports)) = read(args) else {
         return usage();
+    };
+    let address = match to.parse() {
+        Ok(address) => address,
+        Err(_) => match std::fs::read_to_string(HOSTS) {
+            Ok(hosts) => match address_of(&to, &hosts) {
+                Some(address) => address,
+                None => {
+                    note(format_args!("{HOSTS} has no address for {to:?}"));
+                    return NOT_RUN;
+                }
+            },
+            Err(e) => {
+                note(format_args!("{HOSTS} cannot be read: {e}"));
+                return NOT_RUN;
+            }
+        },
     };
     let done = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -38,13 +58,22 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> u8 {
     }
 }
 
-/// The address and at least one port; `None` when anything else is there.
-fn read(mut args: impl Iterator<Item = OsString>) -> Option<(IpAddr, Vec<u16>)> {
-    let address = args.next()?.to_str()?.parse().ok()?;
+/// The address or name, and at least one port; `None` when anything else is there.
+fn read(mut args: impl Iterator<Item = OsString>) -> Option<(String, Vec<u16>)> {
+    let to = args.next()?.into_string().ok()?;
     let ports = args
         .map(|port| port.to_str()?.parse().ok())
         .collect::<Option<Vec<u16>>>()?;
-    (!ports.is_empty()).then_some((address, ports))
+    (!to.is_empty() && !ports.is_empty()).then_some((to, ports))
+}
+
+/// The first address that the text of a hosts file gives a name.
+fn address_of(name: &str, hosts: &str) -> Option<IpAddr> {
+    hosts.lines().find_map(|line| {
+        let mut words = line.split('#').next()?.split_whitespace();
+        let address = words.next()?.parse().ok()?;
+        words.any(|word| word == name).then_some(address)
+    })
 }
 
 /// Dials all ports at once, so that many closed ones take no longer than one.
@@ -82,24 +111,37 @@ fn word(kind: ErrorKind) -> &'static str {
 mod tests {
     use super::*;
 
-    fn args(words: &[&str]) -> Option<(IpAddr, Vec<u16>)> {
+    fn args(words: &[&str]) -> Option<(String, Vec<u16>)> {
         read(words.iter().map(OsString::from))
     }
 
     #[test]
     fn an_address_and_ports_are_read_and_nothing_else() {
-        let (address, ports) =
-            args(&["10.0.0.1", "80", "5432"]).unwrap_or_else(|| ([0; 4].into(), vec![]));
-        assert_eq!((address, ports), ([10, 0, 0, 1].into(), vec![80, 5432]));
+        for to in ["10.0.0.1", "krishiv-host"] {
+            assert_eq!(
+                args(&[to, "80", "5432"]),
+                Some((to.to_owned(), vec![80, 5432]))
+            );
+        }
         for wrong in [
             &[][..],
             &["10.0.0.1"],
-            &["host", "80"],
+            &["", "80"],
             &["10.0.0.1", "80", "x"],
             &["10.0.0.1", "65536"],
         ] {
             assert!(args(wrong).is_none(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn a_name_is_looked_up_in_the_hosts_file_only() {
+        let hosts = "127.0.0.1\tlocalhost\n# 10.0.0.9 probe\nnot-an-address probe\n\n\
+                     172.17.0.1\tother probe # the machine\n172.17.0.2 probe\n";
+        assert_eq!(address_of("probe", hosts), Some([172, 17, 0, 1].into()));
+        assert_eq!(address_of("prob", hosts), None);
+        assert_eq!(address_of("machine", hosts), None);
+        assert_eq!(address_of("172.17.0.1", hosts), None);
     }
 
     #[test]
