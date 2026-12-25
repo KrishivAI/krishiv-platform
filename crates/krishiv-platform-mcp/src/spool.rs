@@ -266,6 +266,7 @@ impl Spool {
         let path = segment(&dir, state.open);
         let new = !path.exists();
         let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        let before = file.metadata()?.len();
         let mut written = file.write_all(&line).and_then(|()| file.sync_data());
         if new {
             // A new file is durable only once its directory is.
@@ -274,6 +275,10 @@ impl Spool {
         if written.is_err() {
             // A part of a line may be there: the next row starts in a new file.
             state.open_bytes = SEGMENT_BYTES;
+            // What reached the file is delivered later, so it counts against the share.
+            state.bytes += file
+                .metadata()
+                .map_or(len, |m| m.len().saturating_sub(before));
         } else {
             state.open_bytes += len;
             state.bytes += len;

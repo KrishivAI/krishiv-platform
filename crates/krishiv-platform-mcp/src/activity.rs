@@ -426,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_by_the_data_tools_setting_is_the_switchs() {
+    fn a_refusal_by_the_data_tools_setting_is_counted_as_switch() {
         let error = crate::errors::tool_disabled("run_query", "off");
         assert_eq!(refusal(&error), Some(ReasonClass::Switch));
     }
