@@ -15,6 +15,7 @@ import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
+  APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
@@ -131,7 +132,7 @@ const PAGES: Screen[] = [
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
   { name: "tag", path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", at: NOW },
-  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approvals", path: "/w/acme/approvals", ready: "Access", at: NOW, overrides: APPROVALS_OVERRIDES },
   { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
@@ -139,7 +140,7 @@ const PAGES: Screen[] = [
     ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
     : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
-  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Activity", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -292,7 +293,7 @@ const PAGES: Screen[] = [
     overrides: historyPage(),
   },
   { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
-  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Activity", at: NOW, overrides: alertPages() },
   { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
   { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },

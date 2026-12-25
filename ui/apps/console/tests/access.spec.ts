@@ -26,6 +26,7 @@ const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: s
 const EXPLAIN_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
 const GRANTS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
 const MEMBERS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members";
+const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Access" }).getByRole("link", { name });
 const members = (page: Page) => page.getByRole("region", { name: "Members of acme" });
 const groups = (page: Page) => page.getByRole("region", { name: "Groups of acme" });
 const giveDialog = (page: Page) => page.getByRole("dialog", { name: /^Give access to/ });
@@ -46,6 +47,7 @@ test("People and Groups list who is in the workspace with their role, and an org
   await expect(page.getByRole("combobox", { name: "Role of ci-deploy" })).toHaveValue("");
   const dana = rows.filter({ hasText: "Dana Ito" });
   await expect(dana.getByRole("cell")).toHaveText(["Dana Ito", "Person", "Organization admin", ""]);
+  await expect(tab(page, "People")).toHaveAttribute("aria-current", "page");
 
   const search = page.getByRole("searchbox", { name: "Find by name or address" });
   await search.fill("LENA");
@@ -57,7 +59,7 @@ test("People and Groups list who is in the workspace with their role, and an org
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(rows).toHaveCount(6);
 
-  await page.getByRole("tab", { name: "Groups" }).click();
+  await tab(page, "Groups").click();
   await expect(page).toHaveURL(/\?tab=groups$/);
   await expect(groups(page).getByRole("row")).toHaveCount(3);
   await expect(page.getByRole("combobox", { name: "Role of data-eng" })).toHaveValue("operator");
@@ -190,7 +192,7 @@ test("a role is changed at once, one's own only after asking", async ({ page }) 
   const bound = sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("data-eng")}`);
   expect(bound.map((s) => s.request.postDataJSON())).toEqual([{ roles: ["admin"] }]);
 
-  await page.getByRole("tab", { name: "People" }).click();
+  await tab(page, "People").click();
   const own = page.getByRole("combobox", { name: "Role of Asha Rao" });
   await own.selectOption("viewer");
   const dialog = page.getByRole("dialog", { name: "Change your own role?" });
@@ -269,7 +271,7 @@ test("an object's grants show their source, the owner and the warnings; only a d
   page,
 }) => {
   const stubs = await open(page);
-  await page.getByRole("tab", { name: "Who can reach what" }).click();
+  await tab(page, "Who can reach what").click();
   const object = page.getByRole("textbox", { name: "On" });
   await object.fill("readings");
   await page.getByRole("button", { name: "Check" }).click();
@@ -557,9 +559,9 @@ test("a tab whose code does not load says so without reloading the page, and off
     return route.abort();
   });
   await open(page);
-  await expect(page.getByRole("tab", { name: "Who can reach what" })).toBeVisible();
+  await expect(tab(page, "Who can reach what")).toBeVisible();
   failing = true;
-  await page.getByRole("tab", { name: "Who can reach what" }).click();
+  await tab(page, "Who can reach what").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
   // Each file of the tab is asked for once: no retry behind the reader's back.
   expect(refused.length).toBeGreaterThan(0);

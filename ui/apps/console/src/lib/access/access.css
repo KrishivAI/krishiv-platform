@@ -30,10 +30,6 @@
   gap: 4px var(--space-2);
 }
 @media (max-width: 767px) {
-  /* Three long names: on two lines, since a strip that scrolls hides the last one. */
-  .a-tabs {
-    flex-wrap: wrap;
-  }
   .a-ends {
     justify-content: flex-end;
   }

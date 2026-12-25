@@ -1,11 +1,7 @@
 {
   "title": "[Åççéšš ·]",
-  "lead": "[Whö îš îñ {ws}, áñd whát théý máý dö. ·············]",
-  "help": "[Öñlý wörkšpáçé ádmîñš šéé thîš págé. Ñö rülé déñîéš áñýthîñg: áççéšš îš whát îš gráñtéd. ··································]",
-  "tabsLabel": "[Åççéšš vîéwš ···]",
-  "tabPeople": "[Péöplé ·]",
-  "tabGroups": "[Gröüpš ·]",
-  "tabReach": "[Whö çáñ réáçh whát ······]",
+  "intro": "[Whö îš îñ {ws} áñd whát théý máý dö. ·············]",
+  "rules": "[Åççéšš îš whát îš gráñtéd: ñö rülé tákéš ît áwáý. Öñlý wörkšpáçé ádmîñš šéé whö îš héré áñd whö çáñ réáçh whát. ···········································]",
   "addPeople": "[Ådd péöplé ··]",
   "addLabel": "[Péršöñ, téám ör šérvîçé prîñçîpál ············]",
   "addChoose": "[Çhööšé… ·]",

@@ -20,8 +20,8 @@ test("the menu shows only what the capability report names and this build has a 
     "Home",
     "Catalog",
     "SQL",
+    "Activity",
     "Computes",
-    "Queries",
     "Access",
     "Settings",
   ]);

@@ -11,16 +11,17 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import "#lib/access/access.css";
   import MembersTab from "#lib/access/MembersTab.svelte";
-  import { ACCESS_TABS, type AccessTab, accessTab, listRows, memberPagesQuery, rolesQuery } from "#lib/access/model.ts";
+  import { listRows, memberPagesQuery, rolesQuery } from "#lib/access/model.ts";
+  import { type AccessTab, accessTab } from "#lib/access/tabs.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as st from "#lib/i18n/gen/states.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import PageHead from "#lib/ui/PageHead.svelte";
 
   // Loaded when opened: the first view is People (U5's budget).
   const reachTab = () => import("#lib/access/ReachTab.svelte");
@@ -57,35 +58,15 @@
     ]);
   });
 
-  const q = page.url.searchParams;
-  let tab = $state<AccessTab>(accessTab(q.get("tab")));
-  let object = $state(q.get("object") ?? "");
+  // Both are kept in the address, so a link or a reload opens the same view.
+  const tab = $derived(accessTab(page.url.searchParams.get("tab")));
+  const object = $derived(page.url.searchParams.get("object") ?? "");
 
-  /** The tab and the object stay in the address, so a link or a reload opens the same view. */
-  function remember() {
-    const url = new URL(page.url.href);
-    if (tab === "people") url.searchParams.delete("tab");
-    else url.searchParams.set("tab", tab);
-    if (tab === "reach" && object) url.searchParams.set("object", object);
-    else url.searchParams.delete("object");
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
+  function openObject(of: string) {
+    const at = resolve("/(app)/w/[ws]/access", { ws });
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with its query string
+    void goto(`${at}?tab=reach${of ? `&object=${encodeURIComponent(of)}` : ""}`, { replace: true, reset: false });
   }
-  function choose(t: AccessTab) {
-    tab = t;
-    remember();
-  }
-  function tabKey(e: KeyboardEvent) {
-    const at = ACCESS_TABS.indexOf(tab);
-    const n = ACCESS_TABS.length;
-    const to = e.key === "ArrowRight" ? (at + 1) % n : e.key === "ArrowLeft" ? (at + n - 1) % n : -1;
-    if (to < 0) return;
-    e.preventDefault();
-    const t = ACCESS_TABS[to] ?? "people";
-    choose(t);
-    document.getElementById(`tab-${t}`)?.focus();
-  }
-  const tabLabel = (t: AccessTab) => (t === "people" ? m.tabPeople() : t === "groups" ? m.tabGroups() : m.tabReach());
 </script>
 
 <svelte:head>
@@ -100,36 +81,20 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <PageHead title={m.title()} lead={m.lead({ ws })} help={m.help()} />
-    <div class="k-tabs a-tabs" role="tablist" aria-label={m.tabsLabel()}>
-      {#each ACCESS_TABS as t (t)}
-        <button
-          class="k-tab"
-          role="tab"
-          id="tab-{t}"
-          aria-selected={tab === t}
-          aria-controls="panel-{t}"
-          tabindex={tab === t ? 0 : -1}
-          onclick={() => choose(t)}
-          onkeydown={tabKey}
-        >
-          {tabLabel(t)}
-          {#if count(t) !== undefined}<span class="count">{count(t)}</span>{/if}
-        </button>
-      {/each}
-    </div>
-    <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="a-panel">
+    <AreaHead
+      {ws}
+      entry="access"
+      current={tab}
+      title={m.title()}
+      lead={m.intro({ ws })}
+      help={m.rules()}
+      counts={{ people: count("people"), groups: count("groups") }}
+    />
+    <div class="a-panel">
       {#if tab === "reach"}
         <Lazy load={reachTab}>
           {#snippet children(ReachTab)}
-            <ReachTab
-              {ws}
-              {object}
-              onobject={(o) => {
-                object = o;
-                remember();
-              }}
-            />
+            <ReachTab {ws} {object} onobject={openObject} />
           {/snippet}
         </Lazy>
       {:else}

@@ -6,7 +6,6 @@
 <script lang="ts">
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/access.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
@@ -97,6 +96,8 @@
     addOpen = true;
   }
 
+  // The two questions are loaded when first asked, as the Add dialog is.
+  const question = () => import("#lib/computes/Confirm.svelte");
   let leaving = $state<Row | undefined>();
   let leaveOpen = $state(false);
   const leave = createMutation(() => ({
@@ -248,30 +249,38 @@
 
 {#if leaving}
   {@const r = leaving}
-  <Confirm
-    bind:open={leaveOpen}
-    title={m.removeTitle({ name: r.name, ws })}
-    action={m.remove()}
-    danger
-    busy={leave.isPending}
-    onconfirm={() => leave.mutate(r)}
-  >
-    <p>{m.removeBody({ name: r.name })}</p>
-  </Confirm>
+  <Lazy load={question}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={leaveOpen}
+        title={m.removeTitle({ name: r.name, ws })}
+        action={m.remove()}
+        danger
+        busy={leave.isPending}
+        onconfirm={() => leave.mutate(r)}
+      >
+        <p>{m.removeBody({ name: r.name })}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}
 {#if ownRole}
   {@const change = ownRole}
-  <Confirm
-    bind:open={ownOpen}
-    title={m.ownRoleTitle()}
-    action={m.ownRoleAction()}
-    danger
-    busy={setRole.isPending}
-    onconfirm={() => {
-      ownOpen = false;
-      setRole.mutate(change);
-    }}
-  >
-    <p>{m.ownRoleBody({ ws })}</p>
-  </Confirm>
+  <Lazy load={question}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={ownOpen}
+        title={m.ownRoleTitle()}
+        action={m.ownRoleAction()}
+        danger
+        busy={setRole.isPending}
+        onconfirm={() => {
+          ownOpen = false;
+          setRole.mutate(change);
+        }}
+      >
+        <p>{m.ownRoleBody({ ws })}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}

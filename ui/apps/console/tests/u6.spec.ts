@@ -24,6 +24,7 @@ import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
+  APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
@@ -111,15 +112,15 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 19 },
-  { path: "/w/acme/access", ready: "Access", controls: 26 },
-  { path: "/w/acme/access?tab=reach&object=table/main.ops.readings", ready: "Access", controls: 23 },
-  { path: "/w/acme/access?tab=reach", ready: "Access", controls: 18 },
+  { path: "/w/acme/access", ready: "Access", controls: 29 },
+  { path: "/w/acme/access?tab=reach&object=table/main.ops.readings", ready: "Access", controls: 26 },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: 21 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 18 : 17 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 23 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 20 },
-  { path: "/w/acme/approvals", ready: "Approvals", controls: 19 },
+  { path: "/w/acme/approvals", ready: "Access", controls: 19, overrides: APPROVALS_OVERRIDES },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
@@ -132,7 +133,7 @@ const PAGES: {
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 23 }]
     : []),
   { path: "/w/acme/audit", ready: "Audit", controls: 30, overrides: AUDIT_OVERRIDES },
-  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 16, overrides: MONITORING_OVERRIDES },
+  { path: "/w/acme/monitoring", ready: "Activity", controls: 16, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 12 },
   { path: "/me", ready: "My profile", controls: 20 },
   { path: "/org/people", ready: "People", controls: 30 },
@@ -356,7 +357,7 @@ const PAGES: {
     overrides: historyPage(),
   },
   { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 48, overrides: editPage() },
-  { path: "/w/acme/alerts", ready: "Alerts", controls: 23, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: 23, overrides: alertPages() },
   { path: "/w/acme/alerts/new", ready: "New alert", controls: 28, overrides: alertPages() },
   {
     path: LATE_PAGE,

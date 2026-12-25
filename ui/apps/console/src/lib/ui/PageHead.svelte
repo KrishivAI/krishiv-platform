@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The top of every page, first in `.k-page`: the way back (only on a page below a list), the title, one short line
+<!-- The top of every page, first in `.k-page`: the way back (`back` one step below a list,
+     `crumbs` two or more steps below, never both), the title, one short line
      under it, its actions at the right, and the page's tabs in one row below. Rules and limits go into `help`, the (i)
      beside the title. At most one primary button; the other actions, and always Delete, go into a `MoreMenu`.
 
@@ -9,11 +10,14 @@
        </PageHead> -->
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import Crumbs from "./Crumbs.svelte";
   import HelpTip from "./HelpTip.svelte";
+  import { showCurrent } from "./tabs.ts";
 
   let {
     title,
     back,
+    crumbs,
     lead,
     help,
     docs,
@@ -25,6 +29,8 @@
     title: string;
     /** The list this page belongs to. */
     back?: { href: string; label: string };
+    /** The steps above this page, the outermost first; the title is the last one. */
+    crumbs?: readonly { href: string; label: string }[];
     /** One line of at most 90 characters that says what is here, never a rule. */
     lead?: string;
     help?: string | Snippet;
@@ -38,9 +44,16 @@
     /** What the row of tabs is, for a screen reader. */
     tabsLabel?: string;
   } = $props();
+
+  let row: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (row) showCurrent(row);
+  });
 </script>
 
-{#if back}
+{#if crumbs}
+  <Crumbs steps={crumbs} current={title} />
+{:else if back}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves it -->
   <a class="k-up" href={back.href}>
     <svg class="i sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
@@ -58,4 +71,4 @@
   </div>
   {#if actions}<div class="actions">{@render actions()}</div>{/if}
 </div>
-{#if tabs}<nav class="k-tabs k-page-tabs" aria-label={tabsLabel}>{@render tabs()}</nav>{/if}
+{#if tabs}<nav class="k-tabs k-page-tabs" aria-label={tabsLabel} bind:this={row}>{@render tabs()}</nav>{/if}

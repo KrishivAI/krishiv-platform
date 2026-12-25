@@ -214,6 +214,12 @@ code {
   max-width: 24ch;
   font-weight: 600;
 }
+/* From 1280 px the side menu names the workspace. */
+@media (min-width: 1280px) {
+  .k-ws--menu {
+    display: none;
+  }
+}
 /* The Admin area's header: its title, cut when the organization's name is long, and the way back. */
 .k-area {
   padding: 0 8px;
@@ -340,7 +346,7 @@ code {
   margin: 0;
   padding: 0;
 }
-.k-nav a {
+.k-nav li a {
   position: relative;
   display: flex;
   align-items: center;
@@ -353,16 +359,16 @@ code {
   text-decoration: none;
   font-weight: 500;
 }
-.k-nav a:hover {
+.k-nav li a:hover {
   background: var(--surface-2);
   color: var(--text);
 }
-.k-nav a[aria-current="page"] {
+.k-nav li a[aria-current="page"] {
   background: var(--sel-bg);
   color: var(--text);
   font-weight: 600;
 }
-.k-nav a[aria-current="page"]::before {
+.k-nav li a[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: -8px;
@@ -383,6 +389,61 @@ code {
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
+}
+.k-nav li a .count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--sel-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+/* The workspace, over the entries. */
+.k-nav-ws {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin-bottom: var(--space-2);
+  padding: 0 10px;
+  font-weight: 600;
+}
+.k-nav-ws:has(.k-dd) {
+  padding: 0;
+}
+.k-nav-ws .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-nav-ws .k-dd {
+  width: 100%;
+}
+.k-nav-ws-btn {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 10px;
+}
+.k-nav-ws-btn .t + svg {
+  margin-left: auto;
+}
+.k-nav-ws .k-dd-menu {
+  position: fixed;
+  overflow-y: auto;
+}
+/* An entry of "+ New" that starts from what is open has the table sign at its end. */
+.k-top .k-dd:has(> .k-new) [role="menuitem"] .i {
+  margin-left: auto;
+}
+/* Its menu is over the page beside it. */
+.k-nav:has(.k-dd-menu) {
+  z-index: var(--z-pop);
 }
 .k-nav .k-nav-foot {
   margin-top: var(--space-6);
@@ -421,9 +482,30 @@ code {
     max-width: calc(1040px + 2 * var(--space-6));
   }
 }
+/* A list or an object page: as wide as the window, for more columns. Its text and a form in it stay narrow (above). */
+.k-page--wide {
+  max-width: none;
+}
 .k-page--full {
   max-width: none;
   padding: 0;
+}
+/* The thing itself, and beside it what it is connected to; one column where two do not fit. */
+.k-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 1280px) {
+  .k-cols {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+@media (min-width: 1600px) {
+  .k-cols {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
 }
 .k-crumbs {
   display: flex;
@@ -436,6 +518,27 @@ code {
 }
 .k-crumbs a {
   color: var(--muted);
+}
+.k-crumbs > * {
+  overflow-wrap: anywhere;
+}
+/* One row on a phone, scrolled sideways, so a deep path does not push the page down. */
+@media (max-width: 767px) {
+  .k-crumbs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .k-crumbs > * {
+    flex: none;
+  }
+  .k-crumbs a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 40px;
+    min-height: 44px;
+  }
 }
 /* The separator between crumbs is drawn here, so pages write only the links and the current page. The
    alternative text after the slash is empty: a screen reader reads the crumbs, not the slashes. */
@@ -492,6 +595,33 @@ code {
 .k-page-tabs {
   margin-bottom: var(--space-6);
 }
+/* An object's key facts: one strip that takes as many columns as fit; two on a phone. */
+.k-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, max-content));
+  gap: var(--space-3) var(--space-8);
+  margin: 0 0 var(--space-6);
+}
+.k-facts > div {
+  min-width: 0;
+}
+.k-facts dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.k-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .k-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+  }
+}
 .k-page-head .actions {
   margin-left: auto;
   display: flex;
@@ -510,17 +640,41 @@ code {
   .k-nav {
     padding: var(--space-3) 8px;
   }
-  .k-nav a {
+  .k-nav li a {
     justify-content: center;
     padding: 0;
     height: 40px;
   }
-  .k-nav a .t,
-  .k-nav .grp,
+  .k-nav li a .t,
+  .k-nav .grp span,
+  .k-nav-ws--one,
+  .k-nav-ws .t,
+  .k-nav-ws-btn .t + svg,
   .k-nav .k-nav-foot {
     display: none;
   }
-  .k-nav a[aria-current="page"]::before {
+  .k-nav-ws-btn {
+    justify-content: center;
+    padding: 0;
+    height: 40px;
+  }
+  /* The rail has no headings: a line parts the groups. */
+  .k-nav .grp {
+    height: 1px;
+    margin: var(--space-3) 10px;
+    padding: 0;
+    background: var(--border);
+  }
+  .k-nav li a .count {
+    position: absolute;
+    top: 0;
+    right: 0;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .k-nav li a[aria-current="page"]::before {
     left: -8px;
   }
   .k-search {
@@ -613,18 +767,53 @@ code {
     box-shadow: var(--shadow-pop);
     padding-top: var(--space-4);
   }
-  .k-nav a {
+  .k-nav li a {
     justify-content: flex-start;
     padding: 0 12px;
     height: 44px;
   }
-  .k-nav a .t,
-  .k-nav .grp,
+  .k-nav li a .t,
+  .k-nav .grp span,
+  .k-nav-ws .t,
+  .k-nav-ws-btn .t + svg {
+    display: inline;
+  }
+  .k-nav-ws--one {
+    display: flex;
+  }
   .k-nav .k-nav-foot {
     display: revert;
   }
-  .k-nav a .t {
-    display: inline;
+  .k-nav-ws-btn {
+    justify-content: flex-start;
+    padding: 0 12px;
+    height: 44px;
+  }
+  .k-nav .grp {
+    height: auto;
+    margin: var(--space-2) 0 4px;
+    padding: 0 12px;
+    background: none;
+  }
+  .k-nav li a .count {
+    position: static;
+    min-width: 20px;
+    padding: 0 6px;
+    font-size: 12px;
+    line-height: 20px;
+  }
+  /* "+ New" opens from the bottom, where a thumb is. */
+  .k-top .k-dd:has(> .k-new) .k-dd-menu {
+    position: fixed;
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 80vh;
+    overflow-y: auto;
+    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+  }
+  .k-top .k-dd:has(> .k-new) [role="menuitem"] {
+    height: 44px;
   }
   .k-app[data-nav="open"] .k-nav {
     transform: none;
@@ -1089,6 +1278,10 @@ code {
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
+}
+/* The pages of an entry are links to find, so on a narrow screen they take a second line, not a hidden scroll. */
+.k-page-tabs {
+  flex-wrap: wrap;
 }
 .k-tab {
   position: relative;

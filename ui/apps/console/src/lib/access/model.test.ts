@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
+import { accessTab } from "#lib/access/tabs.ts";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
 import {
-  accessTab,
   addable,
   chainText,
   kindWord,

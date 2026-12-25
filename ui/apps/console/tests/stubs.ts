@@ -214,7 +214,14 @@ export const BACKUPS = [
   backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
 ];
 
-/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+/** A person who may decide on requests: the Access page has them as its last tab. */
+export const APPROVALS_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] },
+  },
+};
+
+/** Activity has its Health tab in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
     json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },

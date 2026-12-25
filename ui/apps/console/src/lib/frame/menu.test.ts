@@ -9,7 +9,11 @@ import {
   currentEntry,
   NEW_MENU,
   NEW_PAGES,
+  flatPages,
   keyRootOf,
+  newPath,
+  shownMenu,
+  takenBy,
   WORKSPACE_MENU,
   WORKSPACE_PAGES,
   withPages,
@@ -19,17 +23,30 @@ import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
-    const ids = allowed(WORKSPACE_MENU, ["audit", "home", "sql", "unknown-entry"], (e) => e.id).map((e) => e.id);
+    const ids = shownMenu(["audit", "home", "sql", "unknown-entry"]).map((e) => e.id);
     expect(ids).toEqual(["home", "sql", "audit"]);
   });
   it("shows nothing before the report arrives", () => {
-    expect(allowed(WORKSPACE_MENU, undefined, (e) => e.id)).toEqual([]);
+    expect(shownMenu([])).toEqual([]);
+    expect(allowed(NEW_MENU, undefined, (e) => e.create)).toEqual([]);
+  });
+  it("opens an entry of several pages on the first one the person may see, and leaves it out without any", () => {
+    const activity = (ids: string[]) => shownMenu(ids).find((e) => e.id === "activity");
+    expect(activity(["queries", "alerts"])?.path).toBe("/queries");
+    expect(activity(["monitoring", "alerts"])?.path).toBe("/alerts");
+    expect(activity(["monitoring", "alerts"])?.pages?.map((p) => p.id)).toEqual(["alerts", "monitoring"]);
+    expect(activity(["home"])).toBeUndefined();
+    expect(shownMenu(["approvals"]).map((e) => [e.id, e.path])).toEqual([["access", "/approvals"]]);
   });
   it("marks the entry a path is under", () => {
     const base = workspaceBase("acme");
     expect(currentEntry("/w/acme", base, WORKSPACE_MENU)).toBe("home");
     expect(currentEntry("/w/acme/", base, WORKSPACE_MENU)).toBe("home");
     expect(currentEntry("/w/acme/sql/f1", base, WORKSPACE_MENU)).toBe("sql");
+    for (const page of ["queries/q1", "alerts/new", "monitoring"])
+      expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
+    expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("access");
+    expect(currentEntry("/w/acme/projects", base, WORKSPACE_MENU)).toBe("jobs");
     expect(currentEntry("/w/acme/sqlx", base, WORKSPACE_MENU)).toBeUndefined();
     expect(currentEntry("/w/other/sql", base, WORKSPACE_MENU)).toBeUndefined();
     expect(currentEntry("/w/acmeco/sql", base, WORKSPACE_MENU)).toBeUndefined();
@@ -48,32 +65,26 @@ describe("entries without a page in this build", () => {
   );
 
   it("are hidden even when the capability report names them", () => {
-    const all = WORKSPACE_MENU.map((e) => e.id);
-    const shown = withPages(
-      allowed(WORKSPACE_MENU, all, (e) => e.id),
-      WORKSPACE_PAGES,
-      (e) => e.id,
-    ).map((e) => e.id);
-    expect(shown).toEqual([
+    const all = flatPages(WORKSPACE_MENU).map((e) => e.id);
+    expect(shownMenu(all).map((e) => e.id)).toEqual([
       "home",
       "catalog",
       "sql",
       "dashboards",
-      "alerts",
+      "activity",
       "computes",
-      "queries",
-      "monitoring",
       "access",
-      "approvals",
-      "audit",
       "usage",
+      "audit",
       "settings",
     ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
-      "/computes/new",
+      "/dashboards?new=dashboard",
       "/catalog/__connect",
+      "/alerts/new",
+      "/computes/new",
     ]);
     // Its page exists; the entry waits until the server loads a file into a table.
     expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
@@ -84,12 +95,30 @@ describe("entries without a page in this build", () => {
   const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
-    for (const e of WORKSPACE_MENU) {
+    for (const e of flatPages(WORKSPACE_MENU)) {
       const page = e.path === "" || pages.has(e.path.slice(1));
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
     expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
     expect(NEW_PAGES.has("job")).toBe(false);
+  });
+});
+
+describe("+ New from an open object", () => {
+  const entry = (create: string) => {
+    const e = NEW_MENU.find((e) => e.create === create);
+    if (!e) throw new Error(create);
+    return e;
+  };
+  it("hands the schema to the page that takes it, encoded", () => {
+    const into = "main.`sales & co`";
+    expect(takenBy(entry("table"), { into })).toBe(into);
+    expect(newPath(entry("table"), { into })).toBe(`/catalog/__new-table?into=${encodeURIComponent(into)}`);
+  });
+  it("leaves the address alone when nothing is open, or the page takes nothing", () => {
+    expect(newPath(entry("table"), {})).toBe("/catalog/__new-table");
+    expect(newPath(entry("compute"), { into: "main.sales" })).toBe("/computes/new");
+    expect(takenBy(entry("compute"), { into: "main.sales" })).toBeUndefined();
   });
 });
 

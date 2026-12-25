@@ -1,11 +1,7 @@
 {
   "title": "Access",
-  "lead": "Who is in {ws}, and what they may do.",
-  "help": "Only workspace admins see this page. No rule denies anything: access is what is granted.",
-  "tabsLabel": "Access views",
-  "tabPeople": "People",
-  "tabGroups": "Groups",
-  "tabReach": "Who can reach what",
+  "intro": "Who is in {ws} and what they may do.",
+  "rules": "Access is what is granted: no rule takes it away. Only workspace admins see who is here and who can reach what.",
   "addPeople": "Add people",
   "addLabel": "Person, team or service principal",
   "addChoose": "Choose…",

@@ -7,12 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("access", { "en-XA": () => import("./access.en-XA.json") });
 
 export const title = (): string => msg("access", "title", "Access");
-export const lead = (values: { ws: string | number }): string => msg("access", "lead", "Who is in {ws}, and what they may do.", values);
-export const help = (): string => msg("access", "help", "Only workspace admins see this page. No rule denies anything: access is what is granted.");
-export const tabsLabel = (): string => msg("access", "tabsLabel", "Access views");
-export const tabPeople = (): string => msg("access", "tabPeople", "People");
-export const tabGroups = (): string => msg("access", "tabGroups", "Groups");
-export const tabReach = (): string => msg("access", "tabReach", "Who can reach what");
+export const intro = (values: { ws: string | number }): string => msg("access", "intro", "Who is in {ws} and what they may do.", values);
+export const rules = (): string => msg("access", "rules", "Access is what is granted: no rule takes it away. Only workspace admins see who is here and who can reach what.");
 export const addPeople = (): string => msg("access", "addPeople", "Add people");
 export const addLabel = (): string => msg("access", "addLabel", "Person, team or service principal");
 export const addChoose = (): string => msg("access", "addChoose", "Choose…");

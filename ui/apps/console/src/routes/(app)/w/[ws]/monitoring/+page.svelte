@@ -11,6 +11,7 @@
   import PartPanel from "#lib/health/Part.svelte";
   import { clock, overallText, stateView } from "#lib/health/model.ts";
   import { healthQuery } from "#lib/health/queries.ts";
+  import AreaHead from "#lib/frame/AreaHead.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -29,12 +30,7 @@
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro({ ws })}</p>
-    </div>
-  </div>
+  <AreaHead {ws} entry="activity" current="monitoring" title={m.title()} lead={m.intro({ ws })} help={m.rules()} />
 
   {#if data}
     <div class="hl-overall" role="status">
