@@ -43,7 +43,7 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
-  // Loaded when shown, to keep the page under its size budget.
+  // Loaded apart, to keep the page under its size budget. Credentials load with the page, whichever tab is open.
   const credentials = () => import("#lib/agents/Credentials.svelte");
   const ownerField = () => import("#lib/agents/OwnerField.svelte");
 

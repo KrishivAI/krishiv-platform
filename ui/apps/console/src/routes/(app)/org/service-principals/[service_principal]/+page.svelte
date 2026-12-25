@@ -54,6 +54,7 @@
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
+  const trustRules = () => import("#lib/trustrules/TrustRules.svelte");
   const access = () => import("#lib/serviceprincipals/Access.svelte");
 
   let done = $state("");
@@ -347,13 +348,11 @@
 
     <!-- Both tabs stay on the page: a secret or a rule's setup that was just made is still there on the way back. -->
     <div hidden={tab !== "trust-rules"}>
-      {#await import("#lib/trustrules/TrustRules.svelte")}
-        <Loading lines={3} />
-      {:then { default: TrustRules }}
-        {#key s.id}<TrustRules servicePrincipal={s} />{/key}
-      {:catch error}
-        <ErrorState {error} />
-      {/await}
+      <Lazy load={trustRules} loading={Loading}>
+        {#snippet children(TrustRules)}
+          {#key s.id}<TrustRules servicePrincipal={s} />{/key}
+        {/snippet}
+      </Lazy>
     </div>
 
     {#if tab === "access"}

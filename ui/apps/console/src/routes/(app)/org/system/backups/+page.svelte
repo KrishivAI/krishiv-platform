@@ -125,9 +125,11 @@
             <BackupCommand command={SET_UP_COMMAND} label={m.copySetUp()} />
           {:else}
             <Lazy load={table} loading={Loading}>
-              {#snippet children(List)}<List {backups} />{/snippet}
+              {#snippet children(List)}
+                <List {backups} />
+                <More {list} label={m.more()} />
+              {/snippet}
             </Lazy>
-            <More {list} label={m.more()} />
           {/if}
         </section>
       {/if}
