@@ -32,6 +32,12 @@ use super::{
 
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[
+    (
+        "/api/v1/w/{ws}/table-loads/{operation}/preview",
+        Class::NotInSuite(
+            "computes' `a_previews_rows_are_kept_for_its_person_only`: this suite does not mount computes yet",
+        ),
+    ),
     ("/api/v1/w/{ws}/volumes/{vol}/files", Class::VolumeFiles),
     (
         "/api/v1/w/{ws}/volumes/{vol}/files/{path}",

@@ -3636,7 +3636,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** Reads a volume's file for a preview, or loads it into a table. */
     post: operations["load_table"];
     delete?: never;
     options?: never;
@@ -3651,7 +3651,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** A page of a preview's rows, for the person who asked for it. */
     get: operations["get_table_load_preview"];
     put?: never;
     post?: never;
@@ -9023,7 +9023,7 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
-    /** @description How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** @description How the file is read. */
     TableLoadFormat:
       | {
           /** @enum {string} */

@@ -130,7 +130,7 @@ pub(super) fn auth_api(
 }
 
 /// The public router over `table`, with its checks and records, and the frame's, identity's, access', tenancy's and
-/// computes' routes.
+/// computes' routes. Also gives the access check, for the routes mounted later.
 pub(super) fn api_routes(
     table: RouteTable,
     auth: &AuthApi,
@@ -139,7 +139,7 @@ pub(super) fn api_routes(
     limits: RequestLimits,
     events: Option<Arc<Events>>,
     ext: &Extensions,
-) -> Result<ApiRouter<PublicState>, ServeError> {
+) -> Result<(ApiRouter<PublicState>, Arc<dyn AccessCheck>), ServeError> {
     // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
     let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(store));
     let router = ApiRouter::new(table, Listener::Public)
@@ -161,11 +161,12 @@ pub(super) fn api_routes(
         .events(events);
     let router = frame_routes(router, store, limits)?;
     let router = identity_routes(router)?;
-    let router = access_routes(router, store, access)?;
+    let router = access_routes(router, store, Arc::clone(&access))?;
     let router = ext.tenancy.mount(router, store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    Ok(krishiv_platform_computes::compute_api::mount(router)?)
+    let router = krishiv_platform_computes::compute_api::mount(router)?;
+    Ok((router, access))
 }
 
 /// Mounts the jobs', their runs' and the projects' routes; the run logs are also the job loops'.
