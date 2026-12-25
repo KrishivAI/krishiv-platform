@@ -1,3 +1,6 @@
 - Changed: the console's Activity page holds a workspace's runs, queries, alerts and monitoring in tabs. The old addresses open the matching tab.
 - Changed: the Usage and Budgets pages show their list first, with help behind a small "i"; usage by day is a bar chart.
 - Changed: the alert form asks for the condition first and keeps the rarely used settings under **More options**.
+- Changed: what waits on the Approvals page is approved or rejected in its row, in a dialog that shows the exact arguments.
+- Changed: audit records are a table, and the address keeps the open record.
+- Added: the workspace capability report names who may create a budget (`budget` under `verbs`).

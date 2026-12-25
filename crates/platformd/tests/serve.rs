@@ -839,8 +839,8 @@ async fn request_limits_hold_through_serve() -> TestResult {
     running.stop().await
 }
 
-/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
-/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+/// Over serve, the capabilities report says who may create dashboards, alerts and budgets: the workspace's admin may,
+/// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
 #[tokio::test]
 async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
     let db = TestDb::new().await?;
