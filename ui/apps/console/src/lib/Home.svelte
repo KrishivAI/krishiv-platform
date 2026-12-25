@@ -130,7 +130,8 @@
   <div class="step">
     <h3>{m.homeLaptop()}</h3>
     <p>{m.homeLaptopBody()}</p>
-    <pre class="k-code">krishiv login</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="k-code" tabindex="0" role="region" aria-label={m.homeLaptop()}>krishiv login</pre>
   </div>
   <div class="step">
     <h3>
@@ -138,7 +139,11 @@
       {#if stepDone(home.data, "mcp_connected")}{@render done()}{/if}
     </h3>
     <p>{m.homeAgentBody()}</p>
-    <pre class="k-code">{new URL(consolePath(`/w/${encodeURIComponent(ws)}/mcp`), location.origin).href}</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="k-code" tabindex="0" role="region" aria-label={m.homeAgent()}>{new URL(
+        consolePath(`/w/${encodeURIComponent(ws)}/mcp`),
+        location.origin,
+      ).href}</pre>
   </div>
 </section>
 

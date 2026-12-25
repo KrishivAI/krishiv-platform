@@ -8,6 +8,7 @@ import { expect, test } from "@playwright/test";
 import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { AUTH_METHODS, INVITATION, stubApi } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const IDP = "https://idp.example.test/authorize?state=inv";
 const NO_PASSWORD = { ...AUTH_METHODS, password: false };
@@ -16,11 +17,34 @@ test("says who invited, to which organization and until when", async ({ page }) 
   await stubApi(page);
   await page.goto("/invite/c0de");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You were added to Acme");
-  await expect(
-    page.getByText("Dana Ito added m***@example.com. This invitation expires on Dec 1, 2026."),
-  ).toBeVisible();
+  await expect(page.getByText("Dana Ito invited you. This invitation expires on Dec 1, 2026.")).toBeVisible();
   await expect(page.getByLabel("Email")).toHaveValue("m***@example.com");
   await expect(page.getByLabel("Email")).toHaveAttribute("readonly", "");
+});
+
+test("a reset of someone's sign-in is worded as a reset, never as an addition", async ({ page }) => {
+  await stubApi(page);
+  await page.route("**/api/v1/auth/invitations/c0de", (r) => r.fulfill({ json: { ...INVITATION, purpose: "reset" } }));
+  await page.goto("/invite/c0de");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up your sign-in again");
+  await expect(
+    page.getByText(/^Dana Ito reset your sign-in to Acme\. .* This link works once, until Dec 1, 2026\.$/),
+  ).toBeVisible();
+  await expect(page.getByText(/You were added|invited you/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Set password and continue" })).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("an email that already has an account says so, and to sign in instead", async ({ page }) => {
+  await stubApi(page);
+  await page.route("**/api/v1/auth/invitations/c0de:accept", (r) =>
+    r.fulfill({ status: 409, json: ERROR("conflict") }),
+  );
+  await page.goto("/invite/c0de");
+  await page.getByLabel("New password").fill("a long enough password");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  await expect(page.getByRole("alert")).toContainText("An account with this email already exists. Sign in instead.");
+  await fitsEverywhere(page, page.getByRole("main"));
 });
 
 test("a short password is refused before any call", async ({ page }) => {
@@ -164,7 +188,7 @@ test("passkey only: a step that timed out comes back to the invitation, which ac
   await page.getByRole("button", { name: "Accept and add a passkey" }).click();
   await page.getByRole("button", { name: "Add passkey" }).click();
   await expect(page.getByRole("status").locator("p")).toHaveText(
-    "The time to add a passkey ran out. Accept again to continue.",
+    "Adding a passkey was not finished. Accept again to continue.",
   );
   await expect(page).toHaveURL(/\/invite\/c0de$/);
   const again = await bodyOf(page, "/api/v1/auth/invitations/c0de:accept", () =>
