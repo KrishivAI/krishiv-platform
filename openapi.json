@@ -9912,6 +9912,20 @@
         "type": "string",
         "x-krishiv-open": true
       },
+      "OneTimeCode": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "Six digits, or a recovery code (each works once)."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
       "OneUseCode": {
         "description": "A one-use code shown once to the admin: an invitation or a reset.",
         "properties": {
@@ -14661,6 +14675,48 @@
         "description": "What a token may do: a cap on its holder's grants, never wider.",
         "x-krishiv-open": true
       },
+      "TotpConfirm": {
+        "additionalProperties": false,
+        "description": "`…/totp:finish`: one code from the app.",
+        "properties": {
+          "challenge_id": {
+            "description": "The enrolment's id from its `:begin`.",
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "Six digits."
+          }
+        },
+        "required": [
+          "challenge_id",
+          "code"
+        ],
+        "type": "object"
+      },
+      "TotpEnrolment": {
+        "description": "A one-time code app being enrolled: the secret is shown once.",
+        "properties": {
+          "challenge_id": {
+            "description": "Names this enrolment in its `:finish`.",
+            "type": "string"
+          },
+          "secret": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The shared secret, base 32."
+          },
+          "uri": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The `otpauth://` address for a QR code."
+          }
+        },
+        "required": [
+          "challenge_id",
+          "secret",
+          "uri"
+        ],
+        "type": "object"
+      },
       "TransferAgent": {
         "additionalProperties": false,
         "description": "`POST /org/agents/{agent}:transfer`.",
@@ -17190,6 +17246,62 @@
         "summary": "Redeems an approved device code or a browser flow's code for the CLI's token, or exchanges a service principal's outside token (RFC 8693) for a short `kxat_` token under one of its trust rules; a device code not redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or `KRISHIV_UNSUPPORTED_GRANT_TYPE`; an exchange not accepted answers `400` `invalid_request` with `KRISHIV_INVALID_SUBJECT_TOKEN` (one answer for every reason), `KRISHIV_INVALID_SCOPE` for a scope wider than the rule's, and `503` when the issuer's keys could not be fetched and no other rule matched."
       }
     },
+    "/api/v1/auth/totp": {
+      "post": {
+        "operationId": "sign_in_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OneTimeCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignIn"
+                }
+              }
+            },
+            "description": "Where the sign-in stands.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The second step by a one-time code or a recovery code; answers `signed_in`."
+      }
+    },
     "/api/v1/limits": {
       "get": {
         "operationId": "get_limits",
@@ -17920,6 +18032,162 @@
           }
         },
         "summary": "Makes ten new recovery codes and ends the old ones; the codes are shown once. A console session only: a token is `403 session_required`. Without a passkey or one-time code it is `409 no_second_step`.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/credentials/totp:begin": {
+      "post": {
+        "operationId": "add_totp_begin",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrolment"
+                }
+              }
+            },
+            "description": "The secret.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts enrolling a one-time code app: its secret, shown once.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/credentials/totp:finish": {
+      "post": {
+        "operationId": "add_totp_finish",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrolled"
+                }
+              }
+            },
+            "description": "Enrolled.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Confirms the app with one code; a restricted session becomes full.",
         "x-krishiv-needs": {
           "resource_kind": "principal",
           "verb": "use"
@@ -22482,6 +22750,88 @@
           }
         },
         "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}:reset-second-step": {
+      "post": {
+        "operationId": "reset_person_second_step",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneUseCode"
+                }
+              }
+            },
+            "description": "The reset code.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
