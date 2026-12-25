@@ -867,7 +867,7 @@ async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() ->
         let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
         assert_eq!(status, 200, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body)?;
-        for kind in ["dashboard", "alert"] {
+        for kind in ["dashboard", "alert", "budget"] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
     }
