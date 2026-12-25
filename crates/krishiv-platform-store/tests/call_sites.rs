@@ -10,6 +10,17 @@ use std::path::{Path, PathBuf};
 
 /// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
 const ALLOWED: &[(&str, &str)] = &[
+    // The backup: the schedule's one fixed query with `FOR UPDATE` after it; the health part's fixed text with the
+    // crate's constants in it; and the row count of each table, whose name the server itself quoted.
+    ("crates/platformd/src/backup/routes.rs", "AssertSqlSafe"),
+    ("crates/platformd/src/backup/health.rs", "AssertSqlSafe"),
+    ("crates/platformd/src/backup/dump.rs", "AssertSqlSafe"),
+    // `platformd doctor` reads `schema_compat`, the one row that belongs to no organization, in a transaction
+    // it rolls back (CLI-n).
+    (
+        "crates/krishiv-platform-store/src/doctor.rs",
+        ".cross_organization()",
+    ),
     // The housekeeping loop crosses organizations by design (TN1-4): its claims, fenced steps and
     // registration run as the cross-organization role.
     (
@@ -22,6 +33,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".cross_organization()",
     ),
+    // At the start, the table loads a stopped process left open are found in every organization; each is then ended in
+    // its own workspace.
+    (
+        "crates/krishiv-platform-catalog/src/table_loads/recover.rs",
+        ".cross_organization()",
+    ),
     (
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".position()",
@@ -30,6 +47,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // a `$n` placeholder bound by `Sql::fetch`, never text in the statement (AU-T3, audit section 12).
     (
         "crates/krishiv-platform-records/src/queries.rs",
+        "AssertSqlSafe",
+    ),
+    // The pipeline reads are built from fixed column lists and fixed fragments per filter; every value the caller
+    // gives is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-pipelines/src/pipelines.rs",
         "AssertSqlSafe",
     ),
     // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
@@ -183,6 +206,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/serve/events.rs",
         ".cross_organization()",
     ),
+    // `platformd purge held | release` counts the dropped tables and volumes of the whole install that the safety stop
+    // holds, and writes the install-wide setting that releases them; it changes no tenant row.
+    (
+        "crates/platformd/src/purge_release.rs",
+        ".cross_organization()",
+    ),
     // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
@@ -209,6 +238,13 @@ const ALLOWED: &[(&str, &str)] = &[
     // due claims with no holder set and claims and writes each compute under that compute's settings.
     (
         "crates/krishiv-platform-computes/src/claims.rs",
+        ".cross_organization()",
+    ),
+    // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
+    // organization, with no holder set: ids, states and the compute's name. It frees a member's user and writes the
+    // event under that compute's settings.
+    (
+        "crates/krishiv-platform-computes/src/orphans.rs",
         ".cross_organization()",
     ),
     // The sample sweep at start (AO1-5) lists the installs a stopped `platformd` left `installing` in every
@@ -436,6 +472,15 @@ fn cross_organization_entry_points_and_unchecked_sql_are_listed() -> Result<(), 
 /// The files outside the store crate that may build connection options, each with the one pattern it may use, as
 /// [`ALLOWED`] lists them: `::connect(` also matches a `TcpStream::connect(`.
 const ALLOWED_CONNECT: &[(&str, &str)] = &[
+    // The backup worker is a program of its own beside `platformd serve`: it holds one connection as the
+    // cross-organization role (`db.rs`), and `dump.rs` one as the backup role for the snapshot `pg_dump` reads.
+    // `init.rs` and `worker.rs` call `Ledger::connect` of `db.rs`.
+    ("crates/platformd/src/backup/db.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/dump.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/init.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/init.rs", "::connect("),
+    ("crates/platformd/src/backup/worker.rs", "PgConnectOptions"),
+    ("crates/platformd/src/backup/worker.rs", "::connect("),
     // `platformd serve`'s composition root parses the four database URL files into the `StoreConfig` it hands the
     // store (API1-5); it opens no connection and holds no pool.
     ("crates/platformd/src/serve.rs", "PgConnectOptions"),
@@ -460,6 +505,10 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // compute member (RT-T1).
     ("crates/krishiv-router/src/stream.rs", "::connect("),
     ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The router's TLS client to `platformd`'s program listener (`TcpStream::connect`), and that listener's test
+    // clients; no database (KB1-d3).
+    ("crates/krishiv-router/src/tls.rs", "::connect("),
+    ("crates/platformd/src/programs_tls/tests.rs", "::connect("),
     // The sandbox agent's `dial` sees which TCP ports answer, no database: the check that the machine's firewall
     // closes them to sandboxes (NB1-4).
     ("crates/krishiv-sandboxd/src/dial.rs", "::connect("),
@@ -496,6 +545,12 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // The sandbox manager's control channel to an agent: a Unix socket or TCP with TLS; no database (NB1-4).
     (
         "crates/krishiv-platform-sandboxes/src/agents.rs",
+        "::connect(",
+    ),
+    // The socket to a workspace's external PostgreSQL server (`TcpStream::connect` to an address `egress` checked),
+    // not the platform's database (CR2-2).
+    (
+        "crates/krishiv-platform-external-postgres/src/egress.rs",
         "::connect(",
     ),
 ];
@@ -567,10 +622,21 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         // It may read any path its member may, so nobody but the load itself may ask for one.
         "SessionMode::Load",
         &[
+            "crates/krishiv-platform-computes/src/statement_api/load.rs",
+            // The rows of a preview, read back by the person who asked for it.
+            "crates/krishiv-platform-computes/src/statement_api/read.rs",
             "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
             // The mode of a load's row, which never takes a statement's session, nor a statement's row a load's.
             "crates/krishiv-platform-computes/src/statements.rs",
             "crates/krishiv-platform-engine-client/src/client.rs",
+        ],
+    ),
+    (
+        // The one way from a load route to the statements that run a load.
+        "run_load(",
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/load.rs",
+            "crates/platformd/src/table_loads.rs",
         ],
     ),
     // A mode named without its type would pass the lines above.

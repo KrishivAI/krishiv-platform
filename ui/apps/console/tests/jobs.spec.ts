@@ -245,7 +245,7 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
     },
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_213:cancel": { json: { ...running, state: "cancelling" } },
   });
-  await expect(page.locator(".jb-task-err")).toHaveCount(0);
+  await expect(page.locator(".jb-detail-err")).toHaveCount(0);
   await expect(page.locator(".k-facts")).toContainText("1 min 0 s");
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cancel asked" })).toBeVisible();
@@ -1043,6 +1043,6 @@ test("when a run ends, its attempts are read once more, every page of them", asy
   pages = true;
   overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
   await page.clock.runFor(10_000);
-  await expect(page.locator(".jb-task-err")).toBeVisible();
+  await expect(page.locator(".jb-detail-err")).toBeVisible();
   await expect(page.getByRole("region", { name: "Task extract" }).getByRole("listitem")).toHaveCount(2);
 });

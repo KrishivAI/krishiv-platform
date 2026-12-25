@@ -32,6 +32,7 @@ pub mod home;
 pub mod local;
 pub mod member;
 pub mod operations;
+pub mod orphans;
 pub mod pass;
 pub mod policy;
 pub mod quota;

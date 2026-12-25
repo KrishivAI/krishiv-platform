@@ -158,7 +158,7 @@ impl Fixture {
 }
 
 /// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog with a policy, a
-/// certification, and a table when `table` is true.
+/// certification, the workspace's cleanup settings, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -224,6 +224,14 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .execute(&mut *tx)
     .await?;
     sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), 30)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
          SELECT $1, $2, gen_random_uuid(), id, 'mask', 'NULL', $3 FROM tags WHERE workspace_id = $2",
     )
@@ -239,6 +247,50 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(f.org)
     .bind(ws)
     .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    let (pipeline, version) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+         current_version_id, created_by) VALUES ($1, $2, $3, 'p', 'p', $4, $5, $6, $4)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(pipeline)
+    .bind(f.person)
+    .bind(format!("s3://b/{ws}/{pipeline}"))
+    .bind(version)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) \
+         VALUES ($1, $2, $3, $4, 1, '[]', 'api', $5)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(version)
+    .bind(pipeline)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
+         VALUES ($1, $2, sha256('x'), 'x', 1)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(f.org)
+    .bind(format!("s3://b/{ws}/{pipeline}"))
+    .bind(ws)
+    .bind(pipeline)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -282,6 +334,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     f.run(&job).await?;
     for table in [
         "saved_queries",
+        "maintenance_policies",
         "certifications",
         "tag_assignments",
         "tag_policies",
@@ -289,10 +342,15 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "objects",
         "schemas",
         "catalogs",
+        "pipelines",
+        "pipeline_versions",
+        "pipeline_files",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
     }
+    // Of the organization's two claims, the purged workspace's is gone.
+    assert_eq!(f.count(young, "pipeline_storage_claims").await?, 1);
     // The registry is read per organization: both entries stay.
     assert_eq!(f.count(due, "workspaces").await?, 2);
     assert!(said(&held).is_empty());
@@ -310,7 +368,7 @@ async fn an_object_with_files_stays_with_its_schema_and_catalog() -> TestResult 
     for table in ["objects", "schemas", "catalogs"] {
         assert_eq!(f.count(ws, table).await?, 1, "{table}");
     }
-    assert!(said(&held)[0].contains("folder purge"));
+    assert!(said(&held)[0].contains("deletes no files yet"));
     Ok(())
 }
 

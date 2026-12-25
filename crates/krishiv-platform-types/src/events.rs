@@ -143,6 +143,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/setup/{code}",
     "/w/{ws}",
     "/w/{ws}/access",
+    "/w/{ws}/access/{principal}",
     "/w/{ws}/alerts",
     "/w/{ws}/alerts/new",
     "/w/{ws}/alerts/{alert}",

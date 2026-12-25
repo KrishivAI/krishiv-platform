@@ -3,7 +3,7 @@
 //! The removal of a deleted workspace's rows once its grace period has ended (`tenancy.md` section 6):
 //! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, a compute or sandbox that still runs, or a
 //! compute's hour of usage that is not final yet holds the whole workspace. An object with files stays, with its
-//! schema, its catalog and the rows that locate the files, until a folder purge exists, and so do the rows of
+//! schema, its catalog and the rows that locate the files, until this purge deletes files too, and so do the rows of
 //! [`WITH_FILES`]; every other row goes. Audit and usage records stay ([`KEPT`]), and so does the `workspaces`
 //! row, which their retention reads.
 
@@ -46,8 +46,10 @@ macro_rules! tables {
     };
 }
 
-/// The tables that locate no file, each before the tables it refers to.
-const ROWS: [(&str, &str); 78] = tables![
+/// The tables that locate no file, each before the tables it refers to. A pipeline takes its versions and its claim
+/// on its folder with it, so it goes before them. A managed folder lies under the workspace's own prefix, where a
+/// folder purge finds it without these rows; a folder the project file named elsewhere is the customer's and stays.
+const ROWS: [(&str, &str); 82] = tables![
     "notebook_presence",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
@@ -92,6 +94,9 @@ const ROWS: [(&str, &str); 78] = tables![
     "project_storage",
     "project_blobs",
     "projects",
+    "pipelines",
+    "pipeline_versions",
+    "pipeline_files",
     "query_diagnoses" whole,
     "query_diagnoses_due" whole,
     "query_diagnoses_first_pass" whole,
@@ -124,12 +129,13 @@ const ROWS: [(&str, &str); 78] = tables![
     "connections",
     "role_bindings",
     "workspace_members",
+    "maintenance_policies",
     "workspace_settings",
     "workspace_permission_versions",
 ];
 
 /// The catalog tree and what hangs on it, each before the tables it refers to: emptied when no object has files.
-const TREE: [(&str, &str); 22] = tables![
+const TREE: [(&str, &str); 24] = tables![
     "branch_tables",
     "branches",
     "commit_log",
@@ -137,6 +143,8 @@ const TREE: [(&str, &str); 22] = tables![
     "table_commit_stats",
     "table_scan_stats",
     "table_quality_state",
+    "maintenance_runs",
+    "table_loads" whole,
     "schema_byte_deltas",
     "object_versions",
     "file_write_handles",
@@ -167,7 +175,7 @@ pub const KEPT: [&str; 9] = [
     "system_exports",
 ];
 
-/// The tables whose rows name stored files and are in no object: left until a folder purge exists.
+/// The tables whose rows name stored files and are in no object: left until this purge deletes files too.
 pub const WITH_FILES: [&str; 1] = ["notebook_snapshots"];
 
 /// Each table the purge deletes from with its statement, in the order it does.
@@ -338,7 +346,7 @@ impl WorkspacePurge {
         .await?;
         if snapshots {
             (self.report)(&format!(
-                "workspace {workspace} of {org} keeps its notebook snapshots: there is no folder purge yet"
+                "workspace {workspace} of {org} keeps its notebook snapshots: this purge deletes no files yet"
             ));
         }
         if !files {
@@ -356,7 +364,7 @@ impl WorkspacePurge {
         .execute(&mut **tx)
         .await?;
         (self.report)(&format!(
-            "workspace {workspace} of {org} keeps its objects with files: there is no folder purge yet"
+            "workspace {workspace} of {org} keeps its objects with files: this purge deletes no files yet"
         ));
         Ok(false)
     }

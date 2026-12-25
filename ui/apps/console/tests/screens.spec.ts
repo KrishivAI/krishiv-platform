@@ -14,6 +14,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import { BUSY_HOME } from "./home-stubs";
+import { WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
   APPROVALS_OVERRIDES,
@@ -36,6 +37,7 @@ import {
   VOLUME_PAGE,
 } from "./stubs";
 import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -129,7 +131,13 @@ const PAGES: Screen[] = [
   },
   { name: "access-reach", path: "/w/acme/access?tab=reach", ready: "Access", at: NOW },
   { name: "access-person", path: "/w/acme/access/m-1?object=table/main.ops.readings", ready: "Asha Rao", at: NOW },
-  { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  {
+    name: "settings",
+    path: "/w/acme/settings",
+    ready: "Settings",
+    at: NOW,
+    reads: [WORKSPACE_MAINTENANCE_PATH],
+  },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
@@ -194,6 +202,14 @@ const PAGES: Screen[] = [
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
+    name: "catalog-table-health",
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "order",
+    at: NOW,
+    part: "table[aria-labelledby=h-reasons]",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
+  },
+  {
     name: "catalog-metric-view",
     path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
     ready: "sales_metrics",
@@ -220,7 +236,7 @@ const PAGES: Screen[] = [
   {
     name: "files-shared",
     path: "/w/acme/files/shared-with-me",
-    ready: "Shared with me",
+    ready: "Shared",
     at: NOW,
     overrides: SHARED_PAGE,
   },
@@ -244,7 +260,7 @@ const PAGES: Screen[] = [
     overrides: DROPPED_PAGE,
   },
   ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
     name: "catalog-connect",
