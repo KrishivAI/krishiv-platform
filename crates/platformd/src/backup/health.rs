@@ -17,9 +17,9 @@ use super::db::{KEYS_FINGERPRINT_KEY, KIT_AUTHORITY_KEY, WORKER_IS_THERE, WORKER
 use crate::system_health::report;
 
 const NAME: &str = "backup";
-const FIX_NOT_SET_UP: &str = "run `krishiv-host backup init` on the host";
-const FIX_NO_WORKER: &str = "start the backup worker on the host with `krishiv-host start`";
-const FIX_KIT: &str = "the install authority has changed since the backup kit was made: run `krishiv-host backup \
+const FIX_NOT_SET_UP: &str = "run `platformd backup init` on the host";
+const FIX_NO_WORKER: &str = "start `platformd backup-worker` on the host";
+const FIX_KIT: &str = "the install authority has changed since the backup kit was made: run `platformd backup \
                        kit` on the host and keep the new kit off the machine";
 const FIX_FAILED: &str = "the newest backup failed: the backup worker's log on the host says why";
 const FIX_OVERDUE: &str = "two scheduled backups were missed since the newest good one: the backup worker's log on \

@@ -113,6 +113,21 @@ organization and of the workspace `default`.
 **The old account stays, and 0.1 cannot remove it.** Someone who has its passkey can still sign in, without the
 password. If the passkey was stolen and not just lost, stop the install (`./krishiv stop`).
 
+## Backups
+
+**The compose install makes no backups yet, and this release has no command that restores one.** Keep copies of the
+Postgres database and of the install's folders by your own means.
+
+`platformd` has the parts for those who run it without the compose file: `platformd backup role-sql` prints the SQL of
+the database role, `platformd backup init` prints the worker's key (the first line) and the **kit** (the rest), and
+`platformd backup-worker` makes the backups. Only the kit opens a backup, so keep it, and keep it off the machine.
+`KRISHIV_BACKUP_KEY_FILE` names the file with the worker's key. `KRISHIV_BACKUP_STATE_DIR` names a folder that stays
+across restarts, that the worker can write and that the `platformd` service cannot.
+
+The role `krishiv_platform_backup` can read every organization's rows and write none. It is a member of Postgres's
+`pg_read_all_data`, which covers every database of the server and the password hashes of its roles, so do not put other
+data on the platform's Postgres server.
+
 ## Storage keys from AWS STS
 
 With `KRISHIV_OBJECT_STORE_KEY_MODE=sts` and the `aws` dialect, each upload or download URL is signed with a key cut

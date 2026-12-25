@@ -154,7 +154,8 @@ impl TestDb {
             position: role_options(&db_admin, Role::Position),
             housekeeping: role_options(&db_admin, Role::Housekeeping),
             app_max_connections: 4,
-            cross_org_max_connections: 2,
+            // The jobs loops hold two for their `LISTEN`s.
+            cross_org_max_connections: 4,
             acquire_timeout: std::time::Duration::from_secs(30),
         });
         Ok(Self {

@@ -293,6 +293,12 @@ ids! {
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
     ContextItemId => "ctx", "context item";
+    /// A connection to an external system.
+    ConnectionId => "con", "connection";
+    /// A storage credential: the cloud identity that reaches a customer's storage.
+    StorageCredentialId => "scr", "storage credential";
+    /// An external location: a folder of a customer's storage.
+    ExternalLocationId => "xlc", "external location";
     /// An organization's OIDC provider (the prefix is ours, SH1-1).
     OidcProviderId => "idp", "oidc provider";
     /// One grant row of a workspace or of the organization (the prefix is ours, SH1-1).
@@ -351,6 +357,8 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A backfill of a job.
+    BackfillId => "bf", "backfill";
     /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
     TagPolicyId => "tgp", "tag policy";
 }

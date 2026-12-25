@@ -603,7 +603,7 @@ async fn a_worker_without_an_installation_id_or_of_another_role_says_what_to_do(
         .await?;
     let refused = install.worker("exit 1")?.run(std::future::pending()).await;
     assert!(
-        matches!(&refused, Err(ServeError::Config(e)) if e.contains("krishiv-host backup init")),
+        matches!(&refused, Err(ServeError::Config(e)) if e.contains("platformd backup init")),
         "{refused:?}"
     );
     Ok(())

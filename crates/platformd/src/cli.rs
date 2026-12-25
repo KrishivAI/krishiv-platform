@@ -65,7 +65,7 @@ pub async fn run(ext: Extensions) -> ExitCode {
     }
 }
 
-/// `backup-worker` and the `backup` commands. `krishiv-host backup` runs all but the first.
+/// `backup-worker` and the `backup` commands.
 async fn backup(word: &str, rest: &[String]) -> ExitCode {
     let var = |name: &str| std::env::var(name).ok();
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();

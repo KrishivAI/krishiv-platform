@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! `platformd backup init` and `backup kit`: the keys of the install's backups and the kit that opens them.
 //!
-//! Neither writes a file. The two texts go to standard output and `krishiv-host` writes each to its own file: the
+//! Neither writes a file. The two texts go to standard output, for the caller to write each to its own file: the
 //! container has no folder for them, and the kit must not stay on a volume of the machine it is to outlive. What
 //! the database keeps is not secret: the installation's id and two fingerprints.
 
@@ -84,7 +84,7 @@ pub async fn init(
     }
     if !replace && host.ledger.any_complete().await.map_err(database)? {
         return Err(ServeError::Config(
-            "this install has backups, and new keys cannot open them: `krishiv-host backup init --replace` makes new keys for the backups from now on; keep the old kit for the old ones".to_owned(),
+            "this install has backups, and new keys cannot open them: `platformd backup init --replace` makes new keys for the backups from now on; keep the old kit for the old ones".to_owned(),
         ));
     }
     let id = host.ledger.installation_id().await.map_err(database)?;

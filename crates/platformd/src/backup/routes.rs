@@ -224,8 +224,7 @@ pub static LIST: RouteEntry = RouteEntry::new(
 .lists(&["requested_at", "id"])
 .doc(Doc {
     operation_id: "list_backups",
-    summary: "Self-hosted installs only: the backups of the install, newest first. Restoring one is a command on \
-              the host.",
+    summary: "Self-hosted installs only: the backups of the install, newest first.",
     request: None,
     answers: &[Answer::json(200, "The backups.", page_of::<Backup>)],
 });
@@ -745,7 +744,7 @@ fn no_keys() -> HttpError {
             "Backups are not set up on this install.",
         )
         .with_class(NOT_SET_UP_CLASS, None)
-        .with_hint("Run `krishiv-host backup init` on the host."),
+        .with_hint("Run `platformd backup init` on the host."),
     )
 }
 
@@ -754,8 +753,8 @@ fn no_worker() -> HttpError {
         ApiError::new(ErrorCode::Conflict, "The backup worker is not running.")
             .with_class(NOT_SET_UP_CLASS, None)
             .with_hint(
-                "Start it on the host with `krishiv-host start`. If backups were never set up there, run \
-                 `krishiv-host backup init` first.",
+                "Start `platformd backup-worker` on the host. If backups were never set up there, run \
+                 `platformd backup init` first.",
             ),
     )
 }

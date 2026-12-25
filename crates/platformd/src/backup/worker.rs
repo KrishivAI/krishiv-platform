@@ -53,10 +53,10 @@ const LIMIT: Duration = Duration::from_hours(24);
 const SWEEP: Duration = Duration::from_hours(6);
 /// What a worker says that has nothing to work with.
 pub(super) const NOT_SET_UP: &str =
-    "backups are not set up: run `krishiv-host backup init` on the host";
+    "backups are not set up: run `platformd backup init` on the host";
 /// Why a worker whose keys were replaced stops: the present kit would not open its backups.
 const OLD_KEYS: &str = "the worker's key file is not the one of the present kit: give the worker the key file the last \
-     `backup init` made, or run `krishiv-host backup init --replace` on the host";
+     `backup init` made, or run `platformd backup init --replace` on the host";
 
 /// What the worker works with. Its `Debug` shows no URL and no key.
 pub struct Worker {
