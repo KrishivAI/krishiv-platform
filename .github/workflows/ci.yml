@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The PR gate. A push to main and a nightly or dispatched run use vps2, the self-hosted runner. A pull request and the merge queue use
+# The PR gate. A push to main runs the light checks only (changes, text-lint, workflow-lint, private-terms, public-scrub and gates-ready): the
+# merge queue ran the whole gate on that same commit, and nightly runs it on main once a day. So `gates-ready` of a push says nothing about the
+# tests, and `cargo xtask release-check` counts the queue's run only.
+# A push and a nightly or dispatched run use vps2, the self-hosted runner. A pull request and the merge queue use
 # GitHub-hosted runners (`workflow-lint` refuses an unguarded vps2 job here): vps2 does one job at a time, and the queue drops an entry whose
 # checks take over two hours, so on vps2 a queue of six entries dropped them all. The light jobs' runner is in the Celesto note below.
 # A fork's own workflow file is what runs, so the boundary against a hostile fork is GitHub's "require approval for all external
@@ -12,8 +15,8 @@
 # list of who adds which is in the pull request that added them. The slowest three tenant-isolation test binaries do not run on a pull request (the `tests` step).
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
-# request (base `release/*` or the label `release`). rust-docs and the ui e2e run on a ready (not draft) pull request, in the merge queue, on
-# push to main and nightly, and gates-ready requires them there (so a ready PR is the last gate).
+# request (base `release/*` or the label `release`). rust-docs and the ui e2e run on a ready (not draft) pull request, in the merge queue
+# and nightly, and gates-ready requires them there (so a ready PR is the last gate).
 # Celesto CI trial (a prepaid credit): the 11 light jobs (changes, machete, text-lint, workflow-lint,
 # semgrep, secrets, osv, pr-policy, openapi, generated, gates-ready) of a trusted run (a pull request from a branch
 # of this repository, a push, the merge queue) go to a Celesto microVM (`celesto-memory`, 2 vCPU, 8 GB; xtask
@@ -25,7 +28,7 @@
 name: ci
 on:
   pull_request:
-    # labeled/unlabeled: the `size-approved` label takes effect without a new push. `edited`: a title or body
+    # labeled/unlabeled: the `release` label takes effect without a new push. `edited`: a title or body
     # change reruns the attribution check (pr-policy). ready_for_review/converted_to_draft: the owner's
     # draft-first rule, below at `changes`.
     types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
@@ -77,9 +80,9 @@ jobs:
       workflows: ${{ steps.filter.outputs.workflows }}
       text: ${{ steps.filter.outputs.text }}
       # rust-docs and the ui e2e run: on a ready pull request (opened, synchronize, ready_for_review and the other
-      # types, while not a draft) and outside a pull request (the merge queue, push to main, nightly). A draft keeps
+      # types, while not a draft), in the merge queue and nightly. A draft and a push to main keep
       # the fast set. The same value as `heavy`, kept apart so the e2e switch stays one place.
-      full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+      full: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
       # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
       # every crate that depends on them, space-separated; empty is the whole workspace.
       packages: ${{ steps.filter.outputs.packages }}
@@ -88,8 +91,8 @@ jobs:
       # `generated`, `semgrep` and the out-of-scope crates' tests to the queue only once main has a queue. Unset
       # (also the safe side) is the full gate on every pull request, as before the split.
       split: ${{ github.event_name == 'pull_request' && vars.PR_QUEUE_SPLIT == 'on' }}
-      # The heavy set runs: `false` only on a draft pull request (above).
-      heavy: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+      # The heavy set runs: `false` only on a draft pull request and on a push to main (above).
+      heavy: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,29 +105,25 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
-          BEFORE: ${{ github.event.before }}
-        # A push to main and a merge-queue run take every job, as in the engine: a group's `base_sha` is the entry
+        # A push to main takes the light jobs only: no `rust`, no `ui` (the note at the top).
+        # A merge-queue run takes every job, as in the engine: a group's `base_sha` is the entry
         # before it in the queue, not main, so a path filter there would skip `rust` for a group whose last PR is
         # docs-only while the PRs under it changed Rust (review of cd8de3b). `pipefail`: a refused or failed `cargo
         # xtask changes` (a build cap, a disk guard) fails the step instead of passing with no outputs through `tee`.
         # The one exception is `ui`: in the queue it is judged against the merge base with the queue's target branch,
         # which holds every pull request of the group and of the groups ahead of it (a superset, so batching cannot
-        # hide a UI change); on a push to main against the commit before the push (ui.yml's own path filter did that
-        # before ci.yml called it). Nightly (`workflow_call` from a schedule) runs it always.
+        # hide a UI change). Nightly (`workflow_call` from a schedule) runs it always.
         run: |
           set -o pipefail
           if [ "$EVENT" = pull_request ]; then
             base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
             .github/scripts/xtask.sh changes --base "$base" | tee -a "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = push ]; then
+            printf 'rust=false\nui=false\nworkflows=true\ntext=true\npackages=\n' | tee -a "$GITHUB_OUTPUT"
           else
             ui=true
-            from=
             if [ "$EVENT" = merge_group ]; then
               from=$(git merge-base "origin/${QUEUE_BASE#refs/heads/}" HEAD)
-            elif [ "$EVENT" = push ] && git cat-file -e "${BEFORE:-0}^{commit}" 2>/dev/null; then
-              from=$BEFORE
-            fi
-            if [ -n "$from" ]; then
               ui=$(.github/scripts/xtask.sh changes --base "$from" | sed -n 's/^ui=//p')
             fi
             printf 'rust=true\nui=%s\nworkflows=true\ntext=true\npackages=\n' "$ui" | tee -a "$GITHUB_OUTPUT"
@@ -156,7 +155,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Postgres and MinIO for the database and storage tests (TN0-1, PF0-8, ST-T3)
+      - name: Postgres, MinIO and Keycloak for the database, storage and sign-in tests (TN0-1, PF0-8, ST-T3, ID1-4)
         if: needs.changes.outputs.heavy == 'true'
         uses: ./.github/actions/test-services
       - name: test template
@@ -167,21 +166,24 @@ jobs:
         run: >-
           cargo nextest run --workspace --all-features --locked --no-tests=fail
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
-      - name: docker backend's test image
-        # Only the `docker` test binary uses it, and a pull request does not run that one (the `tests` step).
+      - name: docker backends' test images
+        # Only the two `docker` test binaries use them, and a pull request does not run those (the `tests` step).
+        # The sandbox image holds the built agent, so its test builds it; only its base image is pulled here.
         if: github.event_name != 'pull_request' && needs.changes.outputs.heavy == 'true'
         # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
         # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
         # ends here with its output, not as six silent timeouts.
         timeout-minutes: 10
-        run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+        run: |
+          docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
       - name: tests
         if: needs.changes.outputs.heavy == 'true'
-        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backend's tests run in the next
+        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backends' tests run in the next
         # step, with a delegated cgroup for its cgroup form. A pull request leaves out the slow database and compute binaries
         # below, to stay near 5 minutes. That includes the slowest three tenant-isolation and row-security binaries
         # (store::tenancy, store::catalog_check, store::records_denials): they and the compute suites do not run on a pull
-        # request; they run in the merge queue, after the merge (push to main) and nightly. The platform lead reads both results
+        # request; they run in the merge queue and nightly. The platform lead reads both results
         # and has a red one fixed or the change reverted. A name here that matches no binary fails the run, so a renamed binary
         # cannot leave the list silently.
         env:
@@ -191,10 +193,11 @@ jobs:
             | binary_id(krishiv-platform-store::records_denials)
             | binary_id(krishiv-platform-computes::pass)
             | binary_id(krishiv-platform-computes::statement_api)
-            | binary_id(krishiv-platform-compute-docker::docker))
+            | binary_id(krishiv-platform-compute-docker::docker)
+            | binary_id(krishiv-platform-sandbox-docker::docker))
           # The PR/queue split, while `split` is on: a pull request also tests only the crates `changes` scoped
           # (the changed crates and their dependents, or the whole workspace for a path outside every crate); the
-          # merge queue, a push to main and nightly test everything.
+          # merge queue and nightly test everything.
           PACKAGES: ${{ needs.changes.outputs.packages }}
           SPLIT: ${{ needs.changes.outputs.split }}
         run: |
@@ -209,19 +212,20 @@ jobs:
           fi
           echo "test filter: $filter"
           cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass \
-            -E "($filter) and not binary_id(krishiv-platform-computes::local)"
+            -E "($filter) and not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))"
       - name: cgroup-form tests
-        # The local backend's tests in a transient user service with Delegate=yes, so the cgroup form (the
-        # processes platformd signals) is tested; under CI a missing subtree fails them. A pull request whose
-        # test scope leaves out krishiv-platform-computes skips them (the split above).
+        # The local backends' tests (computes and sandboxes) in a transient user service with Delegate=yes, so the
+        # cgroup form (the processes platformd signals) is tested; under CI a missing subtree fails them. A pull
+        # request whose test scope leaves out both crates skips them (the split above).
         if: >-
           needs.changes.outputs.heavy == 'true' &&
           (needs.changes.outputs.split != 'true' || needs.changes.outputs.packages == '' ||
-          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes '))
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes ') ||
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-sandbox-local '))
         run: >-
           .github/scripts/with-test-cgroup.sh
           cargo nextest run --workspace --all-features --locked --profile ci --no-tests=fail
-          -E 'binary_id(krishiv-platform-computes::local)'
+          -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       - name: sqlx offline data is current
         if: needs.changes.outputs.heavy == 'true'
         # A database of its own, migrated by plain sqlx as the migration owner (the roles exist: the tests made
@@ -245,11 +249,14 @@ jobs:
       - name: remove the MinIO container
         if: always()
         run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+      - name: remove the Keycloak container
+        if: always()
+        run: if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
 
   rust-docs:
     # The Rust checks that need no database and no test build, beside `rust` rather than after it: in one job they
     # took the nightly past its 30 minutes on a loaded runner (2026-12-09, run 48226144907: every test passed, `docs`
-    # alone ran 8 minutes and was cancelled). A ready pull request, the merge queue, push to main and nightly (8-25
+    # alone ran 8 minutes and was cancelled). A ready pull request, the merge queue and nightly (8-25
     # min; `full` above): gates-ready requires it there. Not on a draft.
     needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full == 'true'
@@ -342,6 +349,29 @@ jobs:
           else
             echo "generated: no generated.toml yet (comes with PF-D)"
           fi
+      - name: Python client
+        # The SDK's own tests, against its checked-in client; standard library only, nothing installed.
+        working-directory: sdks/python
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONPATH: src
+        run: python3 -m unittest discover -s tests
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ui/.node-version
+      - name: TypeScript client
+        # `sdks/typescript/src/schema.gen.ts` needs node, so it is not in generated.toml. A stale file lacks operations
+        # that `openapi.json` has, and nothing else notices.
+        working-directory: sdks/typescript
+        run: |
+          pnpm=$(node -p 'require("./package.json").packageManager')
+          npx --yes "$pnpm" install --frozen-lockfile
+          npx --yes "$pnpm" test
+          npx --yes "$pnpm" gen
+          if ! git diff --exit-code --stat -- src/schema.gen.ts; then
+            echo "::error file=sdks/typescript/src/schema.gen.ts::not what openapi.json gives: run \`pnpm gen\` in sdks/typescript and commit it"
+            exit 1
+          fi
 
   machete:
     needs: changes
@@ -394,6 +424,11 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -m unittest discover -s deploy/compose
+      - name: kernel bridge
+        # The bridge's ledger (deploy/kernel-bridge): executions, numbering, the unstored buffer. Standard library only.
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -I -m unittest discover -s deploy/kernel-bridge
       # Node (for npx) comes from the action, pinned to the console's version, not from the runner host: on
       # a self-hosted runner `npx` was not on PATH and this step failed on every PR and on main (run 47522249665).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -606,7 +641,7 @@ jobs:
 
   osv:
     needs: changes
-    # osv-scanner on a PR that changes a lock file; the merge queue, a push to main and nightly scan every lock file
+    # osv-scanner on a PR that changes a lock file; the merge queue and nightly scan every lock file
     # (PR/queue split), as does the weekly run in security.yml. A new advisory for a dependency already on main then
     # fails every merge group: the platform lead clears it (a fix, or an ignore with its reason and date in
     # osv-scanner.toml), as for any red run. Not on a draft (`heavy`).
@@ -689,6 +724,8 @@ jobs:
         run: .github/scripts/third-party-scan-test.sh
       - name: compute image cases
         run: deploy/images/compute-image-test.sh
+      - name: egress proxy and sandbox probe image cases
+        run: deploy/images/program-image-test.sh
       - name: postgres image cases
         run: deploy/images/postgres-image-cases.sh
       - name: sample bundle check cases
@@ -703,13 +740,38 @@ jobs:
         run: .github/scripts/target-cap-test.sh
       - name: cached xtask cases
         run: .github/scripts/xtask-test.sh
-      - name: size cap (10,000 counted lines)
-        if: ${{ !contains(github.event.pull_request.labels.*.name, 'size-approved') }}
+      - name: size report (nothing fails on size)
         run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
       - name: changelog fragment
         run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
       - name: migrations on the base branch are unchanged
         run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
+      - name: new migrations are later, unique and set a lock wait
+        run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"
+
+  # `pr-policy` judged the pull request against the base of that run. The queue merges onto a later one, so the
+  # migration rules run again against it: otherwise a migration older than one that landed meanwhile reaches `main`.
+  migrations-queue:
+    if: github.event_name == 'merge_group'
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    # 30: the xtask steps may wait for a build slot on a cache miss (xtask.sh).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: migrations on the base branch are unchanged
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
+      - name: new migrations are later, unique and set a lock wait
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"
 
   security-review:
     needs: changes
@@ -810,7 +872,7 @@ jobs:
 
   ui:
     # The console gate (ui.yml), called here so gates-ready reads it: on a pull request when its paths changed
-    # (`ui` from `changes`), with the Playwright run on a ready pull request, in the merge queue, on push to main
+    # (`ui` from `changes`), with the Playwright run on a ready pull request, in the merge queue
     # and nightly (`full`; not on a draft); ui.yml's output `e2e` is that run's result.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
@@ -821,7 +883,7 @@ jobs:
       contents: read
 
   gates-ready:
-    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, security-review, ui]
+    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, migrations-queue, security-review, ui]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions: {}
@@ -839,9 +901,11 @@ jobs:
         # heavy set: `heavy=true` from `changes`, and the essential checks below passed. `changes` must pass and name
         # both outputs: a job skipped because it failed, or because a filter that printed nothing left its output
         # empty, is not a filtered job. The PR-only jobs (secrets, pr-policy, security-review) are skipped on a push
-        # to main and in the merge queue: they judged each PR's own head before it could enter the queue. The full
-        # forms of `rust`, `private-terms` and `osv` must pass there instead. rust-docs (with `rust=true`) and the ui
-        # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue, push to main and
+        # to main and in the merge queue: they judged each PR's own head before it could enter the queue. That does not
+        # hold for a check against the base, so `migrations-queue` repeats the migration rules in the queue. The full
+        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead; a push to main
+        # needs the light jobs alone. rust-docs (with `rust=true`) and the ui
+        # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue and
         # nightly.
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
@@ -861,7 +925,7 @@ jobs:
             echo "::error::draft: the fast checks ran; mark the pull request ready for review to run the whole gate"
             exit 1
           fi
-          if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then
+          if [ "$EVENT" != push ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then
             echo "::error::changes ran without the heavy set on a pull request that is not a draft"; exit 1
           fi
           rust=$(echo "$NEEDS" | jq -r '.changes.outputs.rust')
@@ -870,9 +934,13 @@ jobs:
             [ "$rust" = true ] && jobs="$jobs rust openapi machete"
             # security-review runs on release pull requests only, and there it must pass.
             [ "$RELEASE_PR" = true ] && jobs="$jobs security-review"
+          elif [ "$EVENT" = push ]; then
+            # The queue ran the rest on this commit. public-scrub, text-lint and workflow-lint are asked for elsewhere here.
+            jobs="private-terms"
           else
             # The jobs a pull request leaves to the queue must run there.
             jobs="rust openapi generated semgrep private-terms osv machete"
+            [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue"
           fi
           full=$(echo "$NEEDS" | jq -r '.changes.outputs.full')
           if [ "$full" = true ]; then

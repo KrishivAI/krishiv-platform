@@ -2,7 +2,26 @@
 // Copyright 2026 Krishiv AI
 //! Unit tests of `serve.rs`.
 
+use krishiv_platform_api::console::Console;
+
+use super::super::listeners::browser_origin;
 use super::super::*;
+
+/// The document's reserved workspace names are the names the server refuses: the ones reserved for every
+/// resource, and the catalog's.
+#[test]
+fn the_documented_reserved_workspace_names_are_the_refused_ones() {
+    use std::collections::BTreeSet;
+    let documented: BTreeSet<&str> = krishiv_platform_identity::tenancy::RESERVED_WORKSPACE_NAMES
+        .iter()
+        .copied()
+        .collect();
+    let refused: BTreeSet<&str> = krishiv_platform_types::names::RESERVED_NAMES
+        .into_iter()
+        .chain(krishiv_platform_catalog::names::RESERVED_CATALOG_NAMES)
+        .collect();
+    assert_eq!(documented, refused);
+}
 
 #[test]
 fn rp_id_is_the_lower_case_host_without_port_or_path() {
@@ -17,6 +36,22 @@ fn rp_id_is_the_lower_case_host_without_port_or_path() {
         ("http://[::1]", "[::1]"),
     ] {
         assert_eq!(rp_id(url), id, "{url}");
+    }
+}
+
+#[test]
+fn a_store_host_the_policy_cannot_name_does_not_stop_the_start() {
+    for (endpoint, origin) in [
+        ("http://minio:9000", Some("http://minio:9000")),
+        ("http://krishiv_minio:9000", None),
+        ("http://minio;script-src", None),
+    ] {
+        let found = browser_origin(endpoint);
+        assert_eq!(found, origin, "{endpoint}");
+        assert!(
+            Console::missing().connect_to(found.as_slice()).is_ok(),
+            "{endpoint}"
+        );
     }
 }
 

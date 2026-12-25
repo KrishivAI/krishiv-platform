@@ -34,7 +34,7 @@
 //! the live row's key.
 
 use krishiv_platform_store::StoreError;
-use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId};
+use krishiv_platform_store::records::job_query::principal;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -69,22 +69,13 @@ fn history_state(state: &str) -> Option<&'static str> {
     }
 }
 
-/// The principal's id as the records hold it (`usr_`, `sp_`) and its kind; `None` for a kind the records do not take
-/// (a team never owns a statement) or a principal that is gone.
-fn principal(kind: Option<&str>, id: Uuid) -> Option<(String, &'static str)> {
-    match kind? {
-        "person" => Some((PersonId::from_uuid(id).to_string(), "person")),
-        "service" => Some((ServicePrincipalId::from_uuid(id).to_string(), "service")),
-        _ => None,
-    }
-}
-
 /// `tags.source` for a statement's origin.
 fn source(origin: &str) -> &'static str {
-    if origin == "mcp" {
-        "agent"
-    } else {
-        "sql_editor"
+    match origin {
+        "mcp" => "agent",
+        // A table load, or the platform's look at a view: no client of the list ran it.
+        "load" | "lineage" => "other",
+        _ => "sql_editor",
     }
 }
 
@@ -101,7 +92,8 @@ pub(crate) enum Ends<'a> {
     Classed(&'a [Classed]),
 }
 
-/// The ended rows' read, with `$class` as its error class column: final, with a member, among `$3`.
+/// The ended rows' read, with `$class` as its error class column: final, with a member, among `$3`. The
+/// platform's own look at a view (`lineage`) is no query of a user: it gets no history row, and so no diagnosis.
 macro_rules! select_ended {
     ($class:literal) => {
         concat!(
@@ -119,6 +111,7 @@ macro_rules! select_ended {
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = ANY($3) \
                AND s.member_id IS NOT NULL AND s.finished_at IS NOT NULL \
                AND s.state IN ('succeeded', 'failed', 'cancelled') \
+               AND s.origin <> 'lineage' \
              ORDER BY s.id"
         )
     };
@@ -132,7 +125,8 @@ const HOUSEKEEPING_SELECT: &str = select_ended!("NULL::text AS error_class");
 /// Writes the platform end of each statement [`Ends`] names that is final and named a member, in the caller's
 /// transaction (the one that made the rows final), under its holder (`org_id`, `workspace_id`). A statement whose
 /// query key is already in `query_live` (the engine's events, or this write before) is left as it is, so a repeat
-/// writes nothing. Answers the history rows written.
+/// writes nothing. A failed or cancelled end also gets its `query_diagnoses_due` row in the same statement (OP-1
+/// piece 6). Answers the history rows written.
 ///
 /// # Errors
 /// The database (a day partition that does not exist refuses the insert, and with it the caller's end).
@@ -185,7 +179,9 @@ pub(crate) async fn record_ends(
             .max(0)
             .saturating_mul(1000);
         let tags = json!({ "source": source(&e.origin) });
-        let done = sqlx::query(
+        // The diagnosis queue's part takes the key from the live part and the state from the bind value: the
+        // cross-organization role may not read the history row's `state`. Due 2 minutes after the end, or now.
+        let written_now: i64 = sqlx::query_scalar(
             "WITH live AS ( \
                  INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, \
                      principal_id, principal_name, principal_kind, submitted_at, started_at, ended_at, ended_by, seq) \
@@ -193,14 +189,24 @@ pub(crate) async fn record_ends(
                      to_timestamp($10::bigint / 1000000.0), to_timestamp($11::bigint / 1000000.0), \
                      to_timestamp($12::bigint / 1000000.0), 'platform', 0) \
                  ON CONFLICT DO NOTHING \
-                 RETURNING org_id, workspace_id, compute_id, session_id, query_id) \
-             INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
-                 compute_name, member_id, principal_id, principal_name, principal_kind, state, error_class, \
-                 submitted_at, started_at, wall_ns, tags, ended_by) \
-             SELECT org_id, workspace_id, compute_id, session_id, query_id, to_timestamp($12::bigint / 1000000.0), \
-                 $13, $6, $7, $8, $9, $14, $15, to_timestamp($10::bigint / 1000000.0), \
-                 to_timestamp($11::bigint / 1000000.0), $16, $17, 'platform' \
-             FROM live",
+                 RETURNING org_id, workspace_id, compute_id, session_id, query_id), \
+             history AS ( \
+                 INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+                     compute_name, member_id, principal_id, principal_name, principal_kind, state, error_class, \
+                     submitted_at, started_at, wall_ns, tags, ended_by) \
+                 SELECT org_id, workspace_id, compute_id, session_id, query_id, \
+                     to_timestamp($12::bigint / 1000000.0), $13, $6, $7, $8, $9, $14, $15, \
+                     to_timestamp($10::bigint / 1000000.0), to_timestamp($11::bigint / 1000000.0), $16, $17, 'platform' \
+                 FROM live \
+                 RETURNING 1), \
+             due AS ( \
+                 INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+                     due_at) \
+                 SELECT org_id, workspace_id, compute_id, session_id, query_id, \
+                     to_timestamp($12::bigint / 1000000.0), \
+                     greatest(to_timestamp($12::bigint / 1000000.0) + interval '2 minutes', now()) \
+                 FROM live WHERE $14::text IN ('failed', 'cancelled')) \
+             SELECT count(*) FROM history",
         )
         .bind(org_id)
         .bind(workspace_id)
@@ -219,9 +225,9 @@ pub(crate) async fn record_ends(
         .bind(e.error_class)
         .bind(wall_ns)
         .bind(tags)
-        .execute(&mut *conn)
+        .fetch_one(&mut *conn)
         .await?;
-        written += done.rows_affected();
+        written += u64::try_from(written_now).unwrap_or(0);
     }
     Ok(written)
 }
@@ -240,23 +246,10 @@ mod tests {
     }
 
     #[test]
-    fn a_person_and_a_service_principal_keep_their_id_forms() {
-        let id = Uuid::now_v7();
-        let person = principal(Some("person"), id);
-        assert_eq!(
-            person,
-            Some((PersonId::from_uuid(id).to_string(), "person"))
-        );
-        assert!(person.is_some_and(|(p, _)| p.starts_with("usr_")));
-        let sp = principal(Some("service"), id);
-        assert!(sp.is_some_and(|(p, k)| p.starts_with("sp_") && k == "service"));
-        assert_eq!(principal(Some("team"), id), None);
-        assert_eq!(principal(None, id), None);
-    }
-
-    #[test]
-    fn the_console_is_the_sql_editor_and_the_mcp_an_agent() {
+    fn the_console_is_the_sql_editor_the_mcp_an_agent_and_a_load_no_client() {
         assert_eq!(source("console"), "sql_editor");
+        assert_eq!(source("load"), "other");
+        assert_eq!(source("lineage"), "other");
         assert_eq!(source("mcp"), "agent");
     }
 }

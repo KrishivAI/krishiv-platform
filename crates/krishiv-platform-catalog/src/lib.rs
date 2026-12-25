@@ -3,17 +3,24 @@
 //! The catalog module (layer 3, wired into `platformd`): catalogs, schemas and the objects in them, over the store
 //! crate and the access checker. This first part holds the names, the trash of ([`trash`]), the Iceberg REST surface
 //! of without keys ([`iceberg`]) and the storage location rules and paths of managed storage; the tables.1 are the
-//! store's migration `catalog_store`. The sample data's tables and their first snapshot are [`samples`].
+//! store's migration `catalog_store`. The sample data's tables and their first snapshot are [`samples`]. The record of every storage key is
+//! [`vended_keys`].
 
 pub mod api;
+pub mod branches;
+pub mod context;
 pub mod fold_version;
 pub mod iceberg;
 pub mod location;
 pub mod names;
 pub mod paths;
+pub mod proposals;
+pub mod quota;
 pub mod samples;
 pub mod trash;
+pub mod vended_keys;
 pub mod volumes;
+pub mod workspace_names;
 
 pub use fold_version::{FoldVersionError, check_fold_version};
 pub use names::{
@@ -36,17 +43,20 @@ pub const OWNED_KINDS: &[OwnedKind] = &[
         kind: "'catalog'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
     OwnedKind {
         table: "schemas",
         kind: "'schema'",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
     OwnedKind {
         table: "objects",
         kind: "kind",
         owner: "owner_id",
         touch: "version = version + 1, updated_at = now()",
+        live: "deleted_at IS NULL",
     },
 ];

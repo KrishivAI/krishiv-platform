@@ -57,6 +57,11 @@ impl IntoResponse for HttpError {
         let status =
             StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut response = status.into_response();
+        if let Some(seconds) = self.0.retry_after() {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
         response.extensions_mut().insert(Pending(self.0));
         response
     }
@@ -352,7 +357,8 @@ impl fmt::Debug for ErrorLog {
 pub struct FrameConfig {
     /// The origins a cookie session's state-changing request may come from (the console's).
     pub allowed_origins: Vec<HeaderValue>,
-    /// How long a request may run: [`REQUEST_DEADLINE`]; shorter only in tests.
+    /// How long a request may run, its body included: [`REQUEST_DEADLINE`]. Shorter only in tests; longer in a
+    /// program that takes large uploads.
     pub deadline: Duration,
     /// Where a cause of an answer is logged.
     pub error_log: ErrorLog,
@@ -404,14 +410,15 @@ pub async fn frame(State(config): State<FrameConfig>, request: Request, next: Ne
 /// not in the API's envelope (`krishiv_platform_api::ApiRouter::protocol`).
 pub type ProtocolErrors = fn(&ApiError, SupportId) -> Response;
 
-/// A protocol root mounted inside the frame: the path prefix it owns, how it writes the frame's errors, and its
-/// own request deadline in place of [`FrameConfig::deadline`] when it set one.
+/// A path prefix with rules of its own inside the frame: a protocol root, or one route with its own error body or
+/// request deadline.
 #[derive(Debug, Clone, Copy)]
 pub struct ProtocolRoot {
     /// The path prefix the protocol owns (`/iceberg`).
     pub root: &'static str,
-    /// How the frame writes its own errors for a request under the root.
-    pub errors: ProtocolErrors,
+    /// How the frame writes its own errors for a request under the root. `None`: the API's envelope, and the request
+    /// is treated as any other of the API (its cookie stays).
+    pub errors: Option<ProtocolErrors>,
     /// The protocol's request deadline, in place of [`FrameConfig::deadline`] when set.
     pub deadline: Option<Duration>,
 }
@@ -469,7 +476,7 @@ async fn framed(
     let arrived = Instant::now();
     let support_id = new_support_id();
     let root = protocols.iter().find(|p| p.holds(request.uri().path()));
-    let protocol = root.map(|p| p.errors);
+    let protocol = root.and_then(|p| p.errors);
     let deadline = root.and_then(|p| p.deadline).unwrap_or(config.deadline);
     if protocol.is_some() {
         // A protocol root takes a bearer credential only: its clients are programs, and a browser's cookie is an
@@ -744,6 +751,18 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.clone(), HeaderValue::from_static(v)))
             .collect()
+    }
+
+    #[test]
+    fn an_error_with_a_wait_answers_retry_after() {
+        let error = ApiError::new(ErrorCode::RateLimited, "Try again later.");
+        let plain = HttpError(error.clone()).into_response();
+        assert_eq!(plain.headers().get(header::RETRY_AFTER), None);
+        let waits = HttpError(error.with_retry_after(10)).into_response();
+        assert_eq!(
+            waits.headers().get(header::RETRY_AFTER),
+            Some(&HeaderValue::from_static("10"))
+        );
     }
 
     #[test]

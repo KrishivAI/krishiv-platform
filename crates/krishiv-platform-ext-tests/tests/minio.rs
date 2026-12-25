@@ -7,10 +7,10 @@ use krishiv_platform_ext::storage::{
     AccessMode, Caller, KeyGrant, StorageBackend, StsBackend, VendedKey,
 };
 use krishiv_platform_ext_tests::http::{TcpTransport, put_to};
-use krishiv_platform_ext_tests::minio::Minio;
+use krishiv_platform_ext_tests::minio::{Minio, Unkept};
 use krishiv_platform_ext_tests::suite::{
-    Fixture, caller_binding, list_delete_copy, read_and_put_new, request, staging_request,
-    stat_exact_key, uploads,
+    Fixture, caller_binding, list_delete_copy, read_and_put_new, records_every_key, request,
+    staging_request, stat_exact_key, uploads,
 };
 use krishiv_platform_ext_tests::{Error, ensure};
 
@@ -20,7 +20,7 @@ const T1X: &str = "o/o1/w/w1/t/t1x";
 const V1: &str = "o/o1/w/w1/v/v1";
 
 async fn cut(
-    backend: &StsBackend<TcpTransport>,
+    backend: &StsBackend<TcpTransport, Unkept>,
     mode: AccessMode,
     caller: Caller,
     prefix: &str,
@@ -346,6 +346,55 @@ async fn volume_modes_keep_off_staging_and_versions() -> Result<(), Error> {
     Ok(())
 }
 
+/// A `stage` key puts new files under its one load attempt and does nothing else, there or anywhere. (Create-only
+/// is the `aws` dialect's: MinIO's policy cannot ask it, see `policy`'s module doc.)
+#[tokio::test]
+async fn a_stage_key_only_puts_under_its_attempt() -> Result<(), Error> {
+    const LOADS: &str = "o/o1/w/w1/_staging/loads";
+    let minio = Minio::new().await?;
+    seed(&minio).await?;
+    let own = format!("{LOADS}/op1/1");
+    let elsewhere = [
+        format!("{LOADS}/op1/2"),
+        format!("{LOADS}/op1/10"),
+        format!("{LOADS}/op2/1"),
+        T1.to_owned(),
+        V1.to_owned(),
+        format!("{V1}/.staging"),
+    ];
+    for folder in &elsewhere {
+        minio.put(&format!("{folder}/f"), b"theirs").await?;
+    }
+    let sts = minio.sts_backend()?;
+    let key = cut(&sts, AccessMode::Stage, Caller::Ingest, &own).await?;
+    let file = format!("{own}/f");
+    status("put own", minio.put_with(&key, &file, b"n").await?, 200)?;
+    for folder in elsewhere.iter().chain([&own]) {
+        let file = format!("{folder}/f");
+        if *folder != own {
+            let put = minio.put_with(&key, &format!("{folder}/n"), b"n").await?;
+            status(&format!("put {folder}"), put, 403)?;
+            status(
+                &format!("overwrite {folder}"),
+                minio.put_with(&key, &file, b"n").await?,
+                403,
+            )?;
+        }
+        status(&format!("get {folder}"), minio.get(&key, &file).await?, 403)?;
+        status(
+            &format!("delete {folder}"),
+            minio.delete(&key, &file).await?,
+            403,
+        )?;
+        status(
+            &format!("list {folder}"),
+            minio.list(&key, &format!("{folder}/")).await?,
+            403,
+        )?;
+    }
+    Ok(())
+}
+
 /// Test 7: an expired key is refused. Keys live at least 900 s (MinIO's STS floor too), so this waits that long:
 /// run with `--run-ignored only` (nightly).
 #[tokio::test]
@@ -361,4 +410,10 @@ async fn test_7_an_expired_key_is_refused() -> Result<(), Error> {
     tokio::time::sleep(wait.unsigned_abs()).await;
     let got = minio.get(&key, &file).await?;
     ensure(matches!(got, 400 | 403), format!("expired key: HTTP {got}"))
+}
+
+#[tokio::test]
+async fn sts_records_every_key_before_it_hands_it_out() -> Result<(), Error> {
+    let minio = Minio::new().await?;
+    records_every_key(|recorder| minio.sts_backend_with(recorder), T1).await
 }

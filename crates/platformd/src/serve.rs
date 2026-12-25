@@ -18,7 +18,13 @@
 //! checks is seen. When `shutdown` resolves, `/readyz` turns `503` at once and the public listener stops
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
-//! process the same way and is reported.
+//! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
+//! first stage; a copy it was in the middle of is finished by the next run.
+//!
+//! **Outbox relay** ([`Relay`]): every process runs one, and the one holding the lease gives the rows of the outbox
+//! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
+//! position, so without a relay these tables would only grow. It stops with the first stage; rows written after
+//! that get their positions from another process or the next start.
 //!
 //! **Caller address:** the public listener gives each request its TCP peer as `ConnectInfo<SocketAddr>` (the
 //! sign-in records' `client_ip` and the per-peer sign-in limit read it). Behind reverse proxies,
@@ -27,118 +33,175 @@
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
 //! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
-//! (the two `LISTEN`s hold 2 of the cross-organization 8), and one housekeeping connection (the records
-//! partitions, at start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
+//! (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute loop and the volumes' copy
+//! worker hold up to 5 of the cross-organization 8), and one housekeeping connection (the records partitions, at
+//! start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
-//! with the access module's minimal checker ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
+//! with [`crate::volume_access::PublicCheck`]: the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
+//! checker for every other kind ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
-//! ([`krishiv_platform_access::entries`]; grants resolve the `workspace` kind only, every other kind is `404` until
-//! its module registers a resolver with `GrantRoutes::with`). **The gate honours less than these routes write:** they
-//! write and explain by the full decision, the gate reads memberships and the roles bound to the caller itself. So a
-//! role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace given by a grant
-//! have no effect on `serve`'s routes until it decides with the full decision, although `access:explain` says they
-//! hold. A cookie session's
+//! ([`krishiv_platform_access::entries`]; grants resolve the workspace, governed tags and the catalog's securables
+//! ([`crate::catalog_objects::with_catalog_objects`]); a kind without a resolver is `404`). **The gate honours less than these routes
+//! write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
+//! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
+//! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
+//! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
+//! grants. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
 //! mounted modules: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one. The Iceberg REST catalog
 //! is a protocol root inside the frame (its errors keep the specification's body; bearer credentials only); it and
 //! the statement routes run over fail-closed stand-ins until their real sides exist (`mounts`, core gap W2).
 //!
-//! **Program-internal socket** ([`LISTEN_PROGRAMS`], optional; unset: no such listener): the all-in-one form of
-//! the program-internal listener, a Unix socket whose peers are proven by their user id. Only `platformd`'s own
-//! user is a program there, as `Platformd` in the role `platform-mcp`: the MCP role of the same process or
-//! container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
+//! **MCP** (`mcp_mount`): `/w/{workspace}/mcp`, `/w/{workspace}/mcp/c/{compute}` and the protected-resource metadata
+//! are on the public listener, in a frame of their own beside the API's, so they are not in its route table. Off,
+//! with a log line, when [`CONSOLE_URL`] is plain `http` on another host.
+//!
+//! **Program-internal socket** ([`LISTEN_PROGRAMS`], optional; unset: no such listener, and the MCP role of this
+//! process still calls the same router in process): the all-in-one form of the program-internal listener, a Unix
+//! socket whose peers are proven by their user id. Only `platformd`'s own user is a program there, as `Platformd`
+//! in the role `platform-mcp`: the MCP role of the same process or container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
-use std::num::NonZeroUsize;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::ext::Extensions;
 use axum::Router;
-use axum::http::{HeaderName, HeaderValue};
+use axum::http::HeaderValue;
+use events::product_events;
+use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_access::explain::mount_explain;
-use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
-use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
-use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
-use krishiv_platform_access::shared::mount_shared;
-use krishiv_platform_api::console::{Console, ConsoleError};
-use krishiv_platform_api::denials::Denials;
-use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
+use krishiv_platform_api::console::ConsoleError;
+use krishiv_platform_api::forwarded::Forwarded;
+use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
-use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::internal::{PeerPrograms, Program};
-use krishiv_platform_api::operation_routes::{Operations, mount_operations};
+use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_api::operation_routes::Operations;
+use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
 };
+use krishiv_platform_api::system_health::system_health_entries;
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
-    RouteTable, VERSION, frame_entries,
+    ApiRouter, FrameConfig, Listener, Metrics, MountError, RouteEntry, RouteProblem, RouteTable,
+    VERSION, frame_entries,
 };
-use krishiv_platform_catalog::iceberg::commit::route::Commits;
-use krishiv_platform_catalog::iceberg::routes::{
-    BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
-    frame_error,
-};
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
+use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
-use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
+use krishiv_platform_computes::local;
+use krishiv_platform_computes::sizes::SizeList;
+use krishiv_platform_computes::start_queue;
+use krishiv_platform_computes::statement_api::{EngineReattach, StatementApi, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
-use krishiv_platform_identity::authn::authenticate;
-use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
-use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_cost::budgets::Budgets;
+use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
+use krishiv_platform_ext::EventSink;
+use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
+use krishiv_platform_identity::authority::{AuthorityError, StatementsCertificate};
+use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
-use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
+use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
-use krishiv_platform_outbound::Egress;
+use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
+use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_notebooks::routes::mount_notebooks;
+use krishiv_platform_outbound::resolve::SystemResolver;
+use krishiv_platform_outbound::{Egress, Rules};
+use krishiv_platform_projects::routes::project_entries;
+use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
+use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
+use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::expire::UsageExpire;
+use krishiv_platform_records::health::QueriesHealth;
+use krishiv_platform_records::hours::UsageSplit;
+use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
+use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
+use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, store_work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
-use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
+use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
+use reports::{log_diagnoses_failure, memory_of_size};
+use routes::identity_entries;
+use sizes::{size_cores, size_rates};
 
+mod events;
+mod listeners;
+mod parts;
+mod reports;
+mod routes;
+mod sizes;
+pub use listeners::{check_plain_listener, listen_loopback};
+use listeners::{forwarded, published_on_loopback};
+use parts::{
+    api_routes, auth_api, catalog_routes, finished_api, job_routes, managed_storage,
+    proposal_routes, with_console,
+};
+
+use crate::access_check::SessionAccess;
+use crate::agent_sessions::MemberSessions;
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
-use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
+use crate::managed::{STORAGE_ROOT, StorageRoot};
+use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
-use krishiv_platform_catalog::api::browse::mount_browse;
-use krishiv_platform_catalog::api::trash_routes::mount_trash;
-use krishiv_platform_catalog::samples::bundle::DirBundle;
-use krishiv_platform_catalog::samples::install::SampleData;
-use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
+use krishiv_platform_catalog::branches::bases::BranchBases;
+use krishiv_platform_catalog::branches::cleanup::BranchCleanup;
+use krishiv_platform_catalog::branches::expiry::BranchExpiry;
+use krishiv_platform_catalog::branches::strays::StrayRefs;
+use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::samples::sweep::{SweepError, sweep};
+use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::compute_loop::{self, LocalComputes};
-use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::compute_loop::{self, Computes, SignerReaders};
+use crate::computes_mount::{self, RoleComputes};
+use crate::flag_routes;
 use crate::install_authority::InstallAuthority;
+use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
+use crate::mcp_proposals::StoreProposals;
+use crate::mcp_reads::StoreReads;
 use crate::mcp_statements;
+use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
-use crate::program_engine::ProgramEngine;
+use crate::notebooks_mount;
+use crate::program_engine::{Assertions, ProgramEngine};
+use crate::settings_file::{JobSettings, Settings};
+use crate::task_logs::VolumeLogs;
+use crate::task_logs::retention::LogRetention;
+use crate::view_lineage::ViewLineage;
+use crate::volume_files::{self, VolumeCopies, VolumeStore};
+use crate::webhook_routes;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -183,8 +246,9 @@ pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
 /// start, never replaced ([`crate::install_authority`]).
 pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 /// The sample bundle's folder (`deploy/samples/build.sh`'s output: `<dir>/<table>/*.parquet`); optional. Set, it
-/// must open ([`DirBundle::open`]) and needs [`STORAGE_ROOT`], or the start stops; unset or empty, the console's
-/// "Load sample data" ends `failed` (no files) and nothing else changes.
+/// must open ([`DirBundle::open`](krishiv_platform_catalog::samples::bundle::DirBundle::open)) and needs
+/// [`STORAGE_ROOT`], or the start stops; unset or empty, the console's "Load sample data" ends `failed` (no files)
+/// and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
 /// The program-internal socket's mode: `platformd`'s user and group only.
 const PROGRAMS_SOCKET_MODE: u32 = 0o660;
@@ -207,15 +271,15 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
-/// Connections of each cross-organization pool: the housekeeping loop's and the operations' `LISTEN` hold one
-/// each for the life of the process.
+/// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
+/// `LISTEN` hold one each for the life of the process.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
 /// hang the start without a message).
 pub const START_STEP_TIMEOUT: Duration = Duration::from_secs(30);
-/// The limit on `/readyz`'s read of the compatibility row.
+/// The limit on `/readyz`'s read of the compatibility row and on `/metrics`' of the queue of starts.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The server-side limit (`lock_timeout` and `statement_timeout`) on each statement of that read, under
 /// [`PROBE_TIMEOUT`]: a read the client gives up on would otherwise hold its pooled connection until the server
@@ -249,6 +313,9 @@ pub enum ServeError {
     /// The store refused a role or could not be reached.
     #[error("the store: {0}")]
     Store(#[from] StoreError),
+    /// The stored name keys were made by another fold version: names would be found and compared wrongly.
+    #[error("the name keys: {0}")]
+    Names(#[from] FoldVersionError),
     /// The start's sweep of stopped sample installs failed (the store, not a setting).
     #[error("the samples sweep: {0}")]
     Sweep(#[from] SweepError),
@@ -364,13 +431,19 @@ pub struct ServeConfig {
     pub compute_internal: Option<SocketAddr>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
-    /// The `local` compute loop's settings ([`crate::compute_loop::LOCAL_ENGINE`]); `None`: no compute loop.
-    pub computes: Option<LocalComputes>,
+    /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
+    pub computes: Option<Computes>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
+    pub admission: Admission,
+    /// `[limits]` of the settings file: the request points.
+    pub limits: RequestLimits,
+    /// `[jobs]` of the same file.
+    pub jobs: JobSettings,
     /// The address policy of the OIDC client's requests ([`Egress::from_vars`]: the cell's ranges, the named
     /// private hosts); empty: globally routable addresses only.
     pub egress: Egress,
@@ -394,6 +467,9 @@ impl fmt::Debug for ServeConfig {
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
+            .field("admission", &self.admission)
+            .field("limits", &self.limits)
+            .field("jobs", &self.jobs)
             .finish_non_exhaustive()
     }
 }
@@ -420,14 +496,17 @@ impl ServeConfig {
         let authority_dir = var(AUTHORITY_DIR)
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
-        let computes = LocalComputes::from_vars(&var)?;
-        if computes.is_some() && authority_dir.is_none() {
+        let computes = Computes::from_vars(&var)?;
+        if let Some(computes) = &computes
+            && authority_dir.is_none()
+        {
             return Err(ServeError::Config(format!(
                 "{} is set but {AUTHORITY_DIR} is not: members are given the install authority's trust",
-                crate::compute_loop::LOCAL_ENGINE
+                computes.selector()
             )));
         }
         let published = published_on_loopback(&var)?;
+        let settings = Settings::from_vars(&var)?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -459,6 +538,9 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
+            admission: settings.admission,
+            limits: settings.limits,
+            jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
         })
@@ -501,57 +583,6 @@ pub fn database_url(
         .map_err(|_| ServeError::Config(format!("{name}: {path} does not hold a postgres URL")))
 }
 
-/// The public listener's forwarded-address rule from [`PUBLIC_TRUSTED_PROXIES`], [`PUBLIC_FORWARDED_HEADER`] and
-/// [`PUBLIC_TRUSTED_NETWORKS`].
-fn forwarded(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Forwarded>, ServeError> {
-    let trusted = match var(PUBLIC_TRUSTED_PROXIES) {
-        None => 0,
-        Some(text) => text.trim().parse::<usize>().map_err(|e| {
-            ServeError::Config(format!(
-                "{PUBLIC_TRUSTED_PROXIES}: `{text}` is not a count of proxies: {e}"
-            ))
-        })?,
-    };
-    let header = var(PUBLIC_FORWARDED_HEADER);
-    let networks = var(PUBLIC_TRUSTED_NETWORKS);
-    let Some(trusted) = NonZeroUsize::new(trusted) else {
-        // A header or networks without proxies would be ignored: say so rather than serve the proxy's address for
-        // every caller.
-        return match (header, networks) {
-            (Some(_), _) => Err(ServeError::Config(format!(
-                "{PUBLIC_FORWARDED_HEADER} is set but {PUBLIC_TRUSTED_PROXIES} is not above 0"
-            ))),
-            (None, Some(_)) => Err(ServeError::Config(format!(
-                "{PUBLIC_TRUSTED_NETWORKS} is set but {PUBLIC_TRUSTED_PROXIES} is not above 0"
-            ))),
-            (None, None) => Ok(None),
-        };
-    };
-    let networks = networks
-        .as_deref()
-        .unwrap_or("")
-        .split(',')
-        .filter(|n| !n.trim().is_empty())
-        .map(|n| {
-            n.parse::<ProxyNetwork>()
-                .map_err(|e| ServeError::Config(format!("{PUBLIC_TRUSTED_NETWORKS}: {e}")))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if networks.is_empty() {
-        // Without them every request would be refused, or (the old rule) a direct caller chooses its address.
-        return Err(ServeError::Config(format!(
-            "{PUBLIC_TRUSTED_PROXIES} is above 0 but {PUBLIC_TRUSTED_NETWORKS} names no network"
-        )));
-    }
-    let text = header.unwrap_or_else(|| Forwarded::DEFAULT_HEADER.to_owned());
-    let name = HeaderName::try_from(text.trim().to_ascii_lowercase()).map_err(|e| {
-        ServeError::Config(format!(
-            "{PUBLIC_FORWARDED_HEADER}: `{text}` is not a header name: {e}"
-        ))
-    })?;
-    Ok(Some(Forwarded::new(name, trusted, networks)))
-}
-
 /// `/readyz`'s answer: the serving flag (set once the process serves, cleared when shutdown begins), and-ed with
 /// a read of the compatibility row on each probe.
 #[derive(Debug)]
@@ -588,29 +619,57 @@ impl OpsProbe for Ready {
     }
 
     fn metrics(&self) -> ProbeFuture<'_, String> {
-        let text = self.metrics.render();
-        Box::pin(async move { text })
+        Box::pin(async move {
+            let queue = match tokio::time::timeout(PROBE_TIMEOUT, read_starts(&self.store)).await {
+                Ok(Ok(queue)) => Some(queue),
+                Ok(Err(e)) => {
+                    log_error("metrics_read_failed", None, &e);
+                    None
+                }
+                Err(_) => {
+                    log("metrics_read_failed", "the queue of starts read timed out");
+                    None
+                }
+            };
+            self.metrics.render_with(queue)
+        })
     }
 }
 
-/// The public listener's entries: the frame's and every mounted module's.
+/// The public listener's entries: the frame's and every mounted module's. [`start`] leaves out the volumes' files
+/// when the install has no store for them ([`crate::volume_files`]).
 #[must_use]
 pub fn public_entries() -> Vec<&'static RouteEntry> {
+    public_entries_with(&Extensions::open())
+}
+
+/// [`public_entries`] over `ext`: the workspace lifecycle is `ext`'s.
+#[must_use]
+pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
-    entries.extend(krishiv_platform_identity::routes::entries());
-    entries.extend(krishiv_platform_identity::own::entries());
-    entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
-    entries.extend(krishiv_platform_identity::service_principal_routes::entries());
-    entries.extend(krishiv_platform_identity::team_routes::entries());
-    entries.extend(krishiv_platform_identity::people_routes::entries());
-    entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(identity_entries());
     entries.extend(krishiv_platform_access::entries());
-    entries.extend(krishiv_platform_tenancy::entries());
+    entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
+    entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_cost::entries());
+    entries.extend(krishiv_platform_dashboards::routes::entries());
+    entries.extend(krishiv_platform_dashboards::alert_api::entries());
+    entries.extend(alert_rule_entries());
+    entries.extend(audit_entries());
+    entries.extend(krishiv_platform_notebooks::routes::entries());
+    entries.extend(webhook_routes::entries());
+    entries.extend(flag_routes::entries());
+    // Self-hosted only: the open edition's binary is the one that mounts it.
+    entries.extend(system_health_entries());
+    entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(project_entries());
     entries
 }
 
@@ -626,6 +685,32 @@ async fn read_compat(store: &Store) -> Result<Option<SchemaCompat>, StoreError> 
     Ok(compat)
 }
 
+/// The install's queue of starts, read as [`read_compat`] reads its row.
+async fn read_starts(store: &Store) -> Result<StartQueue, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    sqlx::raw_sql(PROBE_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    let queue = start_queue::counts(&mut tx, Timestamp::now()).await?;
+    tx.rollback().await?;
+    Ok(queue)
+}
+
+/// The catalog's check that the stored name keys were made by this build's fold (`catalog.md` section 3.2), read as
+/// [`read_compat`] reads. The store's own failure stays a [`StoreError`], so the outer result is the read's.
+async fn read_fold_version(store: &Store) -> Result<Result<(), FoldVersionError>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    sqlx::raw_sql(PROBE_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    let checked = match check_fold_version(&mut tx).await {
+        Err(FoldVersionError::Store(e)) => return Err(e.into()),
+        checked => checked,
+    };
+    tx.rollback().await?;
+    Ok(checked)
+}
+
 /// Runs one database step of [`start`] under [`START_STEP_TIMEOUT`].
 pub(crate) async fn step<T>(
     name: &'static str,
@@ -639,22 +724,41 @@ pub(crate) async fn step<T>(
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
-    store: Store,
+    ingest: IngestService,
+    pub(crate) store: Store,
     ops: TcpListener,
     public: TcpListener,
     programs: Option<(UnixListener, Router, PathBuf)>,
     /// The listener, its router and the key set its verifier reads (loaded while the listener serves).
-    compute_internal: Option<(TcpListener, Router, PlatformKeys)>,
+    compute_internal: Option<(TcpListener, Router)>,
+    /// The platform's keys, which the compute-internal verifier and the MCP token check read: loaded while the
+    /// process serves.
+    keys: PlatformKeys,
     ops_router: Router,
-    public_router: Router,
+    pub(crate) public_router: Router,
     ready: Arc<Ready>,
     extra_work: Vec<Arc<dyn Work>>,
+    /// The worker that copies and clears the volumes' files; `None` without a store for them.
+    copies: Option<VolumeCopies>,
     authority: Option<Arc<InstallAuthority>>,
+    /// The product events' queue and where `run` writes it; `None` without a place to write.
+    events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
-    computes: Option<LocalComputes>,
+    computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
+    /// route and the notebook tickets.
+    signer: TokenSignerSlot,
+    /// The compute loop's part of `[admission]`.
+    admission: Admission,
+    /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
+    job_loops: Option<JobLoops>,
+    /// The loop that finds out what the views read.
+    view_lineage: ViewLineage,
+    /// The task logs' route, whose open streams end when the copy stops.
+    run_logs: RunLogs,
 }
 
 impl fmt::Debug for Started {
@@ -676,7 +780,7 @@ impl fmt::Debug for Started {
                 &self
                     .compute_internal
                     .as_ref()
-                    .and_then(|(l, _, _)| l.local_addr().ok()),
+                    .and_then(|(l, _)| l.local_addr().ok()),
             )
             .finish_non_exhaustive()
     }
@@ -713,6 +817,20 @@ pub fn oidc_client(
 /// # Errors
 /// [`ServeError`] from the first step that fails; nothing is bound then unless the bind itself failed.
 pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
+    // Boxed: the startup future is large enough to overflow a 2 MiB thread stack in a debug build.
+    Box::pin(start_with(config, &Extensions::open())).await
+}
+
+/// [`start`] over `ext`, the extensions this binary links.
+///
+/// # Errors
+/// As [`start`].
+pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
+    // Boxed: the start's future is large enough to overflow a thread's default stack in a caller's future.
+    Box::pin(start_parts(config, ext)).await
+}
+
+async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -737,6 +855,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             schema: compat,
         });
     }
+    step("the fold version read", read_fold_version(&store)).await??;
     let made = step("the records partition ensure", partitions::ensure(&store)).await?;
     log("records_partitions", &format!("made {made}"));
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
@@ -750,7 +869,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        match authority.program_certificate().await {
+        match authority.certificates().await {
             Ok(_) => {}
             // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
             // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
@@ -762,7 +881,16 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
-    let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
+    // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
+    let signer = TokenSignerSlot::default();
+    let assertions = Assertions::new(signer.clone());
+    let engine: Arc<dyn StatementEngine> =
+        Arc::new(ProgramEngine::new(authority.clone()).signing(assertions.clone()));
+    // Without an install authority this process runs no members, so there are no sessions to end.
+    let agent_sweep = authority.as_ref().map(|authority| {
+        let sessions = MemberSessions::new(Arc::clone(authority), Arc::clone(&metrics));
+        Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
+    });
 
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
@@ -778,43 +906,41 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             ..FrameConfig::default()
         },
     )?;
-    let public_table = RouteTable::new(public_entries()).map_err(ServeError::Table)?;
+    let volumes = VolumeStore::from_config(config)?;
+    let mut entries = public_entries_with(ext);
+    if volumes.is_none() {
+        volume_files::leave_out(&mut entries);
+    }
+    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
-    let rules = computes_mount::install_rules()
+    // With no backend configured a compute is still made for `local`, and stays stopped.
+    let backend = config
+        .computes
+        .as_ref()
+        .map_or(local::KIND, Computes::backend);
+    let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
-    let computes = ComputeApi::new(
+    // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
+    // policy's start timeout as the cold-start allowance.
+    let auto_work = krishiv_platform_computes::auto_loop::auto_work(
+        &store,
+        rules.idle,
+        krishiv_platform_computes::reconcile::Policy::default().start_timeout,
+        Some(Arc::clone(&metrics)),
+    );
+    let mut computes = ComputeApi::new(
         store.clone(),
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    computes.metrics = Arc::clone(&metrics);
+    computes.engine = authority
+        .clone()
+        .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
     // Setup's redeem also makes the compute `default` (I12).
-    let auth = AuthApi::new(
-        store.clone(),
-        sign_in_host(&config.console_url),
-        env!("CARGO_PKG_VERSION"),
-    )
-    .with_clock(Arc::clone(&clock))
-    .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_origin(config.console_url.as_str())
-    // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
-    .with_owned_kinds(
-        krishiv_platform_catalog::OWNED_KINDS
-            .iter()
-            .chain(krishiv_platform_computes::OWNED_KINDS)
-            .copied(),
-    );
-    // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
-    // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
-    let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
-        Ok(party) => auth.with_passkeys(party),
-        Err(e) => {
-            log("passkeys", &format!("off: {e}"));
-            auth
-        }
-    };
-    let auth = auth.with_oidc(oidc);
+    let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -822,97 +948,73 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         metrics: Arc::clone(&metrics),
         ..FrameConfig::default()
     };
-    let router = ApiRouter::new(public_table, Listener::Public)
-        .authenticate(axum::middleware::from_fn_with_state(
-            auth.clone(),
-            authenticate,
-        ))
-        .access(Arc::new(RoleCheck::new(store.clone())))
-        .denials(
-            Denials::new(store.clone(), Arc::clone(&clock)).settings(
-                krishiv_platform_tenancy::settings::KEYS
-                    .iter()
-                    .map(|(key, ..)| *key),
-            ),
-        )
-        .idempotency(Idempotency::new(store.clone(), clock))
-        .mount_version()?
-        .mount_audit_actions()?;
-    let router = krishiv_platform_identity::routes::mount(router)?;
-    let router = krishiv_platform_identity::own::mount(router)?;
-    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
-    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
-    let router = krishiv_platform_identity::team_routes::mount(router)?;
-    let router = krishiv_platform_identity::people_routes::mount(router)?;
-    let router = krishiv_platform_identity::passkey_routes::mount(router)?;
-    // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
-    // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
-    let grants = GrantRoutes::new(store.clone());
-    let router = mount_shared(
-        mount_explain(mount_grants(router, &grants)?, &grants)?,
-        &grants,
+    let events = product_events(config, ext, &store, &metrics).await?;
+    // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
+    // pays for.
+    let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
+    let router = api_routes(
+        public_table,
+        &auth,
+        &store,
+        &clock,
+        config.limits,
+        recorder,
+        ext,
     )?;
-    let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
-    let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
-    let router = krishiv_platform_tenancy::mount(router)?;
-    let router = krishiv_platform_computes::statement_api::mount(router)?;
-    // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    let router = krishiv_platform_computes::compute_api::mount(router)?;
-    // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
-    let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
-    let router = mount_home(router, &home)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
-    let router = mount_queries(router, &queries)?;
-    // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
-    // answers the admin question.
-    let usage = Usage::new(
+    let webhooks = webhook_routes::Webhooks::new(
         store.clone(),
-        Arc::new(SystemClock),
-        Arc::new(RoleCheck::new(store.clone())),
+        Rules {
+            egress: config.egress.clone(),
+            allow_http: false,
+        },
+        Arc::new(SystemResolver),
+        Arc::new(webhook_routes::NoSecrets),
     );
-    let router = mount_usage(router, &usage)?;
-    // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
-    // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
-    let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
-        match (&config.storage_root, &config.samples_dir) {
-            (Some(root), samples_dir) => {
-                root.prepare()
-                    .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
-                log("storage", &format!("managed root {root:?}"));
-                let commits = ManagedCommits::new(root);
-                let bundle: Arc<dyn SampleData> = match samples_dir {
-                    Some(dir) => {
-                        let bundle = DirBundle::open(dir, Arc::new(commits.writes()))
-                            .map_err(|e| ServeError::Config(format!("{SAMPLES_DIR}: {e}")))?;
-                        log("samples", &format!("bundle {}", dir.display()));
-                        Arc::new(bundle)
-                    }
-                    None => {
-                        log("samples", &format!("no bundle ({SAMPLES_DIR} unset)"));
-                        Arc::new(mounts::NoBundle)
-                    }
-                };
-                (Arc::new(commits), bundle)
-            }
-            (None, Some(_)) => {
-                return Err(ServeError::Config(format!(
-                    "{SAMPLES_DIR} is set without {STORAGE_ROOT}: the samples need managed storage"
-                )));
-            }
-            (None, None) => {
-                log(
-                    "storage",
-                    &format!("no managed root ({STORAGE_ROOT} unset): Iceberg commits are refused"),
-                );
-                (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
-            }
-        };
+    let public_state = PublicState::new(
+        store.clone(),
+        auth,
+        computes.clone(),
+        Arc::clone(&engine),
+        webhooks,
+    );
+    // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
+    let statements = Arc::new(public_state.statements());
+    // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
+    let view_lineage = ViewLineage::over(&store, &statements, &clock);
+    let router = workspace_routes(router, &store, &queries, &signer, statements)?;
+    let task_logs = VolumeLogs::open(&store, volumes.as_ref());
+    let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
+    // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
+    let job_loops = match (&config.computes, &authority) {
+        (Some(_), Some(authority)) => Some(JobLoops {
+            store: store.clone(),
+            authority: Arc::clone(authority),
+            computes: computes.clone(),
+            clock: Arc::clone(&clock),
+            metrics: Arc::clone(&metrics),
+            logs: task_logs.clone(),
+        }),
+        _ => {
+            log("job_loops", "not started: a run stays queued");
+            None
+        }
+    };
+    let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
+    let (kept_root, commits, bundle) = managed_storage(config)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
+    let branch_work: Vec<Arc<dyn Work>> = vec![
+        Arc::new(BranchCleanup::new(iceberg_state.clone())),
+        Arc::new(BranchBases::new(iceberg_state.clone())),
+        Arc::new(StrayRefs::new(iceberg_state.clone(), |found| {
+            log("branch_ref_check", &found.to_string())
+        })),
+    ];
     // An install a stopped `platformd` left `installing` ends `failed` before the route is served (one process in
     // phase 1, so no run of another process is cut short).
     // Bounded like the other start steps: a transaction holding a stopped install's row lock cannot keep both
@@ -927,86 +1029,127 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         );
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
-    let router = mount_samples(router, &samples)?;
-    let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
-    let router = mount_browse(router, &browse)?;
-    let iceberg = Protocol::new(
-        ICEBERG_ROOT,
-        mounts::iceberg(iceberg_state.clone()),
-        frame_error,
-    )
-    .deadline(ICEBERG_DEADLINE)
-    .body_limit(ICEBERG_BODY_LIMIT);
-    let public_router = mount_operations(router, &operations)?
-        .protocol(iceberg)?
-        .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine)),
-            frame,
-        )?;
-    let console = match &config.console_dir {
-        Some(dir) => Console::dir(dir)?,
-        None => Console::compiled(CONSOLE_FILES)?,
+    let router = catalog_routes(
+        router,
+        config,
+        &store,
+        kept_root,
+        authority.as_ref(),
+        &samples,
+        &browse,
+    )?;
+    let (router, copies) = match volumes {
+        Some(volumes) => {
+            log("volumes", &format!("files on {volumes}"));
+            let (router, copies) = volumes.mount(router, &store).await?;
+            (router, Some(copies))
+        }
+        None => {
+            log(
+                "volumes",
+                &format!(
+                    "no files routes ({} and {STORAGE_ROOT} unset)",
+                    crate::object_store::URL
+                ),
+            );
+            (router, None)
+        }
     };
-    log("console", &format!("{console:?}"));
-    let public_router = console.serve(public_router);
-    // Outermost, so the console's answers see the same caller address as the API's.
-    let public_router = match config.forwarded.clone() {
-        Some(rule) => rule.apply(public_router),
+    let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
+    let mcp_reads = Arc::new(StoreReads::new(
+        computes,
+        queries,
+        context,
+        Arc::new(RoleCheck::new(store.clone())),
+    ));
+    let public_router = finished_api(
+        router,
+        &operations,
+        &iceberg_state,
+        public_state,
+        frame.clone(),
+    )?;
+    let keys = PlatformKeys::new();
+    let exchange_metrics = Arc::clone(&metrics);
+    let programs_router = programs_router(&store, Arc::clone(&engine), mcp_reads, metrics).await?;
+    let public_router = match mcp_mount::router(
+        &config.console_url,
+        keys.clone(),
+        store.clone(),
+        clock,
+        programs_router.clone(),
+        frame,
+    ) {
+        Some(mcp) => public_router.merge(mcp),
         None => public_router,
     };
+    let public_router = with_console(config, public_router)?;
 
-    let programs_router = match &config.programs_socket {
-        Some(_) => Some(programs_router(&store, metrics).await?),
-        None => None,
-    };
-
-    let compute_internal_router = match config.compute_internal {
-        Some(_) => {
-            let keys = PlatformKeys::new();
-            let router =
-                compute_internal::router_over(iceberg_state, keys.clone(), FrameConfig::default())?;
-            Some((router, keys))
-        }
-        None => None,
-    };
-
+    // One records ingest for the members that post over HTTP and the collectors this process runs.
+    let ingest = IngestService::new(store.clone(), Arc::default());
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
-    let compute_internal = match (config.compute_internal, compute_internal_router) {
-        (Some(addr), Some((router, keys))) => {
+    let compute_internal = match config.compute_internal {
+        Some(addr) => {
             let listener = bind(addr).await?;
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
-            Some((listener, router, keys))
+            let parts = compute_internal::Parts {
+                state: iceberg_state,
+                access: SessionAccess::new(store.clone(), Arc::new(SystemClock), authority.clone()),
+                ingest: &ingest,
+                store: store.clone(),
+                keys: keys.clone(),
+                signer: signer.clone(),
+                assertions: &assertions,
+                metrics: exchange_metrics,
+            };
+            let router = compute_internal::router_at(bound, parts)?;
+            Some((listener, router))
         }
-        _ => None,
+        None => None,
     };
-    let programs = match (&config.programs_socket, programs_router) {
-        (Some(path), Some(router)) => {
+    let programs = match &config.programs_socket {
+        Some(path) => {
             let listener =
                 bind_unix(path, PROGRAMS_SOCKET_MODE).map_err(|source| ServeError::BindSocket {
                     path: path.clone(),
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, router, path.clone()))
+            Some((listener, programs_router, path.clone()))
         }
-        _ => None,
+        None => None,
     };
+    // The agents' sweep, auto's loop and the branches' housekeeping.
+    let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
+    extra_work.extend(branch_work);
+    extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
+    extra_work.extend(ext.tenancy.work(&store));
+    extra_work.push(Arc::new(parts::project_apply(&store)));
     Ok(Started {
         store,
         ops,
         public,
         programs,
         compute_internal,
+        keys,
         ops_router,
         public_router,
         ready,
-        extra_work: Vec::new(),
+        extra_work,
+        copies,
         authority,
+        events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        signer,
+        ingest,
+        admission: config.admission,
+        job_loops,
+        view_lineage,
+        run_logs,
     })
 }
 
@@ -1032,12 +1175,84 @@ fn rp_id(console_url: &str) -> String {
     name.to_ascii_lowercase()
 }
 
-/// The program-internal router: the MCP statement route over the store, its callers proven by their socket peer's
+/// Mounts a workspace's own pages: home, health, queries, alert rules, audit, usage, budgets, dashboards, alerts and
+/// notebooks.
+fn workspace_routes(
+    router: ApiRouter<mounts::PublicState>,
+    store: &Store,
+    queries: &Queries,
+    signer: &TokenSignerSlot,
+    statements: Arc<StatementApi>,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
+    // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
+    let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
+    let router = mount_home(router, &home)?;
+    // The frame's `GET /api/v1/w/{ws}/health` (OP-1 piece 4): the compute manager's part, then records'.
+    let health = Health::new(store.clone())
+        .part(Arc::new(ComputesHealth))
+        .part(Arc::new(QueriesHealth));
+    let router = mount_health(router, &health)?;
+    // The query history (J6-D, AU-T3).
+    let router = mount_queries(router, queries)?;
+    // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.
+    let alert_rules = AlertRules::new(
+        store.clone(),
+        Arc::new(mounts::AdminManaged::new(store.clone())),
+    );
+    let router = mount_alert_rules(router, &alert_rules)?;
+    // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
+    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let router = mount_audit(router, &trail)?;
+    // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
+    // answers the admin question.
+    let usage = Usage::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+    )
+    .rates(size_rates());
+    let router = mount_usage(router, &usage)?;
+    // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
+    let budgets = Budgets::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+        Sizes {
+            cores: size_cores(),
+            rates: size_rates(),
+        },
+    );
+    let router = krishiv_platform_cost::mount(router, &budgets)?;
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(&statements) as _,
+    );
+    let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
+    // The alerts' routes. Nothing evaluates a saved alert on its schedule yet: only `:evaluate` does.
+    let router = krishiv_platform_dashboards::alert_routes::mount_alerts(
+        router,
+        &dashboards,
+        statements as _,
+    )?;
+    // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
+    // rotation replaces.
+    let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
+    Ok(router)
+}
+
+/// The program-internal router: the MCP statement and read routes over the store, their callers proven by their socket peer's
 /// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
-async fn programs_router(store: &Store, metrics: Arc<Metrics>) -> Result<Router, ServeError> {
+async fn programs_router(
+    store: &Store,
+    engine: Arc<dyn StatementEngine>,
+    reads: Arc<dyn McpReads>,
+    metrics: Arc<Metrics>,
+) -> Result<Router, ServeError> {
     // The install's organization names the install; before `platformd init` there is none, and no token row exists
     // either, so every statement is refused at the token check. Read once: a `serve` started before `init` keeps
-    // the nil id until a restart. No check of this socket's routes reads it (the statement route's object is
+    // the nil id until a restart. No check of this socket's routes reads it (the object of both is
     // `CheckedByHandler`); read it per request once a route here does.
     let install_id = step("the install identity read", store.install_identity())
         .await?
@@ -1047,12 +1262,20 @@ async fn programs_router(store: &Store, metrics: Arc<Metrics>) -> Result<Router,
         install_id,
         [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
     );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS]).map_err(ServeError::Table)?;
+    let table = RouteTable::new(vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS])
+        .map_err(ServeError::Table)?;
     Ok(
         ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
             .mount(&STATEMENTS, run_statement)?
+            .mount(&READS, run_read)?
+            .mount(&PROPOSALS, run_propose)?
             .finish(
-                mcp_statements::backends(store),
+                mcp_statements::backends(store, engine)
+                    .with_reads(reads)
+                    .with_proposals(Arc::new(StoreProposals::new(
+                        store.clone(),
+                        Arc::new(SystemClock),
+                    ))),
                 FrameConfig {
                     metrics,
                     ..FrameConfig::default()
@@ -1091,7 +1314,7 @@ impl Started {
     pub fn compute_internal_addr(&self) -> io::Result<Option<SocketAddr>> {
         self.compute_internal
             .as_ref()
-            .map(|(l, _, _)| l.local_addr())
+            .map(|(l, _)| l.local_addr())
             .transpose()
     }
 
@@ -1101,14 +1324,16 @@ impl Started {
         self.programs.is_some()
     }
 
-    /// `platformd`'s program certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
+    /// `platformd`'s statements certificate for the engine calls ([`AUTHORITY_DIR`]); `None` without the directory or
     /// before `init`. Read at the first call after `init` when the start found no install, then kept.
     ///
     /// # Errors
-    /// As [`InstallAuthority::program_certificate`].
-    pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
+    /// As [`InstallAuthority::statements_certificate`].
+    pub async fn statements_certificate(
+        &self,
+    ) -> Result<Option<Arc<StatementsCertificate>>, ServeError> {
         match &self.authority {
-            Some(authority) => authority.program_certificate().await,
+            Some(authority) => authority.statements_certificate().await,
             None => Ok(None),
         }
     }
@@ -1131,27 +1356,67 @@ impl Started {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         // The records work counts into it; the metrics registry (OB-T1) reads it when it lands.
         let counters = Arc::new(RecordsCounters::default());
+        let relay = Relay::new(self.store.clone(), Arc::clone(&clock), Uuid::new_v4());
         let mut loop_ = Housekeeping::new(self.store.clone(), clock, Uuid::new_v4());
-        // No steps yet: an organization admin's `POST /org/workspaces` makes the workspace `active` on the runner's
-        // first attempt. The catalog and storage steps join when their modules are composed here.
-        let runner =
-            WorkspaceCreate::new(self.store.clone(), Vec::new(), Arc::new(log_step_failure));
+        // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
+        let diagnoses = Diagnoses::new(
+            self.store.clone(),
+            memory_of_size(SizeList::open_default()),
+            Arc::clone(&counters),
+            Arc::new(log_diagnoses_failure),
+        );
         for work in store_work()
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
+            .chain([Arc::new(diagnoses) as _])
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain([
+                Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+                Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
+                Arc::new(UsageExpire::default()) as _,
+                Arc::new(BudgetWatch::new(
+                    self.store.clone(),
+                    Sizes {
+                        cores: size_cores(),
+                        rates: size_rates(),
+                    },
+                )) as _,
+            ])
+            .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
+                self.store.clone(),
+            ))
+            .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
+                &self.store,
+            ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(runner) as _])
             .chain([Arc::new(crate::trash::trash_purge(|held| {
                 log("trash_purge_held", held)
             })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain(removal_work(
+                &self.store,
+                &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
+            ))
+            .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
+            .chain([Arc::new(WorkspacePurge::new(
+                Kinds {
+                    rows_only: &ROWS_ONLY_KINDS,
+                    hard: &HARD_KINDS,
+                },
+                krishiv_platform_records::hours::KEPT,
+                Arc::new(|held| log("workspace_purge_held", held)),
+            )) as _])
             .chain(self.extra_work)
         {
             loop_.register(work)?;
         }
         loop_.start().await?;
+        let mut copies = self.copies;
+        if let Some(copies) = &copies {
+            copies.start().await?;
+        }
 
         // The stage: 0 serving, 1 the public listener drains, 2 the ops listener and the loop stop too.
         let (stage, staged) = watch::channel(0_u8);
@@ -1160,11 +1425,22 @@ impl Started {
             let _ = rx.wait_for(|s| *s >= level).await;
         };
         let mut ops = tokio::spawn(serve_tcp(self.ops, self.ops_router, at(staged.clone(), 2)));
-        let mut public = tokio::spawn(serve_tcp(
-            self.public,
-            self.public_router,
-            at(staged.clone(), 1),
-        ));
+        // The platform's key set is loaded beside the public listener, which always runs, and stops with it (the load
+        // never ends on its own).
+        let mut public = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let (public, router) = (self.public, self.public_router);
+            let load = self
+                .keys
+                .clone()
+                .run(self.store.clone(), |e| log("platform_keys", e));
+            async move {
+                tokio::select! {
+                    served = serve_tcp(public, router, stop) => served,
+                    never = load => match never {},
+                }
+            }
+        });
         // No socket: a task that waits for the stop and ends cleanly, so the stages stay one shape.
         let mut programs = tokio::spawn({
             let stop = at(staged.clone(), 1);
@@ -1198,23 +1474,14 @@ impl Started {
         let compute_internal_addr = self
             .compute_internal
             .as_ref()
-            .and_then(|(l, _, _)| l.local_addr().ok());
-        let platform_keys = self.compute_internal.as_ref().map(|(_, _, k)| k.clone());
-        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's. The key
-        // set its verifier reads is loaded beside it and stops with it (the load never ends on its own).
+            .and_then(|(l, _)| l.local_addr().ok());
+        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's.
         let mut compute_internal = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let compute_internal = self.compute_internal;
-            let store = self.store.clone();
             async move {
                 match compute_internal {
-                    Some((listener, router, keys)) => {
-                        let load = keys.run(store, |e| log("platform_keys", e));
-                        tokio::select! {
-                            served = serve_tcp(listener, router, stop) => served,
-                            never = load => match never {},
-                        }
-                    }
+                    Some((listener, router)) => serve_tcp(listener, router, stop).await,
                     None => {
                         stop.await;
                         Ok(())
@@ -1224,19 +1491,32 @@ impl Started {
         });
         // The loop's shutdown is the stage, never the caller's future: a pass has no bound, and the listeners must
         // not wait for it.
+        // The volumes' copy worker and the outbox relay share the task, so a panic of any of them ends the process and
+        // none stops unseen.
         let mut housekeeping = tokio::spawn({
             let stop = at(staged.clone(), 1);
+            let stop_copies = at(staged.clone(), 1);
+            let stop_relay = at(staged.clone(), 1);
             async move {
-                loop_
-                    .run(stop, |pass| match pass {
-                        Err(e) => log_error("housekeeping_failed", None, &e),
-                        Ok(report) => {
-                            for (name, e) in &report.failed {
-                                log_error("housekeeping_work_failed", Some(name), e);
-                            }
+                let copying = async {
+                    if let Some(copies) = &mut copies {
+                        copies.run(stop_copies).await;
+                    }
+                };
+                let passes = loop_.run(stop, |pass| match pass {
+                    Err(e) => log_error("housekeeping_failed", None, &e),
+                    Ok(report) => {
+                        for (name, e) in &report.failed {
+                            log_error("housekeeping_work_failed", Some(name), e);
                         }
-                    })
-                    .await;
+                    }
+                });
+                let relaying = relay.run(stop_relay, |table, pass| match pass {
+                    Err(e) => log_error("outbox_relay_failed", Some(table.name()), &e),
+                    Ok(Pass::Lost { .. }) => log("outbox_relay_lease_lost", table.name()),
+                    Ok(Pass::Standby | Pass::Stamped { .. }) => {}
+                });
+                tokio::join!(passes, copying, relaying);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.
@@ -1257,6 +1537,16 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let readers = SignerReaders {
+                keys: Some(self.keys.clone()),
+                slot: self.signer,
+            };
+            let signer_users = compute_loop::SignerUsers {
+                keys: Some(self.keys),
+            };
+            let admission = self.admission;
+            let ingest = self.ingest;
+            let metrics = Arc::clone(&self.ready.metrics);
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -1278,8 +1568,12 @@ impl Started {
                         authority,
                         computes,
                         compute_internal_url,
-                        platform_keys,
+                        signer_users,
                         storage_folder,
+                        readers,
+                        admission,
+                        metrics,
+                        ingest,
                         stop,
                     )
                     .await;
@@ -1288,6 +1582,20 @@ impl Started {
                 }
             }
         });
+        // Stops at the second stage, when the public listener has drained.
+        let mut events = tokio::spawn(events::write(self.events, at(staged.clone(), 2)));
+        // The job loops stop with the compute loop: a run's compute is asked of that one.
+        let mut job_loops = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let job_loops = self.job_loops;
+            async move {
+                match job_loops {
+                    Some(job_loops) => job_loops.run(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
+        let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1323,6 +1631,8 @@ impl Started {
         self.ready.serving.store(false, Ordering::Release);
         // A send fails only when every receiver is gone: nothing is left to stop then.
         let _ = stage.send(1);
+        // The drain waits for every open answer, and a followed log stays open for up to an hour.
+        self.run_logs.stop();
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,
@@ -1350,8 +1660,17 @@ impl Started {
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
         }
+        if let Err(e) = (&mut job_loops).await {
+            log("job_loops_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut view_lineage).await {
+            log("view_lineage_ended", &e.to_string());
+        }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut events).await {
+            log("product_events_failed", &e.to_string());
         }
 
         // The first real error, else the early end itself.
@@ -1378,67 +1697,6 @@ impl Started {
     }
 }
 
-/// Whether [`CONTAINER_PUBLISHED_ON_LOOPBACK`] is on: `1`; unset or empty is off.
-///
-/// # Errors
-/// [`ServeError::Config`] naming the variable for any other value.
-fn published_on_loopback(var: impl Fn(&str) -> Option<String>) -> Result<bool, ServeError> {
-    match var(CONTAINER_PUBLISHED_ON_LOOPBACK).as_deref() {
-        None | Some("") => Ok(false),
-        Some("1") => Ok(true),
-        Some(other) => Err(ServeError::Config(format!(
-            "{CONTAINER_PUBLISHED_ON_LOOPBACK}: `{other}` is not `1` (unset it to turn it off)"
-        ))),
-    }
-}
-
-/// Whether `addr` is a loopback address (`127.0.0.0/8`, `::1`).
-///
-/// # Errors
-/// [`ServeError::Config`] with [`LISTEN_MAPPED_ADDRESS`] naming `name` for an IPv4-mapped IPv6 address, loopback
-/// or not.
-pub fn listen_loopback(name: &str, addr: SocketAddr) -> Result<bool, ServeError> {
-    match addr.ip() {
-        IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some() => Err(ServeError::Config(format!(
-            "{LISTEN_MAPPED_ADDRESS}: {name}: `{addr}` is an IPv4-mapped address; give the IPv4 address itself"
-        ))),
-        ip => Ok(ip.is_loopback()),
-    }
-}
-
-/// Refuses a plain-HTTP listener's address (public, ops) that is not loopback: `serve` has no TLS certificate
-/// and key, and a session cookie, a token or a password must never cross a network in clear text. A wildcard
-/// address is refused too: it listens on every interface. With `published_on_loopback`
-/// ([`CONTAINER_PUBLISHED_ON_LOOPBACK`]) a non-loopback address is taken, and a warning naming the variable is
-/// logged.
-///
-/// # Errors
-/// [`ServeError::Config`] naming `name`: [`PUBLIC_BIND_NEEDS_TLS`] for a non-loopback address,
-/// [`LISTEN_MAPPED_ADDRESS`] for an IPv4-mapped one.
-pub fn check_plain_listener(
-    name: &str,
-    addr: SocketAddr,
-    published_on_loopback: bool,
-) -> Result<SocketAddr, ServeError> {
-    if listen_loopback(name, addr)? {
-        return Ok(addr);
-    }
-    if published_on_loopback {
-        log(
-            "listen_not_loopback",
-            &format!(
-                "{name} binds `{addr}` because {CONTAINER_PUBLISHED_ON_LOOPBACK} is set: only the compose form, \
-                 whose container port is published on the host's loopback, may set it"
-            ),
-        );
-        return Ok(addr);
-    }
-    Err(ServeError::Config(format!(
-        "{PUBLIC_BIND_NEEDS_TLS}: {name}: `{addr}` is not a loopback address (127.0.0.0/8, ::1), and this listener \
-         speaks plain HTTP: no TLS certificate and key are configured"
-    )))
-}
-
 /// One JSON line on standard error (the frame's error lines go there too, until observability's logger). `detail` is
 /// written as it is: an error that can hold the database's words is logged by [`log_error`]
 /// instead.
@@ -1447,21 +1705,6 @@ pub(crate) fn log(event: &str, detail: &str) {
     let line = serde_json::json!({ "event": event, "detail": detail });
     // A log that cannot be written stops nothing.
     let _ = writeln!(io::stderr().lock(), "{line}");
-}
-
-fn log_step_failure(failure: &StepFailure) {
-    log(
-        "workspace_create_step_failed",
-        &format!(
-            "operation {} workspace {} step {} support_id {}: {} ({})",
-            failure.operation,
-            failure.workspace_id,
-            failure.step,
-            failure.support_id,
-            failure.error.message(),
-            failure.error.cause().map_or("no cause", |c| c.as_str()),
-        ),
-    );
 }
 
 #[cfg(test)]

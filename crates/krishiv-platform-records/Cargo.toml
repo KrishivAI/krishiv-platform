@@ -20,6 +20,7 @@ krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
@@ -28,6 +29,7 @@ uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }
+proptest = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 uuid = { workspace = true, features = ["v4"] }

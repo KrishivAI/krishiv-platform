@@ -184,6 +184,8 @@ async fn the_open_edition_and_a_contract_are_bounded_by_the_longest_period() -> 
     for (plan, default) in [("open", Some(90)), ("enterprise", None)] {
         let (org, ..) = tenant(&db, plan).await?;
         let mut tx = db.store.organization(org).await?;
+        // Audit records: 90 days in the open edition, by contract otherwise.
+        assert_eq!(read(&mut tx, Class::Audit).await?.days, default, "{plan}");
         let before = read(&mut tx, Class::History).await?;
         assert_eq!((before.days, before.bound), (default, MAX_DAYS), "{plan}");
         let set = done(set_period(&mut tx, Class::History, MAX_DAYS, None, &who()).await?)?;

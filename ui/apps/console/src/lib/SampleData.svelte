@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The sample-data button for a server that does not serve `GET …/onboarding`: the setup page shows it in place of
-     the steps. The install's own operation says how it goes; a `409` without a class of its own means the sample is
-     there already. -->
+<!-- The sample-data button, on Home and on the agent setup page. The install's own operation says how it goes; a `409` without a class of its own means the sample is
+     there already, and so does the look at the catalog when the page opens: the button is only there without it. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
-  import { operationQuery, SAMPLE_QUERY, sampleInstallState } from "#lib/onboarding.ts";
+  import { operationQuery, SAMPLE_QUERY, sampleInstallState, sampleLoadedQuery } from "#lib/sample.ts";
   import { keys } from "#lib/query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { ws, editor }: { ws: string; /** The SQL editor's address. */ editor: string } = $props();
@@ -21,13 +21,20 @@
     onSuccess: (op) => client.invalidateQueries({ queryKey: keys.operation(ws, op.id) }),
   }));
   const operation = createQuery(() => operationQuery(ws, install.data));
-  const state = $derived(sampleInstallState(install, operation));
+  const loaded = createQuery(() => sampleLoadedQuery(ws));
+  const state = $derived(sampleInstallState(install, operation, loaded));
+  // Kept for the next visit, whose own look at the catalog starts from it.
+  $effect(() => {
+    if (state === "installed") client.setQueryData(keys.sampleLoaded(ws), true);
+  });
   // What the install ended with, in the form an error answer has.
   const failure = $derived(install.error ?? new ApiError(0, operation.data?.error ?? undefined));
 </script>
 
 <section class="stack">
-  {#if state === "installing"}
+  {#if state === "checking"}
+    <Loading lines={1} />
+  {:else if state === "installing"}
     <p role="status" aria-busy="true">{m.sampleInstalling()}</p>
   {:else if state === "installed" || state === "present"}
     <p role="status"><Icon name="check" small /> {state === "installed" ? m.sampleInstalled() : m.samplePresent()}</p>
@@ -44,5 +51,5 @@
   {/if}
   <p class="help">{m.sampleNote()}</p>
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath (nav.ts) made the address -->
-  <div><a class="k-btn" href={editor}>{m.queryEditor()}</a></div>
+  <p><a href={editor}>{m.queryEditor()}</a></p>
 </section>

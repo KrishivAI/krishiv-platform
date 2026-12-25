@@ -17,6 +17,9 @@
 //! `loadTable` does. It is read after the transaction ends, for [`METADATA_WITHIN`] at most. When it cannot be read the
 //! answer leaves them out and the server logs why: what the catalog's own rows say is still true.
 //!
+//! **A `PATCH` that was allowed and then fails** (a stale `If-Match`, a lock that waited too long) takes the change back
+//! and leaves one `failed` record ([`Attempt`]).
+//!
 //! Not here yet: the audited read of another person's personal schema (AU-T4b), as for `loadTable`.
 
 use std::collections::BTreeMap;
@@ -26,7 +29,8 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::audited::{Changed, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry, page,
@@ -46,17 +50,22 @@ use super::refusal::Refusal;
 use super::trash_gate::{Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
-    CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch, SchemaItem,
-    SecurableKind, dotted,
+    CatalogCreate, CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch,
+    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, dotted,
 };
 use super::{columns, routes};
 use crate::Name;
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{Commits, stored};
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::routes::log_cause;
 use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
+use crate::trash::Trash;
+
+mod stats;
+mod writes;
 
 /// The rows one round of a list reads.
 const ROUND_ROWS: usize = 1_000;
@@ -74,7 +83,11 @@ pub struct BrowseRoutes {
     gate: Arc<dyn TrashGate>,
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
+    trash: Trash,
 }
+
+/// A `commit_log` row: its number, snapshot and time, and the principal or the work that committed.
+type LogRow = (i64, Option<i64>, i64, Option<Uuid>, Option<String>);
 
 impl std::fmt::Debug for BrowseRoutes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -136,6 +149,10 @@ macro_rules! objects {
         objects!(@ "(CASE o.kind \
                 WHEN 'view' THEN jsonb_build_object('dialects', w.dialects, 'schema', w.schema_json) \
                 WHEN 'function' THEN jsonb_build_object('signature', f.signature, 'body', f.body) \
+                WHEN 'metric_view' THEN jsonb_strip_nulls(jsonb_build_object( \
+                    'source', jsonb_build_object('type', m.source_type, 'text', m.source_text), \
+                    'filter', m.fields -> 'filter', 'dimensions', m.fields -> 'dimensions', \
+                    'measures', m.fields -> 'measures', 'yaml', m.yaml, 'schema', m.schema_json)) \
                 END)::text", $tail)
     };
     (@ $secured:literal, $tail:literal) => {
@@ -151,6 +168,9 @@ macro_rules! objects {
                 WHEN 'volume' THEN jsonb_build_object('kind', v.kind, 'versions', v.versions) \
                 WHEN 'view' THEN jsonb_build_object('security', w.security) \
                 WHEN 'function' THEN jsonb_build_object('language', f.language, 'security', f.security) \
+                WHEN 'metric_view' THEN jsonb_build_object('spec_version', m.spec_version, \
+                    'dimension_count', jsonb_array_length(m.fields -> 'dimensions'), \
+                    'measure_count', jsonb_array_length(m.fields -> 'measures')) \
                 ELSE '{}' END)::text AS details, ",
             $secured,
             " AS secured, \
@@ -164,6 +184,8 @@ macro_rules! objects {
              LEFT JOIN views w ON w.org_id = o.org_id AND w.workspace_id = o.workspace_id AND w.object_id = o.id \
              LEFT JOIN functions f ON f.org_id = o.org_id AND f.workspace_id = o.workspace_id \
                                   AND f.object_id = o.id \
+             LEFT JOIN metric_views m ON m.org_id = o.org_id AND m.workspace_id = o.workspace_id \
+                                     AND m.object_id = o.id \
              WHERE o.deleted_at IS NULL AND o.state = 'live' AND s.deleted_at IS NULL AND c.deleted_at IS NULL \
                AND NOT starts_with(o.name_key, '__') AND NOT starts_with(s.name_key, '__') ",
             $tail
@@ -173,17 +195,17 @@ macro_rules! objects {
 
 /// One live securable with the securables it lies in.
 #[derive(sqlx::FromRow)]
-struct Row {
+pub(super) struct Row {
     /// An object's kind, `schema`, or a catalog's own kind (`managed`, `foreign`).
     kind: String,
-    id: Uuid,
+    pub(super) id: Uuid,
     name_key: String,
     comment: Option<String>,
     version: i64,
     created_at: i64,
     updated_at: i64,
     personal_of: Option<Uuid>,
-    details: String,
+    pub(super) details: String,
     secured: Option<String>,
     c_id: Uuid,
     c_owner: Uuid,
@@ -197,7 +219,7 @@ struct Row {
 }
 
 impl Row {
-    fn kind(&self) -> Result<SecurableKind, ApiError> {
+    pub(super) fn kind(&self) -> Result<SecurableKind, ApiError> {
         if self.s_id.is_none() {
             return Ok(SecurableKind::Catalog);
         }
@@ -226,8 +248,21 @@ impl Row {
         Ok(path)
     }
 
-    fn may(&self, rights: &dyn TrashRights, need: Need) -> Result<bool, ApiError> {
+    pub(super) fn may(&self, rights: &dyn TrashRights, need: Need) -> Result<bool, ApiError> {
         Ok(rights.may(need, &self.path()?, self.c_kind == "foreign"))
+    }
+
+    /// The row filters and column masks that apply to the caller's read of it.
+    async fn policed(
+        &self,
+        gate: &dyn TrashGate,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace: Uuid,
+    ) -> Result<Vec<Uuid>, Stop> {
+        let path = self.path()?;
+        let foreign = self.c_kind == "foreign";
+        Ok(gate.policed(tx, caller, workspace, &path, foreign).await?)
     }
 
     fn full_name(&self) -> String {
@@ -294,8 +329,8 @@ fn json(text: &str) -> Result<Value, ApiError> {
 }
 
 /// The level of a securable.
-#[derive(Debug, Clone, Copy)]
-enum Level {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Level {
     Catalog,
     Schema,
     Object,
@@ -311,6 +346,10 @@ enum Of {
 
 /// Where a list goes on: after the key and id of a row, the key `None` for a hidden row (module doc).
 type After = (Option<String>, Uuid);
+
+/// The first value of a list token's key: the list was in the order of its names' bytes. A token from before that order
+/// has only the key and id, and going on from it could skip rows without a word, so it is refused.
+const BYTE_ORDER: &str = "bytes";
 
 /// `?page_size=&page_token=`.
 #[derive(Debug, Default, Deserialize)]
@@ -348,14 +387,17 @@ struct ListRequest {
 }
 
 /// Why a request stopped: an answer, or a refusal of a caller who sees the object, which is recorded.
-enum Stop {
+pub(super) enum Stop {
     Answer(HttpError),
     Denied {
         message: &'static str,
         action: &'static str,
         privilege: &'static str,
+        /// The policies that made it, when the caller has the right.
+        policies: Vec<Uuid>,
         party: (String, PrincipalKind),
-        kind: SecurableKind,
+        /// The refused object's kind word ([`Refusal::kind`]).
+        kind: &'static str,
     },
 }
 
@@ -372,8 +414,28 @@ impl Stop {
             message,
             action,
             privilege,
+            policies: Vec::new(),
             party: (id.to_owned(), principal),
-            kind,
+            kind: kind.word(),
+        }
+    }
+
+    /// The refusal of a caller who may read the object, but not past the row filters and column masks `policies`.
+    fn policed(
+        rights: &dyn TrashRights,
+        kind: SecurableKind,
+        action: &'static str,
+        privilege: &'static str,
+        policies: Vec<Uuid>,
+    ) -> Self {
+        let (id, principal) = rights.party();
+        Self::Denied {
+            message: "A row filter or a column mask applies to your reads of this table, so its statistics are not shown.",
+            action,
+            privilege,
+            policies,
+            party: (id.to_owned(), principal),
+            kind: kind.word(),
         }
     }
 }
@@ -413,7 +475,14 @@ impl BrowseRoutes {
             gate,
             files,
             clock: Arc::new(SystemClock),
+            trash: Trash::default(),
         }
+    }
+
+    /// The same routes, dropping by `trash`'s rules and hooks.
+    #[must_use]
+    pub fn with_trash(self, trash: Trash) -> Self {
+        Self { trash, ..self }
     }
 
     /// The same routes on `clock`.
@@ -480,7 +549,7 @@ impl BrowseRoutes {
         }
         tx.commit().await?;
         let next = next.filter(|_| more).map(|(key, id)| {
-            let key = vec![key.into(), id.to_string().into()];
+            let key = vec![BYTE_ORDER.into(), key.into(), id.to_string().into()];
             page::encode(key, &request.filters, self.clock.now())
         });
         Ok((kept, next))
@@ -515,15 +584,22 @@ impl BrowseRoutes {
         row: Row,
         rights: &dyn TrashRights,
     ) -> Result<ObjectItem, Stop> {
+        let loaded = loaded(&mut tx, &row, rights).await?;
+        tx.commit().await?;
+        self.shown(caller, row, rights, loaded).await
+    }
+
+    /// The item of `row` as `rights` show it, with what [`loaded`] read for it.
+    async fn shown(
+        &self,
+        caller: &Caller,
+        row: Row,
+        rights: &dyn TrashRights,
+        loaded: Loaded,
+    ) -> Result<ObjectItem, Stop> {
         let function = row.kind()? == SecurableKind::Function;
         let reads = row.may(rights, if function { Need::Run } else { Need::Read })?;
         let body = function && row.may(rights, Need::Manage)?;
-        let table = if reads && !function {
-            table_by_id(&mut tx, row.id).await?
-        } else {
-            None
-        };
-        tx.commit().await?;
         let secured = row
             .secured
             .as_deref()
@@ -534,15 +610,27 @@ impl BrowseRoutes {
         if let (Some(Value::Object(secured)), Some(details)) =
             (secured, item.details.as_object_mut())
         {
-            for (key, value) in secured {
+            for (key, mut value) in secured {
                 if key == "schema" {
                     item.columns = columns::of_schema(&value);
                 } else if key != "body" || body {
+                    // A metric view's source names the objects of it the caller sees.
+                    if key == "source"
+                        && let (Some(source), Some(objects)) =
+                            (value.as_object_mut(), &loaded.sources)
+                    {
+                        source.insert("objects".to_owned(), objects.clone());
+                    }
                     details.insert(key, value);
                 }
             }
         }
-        if let Some(table) = table {
+        if item.kind == SecurableKind::MetricView
+            && let Some(columns) = item.columns.as_mut()
+        {
+            columns::name_fields(columns, &item.details);
+        }
+        if let Some(table) = loaded.table {
             let metadata = self.metadata(caller, &table).await;
             item.columns = metadata.as_ref().and_then(columns::of_table);
         }
@@ -552,7 +640,9 @@ impl BrowseRoutes {
     /// The table's current metadata file; `None`, logged, when it cannot be read.
     async fn metadata(&self, caller: &Caller, table: &TableRow) -> Option<TableMetadata> {
         let location = table.metadata_location.as_deref()?;
-        let files = self.files.files(caller, table);
+        let files = self
+            .files
+            .files(caller.org_id, &Committer::caller(caller, None), table);
         let cause = match tokio::time::timeout(METADATA_WITHIN, stored(&*files, location)).await {
             Ok(Ok(metadata)) => return Some(metadata),
             Ok(Err(e)) => log_cause(&e),
@@ -645,8 +735,9 @@ impl BrowseRoutes {
                 "You may not read this table, so not its commits either.",
             ));
         }
-        let mut commits: Vec<(i64, Option<i64>, i64, Uuid)> = sqlx::query_as(
-            "SELECT seq, snapshot_id, (extract(epoch FROM at) * 1000000)::bigint, committed_by FROM commit_log \
+        let mut commits: Vec<LogRow> = sqlx::query_as(
+            "SELECT seq, snapshot_id, (extract(epoch FROM at) * 1000000)::bigint, committed_by, committed_by_work \
+             FROM commit_log \
              WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3 AND ($4::bigint IS NULL OR seq < $4) \
              ORDER BY seq DESC LIMIT $5",
         )
@@ -677,12 +768,13 @@ impl BrowseRoutes {
         };
         let items = commits
             .into_iter()
-            .map(|(seq, snapshot, at, by)| {
+            .map(|(seq, snapshot, at, by, work)| {
                 Ok(CommitItem {
                     id: seq,
                     snapshot_id: snapshot.map(|s| s.to_string()),
                     committed_at: time_text(at)?,
-                    committed_by: by.to_string(),
+                    committed_by: by.map(|id| id.to_string()),
+                    committed_by_work: work,
                     operation: snapshot.and_then(|s| operations.get(&s).cloned()),
                     restore_statement: None,
                 })
@@ -719,13 +811,7 @@ impl BrowseRoutes {
             .rights(&mut tx, caller, workspace)
             .await?
             .ok_or_else(ApiError::not_found)?;
-        // A hidden object is absent also while another request holds its lock.
-        seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
-        // Locked, so the row read next is the one that is changed.
-        sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        // A hidden object is absent also while another request holds its lock: the lock comes after this read.
         let mut row = seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
         let kind = row.kind()?;
         // Nobody changes what lies in the `system` catalog, so no grant is missing and no owner can help.
@@ -745,24 +831,54 @@ impl BrowseRoutes {
                 "You may not change this object.",
             ));
         }
-        let current = u64::try_from(row.version)
-            .map_err(|_| internal(Cause::new("a row's version is negative")))?;
-        if_match.check(current)?;
-        if let Some(comment) = comment {
-            let (version, updated_at): (i64, i64) = sqlx::query_as(
-                "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
-                 RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
-            )
-            .bind(id)
-            .bind(&comment)
-            .fetch_one(&mut *tx)
-            .await?;
-            row.comment = comment;
-            row.version = version;
-            row.updated_at = updated_at;
-            altered(&mut tx, caller, workspace, &row, kind, recorder).await?;
+        // Allowed: from here a failure takes the change back and leaves a `failed` record.
+        let (id_text, name) = (row.id.to_string(), row.full_name());
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: kind.word(),
+                id: Some(&id_text),
+                name: Some(&name),
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        let mut attempt = Attempt::begin(tx).await?;
+        let made = async {
+            let tx = attempt.tx();
+            // Locked inside the attempt, so a lock that times out leaves a `failed` record, and the row read next
+            // is the one that is changed.
+            sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
+                .bind(id)
+                .execute(&mut **tx)
+                .await?;
+            row = seen(tx, rights.as_ref(), Level::Object, id).await?;
+            let current = u64::try_from(row.version)
+                .map_err(|_| internal(Cause::new("a row's version is negative")))?;
+            if_match.check(current)?;
+            if let Some(comment) = comment {
+                let (version, updated_at): (i64, i64) = sqlx::query_as(
+                    "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
+                     RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
+                )
+                .bind(id)
+                .bind(&comment)
+                .fetch_one(&mut **tx)
+                .await?;
+                row.comment = comment;
+                row.version = version;
+                row.updated_at = updated_at;
+                altered(tx, caller, workspace, &row, kind, recorder).await?;
+            }
+            loaded(tx, &row, rights.as_ref()).await
         }
-        self.item(tx, caller, row, rights.as_ref()).await
+        .await
+        .map_err(unrecorded);
+        let loaded = attempt
+            .end(recorder, &routes::OBJECT_PATCH, &on, made)
+            .await?;
+        self.shown(caller, row, rights.as_ref(), loaded).await
     }
 
     /// The answer of a request on `id`, its refusal recorded.
@@ -781,6 +897,7 @@ impl BrowseRoutes {
                 message,
                 action,
                 privilege,
+                policies,
                 party,
                 kind,
             }) => {
@@ -789,21 +906,76 @@ impl BrowseRoutes {
                     workspace,
                     action,
                     privilege,
+                    policies: &policies,
                     party: &party,
                     kind,
-                    id,
+                    id: &id.to_string(),
                     recorder,
                 }
                 .record(&self.store, self.clock.now())
                 .await
                 .map_err(|e| HttpError(failure(&e)))?;
+                let hint = if policies.is_empty() {
+                    format!("Ask its owner for {privilege} on it.")
+                } else {
+                    "Ask who manages the tag's policy to except one of your teams.".to_owned()
+                };
                 Err(HttpError(
-                    ApiError::new(ErrorCode::PermissionDenied, message)
-                        .with_hint(format!("Ask its owner for {privilege} on it.")),
+                    ApiError::new(ErrorCode::PermissionDenied, message).with_hint(hint),
                 ))
             }
         }
     }
+}
+
+/// What an object's answer reads beside its row, all of it for who has `READ`.
+#[derive(Default)]
+struct Loaded {
+    /// The table's row, for its metadata file.
+    table: Option<TableRow>,
+    /// A metric view's `details.source.objects`: its sources that the caller sees.
+    sources: Option<Value>,
+}
+
+/// What [`Loaded`] holds for `row`, read in `tx`, when `rights` let the caller read it and it is no function.
+async fn loaded(tx: &mut TenantTx, row: &Row, rights: &dyn TrashRights) -> Result<Loaded, Stop> {
+    let kind = row.kind()?;
+    if kind == SecurableKind::Function || !row.may(rights, Need::Read)? {
+        return Ok(Loaded::default());
+    }
+    let sources = match kind {
+        SecurableKind::MetricView => Some(sources_of(tx, row.id, rights).await?),
+        _ => None,
+    };
+    Ok(Loaded {
+        table: table_by_id(tx, row.id).await?,
+        sources,
+    })
+}
+
+/// The sources of the metric view `id` that are live and that the caller sees, as `{id, full_name}`, in the order
+/// they were written. One the caller does not see is left out, so its id is never handed out.
+async fn sources_of(tx: &mut TenantTx, id: Uuid, rights: &dyn TrashRights) -> Result<Value, Stop> {
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT unnest(source_ids) FROM metric_views WHERE object_id = $1")
+            .bind(id)
+            .fetch_all(&mut **tx)
+            .await?;
+    let rows: Vec<Row> = sqlx::query_as(objects!("AND o.id = ANY($1)"))
+        .bind(&ids)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut seen = Vec::new();
+    for source in &ids {
+        if let Some(row) = rows.iter().find(|r| r.id == *source)
+            && row.may(rights, Need::See)?
+        {
+            seen.push(
+                serde_json::json!({ "id": row.id.to_string(), "full_name": row.full_name() }),
+            );
+        }
+    }
+    Ok(Value::Array(seen))
 }
 
 /// The record and the event of a changed comment; neither holds its text.
@@ -856,8 +1028,22 @@ async fn altered(
     Ok(())
 }
 
+/// The live securable `id` whatever the caller's rights: the answer of a write that just made or moved it, which
+/// the caller may no longer see by the new path (a move out of the schema its right came from).
+async fn live(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<Row, Stop> {
+    let row: Option<Row> = sqlx::query_as(match level {
+        Level::Catalog => catalogs!("AND c.id = $1"),
+        Level::Schema => schemas!("AND s.id = $1"),
+        Level::Object => objects!("AND o.id = $1"),
+    })
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    row.ok_or_else(|| internal(Cause::new("a row just written is not live")).into())
+}
+
 /// The live securable `id` the caller sees, else `404`.
-async fn seen(
+pub(super) async fn seen(
     tx: &mut TenantTx,
     rights: &dyn TrashRights,
     level: Level,
@@ -877,6 +1063,31 @@ async fn seen(
     }
 }
 
+/// The binds of the list queries: the parent's id, an object kind, the key and id the round starts after, and the rows
+/// of the round. The names go by their bytes (`COLLATE "C"`), as in the lists of the Iceberg REST catalog and in the
+/// indexes that serve both.
+const LIST_CATALOGS: &str = catalogs!(
+    "AND $1::uuid IS NULL AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (c.name_key COLLATE \"C\", c.id) > ($3, $4::uuid)) \
+     ORDER BY c.name_key COLLATE \"C\", c.id LIMIT $5"
+);
+
+/// One round of a catalog's schemas; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_SCHEMAS: &str = schemas!(
+    "AND s.catalog_id = $1 AND $2::text IS NULL \
+     AND ($3::text IS NULL OR (s.name_key COLLATE \"C\", s.id) > ($3, $4::uuid)) \
+     ORDER BY s.name_key COLLATE \"C\", s.id LIMIT $5"
+);
+
+/// One round of a schema's objects; public for the test of its plan.
+#[doc(hidden)]
+pub const LIST_OBJECTS: &str = objects!(
+    list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
+     AND ($3::text IS NULL OR (o.name_key COLLATE \"C\", o.id) > ($3, $4::uuid)) \
+     ORDER BY o.name_key COLLATE \"C\", o.id LIMIT $5"
+);
+
 /// One round of a list: the rows after `after`, one more than [`ROUND_ROWS`] at most.
 async fn round(
     tx: &mut TenantTx,
@@ -884,30 +1095,9 @@ async fn round(
     after: Option<&(String, Uuid)>,
 ) -> Result<Vec<Row>, Stop> {
     let (sql, parent) = match request.of {
-        Of::Catalogs => (
-            catalogs!(
-                "AND $1::uuid IS NULL AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (c.name_key, c.id) > ($3, $4::uuid)) \
-                 ORDER BY c.name_key, c.id LIMIT $5"
-            ),
-            None,
-        ),
-        Of::Schemas(id) => (
-            schemas!(
-                "AND s.catalog_id = $1 AND $2::text IS NULL \
-                 AND ($3::text IS NULL OR (s.name_key, s.id) > ($3, $4::uuid)) \
-                 ORDER BY s.name_key, s.id LIMIT $5"
-            ),
-            Some(id),
-        ),
-        Of::Objects(id) => (
-            objects!(
-                list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
-                 AND ($3::text IS NULL OR (o.name_key, o.id) > ($3, $4::uuid)) \
-                 ORDER BY o.name_key, o.id LIMIT $5"
-            ),
-            Some(id),
-        ),
+        Of::Catalogs => (LIST_CATALOGS, None),
+        Of::Schemas(id) => (LIST_SCHEMAS, Some(id)),
+        Of::Objects(id) => (LIST_OBJECTS, Some(id)),
     };
     Ok(sqlx::query_as(sql)
         .bind(parent)
@@ -946,7 +1136,11 @@ async fn key_of(tx: &mut TenantTx, of: Of, id: Uuid) -> Result<String, Stop> {
 
 /// The live securables a dotted name names, visible or not. `workspace` in the first place is the workspace's default
 /// catalog, `me` the caller's personal schema, so an object of it is `me.<object>`.
-async fn named(tx: &mut TenantTx, caller: &Caller, parts: &[String]) -> Result<Vec<Row>, Stop> {
+pub(super) async fn named(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    parts: &[String],
+) -> Result<Vec<Row>, Stop> {
     let Some((first, below)) = parts.split_first() else {
         return Ok(Vec::new());
     };
@@ -1001,7 +1195,7 @@ async fn named(tx: &mut TenantTx, caller: &Caller, parts: &[String]) -> Result<V
 
 /// The parts of a dotted name as SQL writes it ([`dotted`]); `None` when it is not one. A part outside backquotes may
 /// hold any character but a `.` and a backquote.
-fn parts(name: &str) -> Option<Vec<String>> {
+pub(super) fn parts(name: &str) -> Option<Vec<String>> {
     let mut parts = Vec::new();
     let mut rest = name;
     loop {
@@ -1043,7 +1237,7 @@ fn parts(name: &str) -> Option<Vec<String>> {
     }
 }
 
-fn size_of(size: Option<u32>) -> Result<usize, ApiError> {
+pub(super) fn size_of(size: Option<u32>) -> Result<usize, ApiError> {
     Ok(usize::try_from(PageSize::new(size)?.get()).unwrap_or(usize::MAX))
 }
 
@@ -1052,7 +1246,7 @@ fn limit(size: usize) -> i64 {
     i64::try_from(size).unwrap_or(i64::MAX).saturating_add(1)
 }
 
-fn refused(field: &str, problem: &str) -> ApiError {
+pub(super) fn refused(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         "The request is not valid.",
         vec![FieldProblem {
@@ -1062,13 +1256,20 @@ fn refused(field: &str, problem: &str) -> ApiError {
     )
 }
 
-fn bad_token() -> ApiError {
+pub(super) fn bad_token() -> ApiError {
     refused("page_token", "is not valid")
 }
 
-/// The key of a list's token; one this list did not write is refused.
+/// The key of a list's token; one this list did not write is refused, and so is one from before [`BYTE_ORDER`].
 fn after_of(key: &[Value]) -> Result<After, ApiError> {
-    let (name, id) = match key {
+    match key {
+        [Value::String(order), row @ ..] if order == BYTE_ORDER && row.len() == 2 => row_of(row),
+        _ => Err(row_of(key).map_or_else(|e| e, |_| page::no_longer_valid())),
+    }
+}
+
+fn row_of(row: &[Value]) -> Result<After, ApiError> {
+    let (name, id) = match row {
         [Value::Null, Value::String(id)] => (None, id),
         [Value::String(name), Value::String(id)] if !name.contains('\0') => (Some(name), id),
         _ => return Err(bad_token()),
@@ -1139,7 +1340,7 @@ async fn listed<T>(
 }
 
 /// The answer of a read that refuses nobody who sees the securable.
-fn unrecorded(stop: Stop) -> HttpError {
+pub(super) fn unrecorded(stop: Stop) -> HttpError {
     match stop {
         Stop::Answer(e) => e,
         Stop::Denied { message, .. } => {
@@ -1167,10 +1368,23 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
         &routes::TABLE_COMMITS,
+        &routes::TABLE_STATS,
+        &routes::TABLE_MUTE,
+        &routes::TABLE_UNMUTE,
+        &routes::CATALOG_CREATE,
+        &routes::CATALOG_PATCH,
+        &routes::CATALOG_DELETE,
+        &routes::SCHEMA_CREATE,
+        &routes::SCHEMA_PATCH,
+        &routes::SCHEMA_DELETE,
+        &routes::OBJECT_DELETE,
+        &routes::OBJECT_RENAME,
     ]
 }
 
-/// Mounts the reads of live securables, the lookup, a table's commits and `PATCH` of an object on `router`.
+/// Mounts the reads of live securables, the lookup, a table's commits and the writes of live securables on
+/// `router`. The router needs the access check and, for the requests' keys, the idempotency
+/// middleware.
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
@@ -1182,7 +1396,8 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_lists(router, browse)?;
-    mount_items(router, browse)
+    let router = mount_items(router, browse)?;
+    mount_writes(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;
@@ -1191,7 +1406,8 @@ fn mount_lists<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalogs, schemas, objects, commits) = (
+    let (catalogs, schemas, objects, commits, stats) = (
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1246,6 +1462,23 @@ where
                     .await;
                 commits
                     .answered(page, &caller, workspace, id, &recorder)
+                    .await
+                    .map(axum::Json)
+            },
+        )?
+        .mount(
+            &routes::TABLE_STATS,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(q): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                let answer = stats.stats(&caller, workspace, id, raw.as_deref(), q).await;
+                stats
+                    .answered(answer, &caller, workspace, id, &recorder)
                     .await
                     .map(axum::Json)
             },
@@ -1327,6 +1560,222 @@ where
         )
 }
 
+/// `DELETE`'s query.
+#[derive(Debug, Deserialize)]
+struct DropQuery {
+    #[serde(default)]
+    cascade: Option<bool>,
+}
+
+fn mount_writes<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let mut router = router;
+    for (entry, level) in [
+        (&routes::CATALOG_DELETE, Level::Catalog),
+        (&routes::SCHEMA_DELETE, Level::Schema),
+        (&routes::OBJECT_DELETE, Level::Object),
+    ] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  ApiQuery(q): ApiQuery<DropQuery>,
+                  if_match: IfMatch,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse.drop(&write, level, q.cascade, &if_match).await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, level) in [
+        (&routes::CATALOG_PATCH, Level::Catalog),
+        (&routes::SCHEMA_PATCH, Level::Schema),
+    ] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  ApiJson(body): ApiJson<ObjectPatch>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: None,
+                    };
+                    let row = browse.comment(&write, level, body, &if_match).await;
+                    let row = browse
+                        .answered(row, &caller, workspace, id, &recorder)
+                        .await?;
+                    let version = row.version;
+                    Ok(match level {
+                        Level::Catalog => tagged(version, row.catalog().map_err(HttpError)?),
+                        Level::Schema | Level::Object => {
+                            tagged(version, row.schema().map_err(HttpError)?)
+                        }
+                    })
+                })
+                .await
+            },
+        )?;
+    }
+    for (entry, mute) in [(&routes::TABLE_MUTE, true), (&routes::TABLE_UNMUTE, false)] {
+        let browse = browse.clone();
+        router = router.mount(
+            entry,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = browse.mute(&write, mute).await;
+                    browse
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?;
+    }
+    let (catalog, create, rename) = (browse.clone(), browse.clone(), browse.clone());
+    router
+        .mount(
+            &routes::CATALOG_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path(ws): Path<String>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<CatalogCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id: workspace,
+                        entry: &routes::CATALOG_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = catalog.create_catalog(&write, body).await;
+                    // A refusal names the workspace it was refused in.
+                    catalog
+                        .answered(done, &caller, workspace, workspace, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::SCHEMA_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<SchemaCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::SCHEMA_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = create.create_schema(&write, body).await;
+                    create
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::OBJECT_RENAME,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<RenameRequest>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::OBJECT_RENAME,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = rename.rename(&write, body, &if_match).await;
+                    rename
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )
+}
+
+/// Runs a write's body as a task of its own, so a client that goes away does not cut it short.
+async fn apart<F>(body: F) -> Result<Response, HttpError>
+where
+    F: std::future::Future<Output = Result<Response, HttpError>> + Send + 'static,
+{
+    tokio::spawn(body).await.map_err(|e| {
+        HttpError(internal(Cause::new(if e.is_panic() {
+            "a catalog write panicked"
+        } else {
+            "a catalog write was cancelled"
+        })))
+    })?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1353,16 +1802,30 @@ mod tests {
     fn a_token_of_another_list_is_refused() {
         let id = Uuid::from_u128(7).to_string();
         let key = |k: Value| after_of(k.as_array().map_or(&[][..], Vec::as_slice));
-        assert!(key(serde_json::json!(["a", id])).is_ok_and(|a| a.0.as_deref() == Some("a")));
-        assert!(key(serde_json::json!([null, id])).is_ok_and(|a| a.0.is_none()));
+        let named = key(serde_json::json!(["bytes", "a", id]));
+        assert!(named.is_ok_and(|a| a.0.as_deref() == Some("a")));
+        assert!(key(serde_json::json!(["bytes", null, id])).is_ok_and(|a| a.0.is_none()));
         for bad in [
             serde_json::json!([]),
+            serde_json::json!(["bytes"]),
+            serde_json::json!(["bytes", 1, id]),
+            serde_json::json!(["bytes", "a", "b"]),
+            serde_json::json!(["bytes", "a\0", id]),
+            serde_json::json!(["bytes", "a", id, id]),
+            serde_json::json!(["other", "a", id]),
             serde_json::json!([1, id]),
             serde_json::json!(["a", "b"]),
-            serde_json::json!(["a\0", id]),
-            serde_json::json!(["a", id, id]),
         ] {
-            assert!(key(bad).is_err());
+            assert!(key(bad).is_err_and(|e| e == bad_token()));
+        }
+    }
+
+    #[test]
+    fn a_token_from_before_the_order_by_bytes_says_to_start_again() {
+        let id = Uuid::from_u128(7).to_string();
+        for name in [Value::Null, "a".into(), "bytes".into()] {
+            let old = after_of(&[name, id.clone().into()]);
+            assert!(old.is_err_and(|e| e == page::no_longer_valid()));
         }
     }
 }

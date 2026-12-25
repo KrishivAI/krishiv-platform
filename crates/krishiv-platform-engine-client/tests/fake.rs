@@ -5,11 +5,15 @@
 
 use std::error::Error;
 
+use krishiv_platform_engine_client::admin::{
+    GROUPS_READ_ONLY, INVALID_REQUEST, PRECONDITION_FAILED,
+};
 use krishiv_platform_engine_client::fake::{self, Fake};
-use krishiv_platform_engine_client::proto::ExecutePlanResponse;
+use krishiv_platform_engine_client::load::{Format, LoadStep, Source, preview};
+use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse, ResourceGroup};
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
-    Release, Version,
+    ParamValue, Parameters, Release, SessionMode, Version, is_query,
 };
 use tokio_stream::StreamExt as _;
 use tonic::Code;
@@ -27,6 +31,9 @@ const IDS: Ids<'static> = Ids {
     operation_id: "0193a9a0-0000-7000-8000-000000000002",
     user_id: "0193a9a0-0000-7000-8000-0000000000aa",
     groups: &["team a,b", "zürich"],
+    mode: SessionMode::Read,
+    assertion: None,
+    observed: None,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
@@ -57,6 +64,23 @@ async fn submit_sends_the_ids_the_user_and_reattachable() -> TestResult {
         vec![(IDS.user_id.to_owned(), Some(CLIENT_TYPE.to_owned()), true)]
     );
     assert!(st.ops.contains_key(IDS.operation_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_assertion_goes_in_the_act_as_token_and_none_sends_no_token() -> TestResult {
+    let (fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "SELECT 1", true).await?);
+    let plain = fake.lock().assertions.len();
+    let signed = Ids {
+        assertion: Some("a.b.c"),
+        operation_id: "op-signed",
+        ..IDS
+    };
+    drop(client.execute_sql(signed, "SELECT 1", true).await?);
+    let sent = fake.lock().assertions.clone();
+    assert!(plain > 0 && sent[..plain].iter().all(Option::is_none));
+    assert!(sent.len() > plain && sent[plain..].iter().all(|a| a.as_deref() == Some("a.b.c")));
     Ok(())
 }
 
@@ -282,6 +306,106 @@ async fn every_call_asks_for_a_read_only_session() -> TestResult {
     client.release_session(IDS).await?;
     let sent = fake.lock().read_only.clone();
     assert_eq!(sent, vec![Some("true".to_owned()); 10]);
+    assert_eq!(fake.lock().no_paths, vec![None; 10]);
+    Ok(())
+}
+
+/// A session that may write asks for no-paths in every call and never for read-only; an engine that does not confirm
+/// it is sent no text, though it confirms the session that only reads.
+#[tokio::test]
+async fn a_writing_session_is_confirmed_or_sent_nothing() -> TestResult {
+    let (fake, client) = serve().await?;
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    client.confirm_mode(writes).await?;
+    drop(client.execute_sql(writes, "RUNNING", true).await?);
+    client.status(writes).await?;
+    {
+        let mut st = fake.lock();
+        assert_eq!(st.no_paths, vec![Some("true".to_owned()); 4]);
+        assert_eq!(st.read_only, vec![None; 4]);
+        st.without_no_paths = true;
+        st.queries.clear();
+    }
+    for answer in [
+        client.confirm_mode(writes).await.err(),
+        client
+            .execute_sql(writes, "INSERT INTO t VALUES (1)", true)
+            .await
+            .err(),
+        client.status(writes).await.err(),
+    ] {
+        assert!(
+            matches!(answer, Some(CallError::NotConfirmed(SessionMode::Write))),
+            "{answer:?}"
+        );
+    }
+    assert!(fake.lock().queries.is_empty());
+    client.confirm_mode(IDS).await?;
+    Ok(())
+}
+
+/// A load's session asks for no mode, takes the plans of its own step, and never a text: that would read any path.
+#[tokio::test]
+async fn a_load_session_takes_its_own_plans_and_no_text() -> TestResult {
+    let (fake, client) = serve().await?;
+    let source = Source {
+        path: "/lake/.load/1/file".to_owned(),
+        format: Format::Parquet,
+    };
+    let show = preview(&source, 10);
+    let loads = Ids {
+        mode: SessionMode::Load(LoadStep::Preview),
+        ..IDS
+    };
+    drop(client.execute_load(loads, show.clone()).await?);
+    // The same load again is the same operation.
+    drop(client.execute_load(loads, show.clone()).await?);
+    client.status(loads).await?;
+    let sent = {
+        let st = fake.lock();
+        assert_eq!(st.loads.len(), 1);
+        assert!(st.queries.is_empty());
+        assert!(st.read_only.iter().chain(&st.no_paths).all(Option::is_none));
+        st.executes.len()
+    };
+
+    let appends = Ids {
+        mode: SessionMode::Load(LoadStep::Append),
+        ..IDS
+    };
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    for (what, answer) in [
+        ("a text", client.execute_sql(loads, "SELECT 1", true).await),
+        (
+            "a text to append",
+            client.execute_sql(appends, "SELECT 1", true).await,
+        ),
+        ("a catalog", client.set_current_catalog(loads, "lab").await),
+        (
+            "another step's plan",
+            client.execute_load(appends, show.clone()).await,
+        ),
+        (
+            "a statement that writes",
+            client.execute_load(writes, show.clone()).await,
+        ),
+        (
+            "a statement that reads",
+            client.execute_load(IDS, show.clone()).await,
+        ),
+    ] {
+        assert!(
+            matches!(answer, Err(CallError::OtherSession)),
+            "{what} was not refused"
+        );
+    }
+    assert_eq!(fake.lock().executes.len(), sent, "nothing more was sent");
     Ok(())
 }
 
@@ -297,7 +421,10 @@ async fn an_engine_that_confirms_nothing_gets_no_text_and_no_answer_of_it_is_use
         st.executes.clear();
     }
     let unconfirmed = |what: &str, e: Option<CallError>| {
-        assert!(matches!(e, Some(CallError::NotReadOnly)), "{what}: {e:?}");
+        assert!(
+            matches!(e, Some(CallError::NotConfirmed(SessionMode::Read))),
+            "{what}: {e:?}"
+        );
     };
     let new = Ids {
         operation_id: "0193a9a0-0000-7000-8000-00000000000d",
@@ -339,23 +466,25 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     let (fake, address) = fake::serve().await?;
     let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
     fake.lock().admin = fake::Admin {
-        revision: 4,
-        member_id: "ignored below 5".into(),
+        revision: 5,
+        member_id: "ignored below 6".into(),
         not_ready: true,
+        ..fake::Admin::default()
     };
     assert!(!admin.ready().await?);
     assert_eq!(
         admin.version().await?,
         Version {
             version: "0.3.1".into(),
-            admin_v1_revision: 4,
+            admin_v1_revision: 5,
             member_id: None,
         }
     );
     fake.lock().admin = fake::Admin {
-        revision: 5,
+        revision: 6,
         member_id: String::new(),
         not_ready: false,
+        ..fake::Admin::default()
     };
     assert!(admin.ready().await?);
     assert_eq!(admin.version().await?.member_id, Some(String::new()));
@@ -371,6 +500,112 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     Ok(())
 }
 
+/// The sweeper's two calls: every page of the list, only the open sessions, and a session that is already gone is no
+/// error.
+#[tokio::test]
+async fn the_admin_calls_list_every_open_session_and_end_one() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    assert!(admin.open_sessions().await?.is_empty());
+    let session = |id: &str, state: &str| AdminSession {
+        session_id: id.into(),
+        principal: "p-1".into(),
+        state: state.into(),
+        ..Default::default()
+    };
+    fake.lock().admin_sessions = vec![
+        session("s-1", "open"),
+        session("s-2", "closed"),
+        session("s-3", "open"),
+        session("s-4", "expired"),
+        session("s-5", "open"),
+    ];
+    let ids = |sessions: Vec<AdminSession>| -> Vec<String> {
+        sessions.into_iter().map(|s| s.session_id).collect()
+    };
+    assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-3", "s-5"]);
+    assert!(admin.kill_session("s-3", "r-1").await?);
+    assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-5"]);
+    assert!(!admin.kill_session("s-9", "r-2").await?);
+    Ok(())
+}
+
+/// The workload view's call: page by page in the engine's order, and a token the engine did not write keeps its class.
+#[tokio::test]
+async fn the_resource_groups_are_listed_a_page_at_a_time() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    fake.lock().resource_groups = ["root", "root.a", "root.b"]
+        .map(|id| ResourceGroup {
+            group_id: id.into(),
+            running: Some(0),
+            ..Default::default()
+        })
+        .into();
+    let first = admin.resource_groups_page(0, "").await?;
+    let ids = |groups: &[ResourceGroup]| -> Vec<String> {
+        groups.iter().map(|g| g.group_id.clone()).collect()
+    };
+    assert_eq!(ids(&first.groups), ["root", "root.a"]);
+    // A counter of 0 is not an absent one.
+    assert_eq!(
+        (first.groups[0].running, first.groups[0].queued),
+        (Some(0), None)
+    );
+    let last = admin
+        .resource_groups_page(0, &first.next_page_token)
+        .await?;
+    assert_eq!(ids(&last.groups), ["root.b"]);
+    assert_eq!(last.next_page_token, "");
+    match admin.resource_groups_page(0, "of another member").await {
+        Err(CallError::Engine(e)) => assert!(e.is(INVALID_REQUEST), "{e:?}"),
+        other => return Err(format!("expected the engine's refusal, got {other:?}").into()),
+    }
+    Ok(())
+}
+
+/// The group document is read and replaced; a refusal keeps its class, which the admin service sends in metadata.
+#[tokio::test]
+async fn resource_groups_are_replaced_under_the_etag_read() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    let class_of = |answer: Result<String, CallError>| match answer {
+        Err(CallError::Engine(e)) => Ok((e.code, e.class, e.sqlstate)),
+        other => Err(format!("expected the engine's refusal, got {other:?}")),
+    };
+
+    // No group file: an empty document, and a replace says it cannot be written.
+    let none = admin.resource_groups().await?;
+    assert_eq!((none.document.as_str(), none.file_etag.as_str()), ("", ""));
+    assert_eq!(
+        class_of(admin.replace_resource_groups("{}", &none.etag, "r-1").await)?,
+        (
+            Code::FailedPrecondition,
+            Some(GROUPS_READ_ONLY.to_owned()),
+            Some("55000".to_owned())
+        )
+    );
+
+    fake.lock().admin.groups = Some("{\"a\":1}".into());
+    let first = admin.resource_groups().await?;
+    assert_eq!(first.document, "{\"a\":1}");
+    assert_eq!(first.file_etag, first.etag);
+    let etag = admin
+        .replace_resource_groups("{\"a\":2}", &first.etag, "r-2")
+        .await?;
+    let second = admin.resource_groups().await?;
+    assert_eq!(second.document, "{\"a\":2}");
+    assert_eq!(second.etag, etag);
+
+    // The first etag is stale now, and nothing changes.
+    let stale = admin
+        .replace_resource_groups("{\"a\":3}", &first.etag, "r-3")
+        .await;
+    assert_eq!(class_of(stale)?.1.as_deref(), Some(PRECONDITION_FAILED));
+    assert_eq!(admin.resource_groups().await?, second);
+    Ok(())
+}
+
 /// No server at the address: every admin call is no answer, never an engine error.
 #[tokio::test]
 async fn an_admin_call_to_nothing_is_no_answer() -> TestResult {
@@ -381,4 +616,115 @@ async fn an_admin_call_to_nothing_is_no_answer() -> TestResult {
     assert!(matches!(admin.ready().await, Err(CallError::NoAnswer(_))));
     assert!(matches!(admin.version().await, Err(CallError::NoAnswer(_))));
     Ok(())
+}
+
+/// The session of a job's attempt: opened without a statement, then named by the engine's own id.
+#[tokio::test]
+async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> TestResult {
+    let (fake, client) = serve().await?;
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    let own = client.open_session(writes).await?;
+    assert_eq!(client.open_session(writes).await?, own, "a repeat finds it");
+    assert!(fake.lock().queries.is_empty(), "no statement ran");
+    let ids = Ids {
+        observed: Some(&own),
+        ..writes
+    };
+
+    let none = Parameters::None;
+    let insert = "INSERT INTO t VALUES (1)";
+    let sent = ids_of(client.execute_command(ids, insert, &none, &[]).await?).await;
+    assert!(
+        !sent.is_empty() && sent.iter().all(Result::is_ok),
+        "{sent:?}"
+    );
+    // A command's operation id is taken once, also with the same text.
+    let again = client.execute_command(ids, insert, &none, &[]).await;
+    assert!(class(again.err()).starts_with("INVALID_HANDLE.OPERATION_ALREADY_EXISTS"));
+    let attached = ids_of(client.reattach(ids, None).await?).await;
+    assert_eq!(attached, sent, "the same responses, without an error");
+
+    fake.lock().restart();
+    let later = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000003",
+        ..ids
+    };
+    let refused = client.execute_command(later, insert, &none, &[]).await;
+    assert!(class(refused.err()).starts_with("INVALID_HANDLE.SESSION_"));
+    assert!(class(client.status(ids).await.err()).starts_with("INVALID_HANDLE.SESSION_"));
+    assert_eq!(fake.lock().queries, [insert], "sent once");
+    assert!(fake.lock().sessions.is_empty(), "and opened no session");
+
+    // Another session under the same id is not the one that was opened.
+    let next = client.open_session(writes).await?;
+    assert_ne!(next, own);
+    let changed = client.execute_command(later, insert, &none, &[]).await;
+    assert_eq!(class(changed.err()), "INVALID_HANDLE.SESSION_CHANGED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_close_answers_the_engines_own_id_once() -> TestResult {
+    let (_fake, client) = serve().await?;
+    let own = client.open_session(IDS).await?;
+    assert_eq!(client.release_session(IDS).await?, Some(own));
+    assert_eq!(client.release_session(IDS).await?, None, "it knew none");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_sent_as_a_command_comes_back_to_be_run() -> TestResult {
+    let (fake, client) = serve().await?;
+    let own = client.open_session(IDS).await?;
+    let ids = Ids {
+        observed: Some(&own),
+        ..IDS
+    };
+    let parameters = Parameters::Named(vec![(
+        "day".to_owned(),
+        ParamValue::String("2026-12-19".to_owned()),
+    )]);
+    let first = |sql: &'static str, ids| {
+        let (client, parameters) = (client.clone(), parameters.clone());
+        async move {
+            let mut stream = client.execute_command(ids, sql, &parameters, &[]).await?;
+            let answer = stream.message().await.map_err(CallError::from)?;
+            Ok::<_, CallError>(answer.is_some_and(|r| is_query(&r)))
+        }
+    };
+    assert!(first("SELECT :day", ids).await?);
+    let run = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000003",
+        ..ids
+    };
+    let rows = client
+        .execute_query(run, "SELECT :day", &parameters, &[])
+        .await?;
+    assert_eq!(
+        ids_of(rows).await,
+        vec![Ok("r1".into()), Ok("r2".into()), Ok("r3".into())]
+    );
+    let insert = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000004",
+        ..ids
+    };
+    assert!(!first("INSERT INTO t VALUES (:day)", insert).await?);
+    let named: Vec<_> = fake
+        .lock()
+        .relations
+        .iter()
+        .map(|r| r.named_arguments.len())
+        .collect();
+    assert_eq!(named, [1, 1, 1], "each call bound the parameter");
+    Ok(())
+}
+
+fn class(error: Option<CallError>) -> String {
+    match error {
+        Some(CallError::Engine(e)) => e.class.unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
 }

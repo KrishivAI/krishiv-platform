@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
 import {
   addable,
   chainText,
@@ -115,4 +116,12 @@ describe("an explanation's chain", () => {
       "READ on schema/main.ops (x)",
     ]);
   });
+
+  it("says until when a link with an end holds", () => {
+    setTimeZone("UTC");
+    const link = { object: "schema/main.ops", verb: "READ", held_by: "team", through: "analytics" };
+    const text = chainText({ ...link, expires_at: "2026-12-31T17:00:00Z" });
+    expect(text).toMatch(/^READ on schema\/main\.ops, through team analytics, until .*2026/);
+  });
+  afterEach(() => setTimeZone(undefined));
 });

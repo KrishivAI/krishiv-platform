@@ -9,22 +9,19 @@
   import { page } from "$app/state";
   import { QueryClientProvider } from "@tanstack/svelte-query";
   import { enrolHref, loginHref, setOpening } from "#lib/nav.ts";
-  import { chunkLoaded, forgetSetupRedirects } from "#lib/prefs.ts";
-  import { makeQueryClient } from "#lib/query.ts";
+  import { chunkLoaded } from "#lib/prefs.ts";
+  import { makeQueryClient } from "#lib/frame-query.ts";
 
   let { children } = $props();
 
   // TA5.4: a `401` anywhere goes to `/login?next=`; a restricted session's `403 second_factor_required` goes to
-  // `/enrol?next=`. The pages before sign-in handle their own. A `401` means the session ended, so the next
-  // person in this tab gets their own first-run redirect (AO1-7), as after a sign-out; a second factor is still
-  // the same person.
-  const leaveFor = (href: (here: string) => string, ended: boolean) => () => {
+  // `/enrol?next=`. The pages before sign-in handle their own.
+  const leaveFor = (href: (here: string) => string) => () => {
     if (page.route.id?.startsWith("/(public)")) return;
-    if (ended) forgetSetupRedirects();
     queryClient.clear();
     void goto(href(page.url.pathname + page.url.search), { replaceState: true });
   };
-  const queryClient = makeQueryClient(leaveFor(loginHref, true), leaveFor(enrolHref, false));
+  const queryClient = makeQueryClient(leaveFor(loginHref), leaveFor(enrolHref));
 
   beforeNavigate(({ to }) => setOpening(to?.url.href));
   afterNavigate(() => {

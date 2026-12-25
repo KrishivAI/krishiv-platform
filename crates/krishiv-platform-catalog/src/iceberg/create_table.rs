@@ -29,10 +29,13 @@ use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::create::{self, NewTable};
 use crate::iceberg::commit::route::{now_ms, prepare, run, staged_row};
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::commit::updates;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
-use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, body, caller, json, open, path};
+use crate::iceberg::routes::{
+    Asked, Call, Caught, IcebergState, Want, body, caller, json, open_for, path,
+};
 use crate::iceberg::store;
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::{CreateTableRequest, LoadTableResponse};
@@ -69,8 +72,15 @@ async fn create(
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace) = path(names)?;
     let request = body(request)?;
-    let mut scope = open(state, caller, &cap, &prefix).await?;
-    let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+    let want = Want {
+        state,
+        support_id,
+        act: Act::CreateTable,
+        verb: Verb::Create(Kind::Table),
+    };
+    let scope = open_for(&want, caller, &cap, &prefix).await?;
+    let namespace = namespace_from_path(&namespace)?;
+    let (mut scope, schema) = scope.schema_for(&want, &namespace).await?;
     if let Err(no) = scope.require(
         Verb::Create(Kind::Table),
         Object::Schema {
@@ -127,7 +137,7 @@ async fn create(
         // Step 2's admission, as a plain create gets it in `prepare`: a stage holds the name for its lifetime.
         let flags = state
             .commits
-            .recheck(&caller, scope.token())
+            .recheck(caller.org_id, &Committer::caller(&caller, scope.token()))
             .flags(&mut scope.tx, &[schema.id])
             .await?;
         admit(&flags)?;
@@ -147,17 +157,7 @@ async fn create(
     )
     .await?;
     scope.tx.commit().await?;
-    match run(
-        state,
-        &caller,
-        step,
-        &[],
-        &updates,
-        Some(version),
-        support_id,
-    )
-    .await
-    {
+    match run(state, step, &[], &updates, Some(version), support_id).await {
         Ok((location, metadata)) => Ok(answer(Some(location), metadata.as_map().clone())),
         Err(failed) => {
             // A file that no `refused_commits` row names keeps its stage: the stage expires into housekeeping,

@@ -5,11 +5,13 @@
 //! `records.denial_sweep`, the day partitions ([`partitions`], AU-T8) as `records.partitions`, and the retention
 //! deletes ([`retention`], AU-T8) as `records.retention`; what the last two count is in [`counters`]; the one
 //! record an action writes is [`audit`]; the periods and legal holds a tenant sets are [`settings`]; the
-//! workspace's phase-1 usage read (`GET /api/v1/w/{ws}/usage`) is [`usage`].
+//! workspace's phase-1 usage read (`GET /api/v1/w/{ws}/usage`) is [`usage`]; the query of a job's
+//! statement, before its engine has it, is [`job_query`].
 
 pub mod audit;
 pub mod counters;
 pub mod denials;
+pub mod job_query;
 pub mod partitions;
 pub mod retention;
 pub mod settings;

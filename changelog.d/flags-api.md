@@ -1,0 +1,2 @@
+- Internal: the feature flag routes: an organization admin reads and changes flags and their rules under `/api/v1/org/flags`; a workspace's members read its values at `/api/v1/w/{ws}/flags`. The build declares no flag yet.
+- Upgrade: nothing to do.

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The one module that calls `fetch` (ESLint refuses `fetch` and `EventSource` elsewhere). It adds the CSRF
-// header a cookie session needs, an `Idempotency-Key` on the operations the document marks, and turns the
+// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
+// and `part.ts`). It adds the CSRF
+// header a cookie session needs, an `Idempotency-Key` on the operations in `idempotent.gen.ts`, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
+import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 import type { components, paths } from "./schema.gen";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
@@ -48,51 +50,6 @@ export function retryAfterSeconds(value: string | null, now: number = Date.now()
   return seconds > 0 ? seconds : undefined;
 }
 
-/**
- * Operations the document marks as taking an `Idempotency-Key`: the writes that create something.
- * TODO(API0-3): read from the generated openapi.json's marks instead of this list.
- */
-const IDEMPOTENT_OPERATIONS = new Set<string>([
-  // The ones the console calls, as openapi.json marks them.
-  "POST /api/v1/me/credentials/passkey:begin",
-  "POST /api/v1/me/credentials/passkey:finish",
-  "POST /api/v1/me/credentials/totp:begin",
-  "POST /api/v1/me/credentials/totp:finish",
-  "POST /api/v1/me/device-requests/{user_code}:approve",
-  "POST /api/v1/me/device-requests/{user_code}:deny",
-  "POST /api/v1/me/sessions:revoke-all",
-  // UI-F's tokens. Not `password:change`, whatever the document marks: the server stores a fast hash of a keyed
-  // body, and this one holds passwords; the console never repeats the request, so a key buys nothing.
-  "POST /api/v1/me/tokens",
-  // UI-F's people.
-  "POST /api/v1/org/people",
-  "POST /api/v1/org/people/{person}:deactivate",
-  "POST /api/v1/org/people/{person}:reactivate",
-  "POST /api/v1/org/people/{person}:reinvite",
-  "POST /api/v1/org/people/{person}:reset-credentials",
-  "POST /api/v1/org/people/{person}/sessions:revoke-all",
-  "POST /api/v1/org/teams",
-  "POST /api/v1/org/teams/{team}/members",
-  // UI-F's service principals and their tokens.
-  "POST /api/v1/org/service-principals",
-  "POST /api/v1/org/service-principals/{service_principal}/tokens",
-  // UI-F's identity providers.
-  "POST /api/v1/org/oidc-providers",
-  "POST /api/v1/org/oidc-providers/{provider}:test",
-  // UI-F's workspace access.
-  "POST /api/v1/w/{ws}/access:explain",
-  "POST /api/v1/w/{ws}/grants",
-  "POST /api/v1/w/{ws}/members",
-  // UI-D's.
-  "POST /api/v1/w/{ws}/computes",
-  // UI-C's (BP4 statements).
-  "POST /api/v1/w/{ws}/statements",
-  "POST /api/v1/w/{ws}/samples:install",
-  // A job, and Run now.
-  "POST /api/v1/w/{ws}/jobs",
-  "POST /api/v1/w/{ws}/jobs/{job}:run",
-]);
-
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function isErrorObject(v: unknown): v is ErrorObject {
@@ -107,7 +64,9 @@ const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   async onRequest({ request: built, schemaPath }) {
     const request = await withWorkspaceId(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
-    if (MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`)) {
+    // A key the caller gives is kept: a retry of a write whose answer was lost sends the key of its first try.
+    const keyed = MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`);
+    if (keyed && !request.headers.has("Idempotency-Key")) {
       request.headers.set("Idempotency-Key", crypto.randomUUID());
     }
     return request;
@@ -141,7 +100,8 @@ async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Req
   });
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+/** The typed error of an error answer. */
+export async function toApiError(response: Response): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.clone().json();
@@ -154,69 +114,6 @@ async function toApiError(response: Response): Promise<ApiError> {
     isErrorObject(inner) ? inner : undefined,
     retryAfterSeconds(response.headers.get("Retry-After")),
   );
-}
-
-/**
- * Opens a server-sent event stream of the API for the one stream module (`events.ts`). A browser `EventSource`
- * cannot send `Last-Event-ID` on a reconnect it did not make itself, so the stream is a `fetch`. Throws
- * `ApiError` on an error answer.
- */
-export async function openStream(
-  path: string,
-  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch; ids?: WorkspaceIds },
-): Promise<ReadableStream<Uint8Array>> {
-  const headers = new Headers({ Accept: "text/event-stream", "X-Krishiv-Csrf": "1" });
-  if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
-  const ids = options.ids ?? workspaceIds;
-  const request = new Request(new URL(await ids.inPath(path), globalThis.location?.origin), {
-    headers,
-    credentials: "same-origin",
-    signal: options.signal,
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (response.status === 401) ids.forget();
-  else if (response.status === 404) ids.notFound();
-  if (!response.ok) throw await toApiError(response);
-  if (!response.body) throw new ApiError(response.status, undefined);
-  return response.body;
-}
-
-/**
- * A call to the data plane's small-file path with a ticket from `POST …/tickets`: the ticket is the only
- * credential, so the request carries no cookie and no CSRF header. The URL must be on the page's own origin (the
- * console's CSP allows no other). Throws `ApiError` on an error answer.
- */
-export async function dataPlane(
-  url: string,
-  ticket: string,
-  init: { method: "GET" | "PUT" | "POST" | "DELETE"; body?: string; headers?: Record<string, string> },
-  options: { fetch?: typeof globalThis.fetch; scheme?: "Ticket" | "Bearer" } = {},
-): Promise<Response> {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.origin !== globalThis.location.origin) throw new ApiError(0, undefined);
-  const headers = new Headers(init.headers);
-  // Files tickets are `Ticket`; the notebook relay's are `Bearer`.
-  headers.set("Authorization", `${options.scheme ?? "Ticket"} ${ticket}`);
-  const request = new Request(target, {
-    method: init.method,
-    headers,
-    body: init.body,
-    credentials: "omit",
-    cache: "no-store",
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (!response.ok) throw await toApiError(response);
-  return response;
-}
-
-/**
- * Opens a data-plane socket (the notebook's kernel socket) on the console's own origin
- * only. Its ticket is the first message the caller sends, never in the address and never a cookie.
- */
-export function dataPlaneSocket(url: string, protocol: string): WebSocket {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.host !== globalThis.location.host) throw new ApiError(0, undefined);
-  return new WebSocket(target, protocol);
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.

@@ -12,7 +12,7 @@
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry};
 use krishiv_platform_types::{GrantId, PageToken, PrincipalRef};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// `?object=&grantee=` of `GET …/grants`.
 const GRANTS_QUERY: &[QueryParam] = &[
@@ -74,7 +74,8 @@ impl utoipa::PartialSchema for GrantSource {
             .item(text("A grant on this object.").enum_values(Some(["direct"])))
             .item(one_field(
                 "inherited_from",
-                "A grant on a parent that reaches this object: `<kind>/<id>` of the parent.",
+                "A grant on a parent that reaches this object: `<kind>/<id>` of the parent; or one on a governed tag \
+                 that this object or a parent carries: `tag/<tag_…>`, with `=<value>` for a grant on one value.",
             ))
             .item(one_field(
                 "role",
@@ -97,6 +98,11 @@ pub struct Grant {
     pub kind: String,
     /// Where the row comes from; inherited and role rows are read-only in the dialog.
     pub source: GrantSource,
+    /// When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row
+    /// shows the parent grant's end, and a role has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, format = DateTime)]
+    pub expires_at: Option<String>,
 }
 
 /// A warning the server attaches to an object's grants; an open value.
@@ -105,7 +111,7 @@ pub struct Grant {
 pub enum GrantWarningCode {
     /// The grantee lacks `USE` on a parent, so the grant gives nothing.
     ParentNotVisible,
-    /// A parent grant already gives the verb.
+    /// A parent grant already gives the verb, and ends no earlier than the grant on the object.
     AlreadyInherited,
 }
 
@@ -132,7 +138,8 @@ pub struct ObjectGrants {
 }
 
 /// The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-/// not are no change; a call that changes nothing writes nothing.
+/// not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+/// writes nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrantChange {
@@ -146,6 +153,24 @@ pub struct GrantChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub kind: Option<String>,
+    /// `POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).
+    /// Absent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no
+    /// end.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<Option<String>>,
+}
+
+/// A field that is present (`Some`), with `null` as `Some(None)`; absent is `None` through `#[serde(default)]`.
+fn present<'de, D>(d: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(d).map(Some)
 }
 
 /// `POST /api/v1/w/{ws}/access:explain`.
@@ -171,9 +196,9 @@ pub struct ChainLink {
     /// The verb.
     pub verb: String,
     /// How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
-    /// `organization_admin`; or `missing`.
+    /// `organization_admin`, `tag` (a `READ` on a governed tag that `object` carries); or `missing`.
     pub held_by: String,
-    /// The team it is held through (`team`, or `role` bound to a team), if any.
+    /// The team it is held through (`team`, or a `role` or `tag` grant of a team), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub through: Option<String>,
@@ -181,6 +206,14 @@ pub struct ChainLink {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub role: Option<String>,
+    /// The governed tag (`tag_…`) the grant of a `tag` link sits on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub tag: Option<String>,
+    /// When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, format = DateTime)]
+    pub expires_at: Option<String>,
 }
 
 /// The answer of `access:explain`.
@@ -216,6 +249,10 @@ pub struct Shared {
     /// When (RFC 3339).
     #[schema(format = DateTime)]
     pub granted_at: String,
+    /// When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, format = DateTime)]
+    pub expires_at: Option<String>,
 }
 
 /// One page of `GET …/shared`: the objects shared with the caller, only those the caller may see.
@@ -263,7 +300,7 @@ pub static GRANT_ADD: RouteEntry = RouteEntry::new(
 .records_own_denials()
 .doc(Doc {
     operation_id: "add_grants",
-    summary: "Adds verbs on an object to a grantee; notifies the members it reaches.",
+    summary: "Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches.",
     request: Some(schema::<GrantChange>),
     answers: &[Answer::json(
         200,

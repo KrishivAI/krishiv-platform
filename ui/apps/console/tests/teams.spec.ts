@@ -7,7 +7,8 @@
 // member who is not an admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, NOW, PEOPLE, stubApi, TEAMS, type Overrides } from "./stubs";
+import { nextPoll, NOW, PEOPLE, runningClock, stubApi, TEAMS, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const DATA_ENG = TEAMS.items[1];
 const ON_CALL = TEAMS.items[2];
@@ -46,9 +47,8 @@ test("the list shows each team's members, workspace roles and when it was made, 
 
 test("a member added elsewhere moves the team's member count while the list is open", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto("/org/teams");
   await stubs.settled();
   const analytics = page.getByRole("region", { name: "Teams" }).getByRole("row").nth(1).getByRole("cell");
@@ -56,10 +56,7 @@ test("a member added elsewhere moves the team's member count while the list is o
   overrides["GET /api/v1/org/teams"] = {
     json: { ...TEAMS, items: TEAMS.items.map((t) => (t.name === "analytics" ? { ...t, member_count: 3 } : t)) },
   };
-  await live.send("/api/v1/org/events", {
-    type: "team.member_add",
-    subject: { type: "team_member", id: TEAMS.items[0]?.id ?? "" },
-  });
+  await nextPoll(page);
   await expect(analytics.nth(1)).toHaveText("3");
 });
 
@@ -167,6 +164,7 @@ test("Remove asks first, naming the member, then takes them out", async ({ page 
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`);
   await page.getByRole("button", { name: "Remove Priya Shah from data-eng" }).click();
   const dialog = page.getByRole("dialog", { name: "Remove Priya Shah from data-eng?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("their own roles stay");
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status")).toHaveText("Removed Priya Shah from data-eng.");
@@ -227,6 +225,7 @@ test("Delete asks first, sends the version read and goes back to the list", asyn
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`);
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete the team data-eng?" });
+  await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Its 3 members lose the roles and grants the team gave");
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page).toHaveURL("/org/teams");

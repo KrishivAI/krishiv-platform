@@ -2,13 +2,14 @@
 // Copyright 2026 Krishiv AI
 // SQL editor (UI1-5a): a query to rows; the selection runs alone; cancel reaches the API within 1 s of the click; an
 // engine error names its class, SQLSTATE and line, and marks the line; an expired result offers Run again; a person
-// without a compute cannot run; the grid reads the next page near the end; UI1-5b: a read past the threshold asks
-// once (UI8), a finished run shows its cost, the whole result downloads as CSV or Parquet from the rows path
-// (audited there), and a truncated result offers "download all".
+// without a compute cannot run; the grid reads the next page near the end; UI1-5b: a finished run
+// shows its cost; a truncated result says so; a statement whose compute failed says why it waits.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { CATALOGS, COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
+import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 type Json = Record<string, unknown>;
+const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const STATEMENTS = /\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/statements(\/[^/:]+)?(\/result|:cancel)?$/;
 
 const statement = (state: string, extra: Json = {}): Json => ({
@@ -35,37 +36,17 @@ const ROWS = [
  */
 type Script = {
   run?: () => Json;
+  /** The run's POST is refused with this. */
+  refuse?: { status: number; json: Json };
   state?: () => Json;
   cancel?: () => Json;
   result?: (token: string | null) => { status?: number; json: Json };
-  /** The estimate's answer (UI8); by default a small read that never asks. Its request bodies land in `estimates`. */
-  estimate?: () => Json;
-  estimates?: Json[];
-  /** The estimate answers only once this settles (a hung call, or one that answers after Cancel). */
-  holdEstimate?: Promise<void>;
   /** The run's POST answers only once this settles (a submission still on its way). */
   holdRun?: Promise<void>;
-  /** The completion's answer for a request `{text, cursor, compute}`; by default nothing to offer and no error. */
-  complete?: (req: { text: string; cursor: number; compute?: string }) => Json;
 };
 
 async function statements(page: Page, script: Script) {
   const calls: { method: string; path: string; body?: Json; headers: Record<string, string>; at: number }[] = [];
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:estimate",
-    async (route: Route) => {
-      script.estimates?.push(JSON.parse(route.request().postData() ?? "{}") as Json);
-      if (script.holdEstimate) await script.holdEstimate;
-      return route.fulfill({ json: script.estimate?.() ?? { estimate: { bytes: 1000, files: 1 } } });
-    },
-  );
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete",
-    async (route: Route) => {
-      const req = JSON.parse(route.request().postData() ?? "{}") as { text: string; cursor: number; compute?: string };
-      return route.fulfill({ json: script.complete?.(req) ?? { from: req.cursor, items: [], parse_error: null } });
-    },
-  );
   await page.route(
     (url) => STATEMENTS.test(url.pathname),
     async (route: Route) => {
@@ -82,16 +63,11 @@ async function statements(page: Page, script: Script) {
       const [, id, verb] = STATEMENTS.exec(url.pathname) ?? [];
       if (req.method() === "POST" && !id) {
         if (script.holdRun) await script.holdRun;
+        if (script.refuse) return route.fulfill(script.refuse);
         return route.fulfill({ json: script.run?.() ?? statement("running") });
       }
       if (req.method() === "POST" && verb === ":cancel")
         return route.fulfill({ json: script.cancel?.() ?? statement("cancelled") });
-      if (verb === "/result" && url.searchParams.has("download"))
-        return route.fulfill({
-          contentType: url.searchParams.get("download") === "csv" ? "text/csv" : "application/vnd.apache.parquet",
-          headers: { "Content-Disposition": 'attachment; filename="st-1"' },
-          body: "device_id,region,late_readings\ndev-04417,eu-west,312\n",
-        });
       if (verb === "/result") {
         const r = script.result?.(url.searchParams.get("page_token")) ?? { json: { columns: COLUMNS, rows: ROWS } };
         return route.fulfill({ status: r.status ?? 200, json: r.json });
@@ -187,6 +163,79 @@ test("a starting compute is named with its start time", async ({ page }) => {
   await expect(page.getByRole("status").getByText("Starting default, about 20 s")).toBeVisible();
 });
 
+const computesWith = (extra: Json): Overrides => ({
+  [`GET ${WS}/computes`]: {
+    json: { ...COMPUTES, items: COMPUTES.items.map((c) => (c.name === "default" ? { ...c, ...extra } : c)) },
+  },
+});
+
+test("a statement that waits for a failed compute says so, with the reason, on every screen", async ({ page }) => {
+  test.setTimeout(90_000);
+  const lines = Array.from({ length: 12 }, (_, i) => `engine line ${i + 1}: listening on 0.0.0.0:15002`);
+  const message = [...lines, `cannot open /var/lib/${"warehouse-".repeat(20)}data`].join("\n");
+  await open(
+    page,
+    { run: () => statement("pending"), state: () => statement("pending", { compute_start_seconds: 20 }) },
+    computesWith({ state: "failed", last_failure: { reason: "start_failed", message, at: NOW } }),
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const part = page.locator(".sqlx-res");
+  await expect(part.getByRole("status")).toContainText("The compute default failed. The statement still waits for it.");
+  await expect(part.getByRole("status")).not.toContainText("engine line");
+  await expect(part.locator(".k-badge")).toHaveText("Failed");
+  await expect(part.getByText("Starting default")).toHaveCount(0);
+  await expect(part.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  await fitsEverywhere(page, part);
+  // The end of a long reason can be reached on a small screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const why = part.locator(".sqlx-why");
+  await expect(why).toContainText("engine line 12");
+  await why.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  await expect.poll(() => why.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight + 1)).toBe(true);
+});
+
+test("a statement whose compute restarts after a failure says so and keeps its progress bar", async ({ page }) => {
+  await open(
+    page,
+    { run: () => statement("pending"), state: () => statement("pending") },
+    computesWith({ state: "failed_restarting", last_failure: { reason: "crashed", message: null, at: NOW } }),
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const part = page.locator(".sqlx-res");
+  await expect(part.getByRole("status")).toContainText("The compute default failed and is restarting.");
+  await expect(part.getByText("Reason: crashed")).toBeVisible();
+  await expect(part.getByRole("progressbar")).toBeVisible();
+});
+
+test("a failed catalog read shows its text, Retry and the whole support id", async ({ page }) => {
+  test.setTimeout(90_000);
+  const id = "4bf92f3577b34da6a3ce929d0e0e4736";
+  await open(
+    page,
+    {},
+    {
+      [`GET ${WS}/catalogs`]: {
+        status: 503,
+        json: { error: { code: "KRISHIV_UNAVAILABLE", message: "The catalog is not available.", support_id: id } },
+      },
+    },
+  );
+  // A tree without rows is announced as a group, never as an empty tree.
+  await expect(page.getByRole("tree")).toHaveCount(0);
+  const row = page.locator(".k-tree-note.err");
+  const text = row.getByText(id);
+  await expect(text).toBeVisible();
+  await fitsEverywhere(page, row);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const pane = await row.boundingBox();
+  const retry = await row.getByRole("button").first().boundingBox();
+  const code = await text.boundingBox();
+  if (!pane || !retry || !code) throw new Error("the row is not on the page");
+  expect(code.y).toBeGreaterThanOrEqual(retry.y + retry.height);
+  expect(code.x + code.width).toBeLessThanOrEqual(pane.x + pane.width);
+});
+
 test("an engine error names its class, SQLSTATE and line, and marks the line", async ({ page }) => {
   await open(page, {
     state: () =>
@@ -260,6 +309,81 @@ test("an edit after a failed run takes Go to line away; the details stay", async
   await expect(page.getByText("Line 2, column 8")).toBeVisible();
 });
 
+const COMPUTES_ROUTE = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes";
+const START_ROUTE = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/default:start";
+const crashed = (privileges: string[]) => ({
+  json: {
+    items: COMPUTES.items
+      .filter((c) => c.name === "default")
+      .map((c) => ({ ...c, state: "failed", start_refusal: "crash_loop", privileges })),
+  },
+});
+/** The first run is refused; a repeat with the same key answers the stored statement, which failed. */
+const STOPPED_REFUSAL = {
+  status: 409,
+  json: {
+    error: {
+      code: "not_ready",
+      class: "KRISHIV_COMPUTE_STOPPED",
+      message: "KRISHIV_COMPUTE_STOPPED: crash_loop",
+      support_id: "req_1",
+    },
+  },
+};
+const STOPPED_FAILURE = () =>
+  statement("failed", {
+    error: { class: "KRISHIV_COMPUTE_STOPPED", message: "The statement did not run: crash_loop" },
+  });
+
+test("a query on a compute that crashed repeatedly says so; Start starts it and runs the query again", async ({
+  page,
+}) => {
+  const script: Script = { refuse: STOPPED_REFUSAL };
+  const calls = await open(page, script, {
+    [COMPUTES_ROUTE]: crashed(["USE", "RUN"]),
+    [START_ROUTE]: { status: 202, json: { id: "op-1", state: "running" } },
+  });
+  await typeSql(page, "SELECT 1");
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert.getByRole("heading")).toHaveText("The query did not run: default is stopped");
+  await expect(alert).toContainText("It failed several times in a row.");
+  delete script.refuse;
+  // The query that did not run is sent again, not what the editor holds now.
+  await typeSql(page, "SELECT 2");
+  const started = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/computes/default:start"));
+  await alert.getByRole("button", { name: "Start default and run again" }).click();
+  await started;
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+  const posts = calls.filter((c) => c.method === "POST");
+  expect(posts.map((c) => c.body?.text)).toEqual(["SELECT 1", "SELECT 1"]);
+});
+
+test("a start that fails from the SQL page says why and sends no query", async ({ page }) => {
+  const calls = await open(
+    page,
+    { run: STOPPED_FAILURE, state: STOPPED_FAILURE },
+    {
+      [COMPUTES_ROUTE]: crashed(["USE", "RUN"]),
+      [START_ROUTE]: {
+        status: 409,
+        json: { error: { code: "not_ready", message: "the install's budget is used", support_id: "req_1" } },
+      },
+    },
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await page.getByRole("button", { name: "Start default and run again" }).click();
+  await expect(page.getByText("default did not start: the install's budget is used")).toBeVisible();
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+});
+
+test("without the right to start, a stopped compute's refusal has no Start", async ({ page }) => {
+  await open(page, { refuse: STOPPED_REFUSAL }, { [COMPUTES_ROUTE]: crashed(["USE"]) });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("KRISHIV_COMPUTE_STOPPED");
+  await expect(page.getByRole("button", { name: /^Start default/ })).toHaveCount(0);
+});
+
 test("an expired result says so and runs again", async ({ page }) => {
   const calls = await open(page, {
     result: () => ({
@@ -285,27 +409,6 @@ function gate(): { held: Promise<void>; open: () => void } {
   return { held, open };
 }
 
-/** Lets a held estimate answer (one well under the threshold) and waits until the page has it. */
-async function answerEstimate(page: Page, g: { open: () => void }) {
-  const answered = page.waitForResponse((r) => r.url().endsWith("/statements:estimate"));
-  g.open();
-  await answered;
-  await page.waitForTimeout(300);
-}
-
-test("Cancel drops an estimate that does not answer, and nothing runs when it answers later", async ({ page }) => {
-  const g = gate();
-  const calls = await open(page, { holdEstimate: g.held });
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Checking how much this reads…")).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-  await expect(page.getByText("Checking how much this reads…")).toBeHidden();
-  // The estimate answers after Cancel, below the threshold: its run must not go.
-  await answerEstimate(page, g);
-  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
-});
-
 test("Cancel while a run is being sent cancels that run once it has an id, not the last one", async ({ page }) => {
   let n = 0;
   const script: Script = {
@@ -328,25 +431,6 @@ test("Cancel while a run is being sent cancels that run once it has an id, not t
   await expect
     .poll(() => calls.filter((c) => c.path.endsWith(":cancel")).map((c) => c.path))
     .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-2:cancel"]);
-});
-
-test("Cancel during a later run's hung estimate drops it and sends no cancel for the finished run", async ({
-  page,
-}) => {
-  const script: Script = { state: () => statement("succeeded", { row_count: 3 }) };
-  const calls = await open(page, script);
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Succeeded")).toBeVisible();
-  const g = gate();
-  script.holdEstimate = g.held;
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Checking how much this reads…")).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByText("Checking how much this reads…")).toBeHidden();
-  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
-  await answerEstimate(page, g);
-  expect(calls.filter((c) => c.path.endsWith(":cancel"))).toEqual([]);
-  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 });
 
 test("a statement without rows says it is done", async ({ page }) => {
@@ -450,48 +534,6 @@ test("typing over a selection of several lines breaks no policy and keeps the te
   expect(violations).toEqual([]);
 });
 
-test("a statement past the read threshold shows the estimate and asks once (UI8)", async ({ page }) => {
-  const estimates: Json[] = [];
-  const calls = await open(page, {
-    estimates,
-    estimate: () => ({ estimate: { bytes: 12_345_000_000, files: 840 }, confirm_above_bytes: 10_000_000_000 }),
-  });
-  const runs = () =>
-    calls.filter((c) => c.method === "POST" && c.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements");
-  await typeSql(page, "SELECT * FROM samples.fleet.readings");
-  await page.keyboard.press("ControlOrMeta+Enter");
-
-  const ask = page.getByRole("alertdialog", { name: "This statement reads about 12.3 GB" });
-  await expect(ask).toContainText("It scans 840 files, more than this workspace's 10 GB limit");
-  expect(estimates[0]).toEqual({ text: "SELECT * FROM samples.fleet.readings", compute: "default" });
-  expect(runs()).toHaveLength(0);
-
-  await ask.getByRole("button", { name: "Don't run" }).click();
-  await expect(ask).toBeHidden();
-  await expect(page.getByText("Run a query to see its rows")).toBeVisible();
-  expect(runs()).toHaveLength(0);
-
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await ask.getByRole("button", { name: "Run anyway" }).click();
-  await expect(page.getByRole("region", { name: "Result rows" }).getByRole("row")).toHaveCount(4);
-  expect(runs()).toHaveLength(1);
-
-  // The same text on the same compute is not asked about again in this tab.
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect.poll(() => runs().length).toBe(2);
-  await expect(ask).toBeHidden();
-  expect(estimates).toHaveLength(2);
-});
-
-test("a stopped compute gives no estimate and the run goes ahead without asking", async ({ page }) => {
-  const calls = await open(page, { estimate: () => ({ estimate: null, reason: "compute_not_running" }) });
-  await typeSql(page, "SELECT 1");
-  await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
-  await expect(page.getByRole("alertdialog")).toHaveCount(0);
-  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
-});
-
 test("a finished run shows its cost", async ({ page }) => {
   await open(page, { state: () => statement("succeeded", { row_count: 3, elapsed_ms: 1400, credits: 0.0234 }) });
   await typeSql(page, "SELECT 1");
@@ -499,40 +541,7 @@ test("a finished run shows its cost", async ({ page }) => {
   await expect(page.getByText("3 rows in 1.4 s. 0.023 credits.")).toBeVisible();
 });
 
-test("the whole result downloads as CSV or Parquet from the rows path, named after the query", async ({ page }) => {
-  const calls = await open(page);
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
-
-  await page.getByRole("button", { name: "Download" }).click();
-  const csv = page.getByRole("menuitem", { name: "CSV" });
-  await expect(csv).toHaveAttribute(
-    "href",
-    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
-  );
-  await expect(page.getByRole("menuitem", { name: "Parquet" })).toHaveAttribute(
-    "href",
-    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=parquet",
-  );
-  const [file] = await Promise.all([page.waitForEvent("download"), csv.click()]);
-  expect(file.suggestedFilename()).toBe("result.csv");
-  await expect(page.getByRole("menuitem", { name: "CSV" })).toBeHidden();
-  // The browser fetches a download itself (page routes do not see it); the download names its address.
-  const at = new URL(file.url());
-  expect(at.pathname + at.search).toBe("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv");
-  // The page's own reads stay JSON pages; the download is the browser's, not a page read into the tab.
-  expect(calls.filter((c) => c.path.includes("/result") && !c.path.includes("download=")).length).toBe(1);
-
-  await page.getByRole("button", { name: "Download" }).click();
-  const [parquet] = await Promise.all([
-    page.waitForEvent("download"),
-    page.getByRole("menuitem", { name: "Parquet" }).click(),
-  ]);
-  expect(parquet.suggestedFilename()).toBe("result.parquet");
-  expect(new URL(parquet.url()).search).toBe("?download=parquet");
-});
-
-test("a result truncated at the console's hold offers download all", async ({ page }) => {
+test("a result truncated at the console's hold says so, and offers no download", async ({ page }) => {
   const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => [`dev-${from + i}`, "eu-west", `${i}`]);
   let read = 0;
   await open(page, {
@@ -550,12 +559,8 @@ test("a result truncated at the console's hold offers download all", async ({ pa
     await grid.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(page.getByText(/Showing the first 100,000 rows/)).toBeVisible({ timeout: 250 });
   }).toPass();
-  const all = page.getByRole("link", { name: "Download all as CSV" });
-  await expect(all).toHaveAttribute(
-    "href",
-    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
-  );
-  await expect(all).toHaveAttribute("download", "result.csv");
+  // No route answers a download yet, so nothing on the page offers one.
+  await expect(page.locator(".sqlx-res").getByText("Download")).toHaveCount(0);
 });
 
 test("the Plan tab reads the query record when it opens; Messages lists the steps; arrows move between tabs", async ({
@@ -664,205 +669,146 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
   expect(reads).toBeGreaterThanOrEqual(1);
 });
 
-test("names are offered as you type and a parse error is underlined after a pause, within the policy", async ({
-  page,
-}) => {
-  const violations: string[] = [];
-  page.on("console", (m) => {
-    if (m.text().includes("Content Security Policy")) violations.push(m.text());
+test.describe("rows of a statement that still runs", () => {
+  const some = (from: number, n: number) => Array.from({ length: n }, (_, i) => [`dev-${from + i}`, "eu-west", `${i}`]);
+  const reads = (calls: { path: string; at: number }[]) => calls.filter((c) => c.path.includes("/result"));
+  const pageError = (status: number, cls: string, message: string, code = "conflict") => ({
+    status,
+    json: { error: { code, class: cls, message, support_id: "sup-1" } },
   });
-  const asked: { text: string; cursor: number; compute?: string }[] = [];
-  await open(page, {
-    complete: (req) => {
-      asked.push(req);
-      const word = /[A-Za-z_]+$/.exec(req.text.slice(0, req.cursor))?.[0] ?? "";
-      const bad = req.text.indexOf("FORM");
-      const line = req.text.slice(0, bad).split("\n").length;
-      const column = bad - req.text.lastIndexOf("\n", bad - 1);
-      return {
-        from: req.cursor - word.length,
-        items: [
-          { label: "device_region", kind: "column", detail: "STRING" },
-          { label: "device_id", kind: "column", detail: "BIGINT" },
-        ].filter((i) => i.label.startsWith(word)),
-        parse_error:
-          bad < 0
-            ? null
-            : {
-                error_class: "PARSE_SYNTAX_ERROR",
-                message: "Syntax error at or near 'FORM'.",
-                position: { line, column },
-              },
-      };
-    },
+  const start = (page: Page) => page.getByRole("button", { name: "Run", exact: true }).click();
+  const gridOf = (page: Page) => page.getByRole("region", { name: "Result rows" });
+
+  test("show as they come; an empty page is asked again, paced, with the same token", async ({ page }) => {
+    let ended = false;
+    let empties = 0;
+    const calls = await open(page, {
+      state: () =>
+        ended ? statement("succeeded", { row_count: 5, elapsed_ms: 9000 }) : statement("running", { stage: "Reading" }),
+      result: (token) => {
+        if (token === null) return { json: { columns: [], rows: [], next_page_token: "p1" } };
+        if (token === "p1") return { json: { columns: COLUMNS, rows: some(0, 3), next_page_token: "p2" } };
+        if (!ended) {
+          empties++;
+          return { json: { columns: COLUMNS, rows: [], next_page_token: "p2" } };
+        }
+        return { json: { columns: COLUMNS, rows: some(3, 2) } };
+      },
+    });
+    await start(page);
+    const grid = gridOf(page);
+    await expect(grid.getByRole("row")).toHaveCount(4);
+    await expect(grid.getByRole("table")).toHaveAttribute("aria-rowcount", "-1");
+    await expect(page.getByText("These are the rows so far. More are read as you scroll.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+    await expect.poll(() => empties).toBeGreaterThanOrEqual(2);
+    const at = reads(calls)
+      .filter((c) => c.path.endsWith("page_token=p2"))
+      .map((c) => c.at);
+    expect((at[1] ?? 0) - (at[0] ?? 0)).toBeGreaterThan(900);
+
+    // The grid is the same element through the end of the run: it keeps the focus.
+    await grid.focus();
+    ended = true;
+    await expect(page.getByText("5 rows in 9 s.")).toBeVisible();
+    await expect(grid.getByRole("row")).toHaveCount(6);
+    await expect(grid).toBeFocused();
   });
-  await typeSql(page, "SELECT ");
-  await page.keyboard.type("device_r");
-  const list = page.getByRole("listbox");
-  await expect(list.getByRole("option")).toHaveText(["device_regionSTRING"]);
-  // CodeMirror ignores an accept within its `interactionDelay` (75 ms) of the list changing, so a person's Enter
-  // typed with the last letter is not taken as a choice; a loaded runner can press within it (one full-suite flake).
-  await page.waitForTimeout(150);
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveText("SELECT device_region");
-  expect(asked.at(-1)).toMatchObject({ compute: "default" });
 
-  await page.keyboard.insertText("\nFORM t");
-  const mark = page.locator(".cm-lintRange-error");
-  await expect(mark).toHaveText("FORM");
-  await mark.hover();
-  await expect(page.locator(".cm-tooltip-lint")).toContainText("Syntax error at or near 'FORM'. [PARSE_SYNTAX_ERROR]");
-  // Fixed: the mark goes after the next pause.
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText("SELECT device_region\nFROM t");
-  await expect(mark).toHaveCount(0);
-  expect(violations).toEqual([]);
-});
+  test("a statement that fails while it is read shows its own error", async ({ page }) => {
+    let failed = false;
+    await open(page, {
+      state: () =>
+        failed
+          ? statement("failed", { error: { class: "DIVIDE_BY_ZERO", sqlstate: "22012", message: "Division by zero." } })
+          : statement("running"),
+      result: (token) => {
+        if (token === null) return { json: { columns: COLUMNS, rows: some(0, 3), next_page_token: "p1" } };
+        failed = true;
+        return pageError(409, "DIVIDE_BY_ZERO", "Division by zero.");
+      },
+    });
+    await start(page);
+    await expect(page.getByText("Division by zero.")).toBeVisible();
+    await expect(page.getByText("The next rows could not be read.")).toHaveCount(0);
+    await expect(gridOf(page)).toHaveCount(0);
+  });
 
-test("the catalog tree reads each level when it opens and inserts a quoted name at the cursor", async ({ page }) => {
-  await open(page);
-  const tree = page.getByRole("tree", { name: "Catalog" });
-  const row = (key: string) => tree.locator(`[data-key="${key}"]`);
-  const click = (key: string) => row(key).locator(".k-tree-item").first().click();
-  await expect(tree.getByRole("treeitem")).toHaveText([/main/, /samples/]);
-  // Before any choice the first row is the tree's one Tab stop.
-  await expect(row("k:cat_main")).toHaveAttribute("tabindex", "0");
+  test("the rows so far and the pages that are gone fit every screen, light and dark", async ({ page }) => {
+    test.setTimeout(90_000);
+    let gone = false;
+    // One column: a wider table scrolls inside its own box, which the check would call off-screen.
+    const columns = COLUMNS.slice(0, 1);
+    const rows = some(0, 3).map((r) => r.slice(0, 1));
+    await open(page, {
+      state: () => statement("running", { stage: "Reading" }),
+      result: (token) => {
+        if (gone) return pageError(409, "KRISHIV_STATEMENT_PAGE_GONE", "gone");
+        return token === null
+          ? { json: { columns, rows, next_page_token: "p1" } }
+          : { json: { columns, rows: [], next_page_token: "p1" } };
+      },
+    });
+    await start(page);
+    const part = page.locator(".sqlx-res");
+    await expect(page.getByText("These are the rows so far. More are read as you scroll.")).toBeVisible();
+    await fitsEverywhere(page, part);
+    gone = true;
+    await expect(page.getByRole("alert")).toContainText("The compute no longer holds the next rows.");
+    await fitsEverywhere(page, part);
+  });
 
-  await typeSql(page, "SELECT * FROM ");
-  await click("k:cat_main");
-  await expect(row("k:cat_main").getByRole("treeitem")).toHaveText([/sales/, /ops/]);
-  await click("s:sch_sales");
-  await expect(row("s:sch_sales").getByRole("treeitem")).toHaveText([/order/, /daily totals/, /tax/]);
-  // The reserved word goes in quoted; Enter on the focused row inserts it where the editor's cursor was.
-  const order = row("o:tbl_order");
-  await page.keyboard.press("ArrowDown");
-  await expect(order).toBeFocused();
-  await page.keyboard.press("Enter");
-  const editor = page.getByRole("textbox", { name: "SQL statement" });
-  await expect(editor).toHaveText("SELECT * FROM main.sales.`order`");
+  test("rows the compute no longer holds: the rows read stay, with Run again once it ended", async ({ page }) => {
+    let ended = false;
+    const calls = await open(page, {
+      state: () => (ended ? statement("succeeded", { row_count: 9, elapsed_ms: 900 }) : statement("running")),
+      result: (token) =>
+        token === null
+          ? { json: { columns: COLUMNS, rows: some(0, 3), next_page_token: "p1" } }
+          : pageError(409, "KRISHIV_STATEMENT_PAGE_GONE", "gone"),
+    });
+    await start(page);
+    await expect(page.getByRole("alert")).toContainText("The compute no longer holds the next rows.");
+    await expect(gridOf(page).getByRole("row")).toHaveCount(4);
+    const again = page.getByRole("button", { name: "Run again" });
+    await expect(again).toBeDisabled();
+    ended = true;
+    await again.click();
+    await expect.poll(() => calls.filter((c) => c.method === "POST").length).toBe(2);
+  });
 
-  // ArrowRight opens the table's columns (read from the object); a double click inserts one.
-  await page.keyboard.press("ArrowRight");
-  await expect(order.getByRole("treeitem")).toHaveCount(2);
-  await order.locator('[data-key="c:tbl_order:amount"] .k-tree-item').dblclick();
-  await expect(editor).toHaveText("SELECT * FROM main.sales.`order`amount");
-});
+  test("a type the console cannot show: the server's sentence, and no retry", async ({ page }) => {
+    const calls = await open(page, {
+      state: () => statement("running"),
+      result: () => pageError(422, "KRISHIV_STATEMENT_TYPE_NOT_SHOWN", "Cast column v to string.", "invalid"),
+    });
+    await start(page);
+    await expect(page.getByText("Cast column v to string.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await page.waitForTimeout(1500);
+    expect(reads(calls)).toHaveLength(1);
+  });
 
-test("a failed Show more keeps the tree's rows and Retry reads only the next page", async ({ page }) => {
-  const stubs = await stubApi(page);
-  await statements(page, {});
-  const reads: (string | null)[] = [];
-  let failNext = true;
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs",
-    async (route: Route) => {
-      const token = new URL(route.request().url()).searchParams.get("page_token");
-      reads.push(token);
-      if (token === null) return route.fulfill({ json: { items: [CATALOGS.items[0]], next_page_token: "c2" } });
-      if (failNext)
-        return route.fulfill({
-          status: 503,
-          json: { error: { code: "unavailable", message: "busy", support_id: "sup-tree-1" } },
-        });
-      return route.fulfill({ json: { items: [CATALOGS.items[1]] } });
-    },
-  );
-  await page.goto("/w/acme/sql");
-  await stubs.settled();
-  const tree = page.getByRole("tree", { name: "Catalog" });
-  await expect(tree.getByRole("treeitem")).toHaveText([/main/]);
-  await tree.getByRole("button", { name: "Show more" }).click();
-  await expect(tree.getByText("Could not read this level.")).toBeVisible();
-  // The error line names its support id (rc.1 audit).
-  await expect(tree.getByText("sup-tree-1")).toBeVisible();
-  await expect(tree.getByRole("treeitem")).toHaveText([/main/]);
-  failNext = false;
-  await tree.getByRole("button", { name: "Retry" }).click();
-  await expect(tree.getByRole("treeitem")).toHaveText([/main/, /samples/]);
-  // The first page is never read again (the client's own retries of the failed page aside).
-  expect(reads.filter((t) => t === null)).toHaveLength(1);
-  expect(reads.slice(1).every((t) => t === "c2")).toBe(true);
-});
-
-test("a level whose first page holds nothing visible still offers Show more, and Enter on it reads on", async ({
-  page,
-}) => {
-  const stubs = await stubApi(page);
-  await statements(page, {});
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_samples/schemas",
-    async (route: Route) => {
-      const token = new URL(route.request().url()).searchParams.get("page_token");
-      if (token === null) return route.fulfill({ json: { items: [], next_page_token: "s2" } });
-      return route.fulfill({
-        json: { items: [{ id: "sch_fleet", catalog: "cat_samples", name: "fleet", personal_of: null, comment: null }] },
-      });
-    },
-  );
-  await page.goto("/w/acme/sql");
-  await stubs.settled();
-  await typeSql(page, "SELECT 1");
-  const tree = page.getByRole("tree", { name: "Catalog" });
-  const samples = tree.locator('[data-key="k:cat_samples"]');
-  await samples.locator(".k-tree-item").first().click();
-  const more = samples.getByRole("button", { name: "Show more" });
-  await expect(more).toBeVisible();
-  await expect(samples.getByText("Nothing here you can use")).toHaveCount(0);
-  // Enter on a button inside an open row is the button's, not the row's insert.
-  await more.focus();
-  await page.keyboard.press("Enter");
-  await expect(samples.getByRole("treeitem")).toHaveText([/fleet/]);
-  await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveText("SELECT 1");
-});
-
-test("without a compute a catalog row inserts nothing in the read-only editor", async ({ page }) => {
-  await open(page, {}, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
-  const editor = page.getByRole("textbox", { name: "SQL statement" });
-  await expect(editor).toHaveAttribute("aria-readonly", "true");
-  const before = await editor.textContent();
-  const tree = page.getByRole("tree", { name: "Catalog" });
-  await tree.locator('[data-key="k:cat_main"] .k-tree-item').first().dblclick();
-  await tree.locator('[data-key="k:cat_main"]').focus();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(200);
-  expect(await editor.textContent()).toBe(before);
-});
-
-test("without a compute, typing over a selection leaves the read-only text as it is", async ({ page }) => {
-  await open(page, {}, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
-  const editor = page.getByRole("textbox", { name: "SQL statement" });
-  await expect(editor).toHaveAttribute("aria-readonly", "true");
-  const before = await editor.textContent();
-  await editor.click();
-  await page.keyboard.press("ControlOrMeta+a"); // the selection spans both lines of the starter
-  await page.keyboard.type("x");
-  await page.waitForTimeout(200);
-  expect(await editor.textContent()).toBe(before);
-});
-
-test("hiding and showing the catalog keeps the keyboard focus on the toggle", async ({ page }) => {
-  await open(page);
-  await page.getByRole("complementary", { name: "Catalog" }).getByRole("button", { name: "Hide" }).focus();
-  await page.keyboard.press("Enter");
-  const show = page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: "Catalog" });
-  await expect(show).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(
-    page.getByRole("complementary", { name: "Catalog" }).getByRole("button", { name: "Hide" }),
-  ).toBeFocused();
-});
-
-test("on a phone the catalog starts closed and opens above the editor", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await open(page);
-  await expect(page.getByRole("tree", { name: "Catalog" })).toHaveCount(0);
-  await page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: "Catalog" }).click();
-  const side = page.getByRole("complementary", { name: "Catalog" });
-  await expect(side.getByRole("treeitem").first()).toBeVisible();
-  const s = await side.boundingBox();
-  const e = await page.getByRole("textbox", { name: "SQL statement" }).boundingBox();
-  expect(s && e && s.y + s.height <= e.y && s.width > 300).toBe(true);
-  // The choice is remembered: open again after a reload.
-  await page.reload();
-  await expect(page.getByRole("tree", { name: "Catalog" }).getByRole("treeitem").first()).toBeVisible();
+  test("a cancelled statement keeps the rows already read", async ({ page }) => {
+    let cancelled = false;
+    const calls = await open(page, {
+      state: () => statement(cancelled ? "cancelled" : "running"),
+      cancel: () => {
+        cancelled = true;
+        return statement("cancelled");
+      },
+      result: (token) => ({
+        json: { columns: COLUMNS, rows: token === null ? some(0, 3) : [], next_page_token: "p1" },
+      }),
+    });
+    await start(page);
+    await expect(gridOf(page).getByRole("row")).toHaveCount(4);
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByText("The statement was cancelled before it finished.")).toBeVisible();
+    await expect(gridOf(page).getByRole("row")).toHaveCount(4);
+    await expect(gridOf(page).getByRole("table")).toHaveAttribute("aria-rowcount", "4");
+    const before = reads(calls).length;
+    await page.waitForTimeout(1500);
+    expect(reads(calls).length - before).toBeLessThanOrEqual(1);
+  });
 });

@@ -61,6 +61,16 @@ fn operations_are_listed_in_the_order_of_their_ids() -> Result<(), String> {
 }
 
 #[test]
+fn a_lists_length_does_not_change_its_type() -> Result<(), String> {
+    let list = json!({"type": "array", "items": {"type": "string"}});
+    let mut limited = list.clone();
+    limited["minItems"] = json!(1);
+    limited["maxItems"] = json!(5);
+    assert_eq!(module(json!({"A": limited}))?, module(json!({"A": list}))?);
+    Ok(())
+}
+
+#[test]
 fn an_unknown_keyword_or_type_is_an_error() {
     let keyword = module(json!({"A": {"type": "string", "const": "x"}}));
     assert_eq!(keyword, Err("A: unknown schema keyword `const`".to_owned()));
@@ -92,4 +102,47 @@ fn a_shape_that_would_be_typed_wrongly_is_an_error() {
     assert_eq!(inside, Err("A.x: an `allOf` inside a schema".to_owned()));
     let beside = module(json!({"A": {"properties": {}, "allOf": []}}));
     assert_eq!(beside, Err("A: `properties` beside `allOf`".to_owned()));
+}
+
+#[test]
+fn a_tuple_is_a_list_of_its_positions_types() -> Result<(), String> {
+    let pair = |a: &str, b: &str| json!({"A": {"type": "array", "items": false, "prefixItems": [{"type": a}, {"type": b}]}});
+    assert!(module(pair("string", "string"))?.contains("A: TypeAlias = list[str]\n"));
+    assert!(module(pair("string", "integer"))?.contains("A: TypeAlias = list[Union[str, int]]\n"));
+    let open =
+        module(json!({"A": {"type": "array", "items": {"type": "string"}, "prefixItems": []}}));
+    assert_eq!(
+        open,
+        Err("A: `prefixItems` in a shape with no type".to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn the_variants_of_a_tagged_union_are_classes() -> Result<(), String> {
+    let variant = |tag: &str, field: &str| {
+        json!({
+            "type": "object",
+            "required": ["type", field],
+            "properties": {"type": {"type": "string", "enum": [tag]}, field: {"type": "string"}},
+        })
+    };
+    let source = json!({"oneOf": [variant("saved_query", "name"), variant("sql", "sql")]});
+    let text = module(json!({"Source": source.clone()}))?;
+    assert!(
+        text.contains("class SourceSavedQuery(TypedDict):"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Source: TypeAlias = Union[\"SourceSavedQuery\", \"SourceSql\"]\n"),
+        "{text}"
+    );
+    assert!(text.contains("    \"SourceSql\",\n"), "{text}");
+
+    let taken = module(json!({"Source": source, "SourceSql": {"type": "string"}}));
+    assert_eq!(
+        taken,
+        Err("Source: its variant `SourceSql` is a schema's name too".to_owned())
+    );
+    Ok(())
 }

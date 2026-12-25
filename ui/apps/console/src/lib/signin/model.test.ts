@@ -26,5 +26,12 @@ describe("sign-in settings", () => {
     expect(losesAdmins(error(409, "admins_would_lose_access"))).toBe(true);
     expect(losesAdmins(error(409, "conflict"))).toBe(false);
     expect(losesAdmins(new Error("x"))).toBe(false);
+    const sent = new ApiError(409, {
+      code: "conflict",
+      class: "KRISHIV_ADMINS_WOULD_LOSE_ACCESS",
+      message: "",
+      support_id: "s",
+    });
+    expect(losesAdmins(sent)).toBe(true);
   });
 });

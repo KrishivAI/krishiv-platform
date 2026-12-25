@@ -6,7 +6,8 @@
 //!
 //! **What it reads**, in one statement under the caller's organization (and the route's workspace, when the path
 //! names one): the principal's state, its organization admin role (`org_role_bindings`), and in the workspace its
-//! membership (`workspace_members`) and roles (`role_bindings`).
+//! membership (`workspace_members`) and roles (`role_bindings`). Of an agent only `viewer` counts: no row makes it an
+//! operator or an admin.
 //!
 //! **The rule**, in order:
 //! 1. A principal that is not `active` is denied, whatever it holds (section 4 rule 4, its first step).
@@ -27,10 +28,11 @@
 //!    names nothing.
 //! 4. A route that names a workspace (`{ws}`): a workspace that is not one of the organization's live ones is
 //!    `404`. The organization admin has `manage` on its `workspace` and `object` kinds (members, role bindings,
-//!    settings, grants: managing the workspace, section 4 rule 2) and no data right (rule 2: "gives no data
-//!    right"); anything else goes by the caller's workspace roles: `admin` holds every verb (`MANAGE` covers the
-//!    rest; `run_code` is granted by name, access model section 6, so never by a role), `operator` `use`, `run`
-//!    and the `create` of a catalog, a compute and a job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
+//!    settings, grants: managing the workspace, section 4 rule 2), `use` on its `audit` kind (who did what there,
+//!    which is no data) and no data right (rule 2: "gives no data right"); anything else goes by the caller's
+//!    workspace roles: `admin` holds every verb (`MANAGE` covers the rest; `run_code` is granted by name, access
+//!    model section 6, so never by a role), `operator` `use`, `run` and the `create` of a catalog, a compute and a
+//!    job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
 //!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's only while
@@ -110,6 +112,17 @@ enum Outcome {
     Hidden,
 }
 
+/// What a principal is to a workspace now, for work done on its behalf with no request (a webhook's owner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Deactivated, unknown, or no longer in the workspace (or the workspace is deleted).
+    Gone,
+    /// In the workspace without an admin role: what it may see of an object needs that object's grants.
+    Member,
+    /// The workspace's admin or an organization admin of a live workspace.
+    Admin,
+}
+
 /// The minimal checker: organization admin and workspace roles, read from the store on each request.
 #[derive(Debug, Clone)]
 pub struct RoleCheck {
@@ -139,6 +152,20 @@ impl RoleCheck {
         Ok(is_workspace_admin(&facts))
     }
 
+    /// The caller's [`Standing`] in `workspace_id`, read from the store on each call.
+    ///
+    /// # Errors
+    ///
+    /// A store failure.
+    pub async fn standing(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<Standing, StoreError> {
+        let facts = self.facts(caller, Some(workspace_id), None).await?;
+        Ok(standing(&facts))
+    }
+
     async fn facts(
         &self,
         caller: &Caller,
@@ -152,7 +179,8 @@ impl RoleCheck {
         let row: (bool, bool, bool, bool, bool, Vec<String>, bool) = sqlx::query_as(
             "SELECT \
                coalesce((SELECT state = 'active' FROM principals WHERE id = $1), false), \
-               EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
+               coalesce((SELECT kind <> 'agent' FROM principals WHERE id = $1), false) \
+                 AND EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
                EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
@@ -296,6 +324,18 @@ fn is_workspace_admin(facts: &Facts) -> bool {
     facts.active && facts.live && facts.roles.contains(&WsRole::Admin)
 }
 
+fn standing(facts: &Facts) -> Standing {
+    if !facts.active || !facts.live {
+        Standing::Gone
+    } else if facts.org_admin || is_workspace_admin(facts) {
+        Standing::Admin
+    } else if facts.member || !facts.roles.is_empty() {
+        Standing::Member
+    } else {
+        Standing::Gone
+    }
+}
+
 /// The decision over what was read (the module doc's rule).
 fn rule(facts: &Facts, place: Place, verb: &str, kind: &str) -> Outcome {
     if !facts.active {
@@ -341,8 +381,12 @@ fn in_workspace(facts: &Facts, verb: &str, kind: &str) -> Outcome {
     }
     let by_role = facts.roles.iter().any(|role| role_holds(*role, verb, kind))
         || (facts.member && verb == "use");
-    let as_org_admin =
-        facts.org_admin && verb == "manage" && matches!(kind, "workspace" | "object");
+    let as_org_admin = facts.org_admin
+        && match verb {
+            "manage" => matches!(kind, "workspace" | "object"),
+            "use" => kind == "audit",
+            _ => false,
+        };
     if by_role || as_org_admin {
         Outcome::Allowed
     } else if facts.member || !facts.roles.is_empty() || facts.org_admin {
@@ -365,8 +409,19 @@ fn role_holds(role: WsRole, verb: &str, kind: &str) -> bool {
     }
 }
 
-/// A store failure: `unavailable` when the database cannot be reached (retry), `internal` otherwise.
+/// A store failure: `unavailable` when the database cannot be reached, or when a lock was waited for too long or in a
+/// deadlock, which rolls the caller's transaction back (retry); `internal` otherwise.
 pub(crate) fn failure(error: &StoreError) -> ApiError {
+    if let StoreError::Database(sqlx::Error::Database(db)) = error
+        && matches!(db.code().as_deref(), Some("55P03" | "40P01"))
+    {
+        return ApiError::new(
+            ErrorCode::Unavailable,
+            "Another change of the same objects was running, so this request was not completed.",
+        )
+        .with_hint("Send the request again.")
+        .with_cause(krishiv_platform_api::store_cause(error));
+    }
     let unreachable = matches!(
         error,
         StoreError::Database(
@@ -430,6 +485,31 @@ mod tests {
             rule(&inactive, Place::Organization(false), "manage", "team"),
             Outcome::Denied
         );
+    }
+
+    #[test]
+    fn the_audit_trail_of_a_workspace_is_open_to_its_members_and_the_organizations_admin() {
+        let on = |f: &Facts| rule(f, Place::Workspace, "use", "audit");
+        assert_eq!(on(&facts(true, false, &[])), Outcome::Allowed);
+        assert_eq!(on(&facts(false, true, &[])), Outcome::Allowed);
+        assert_eq!(
+            on(&facts(false, false, &[WsRole::Viewer])),
+            Outcome::Allowed
+        );
+        assert_eq!(on(&facts(false, false, &[])), Outcome::Hidden);
+        // It gives the organization's admin no other `use` there.
+        assert_eq!(
+            rule(
+                &facts(true, false, &[]),
+                Place::Workspace,
+                "use",
+                "workspace"
+            ),
+            Outcome::Denied
+        );
+        let mut deleted = facts(true, false, &[]);
+        deleted.live = false;
+        assert_eq!(on(&deleted), Outcome::Hidden);
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! [`org_of`] reads the organization from the text with no database call; text that is not of this form is no
 //! session. Only [`hash`] is stored: SHA-256 of a domain tag and the whole text.
 //!
-//! **Life.** 12 hours idle, 7 days at most (`expires_at`, set at the open); an `enrol` session
+//! **Life.** idle for the organization's `session.idle_minutes` ([`IDLE_MINUTES`] when it is not set), 7 days at most (`expires_at`, set at the open); an `enrol` session
 //! [`ENROL_MINUTES`] (section 6a rule 1). [`find`] refuses a session past
 //! either, or one whose person is not `active`, and moves `last_seen_at` at most once a minute, so a page's
 //! many requests do not each write the row. The time is the database's (`clock_timestamp()`), as in
@@ -31,8 +31,9 @@ pub const COOKIE: &str = "krishiv_session";
 /// The text's prefix.
 pub const PREFIX: &str = "kses";
 
-/// How long a session lives without a request, in hours.
-pub const IDLE_HOURS: i32 = 12;
+/// How long a session lives without a request, in minutes, when the organization sets no `session.idle_minutes`
+/// (12 hours).
+pub const IDLE_MINUTES: i32 = 720;
 
 /// How long a session lives at most, in days.
 pub const MAX_DAYS: i32 = 7;
@@ -200,8 +201,13 @@ pub async fn open(
 
 /// The live session a request's cookie names, in a transaction already under the organization of
 /// [`org_of`]`(text)`; `None` for text of another form, an unknown or ended session, one idle for
-/// [`IDLE_HOURS`], one past its [`MAX_DAYS`], one of another organization (its hash is not under this one), or
+/// the organization's `session.idle_minutes` ([`IDLE_MINUTES`] unset), one past its [`MAX_DAYS`], one of another organization (its hash is not under this one), or
 /// one whose person is not `active`. Moves `last_seen_at` when it lags by more than [`TOUCH_SECONDS`].
+///
+/// One `pending` person has a session: under `passkey_only` an accepted invitation opens an `enrol` session and
+/// leaves the person `pending` until their passkey is registered ([`crate::accept`]). That session lives only while
+/// a live invitation of the person does, so a code that expires or is voided ends it. A new code would bring it back,
+/// so issuing one deletes the person's sessions ([`crate::invitation`]).
 ///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`].
@@ -209,23 +215,29 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Live>, C
     let Some(org_id) = org_of(text) else {
         return Ok(None);
     };
-    let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(
+    let row: Option<(Uuid, Uuid, String)> = sqlx::query_as(concat!(
         "WITH live AS ( \
              SELECT s.id, s.principal_id, s.stage, s.last_seen_at FROM sessions s \
              JOIN principals p ON p.org_id = s.org_id AND p.id = s.principal_id \
-             WHERE s.org_id = $1 AND s.hash = $2 AND p.state = 'active' \
+             WHERE s.org_id = $1 AND s.hash = $2 \
+               AND (p.state = 'active' OR (s.stage = 'enrol' AND p.state = 'pending' AND EXISTS ( \
+                   SELECT 1 FROM invitations i \
+                   WHERE i.org_id = s.org_id AND i.principal_id = p.id AND i.kind = 'invite' \
+                     AND i.used_at IS NULL AND i.expires_at > clock_timestamp()))) \
                AND s.expires_at > clock_timestamp() \
-               AND s.last_seen_at > clock_timestamp() - make_interval(hours => $3) \
+               AND s.last_seen_at > clock_timestamp() - make_interval(mins => coalesce(",
+        crate::common::org_setting_text!("session.idle_minutes"),
+        "::int, $3)) \
          ), touched AS ( \
              UPDATE sessions SET last_seen_at = clock_timestamp() FROM live \
              WHERE sessions.org_id = $1 AND sessions.id = live.id \
                AND live.last_seen_at < clock_timestamp() - make_interval(secs => $4) \
          ) \
          SELECT id, principal_id, stage FROM live",
-    )
+    ))
     .bind(org_id)
     .bind(hash(text).as_slice())
-    .bind(IDLE_HOURS)
+    .bind(IDLE_MINUTES)
     .bind(f64::from(TOUCH_SECONDS))
     .fetch_optional(&mut *conn)
     .await?;
@@ -273,7 +285,7 @@ pub async fn list(
     after: Option<&After>,
     size: u32,
 ) -> Result<SessionPage, CredentialError> {
-    let mut rows: Vec<(Uuid, String, String, String, String, String)> = sqlx::query_as(
+    let mut rows: Vec<(Uuid, String, String, String, String, String)> = sqlx::query_as(concat!(
         "SELECT id, coalesce(client, ''), coalesce(address, ''), \
                 to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
                 to_char(last_seen_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), \
@@ -281,14 +293,16 @@ pub async fn list(
          FROM sessions \
          WHERE org_id = $1 AND principal_id = $2 \
            AND expires_at > clock_timestamp() \
-           AND last_seen_at > clock_timestamp() - make_interval(hours => $3) \
+           AND last_seen_at > clock_timestamp() - make_interval(mins => coalesce(",
+        crate::common::org_setting_text!("session.idle_minutes"),
+        "::int, $3)) \
            AND ($4::timestamptz IS NULL OR (created_at, id) > ($4::timestamptz, $5)) \
          ORDER BY created_at, id \
          LIMIT $6",
-    )
+    ))
     .bind(org_id)
     .bind(principal_id)
-    .bind(IDLE_HOURS)
+    .bind(IDLE_MINUTES)
     .bind(after.map(|a| a.created_at.as_str()))
     .bind(after.map(|a| a.id))
     .bind(i64::from(size) + 1)
@@ -340,6 +354,23 @@ pub async fn end(
             .execute(&mut *conn)
             .await?;
     Ok(ended.rows_affected() > 0)
+}
+
+/// Ends the person's `enrol` sessions: what they were for is done, or was started again.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn end_enrol(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    principal_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2 AND stage = 'enrol'")
+        .bind(org_id)
+        .bind(principal_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 /// Ends every session and every CLI token of the person (sign out everywhere, section 3 rule 5; deactivation),

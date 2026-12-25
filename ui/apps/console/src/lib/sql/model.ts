@@ -2,13 +2,19 @@
 // Copyright 2026 Krishiv AI
 // The SQL editor's model (UI1-5a): what a statement's state means on the page, which text a run sends, how a
 // result value is shown, and how many rows the console holds. No DOM, no calls.
+import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
+import type { Compute } from "#lib/computes/model.ts";
+import { stateView, type StateView } from "#lib/computes/state.ts";
 import * as m from "#lib/i18n/gen/sql.ts";
 
 // The Queries pages share these without loading the editor's messages.
 import { dataBytes, durationText } from "#lib/format.ts";
 
+import { cellText, isNumeric, type Cell } from "./cells.ts";
+
 export { dataBytes, durationText };
+export { cellText, isNumeric, type Cell };
 export { isTerminal } from "./statement.ts";
 
 export type Statement = components["schemas"]["Statement"];
@@ -16,11 +22,10 @@ type ErrorObject = components["schemas"]["ErrorObject"];
 export type StatementState = components["schemas"]["StatementState"];
 export type ResultColumn = components["schemas"]["ResultColumn"];
 export type ResultPage = components["schemas"]["ResultPage"];
-export type Cell = unknown;
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
- * stops reading and says the result is truncated, with "download all" (UI1-5b). 100,000 rows of a dozen short
+ * stops reading and says the result is truncated. 100,000 rows of a dozen short
  * columns stay well under the tab's memory; a wide result reaches the page byte limit first.
  */
 export const HOLD_ROWS = 100_000;
@@ -36,50 +41,6 @@ export function runText(doc: string, selection: string): { text: string; selecti
 /** Whether a run can start: a compute to run on, some text, and no run of this tab still going. */
 export function canRun(text: string, compute: string | null, busy: boolean): boolean {
   return compute !== null && !busy && text.trim() !== "";
-}
-
-const NUMERIC = /^(tinyint|smallint|int|integer|bigint|long|short|byte|float|double|real|decimal|numeric)\b/i;
-
-/** The files a whole result downloads as (Parquet). */
-export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
-export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
-
-/**
- * The whole result as one file: the rows path with `download` (the parameter is the console's proposal). A plain
- * same-origin link while the rows go through `platformd` (BP4, the cookie's `/api/` path), so the browser writes the
- * file to disk as it arrives and the tab never holds the result; `platformd` audits `result.download` with the row
- * count. `workspace` is the id (`workspaceIdQuery`); no link until it is known.
- */
-export function downloadHref(
-  workspace: string | undefined,
-  statement: string,
-  format: DownloadFormat,
-): string | undefined {
-  if (workspace === undefined) return undefined;
-  return `/api/v1/w/${encodeURIComponent(workspace)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
-}
-
-/** The download's file name: the query file's name with the format's extension, or "result" for a new query. */
-export function downloadName(file: string | undefined, format: DownloadFormat): string {
-  const name = file ? file.slice(file.lastIndexOf("/") + 1).replace(/\.sql$/i, "") : "";
-  return `${name.trim() === "" ? "result" : name}.${format}`;
-}
-
-/** Numbers are right-aligned in the grid (wireframe sql-editor.html, `.num`). */
-export function isNumeric(type: string): boolean {
-  return NUMERIC.test(type.trim());
-}
-
-/**
- * A value as the grid shows it. Values arrive as JSON (HQ8): 64-bit integers, decimals, dates and times already
- * as the engine's strings, so nothing is re-rounded or shifted to the browser's zone; nested values as JSON text.
- * `null` is returned for SQL NULL so the grid can mark it apart from the string "null".
- */
-export function cellText(value: Cell): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
-  return JSON.stringify(value);
 }
 
 /** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
@@ -113,6 +74,31 @@ export function progressText(s: Statement | undefined, computeState: string | un
 }
 
 /**
+ * The compute a pending statement waits for, once it failed: its state, what that means for the statement, and why
+ * it failed. Null while there is nothing wrong to say. The computes are read apart from the statement, so its own
+ * compute is looked up by name: the picker may show another one by now.
+ */
+export function failedCompute(
+  s: Statement | undefined,
+  computes: Pick<Compute, "name" | "state" | "last_failure">[],
+): { view: StateView; text: string; reason: string | null } | null {
+  if (s?.state !== "pending") return null;
+  const c = computes.find((x) => x.name === s.compute);
+  if (c?.state !== "failed" && c?.state !== "failed_restarting") return null;
+  return {
+    view: stateView(c.state),
+    text:
+      c.state === "failed"
+        ? m.computeFailed({ compute: s.compute })
+        : m.computeFailedRestarting({ compute: s.compute }),
+    // The engine's own words when there are any, else the failure's stable word.
+    reason: c.last_failure
+      ? c.last_failure.message?.trim() || m.computeFailedReason({ reason: c.last_failure.reason })
+      : null,
+  };
+}
+
+/**
  * Whether the next page should be read: more exists, nothing in flight, the last read did not fail (after a
  * failure only the person's "Try again" reads it, never the scroll), under the hold, and the end in sight.
  */
@@ -124,6 +110,45 @@ export function shouldReadMore(o: {
   failed: boolean;
 }): boolean {
   return o.hasNext && !o.fetching && !o.failed && o.loaded < HOLD_ROWS && o.lastVisible >= o.loaded - READ_AHEAD_ROWS;
+}
+
+/** How long to wait before a page that came back empty is asked again (the server itself waits a few seconds for rows). */
+export const EMPTY_PAGE_PAUSE_MS = 1_000;
+
+/**
+ * Why a result page could not be read:
+ * - `gone`: the compute no longer holds that page; the rows shown stay, the rest needs a new run;
+ * - `notShown`: the rows cannot be shown here (a type or a row too large); reading again does not help;
+ * - `expired`: the result's hour is over;
+ * - `ended`: the statement ended while it was read; its own state says how;
+ * - `wait`: the rows are not ready yet; ask again;
+ * - `failed`: anything else; the person may try again.
+ */
+export type ResultProblem = "gone" | "notShown" | "expired" | "ended" | "wait" | "failed";
+
+/** `running`: the statement was still running by the console's last read of it. */
+export function resultProblem(error: unknown, running: boolean): ResultProblem {
+  if (!(error instanceof ApiError)) return "failed";
+  if (error.body?.class === "KRISHIV_STATEMENT_PAGE_GONE") return "gone";
+  if (error.body?.class === "KRISHIV_STATEMENT_NOT_FINISHED") return "wait";
+  if (error.status === 422) return "notShown";
+  if (error.status === 410 || error.code === "KRISHIV_STATEMENT_EXPIRED") return running ? "ended" : "expired";
+  if (error.status === 409 && running) return "ended";
+  return "failed";
+}
+
+/** When to read on: `now`, `soon` (after a pause: the last read brought no rows) or not at all. */
+export function nextPageRead(o: {
+  loaded: number;
+  lastVisible: number;
+  hasNext: boolean;
+  problem: ResultProblem | undefined;
+  /** Rows of the last page read; undefined before the first. */
+  lastPageRows: number | undefined;
+}): "now" | "soon" | "none" {
+  if (o.problem === "wait") return "soon";
+  if (!shouldReadMore({ ...o, fetching: false, failed: o.problem !== undefined })) return "none";
+  return o.lastPageRows === 0 ? "soon" : "now";
 }
 
 /** The rows of the loaded pages, cut at the hold; `truncated` when rows remain unread past it. */
@@ -209,44 +234,12 @@ export function editorPosition(
   return { line: at.line + from.line, column: at.line === 1 ? units + from.column : units };
 }
 
-export type StatementEstimate = components["schemas"]["StatementEstimate"];
-
-/** The read threshold when the workspace sets none (UI8: default 10 GB, decimal as the decision says it). */
-export const CONFIRM_ABOVE_BYTES = 10_000_000_000;
-
-/**
- * Whether a run asks first (UI8): the plan's estimate reads more than the workspace's threshold. No estimate (a
- * stopped compute answers `null`, never starting it; or the estimate call failed) never asks: the run goes ahead.
- */
-export function needsConfirm(e: StatementEstimate | undefined): boolean {
-  const bytes = e?.estimate?.bytes;
-  return bytes != null && bytes > (e?.confirm_above_bytes ?? CONFIRM_ABOVE_BYTES);
-}
-
-/** What a confirmation covers: the same text on the same compute is asked about once per tab. */
-export function askKey(text: string, compute: string): string {
-  return `${compute}\u0000${text}`;
-}
-
 /** `0.023 credits`: a finished run's metered cost (UI8); null without a price (open edition). */
 export function costText(s: Pick<Statement, "credits">): string | null {
   const c = s.credits;
   if (c == null) return null;
   // Two significant digits below one credit, three above; the message formats the number in the person's locale.
   return m.cost({ count: Number(c.toPrecision(c < 1 ? 2 : 3)) });
-}
-
-const DECIMAL = ["bytes", "KB", "MB", "GB", "TB", "PB"];
-
-/** `12 GB`: an estimate and the read threshold, in the decimal units UI8 states its 10 GB default in. */
-export function decimalBytes(n: number, locale?: string): string {
-  let v = n;
-  let u = 0;
-  while (v >= 1000 && u < DECIMAL.length - 1) {
-    v /= 1000;
-    u++;
-  }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: u === 0 ? 0 : 1 }).format(v)} ${DECIMAL[u]}`;
 }
 
 export type PlanNode = components["schemas"]["PlanNode"];
@@ -338,52 +331,4 @@ export function messageLines(
     lines.push({ at: "", text: m.truncated({ rows: new Intl.NumberFormat(o.locale).format(HOLD_ROWS) }) });
   if (o.oversized) lines.push({ at: "", text: m.oversizedRow() });
   return lines;
-}
-
-export type StatementCompletion = components["schemas"]["StatementCompletion"];
-export type CompletionItem = components["schemas"]["CompletionItem"];
-export type ParseError = components["schemas"]["ParseError"];
-
-/** CodeMirror's icon names for the kinds of name the completion answers. */
-const COMPLETION_TYPE: Record<CompletionItem["kind"], string> = {
-  keyword: "keyword",
-  function: "function",
-  catalog: "namespace",
-  schema: "namespace",
-  table: "type",
-  view: "type",
-  column: "property",
-};
-
-export function completionType(kind: CompletionItem["kind"]): string {
-  return COMPLETION_TYPE[kind];
-}
-
-/**
- * The text to underline for a parse error: from the engine's 1-based line and column (in characters, so a character
- * outside the BMP counts once) to the end of the word there, at least one character; at a line's end the last
- * character before it, so the mark stays visible. Null when the position is outside the text.
- */
-export function parseErrorRange(text: string, e: Pick<ParseError, "position">): { from: number; to: number } | null {
-  const { line, column } = e.position;
-  if (!Number.isInteger(line) || line < 1) return null;
-  const lines = text.split("\n");
-  if (line > lines.length) return null;
-  const start = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0);
-  const lineText = lines[line - 1] ?? "";
-  // Characters to UTF-16 units: walk the line by code points.
-  let unit = 0;
-  let chars = 1;
-  for (const ch of lineText) {
-    if (chars >= (column ?? 1)) break;
-    unit += ch.length;
-    chars += 1;
-  }
-  if (column !== undefined && column > chars) unit = lineText.length;
-  const word = /^[\p{L}\p{N}_]+/u.exec(lineText.slice(unit))?.[0].length ?? 0;
-  if (unit >= lineText.length)
-    return lineText.length === 0
-      ? { from: start, to: start }
-      : { from: start + lineText.length - 1, to: start + lineText.length };
-  return { from: start + unit, to: start + unit + Math.max(word, 1) };
 }

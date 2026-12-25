@@ -3,23 +3,18 @@
 <!-- SQL editor, `/w/{ws}/sql` and `/w/{ws}/sql/{file}` (wireframe sql-editor.html; UI1-5a: editor, run, cancel, grid).
      Run (Ctrl Enter) sends the statement, or the selection, to the compute of the picker through `platformd`'s
      temporary statement routes (computes section 10, BP4, task HQ1-1; this page never talks to a compute directly while
-     they are the path). The state follows `statement.state` on the workspace stream; Cancel is there from the first
+     they are the path). The state is read every 2 s; Cancel is there from the first
      moment; the rows are read a page at a time as the grid scrolls, up to the console's hold. Without a compute the
-     person may use, the editor is read-only and Run is absent. UI1-5b: before a run the plan's estimate is read; past
-     the workspace's threshold (UI8, default 10 GB) the page shows it and asks once for that text on that compute; a
+     person may use, the editor is read-only and Run is absent. A
      finished run shows its cost when the install prices computes. The text is a file of My files: `/w/{ws}/sql/{file}`
      opens one, every edit is written 2 s after the last keystroke, and a new query becomes "Untitled.sql" (or the first
      free "Untitled n.sql") on its first save, the address following it. A file someone else saved since it was opened
-     stops the saving until the person opens their version or saves theirs as a copy. Download (CSV, Parquet) is a
-     link to the rows path for the whole result, which the browser writes to disk as it arrives (audited
-     `result.download`); a result truncated at the console's hold offers it as "download all". A finished result has tabs: Results (the grid), Plan (the query record's plan, read
+     stops the saving until the person opens their version or saves theirs as a copy. A
+     finished result has tabs: Results (the grid), Plan (the query record's plan, read
      when the tab opens) and Messages (the statement's steps and figures). File tabs over the editor hold the open
      files (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
      opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. -->
 <script module lang="ts">
-  // A new query's text until its first save makes it a file, per workspace, kept across navigation within the
-  // console. Not in browser storage: SQL may hold what storage must not.
-  const drafts: Record<string, string> = {};
   // The new query's autosave per workspace while it has no file yet, kept beside `drafts`: a first save still in
   // flight when the person leaves the page (or the workspace) and comes back must not be followed by a second
   // "Untitled n.sql" of the same text.
@@ -31,7 +26,6 @@
 </script>
 
 <script lang="ts">
-  import { SvelteSet } from "svelte/reactivity";
   import "#lib/sql/sql.css";
   import { tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
@@ -41,70 +35,61 @@
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
-  import Dropdown from "#lib/frame/Dropdown.svelte";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import { price } from "#lib/computes/model.ts";
+  import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import StoppedRun from "#lib/computes/StoppedRun.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
   import {
-    askKey,
     canRun,
-    CONFIRM_ABOVE_BYTES,
     costText,
     dataBytes,
-    decimalBytes,
-    DOWNLOAD_FORMATS,
-    downloadHref,
-    downloadName,
     durationText,
     editorPosition,
     elapsedMs,
     errorPosition,
+    failedCompute,
     failureBody,
     heldRows,
+    EMPTY_PAGE_PAUSE_MS,
     HOLD_ROWS,
+    nextPageRead,
+    resultProblem,
     isTerminal,
-    needsConfirm,
     progressText,
     runText,
-    shouldReadMore,
   } from "#lib/sql/model.ts";
+  import { drafts, onDraftAdded } from "#lib/sql/drafts.ts";
   import { readFile, writeFile } from "#lib/sql/files.ts";
-  import {
-    cancelStatement,
-    completeStatement,
-    estimateStatement,
-    resultQuery,
-    runStatement,
-    statementQuery,
-  } from "#lib/sql/queries.ts";
+  import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
-  import { workspaceIdQuery } from "#lib/session.ts";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import Empty from "#lib/states/Empty.svelte";
+  import { offerOf } from "#lib/requests/offer.ts";
+  import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   const live = getLive();
-  $effect(() => live?.watch(["statement.state", "compute.state"]));
+  $effect(() => live?.watch(["compute.state"]));
 
   const usable = createQuery(() => usableComputesQuery(ws));
-  const workspaceId = createQuery(() => workspaceIdQuery(ws));
+  const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
-  const noCompute = $derived(usable.isSuccess && compute === null);
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
+  const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
   const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
 
   let editor = $state<SqlEditor>();
@@ -128,6 +113,7 @@
   let opening = $state(false);
   let missing = $state(false);
   let openError = $state<unknown>();
+  const offer = $derived(offerOf(openError));
   let save: Autosave | undefined;
   let openedKey: string | undefined;
   let openToken = 0;
@@ -312,6 +298,17 @@
     untrack(() => void open(w, f));
   });
 
+  // Run again from Queries may add to this workspace's new query while it shows here: the editor read `drafts`
+  // when it opened, so it takes the new text now, or its next edit would write the older text over it.
+  $effect(() =>
+    onDraftAdded((w) => {
+      if (!editor || w !== ws || file !== "" || save?.path || opening) return;
+      const text = drafts[w] ?? m.starter();
+      if (editor.read().doc !== text) editor.replace(text);
+      save?.change(text);
+    }),
+  );
+
   function edited(text: string) {
     docVersion++;
     if (opening || missing || openError !== undefined) return;
@@ -421,8 +418,6 @@
   // Each cancel call; only the newest clears `cancelling` (an older one may answer after the next run started).
   let cancelSeq = 0;
 
-  // UI8: a statement whose estimate reads past the workspace's threshold waits here for one "Run anyway"; the same
-  // text on the same compute is not asked about again in this tab.
   // `again`: sent by "Run again" from the last run, not read from the editor, whose text may have changed since.
   type Pending = {
     text: string;
@@ -432,11 +427,8 @@
     /** `docVersion` of the editor text it was read from. */
     version?: number;
   };
-  let estimating = $state(false);
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
-  let lastRun: Pending | undefined;
-  let asking = $state<(Pending & { bytes: number; files: number; threshold: number }) | undefined>();
-  const confirmed = new SvelteSet<string>();
+  let lastRun = $state.raw<Pending>();
 
   // A new workspace is a new editor: nothing of the last one's run carries over.
   let runWs = "";
@@ -445,10 +437,7 @@
     runWs = ws;
     runToken++;
     runId = undefined;
-    estimating = false;
-    asking = undefined;
     lastRun = undefined;
-    confirmed.clear();
     callError = undefined;
     submitting = false;
     cancelling = false;
@@ -456,20 +445,74 @@
     cancelSeq++;
   });
 
-  const stmt = createQuery(() => statementQuery(ws, runId, () => live?.state === "live"));
+  const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
-  const busy = $derived(estimating || submitting || (runId !== undefined && !isTerminal(s?.state)));
-  const relation = $derived(s?.state === "succeeded" && s.statement_kind !== "command");
+  const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
+  // The run was refused because its compute is stopped, and this person's Start lifts that: the panel offers it.
+  const runError = $derived(
+    callError instanceof ApiError
+      ? callError.body
+      : s?.state === "failed" && s.error
+        ? failureBody(s.error)
+        : undefined,
+  );
+  const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
+  // The listed state may be older than the refusal.
+  $effect(() => {
+    if (runError?.class === COMPUTE_STOPPED) void client.invalidateQueries({ queryKey: keys.computeAll(ws) });
+  });
+  const command = $derived(s?.state === "succeeded" && s.statement_kind === "command");
 
-  const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", relation && runId !== undefined));
+  // The rows are read while the statement still runs: the engine holds a bounded part of an unread result, so a
+  // larger one finishes only as its pages are read.
+  const running = $derived(!submitting && s?.state === "running");
+  const readable = $derived(
+    !submitting && runId !== undefined && s?.statement_kind !== "command" && (running || s?.state === "succeeded"),
+  );
+  const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", readable));
   const pages = $derived(result.data?.pages ?? []);
   const held = $derived(heldRows(pages));
-  const columns = $derived(pages[0]?.columns ?? []);
-  const expired = $derived(
-    result.error instanceof ApiError &&
-      (result.error.status === 410 || result.error.code === "KRISHIV_STATEMENT_EXPIRED"),
-  );
+  // A page read before the first rows may come without columns.
+  const columns = $derived(pages.find((p) => p.columns.length > 0)?.columns ?? []);
+  const problem = $derived(readable && result.error ? resultProblem(result.error, running) : undefined);
   const oversized = $derived(pages.some((p) => p.oversized_row));
+
+  // The last row the grid shows; the next page is read when it nears the end of the rows read so far.
+  let lastVisible = $state(-1);
+  const nextRead = $derived(
+    !readable || result.isFetching
+      ? "none"
+      : nextPageRead({
+          loaded: held.rows.length,
+          lastVisible,
+          hasNext: result.hasNextPage,
+          problem,
+          lastPageRows: pages.at(-1)?.rows.length,
+        }),
+  );
+  $effect(() => {
+    if (nextRead === "none") return;
+    if (nextRead === "now") {
+      untrack(readOn);
+      return;
+    }
+    const timer = setTimeout(readOn, EMPTY_PAGE_PAUSE_MS);
+    return () => clearTimeout(timer);
+  });
+
+  // The rows ended (the last page, or an answer that the statement is over) before the state was read again: read it
+  // now, not at the next poll.
+  const over = $derived(
+    running && (problem === "ended" || (pages.length > 0 && !result.hasNextPage && !result.isFetching)),
+  );
+  $effect(() => {
+    if (over) untrack(() => void stmt.refetch());
+  });
+
+  /** Reads the next page, or the first one when none was read yet. */
+  function readOn() {
+    void (pages.length > 0 ? result.fetchNextPage() : result.refetch());
+  }
 
   // The progress line counts up while a run is going.
   let now = $state(Date.now());
@@ -515,36 +558,12 @@
     void save?.flush();
     editor.mark(null);
     callError = undefined;
-    asking = undefined;
-    if (!confirmed.has(askKey(p.text, p.compute))) {
-      estimating = true;
-      let e;
-      try {
-        e = await estimateStatement(ws, p.text, p.compute);
-      } catch {
-        // No estimate is no reason to stop a run: the run itself answers any error the estimate met.
-        e = undefined;
-      }
-      if (token !== runToken) return;
-      estimating = false;
-      if (needsConfirm(e) && e?.estimate) {
-        asking = { ...p, ...e.estimate, threshold: e.confirm_above_bytes ?? CONFIRM_ABOVE_BYTES };
-        return;
-      }
-    }
     await submit(p, token);
-  }
-
-  function runAnyway() {
-    const p = asking;
-    if (!p) return;
-    confirmed.add(askKey(p.text, p.compute));
-    asking = undefined;
-    void submit(p, ++runToken);
   }
 
   async function submit(p: Pending, token: number) {
     submitting = true;
+    lastVisible = -1;
     lastRun = p;
     ranFrom = p.from;
     ranText = p.text;
@@ -575,13 +594,6 @@
   }
 
   async function cancel() {
-    // A hung estimate is no reason to be stuck: Cancel drops it (its answer is ignored). No run is live while an
-    // estimate is (`canRun` refuses while busy), so `runId` here is only the last, finished statement.
-    if (estimating) {
-      runToken++;
-      estimating = false;
-      return;
-    }
     if (cancelling) return;
     // The statement is on its way and has no id yet (`runId` is still the last, finished one): cancel it once the
     // id arrives.
@@ -606,21 +618,10 @@
     }
   }
 
-  function visible(last: number) {
-    if (
-      shouldReadMore({
-        loaded: held.rows.length,
-        lastVisible: last,
-        hasNext: result.hasNextPage,
-        fetching: result.isFetchingNextPage,
-        failed: result.isFetchNextPageError,
-      })
-    )
-      void result.fetchNextPage();
-  }
-
   const fmtCount = $derived(new Intl.NumberFormat(locale()));
   const time = $derived(s ? durationText(elapsedMs(s, now), locale()) : "");
+  // The compute the statement waits for, when it failed: said in place of "Waiting for" or "Starting".
+  const waitsOn = $derived(failedCompute(s, usable.data?.items ?? []));
   const doneLine = $derived.by(() => {
     if (!s) return "";
     const rows = m.rowsIn({ count: s.row_count ?? held.rows.length, time });
@@ -674,7 +675,7 @@
         {/if}
         {#if !noCompute}
           {#if busy}
-            <button class="k-btn" onclick={cancel} disabled={cancelling || (!estimating && !submitting && !runId)}>
+            <button class="k-btn" onclick={cancel} disabled={cancelling || (!submitting && !runId)}>
               <Icon name="x" />{cancelling ? m.cancelling() : m.cancel()}
             </button>
           {:else}
@@ -741,7 +742,6 @@
           onRun={() => void run()}
           onChange={edited}
           onSelection={(has) => (hasSelection = has)}
-          complete={(text, cursor, signal) => completeStatement(ws, { text, cursor, compute: compute?.name }, signal)}
         />
 
         <div class="sqlx-res">
@@ -753,43 +753,23 @@
                 </a>
               {/snippet}
             </Empty>
+          {:else if offer}
+            <Refused {ws} {offer} heading={2} />
           {:else if openError}
             <ErrorState read error={openError} onRetry={() => void open(ws, file, true)} />
           {:else if opening}
             <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: tabName(file) })}</p>
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
+          {:else if stopped && runError}
+            <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
           {:else if callError}
             <ErrorState error={callError} onRetry={run} />
-          {:else if asking}
-            <div class="sqlx-ask" role="alertdialog" aria-labelledby="sqlx-ask-t" aria-describedby="sqlx-ask-b">
-              <p id="sqlx-ask-t" class="sqlx-ask-t">
-                {m.estimateTitle({ bytes: decimalBytes(asking.bytes, locale()) })}
-              </p>
-              <p id="sqlx-ask-b">
-                {m.estimateBody({
-                  files: fmtCount.format(asking.files),
-                  threshold: decimalBytes(asking.threshold, locale()),
-                })}
-              </p>
-              <div class="sqlx-ask-a">
-                <button class="k-btn k-btn--primary" onclick={runAnyway}>{m.estimateRun()}</button>
-                <button class="k-btn" onclick={() => (asking = undefined)}>{m.estimateCancel()}</button>
-              </div>
-            </div>
-          {:else if estimating}
-            <p class="sqlx-ok" role="status" aria-live="polite">{m.estimating()}</p>
           {:else if !runId && !submitting}
             <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
-          {:else if busy}
-            <div class="sqlx-progress" role="status" aria-live="polite">
-              <p>
-                <span class="k-badge k-badge--info">{m.running()}</span>
-                <span>{progressText(s, compute?.state)}</span>
-                {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
-              </p>
-              <progress aria-label={progressText(s, compute?.state)}></progress>
-            </div>
+          {:else if busy && (submitting || held.rows.length === 0)}
+            {@render progress()}
+            {@render noRows()}
           {:else if s?.state === "failed"}
             <div class="sqlx-failed">
               <ErrorState error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
@@ -807,11 +787,9 @@
                 </p>
               {/if}
             </div>
-          {:else if s?.state === "cancelled"}
-            <p class="sqlx-ok" role="status">
-              <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
-            </p>
-          {:else if s && !relation}
+          {:else if s?.state === "cancelled" && held.rows.length === 0}
+            {@render cancelled()}
+          {:else if s && command}
             <p class="sqlx-ok" role="status">
               <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span><span>
                 {m.commandDone({ time })}
@@ -819,7 +797,7 @@
                 {#if costText(s)}{costText(s)}.{/if}
               </span>
             </p>
-          {:else if expired}
+          {:else if problem === "expired"}
             <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()}>
               {#snippet actions()}
                 <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
@@ -827,48 +805,27 @@
                 </button>
               {/snippet}
             </Empty>
-          {:else if result.error && pages.length === 0}
-            <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+          {:else if problem && problem !== "wait" && held.rows.length === 0}
+            {@render noRows()}
           {:else if s}
-            <div class="sqlx-done">
+            <!-- One block from the first rows to the end of the run: the grid keeps its place and the focus. -->
+            {#if busy}
+              {@render progress()}
+            {:else if s.state === "cancelled"}
+              {@render cancelled()}
+            {:else}
               <p class="sqlx-ok" role="status" aria-live="polite">
                 <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
                 <span>{doneLine}</span>
               </p>
-              {#if runId}
-                {@const id = runId}
-                <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
-                  {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
-                  {#snippet items(close)}
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                    {#each DOWNLOAD_FORMATS as f (f)}
-                      <a
-                        role="menuitem"
-                        href={downloadHref(workspaceId.data, id, f)}
-                        download={downloadName(file, f)}
-                        onclick={close}
-                      >
-                        {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
-                      </a>
-                    {/each}
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                  {/snippet}
-                </Dropdown>
-              {/if}
-            </div>
-            <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
-            {#if runId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
+            {/if}
             <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
               {#snippet results()}
                 {#if held.truncated}
                   <p class="sqlx-note">
                     {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
-                    {#if runId}
-                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                      <a href={downloadHref(workspaceId.data, runId, "csv")} download={downloadName(file, "csv")}>
-                        {m.downloadAll()}
-                      </a>
-                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {#if busy}
+                      {m.truncatedRunning()}
                     {/if}
                   </p>
                 {/if}
@@ -877,18 +834,31 @@
                   <ResultGrid
                     {columns}
                     rows={held.rows}
-                    rowCount={result.hasNextPage ? (s?.row_count ?? -1) : undefined}
+                    rowCount={readable && result.hasNextPage ? (s?.row_count ?? -1) : undefined}
                     label={m.resultRows()}
-                    onVisible={visible}
+                    onVisible={(last) => (lastVisible = last)}
                   />
                 {/if}
-                {#if result.isFetchingNextPage || result.isPending}
-                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
-                {:else if result.error}
+                {#if problem === "gone"}
+                  <p class="sqlx-note" role="alert">
+                    {m.pageGone()}
+                    {@render runAgain()}
+                  </p>
+                {:else if problem === "notShown"}
                   <p class="sqlx-note" role="alert">
                     {m.pageFailed()}
-                    <button class="k-btn k-btn--sm" onclick={() => void result.fetchNextPage()}>{m.retry()}</button>
+                    {result.error instanceof ApiError ? result.error.body?.message : ""}
                   </p>
+                {:else if problem === "failed" && !result.isFetching}
+                  <p class="sqlx-note" role="alert">
+                    {m.pageFailed()}
+                    <button class="k-btn k-btn--sm" onclick={readOn}>{m.retry()}</button>
+                  </p>
+                {:else if running}
+                  <!-- One note that stays while pages come: "loading" would flicker at each read. -->
+                  {#if result.hasNextPage && !held.truncated}<p class="sqlx-note">{m.rowsSoFar()}</p>{/if}
+                {:else if readable && (result.isFetching || problem === "wait")}
+                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
                 {/if}
               {/snippet}
             </ResultTabs>
@@ -898,3 +868,44 @@
     </section>
   </div>
 </div>
+
+{#snippet progress()}
+  <div class="sqlx-progress">
+    <p role="status" aria-live="polite">
+      {#if waitsOn}
+        <span class={badgeClass(waitsOn.view.tone)}>{waitsOn.view.word}</span>
+        <span>{waitsOn.text}</span>
+      {:else}
+        <span class="k-badge k-badge--info">{m.running()}</span>
+        <span>{progressText(s, compute?.state)}</span>
+      {/if}
+      {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
+    </p>
+    <!-- Outside the status line: the engine's last log lines can be long, and are not read out on every change. -->
+    {#if waitsOn?.reason}<p class="sqlx-why">{waitsOn.reason}</p>{/if}
+    {#if !waitsOn || waitsOn.view.busy}
+      <progress aria-label={waitsOn?.text ?? progressText(s, compute?.state)}></progress>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet cancelled()}
+  <p class="sqlx-ok" role="status">
+    <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
+  </p>
+{/snippet}
+
+{#snippet runAgain()}
+  <button class="k-btn k-btn--sm" onclick={() => void run(lastRun)} disabled={busy || !compute}>{m.runAgain()}</button>
+{/snippet}
+
+<!-- Why no row of the result can be shown, while it runs or after. -->
+{#snippet noRows()}
+  {#if problem === "gone"}
+    <Empty icon="hist" title={m.goneTitle()} body={m.goneBody()} actions={runAgain} />
+  {:else if problem === "notShown"}
+    <ErrorState error={result.error} />
+  {:else if problem === "failed"}
+    <ErrorState error={result.error} onRetry={readOn} />
+  {/if}
+{/snippet}

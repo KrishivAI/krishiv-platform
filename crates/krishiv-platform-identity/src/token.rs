@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Personal, service and CLI tokens (the "Personal token, service token" row and rule 5; section 5 `api_tokens`;
+//! Personal, service, CLI and exchange tokens (the "Personal token, service token" row and rule 5; section 5 `api_tokens`;
 //! `tenancy.md` section 4 rule 7): made, found by the `Authorization: Bearer` text on each request, deleted, and
 //! the CLI's ended by sign out everywhere.
 //!
 //! **The text.** [`crate::opaque`]'s form with a prefix per kind: `kpat` (personal), `ksat` (service), `kcli`
-//! (CLI). [`parse`] reads the kind and the organization with no database call. Only [`hash`] is stored (SHA-256
+//! (CLI), `kxat` (exchange: a service principal's, made from a trust rule). [`parse`] reads the kind and the organization with no database call. Only [`hash`] is stored (SHA-256
 //! of a domain tag and the whole text, so the kind is bound into it), and `prefix` keeps the kind's prefix and
 //! the first six random characters, so a person can tell tokens apart in a list.
 //!
@@ -55,6 +55,7 @@ pub const fn prefix(kind: TokenKind) -> &'static str {
         TokenKind::Personal => "kpat",
         TokenKind::Service => "ksat",
         TokenKind::Cli => "kcli",
+        TokenKind::Exchange => "kxat",
     }
 }
 
@@ -63,6 +64,7 @@ const fn kind_str(kind: TokenKind) -> &'static str {
         TokenKind::Personal => "personal",
         TokenKind::Service => "service",
         TokenKind::Cli => "cli",
+        TokenKind::Exchange => "exchange",
     }
 }
 
@@ -79,6 +81,7 @@ fn parse_kind(text: &str) -> Option<TokenKind> {
         "personal" => Some(TokenKind::Personal),
         "service" => Some(TokenKind::Service),
         "cli" => Some(TokenKind::Cli),
+        "exchange" => Some(TokenKind::Exchange),
         _ => None,
     }
 }
@@ -96,7 +99,7 @@ fn parse_scope(text: &str) -> Option<TokenScope> {
 /// form.
 #[must_use]
 pub fn parse(text: &str) -> Option<(TokenKind, Uuid)> {
-    [TokenKind::Personal, TokenKind::Service, TokenKind::Cli]
+    TokenKind::ALL
         .into_iter()
         .find_map(|kind| opaque::split(prefix(kind), text).map(|(org, _)| (kind, org)))
 }
@@ -242,6 +245,83 @@ pub async fn create(
     Ok(Ok(Made {
         id: TokenId::from_uuid(id),
         text,
+    }))
+}
+
+/// An exchange token just made ([`create_exchange`]).
+#[derive(Debug)]
+pub struct Exchanged {
+    /// The token.
+    pub made: Made,
+    /// Its life in seconds: the rule's `token_minutes`, cut at the rule's end.
+    pub expires_in: i64,
+}
+
+/// Makes the exchange token of one rule (the token exchange note sections 5 step 5 and 6) in the caller's
+/// transaction, in one statement that also asks whether the service principal is still `active` and the rule still
+/// exists and has not ended, holding both rows until the transaction ends so a deactivation or a delete waits for
+/// it. `reactivated_us` is the principal's `reactivated_at` as read before the subject token was checked (whole
+/// microseconds since the epoch, `None` for never): a reactivation since then moves the token's earliest `iat`, so it
+/// refuses too. The token has the rule's scope or the narrower `scope`, the rule's workspaces, and ends `token_minutes` on,
+/// no later than the rule; the rule's `last_used_at` is set.
+///
+/// # Errors
+/// [`CredentialError::Random`]; a database refusal as [`CredentialError::Store`]. `Ok(None)`: the principal or the
+/// rule changed since it was read, and nothing was written.
+pub async fn create_exchange(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    rule_id: Uuid,
+    principal_id: Uuid,
+    scope: TokenScope,
+    reactivated_us: Option<i64>,
+) -> Result<Option<Exchanged>, CredentialError> {
+    let kind = TokenKind::Exchange;
+    let text = opaque::generate(prefix(kind), org_id)?;
+    let shown = opaque::split(prefix(kind), text.expose())
+        .map(|(_, secret)| format!("{}_{}", prefix(kind), &secret[..SHOWN_CHARS]))
+        .unwrap_or_default();
+    let id = Uuid::new_v4();
+    let expires_in: Option<i64> = sqlx::query_scalar(
+        "WITH rule AS ( \
+             SELECT r.token_minutes, r.expires_at, r.workspace_ids, clock_timestamp() AS now \
+             FROM trust_rules r \
+             JOIN principals p ON p.org_id = r.org_id AND p.id = r.principal_id \
+             WHERE r.org_id = $1 AND r.id = $2 AND r.principal_id = $3 \
+               AND p.kind = 'service' AND p.state = 'active' \
+               AND (extract(epoch FROM p.reactivated_at) * 1000000)::bigint IS NOT DISTINCT FROM $9::bigint \
+               AND (r.expires_at IS NULL OR r.expires_at > clock_timestamp()) \
+             FOR NO KEY UPDATE OF r FOR SHARE OF p \
+         ), made AS ( \
+             INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, scope, expires_at, \
+                                     workspace_ids, created_at, rule_id) \
+             SELECT $1, $4, $5, $6, $7, $3, $7, $8, \
+                    least(now + make_interval(mins => token_minutes), expires_at), workspace_ids, now, $2 \
+             FROM rule \
+             RETURNING expires_at, created_at \
+         ), used AS ( \
+             UPDATE trust_rules SET last_used_at = (SELECT now FROM rule) \
+             WHERE org_id = $1 AND id = $2 AND EXISTS (SELECT 1 FROM made) \
+         ) \
+         SELECT floor(extract(epoch FROM expires_at - created_at))::bigint FROM made",
+    )
+    .bind(org_id)
+    .bind(rule_id)
+    .bind(principal_id)
+    .bind(id)
+    .bind(hash(text.expose()).as_slice())
+    .bind(shown)
+    .bind(kind_str(kind))
+    .bind(scope_str(scope))
+    .bind(reactivated_us)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(expires_in.map(|expires_in| Exchanged {
+        made: Made {
+            id: TokenId::from_uuid(id),
+            text,
+        },
+        expires_in,
     }))
 }
 
@@ -424,7 +504,13 @@ pub struct Live {
     pub scope: TokenScope,
     /// The workspaces it is limited to; empty for every workspace of the principal.
     pub workspaces: Vec<Uuid>,
+    /// When it ends, to the second below; `None` for a service token without end. A signed token made with it
+    /// ends no later (token exchange note [R 6]).
+    pub expires_at: Option<jiff::Timestamp>,
 }
+
+/// `find`'s row: id, principal, scope, workspaces, end in seconds.
+type LiveRow = (Uuid, Uuid, String, Option<Vec<Uuid>>, Option<i64>);
 
 /// The live token a request's text names, in a transaction already under the organization of [`parse`]`(text)`;
 /// `None` for text of another form, an unknown, deleted or ended token, one of another organization (its hash is
@@ -441,9 +527,11 @@ pub async fn find(
     let Some((kind, org_id)) = parse(text) else {
         return Ok(None);
     };
-    let row: Option<(Uuid, Uuid, String, Option<Vec<Uuid>>)> = sqlx::query_as(
+    let row: Option<LiveRow> = sqlx::query_as(
         "WITH live AS ( \
-             SELECT t.id, t.principal_id, t.scope, t.workspace_ids, t.last_used_at FROM api_tokens t \
+             SELECT t.id, t.principal_id, t.scope, t.workspace_ids, t.last_used_at, \
+                    floor(extract(epoch FROM t.expires_at))::int8 AS ends \
+             FROM api_tokens t \
              JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
              WHERE t.org_id = $1 AND t.hash = $2 AND t.kind = $3 AND p.state = 'active' \
                AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp()) \
@@ -456,7 +544,7 @@ pub async fn find(
                AND (live.last_used_at IS NULL \
                     OR live.last_used_at < clock_timestamp() - make_interval(secs => $6)) \
          ) \
-         SELECT id, principal_id, scope, workspace_ids FROM live",
+         SELECT id, principal_id, scope, workspace_ids, ends FROM live",
     )
     .bind(org_id)
     .bind(hash(text).as_slice())
@@ -467,7 +555,11 @@ pub async fn find(
     .bind(CLI_IDLE_DAYS)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row.and_then(|(id, principal_id, scope, workspaces)| {
+    Ok(row.and_then(|(id, principal_id, scope, workspaces, ends)| {
+        let expires_at = match ends {
+            Some(second) => Some(jiff::Timestamp::from_second(second).ok()?),
+            None => None,
+        };
         Some(Live {
             org_id,
             id: TokenId::from_uuid(id),
@@ -475,6 +567,7 @@ pub async fn find(
             principal_id,
             scope: parse_scope(&scope)?,
             workspaces: workspaces.unwrap_or_default(),
+            expires_at,
         })
     }))
 }
@@ -523,7 +616,8 @@ pub struct TokenPage {
 /// `GET /api/v1/me/tokens`: one page of the principal's live tokens, `size` at most, after `after`, oldest
 /// first (by `created_at`, then the id: a total order, so a page token resumes exactly). An ended token is not
 /// listed (nor a CLI token idle [`CLI_IDLE_DAYS`] days): [`find`] no longer answers it and the housekeeping sweep
-/// removes it.
+/// removes it. Nor is an exchange token: one is made per pipeline run and ends within minutes; the audit trail's
+/// `token.exchange` records name each one and its rule.
 ///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`]; a stored kind or scope that is not one of ours as a decode
@@ -539,7 +633,7 @@ pub async fn list(
         "SELECT ",
         token_columns!(),
         " FROM api_tokens \
-         WHERE org_id = $1 AND principal_id = $2 \
+         WHERE org_id = $1 AND principal_id = $2 AND kind <> 'exchange' \
            AND (expires_at IS NULL OR expires_at > clock_timestamp()) \
            AND (kind <> 'cli' \
                 OR coalesce(last_used_at, created_at) > clock_timestamp() - make_interval(days => $6)) \
@@ -576,6 +670,8 @@ pub async fn list(
 /// Deletes every CLI token of the person (sign out everywhere, section 3 rule 5; personal and service tokens
 /// stay). Answers how many. The person's approved device requests not yet redeemed are denied in the caller's
 /// transaction, so a device polling after the sign-out gets `access_denied`, not a new CLI token.
+/// The person's consents to MCP clients end too, with their tokens ([`crate::mcp_sign_in::end_all`]); they are not
+/// counted.
 ///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`].
@@ -592,6 +688,7 @@ pub async fn end_cli(
     .bind(principal_id)
     .execute(&mut *conn)
     .await?;
+    crate::mcp_sign_in::end_all(conn, org_id, principal_id).await?;
     let ended = sqlx::query(
         "DELETE FROM api_tokens WHERE org_id = $1 AND principal_id = $2 AND kind = 'cli'",
     )
@@ -611,7 +708,7 @@ mod tests {
     #[test]
     fn each_kind_reads_back_from_its_text() -> TestResult {
         let org = Uuid::new_v4();
-        for kind in [TokenKind::Personal, TokenKind::Service, TokenKind::Cli] {
+        for kind in TokenKind::ALL {
             let text = opaque::generate(prefix(kind), org)?;
             assert_eq!(parse(text.expose()), Some((kind, org)));
         }
@@ -633,6 +730,9 @@ mod tests {
             assert_eq!(parse_scope(scope_str(scope)), Some(scope));
         }
         assert_eq!(parse_scope("admin"), None);
-        assert_eq!(kind_str(TokenKind::Cli), "cli");
+        for kind in TokenKind::ALL {
+            assert_eq!(parse_kind(kind_str(kind)), Some(kind));
+        }
+        assert_eq!(parse_kind("session"), None);
     }
 }

@@ -3,7 +3,8 @@
 <!-- Job, `/w/{ws}/jobs/{job}`: the header with the
      last run, the schedule, who it runs as and the version, Run now and Pause or Resume; tabs Runs (`GET …/runs?job=`,
      read again while a run moves), Tasks, Triggers, Versions and Code (the definition, with Copy and Download from
-     the page's own data). Share and Backfill come later. -->
+     the page's own data). Backfill and the progress of open backfills show once the server has them (`served.ts`).
+     Share comes later. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -32,9 +33,11 @@
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobQuery, jobRunsQuery, jobVersionsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
-  import { keys } from "#lib/query.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
+  import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -54,6 +57,11 @@
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
   }));
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
+
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
+  const backfill = () => import("#lib/jobs/Backfill.svelte");
+  const backfills = () => import("#lib/jobs/Backfills.svelte");
+  let backfilled = $state<number | undefined>();
 
   const TABS = ["runs", "tasks", "triggers", "versions", "code"] as const;
   type Tab = (typeof TABS)[number];
@@ -138,12 +146,12 @@
         queued = done.run.id;
         given = undefined;
       }
-      if (done.job) client.setQueryData(keys.job(ws, name), done.job);
+      if (done.job) client.setQueryData(jobKeys.job(ws, name), done.job);
     },
     onError: (error: unknown, verb: Verb) => (failed = { verb, error }),
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, j?.id ?? "") });
-      void client.invalidateQueries({ queryKey: keys.jobs(ws) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, j?.id ?? "") });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
     },
   }));
   const failedTitle = (verb: Verb) =>
@@ -210,6 +218,18 @@
           <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("pause")}>{m.pause()}</button>
         {/if}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
+          {/snippet}
+        </Lazy>
+        {#if BACKFILL_SERVED}
+          <Lazy load={backfill}>
+            {#snippet children(Backfill)}
+              <Backfill {ws} job={j} onstarted={(n) => (backfilled = n)} />
+            {/snippet}
+          </Lazy>
+        {/if}
       </div>
     </div>
     {#if given}
@@ -230,9 +250,18 @@
     {/if}
     <div role="status">
       {#if queued}<p class="k-callout">{m.runQueued({ run: queued })}</p>{/if}
+      {#if backfilled !== undefined}<p class="k-callout">{m.backfillStarted({ count: backfilled })}</p>{/if}
     </div>
     {#if failed}
       <ErrorState error={failed.error} title={failedTitle(failed.verb)} />
+    {/if}
+
+    {#if BACKFILL_SERVED}
+      <Lazy load={backfills}>
+        {#snippet children(Backfills)}
+          {#key j.id}<Backfills {ws} job={j.id} {now} />{/key}
+        {/snippet}
+      </Lazy>
     {/if}
 
     <div class="k-tabs jb-tabs" role="tablist" aria-label={m.tabsLabel()} tabindex="-1" onkeydown={onTabKey}>

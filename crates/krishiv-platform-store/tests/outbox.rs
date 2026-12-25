@@ -16,9 +16,11 @@ use krishiv_platform_store::outbox::relay::{self, Lock, Pass, Relay, STAMP_IDLE_
 use krishiv_platform_store::outbox::{
     self, APPENDED, Event, Hold, NewEvent, OutboxRemoval, Read, STAMPED, Scope,
 };
-use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping};
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping, Work};
 use krishiv_platform_store::roles::Role;
-use krishiv_platform_store::webhooks::EndpointHold;
+use krishiv_platform_store::webhooks::{
+    self, Attempt, DeliveriesRemoval, EndpointHold, Halt, KEEP_DELIVERIES,
+};
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use sqlx::postgres::PgListener;
@@ -789,7 +791,9 @@ fn the_outbox_removal_is_store_work() {
         [
             "store.setup_links_expired",
             "store.sign_in_expired",
-            "store.outbox_aged"
+            "store.outbox_aged",
+            "store.webhook_deliveries_aged",
+            "store.table_commit_stats_aged"
         ]
     );
 }
@@ -905,6 +909,64 @@ async fn a_burst_of_appends_is_stamped_in_one_pass_not_one_per_append() -> TestR
     Ok(())
 }
 
+/// Runs a relay of one row a batch over `rows` waiting rows until `enough` rows are stamped or `stop_first`, and
+/// answers the outbox passes' rows and whether each left more. The tick is an hour and nothing is appended while it
+/// runs, so only a pass that left rows can start the next.
+async fn drain(s: &Setup, stop_first: bool) -> Result<Vec<(u64, bool)>, Box<dyn Error>> {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut stop = Some(stop);
+    if stop_first && let Some(stop) = stop.take() {
+        let _ = stop.send(());
+    }
+    let passes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = passes.clone();
+    let run = relay_of(s, 1).run(
+        async {
+            let _ = stopped.await;
+        },
+        move |table, pass| {
+            let Ok(Pass::Stamped { rows, more, .. }) = pass else {
+                return;
+            };
+            if table != relay::Table::Outbox {
+                return;
+            }
+            if let Ok(mut v) = seen.lock() {
+                v.push((rows, more));
+            }
+            if !more && let Some(stop) = stop.take() {
+                let _ = stop.send(());
+            }
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(60), run).await?;
+    let passes = passes.lock().map_err(|_| "poisoned")?.clone();
+    Ok(passes)
+}
+
+#[tokio::test]
+async fn a_backlog_is_stamped_in_bounded_passes_that_follow_at_once_and_a_stop_comes_between()
+-> TestResult {
+    let s = setup().await?;
+    let limit = relay::OUTBOX_BATCHES;
+    for n in 0..2 * limit + 3 {
+        append(
+            &s,
+            s.a,
+            None,
+            &event(None, Uuid::new_v4(), i64::try_from(n)? + 1),
+        )
+        .await?;
+    }
+    // Told to stop: the pass it is in ends at its limit, and the rest of the backlog is left.
+    assert_eq!(drain(&s, true).await?, [(limit, true)]);
+    // Another process's relay takes over after the lease, and goes on to the end without a tick.
+    s.clock.advance(LEASE * 2);
+    assert_eq!(drain(&s, false).await?, [(limit, true), (3, false)]);
+    assert!(positions(&s).await?.iter().all(|r| r.1.is_some()));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_read_outside_its_workspace_or_past_the_newest_event_is_refused_or_reloads() -> TestResult
 {
@@ -961,5 +1023,105 @@ async fn the_organizations_newest_position_is_one_index_probe() -> TestResult {
         plan.contains("outbox_org_position"),
         "the newest position is not read through outbox_org_position:\n{plan}"
     );
+    Ok(())
+}
+
+/// An `active` endpoint of workspace `a1` asking for `run.finished`, at the newest position.
+async fn endpoint(s: &Setup) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    sqlx::query(
+        "INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
+             position, owner_id) \
+         VALUES ($1, $2, $3, 'h', 'h', 'https://hooks.example.com/k', '{run.finished}', 'env:HOOK', 0, $3)",
+    )
+    .bind(s.a)
+    .bind(s.a1)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_what_it_did()
+-> TestResult {
+    let s = setup().await?;
+    let id = endpoint(&s).await?;
+    let mine = event(Some(s.a1), Uuid::new_v4(), 1);
+    let mine_too = event(Some(s.a1), Uuid::new_v4(), 1);
+    let other_type = NewEvent {
+        kind: "run.started".into(),
+        ..event(Some(s.a1), Uuid::new_v4(), 1)
+    };
+    append(&s, s.a, Some(s.a1), &mine).await?;
+    append(&s, s.a, Some(s.a1), &other_type).await?;
+    append(&s, s.a, Some(s.a2), &event(Some(s.a2), Uuid::new_v4(), 1)).await?;
+    append(&s, s.a, None, &event(None, Uuid::new_v4(), 1)).await?;
+    append(&s, s.b, Some(s.b1), &event(Some(s.b1), Uuid::new_v4(), 1)).await?;
+    append(&s, s.a, Some(s.a1), &mine_too).await?;
+    relay_of(&s, 100).pass().await?;
+
+    let mut tx = s.db.store.cross_organization().await?;
+    let found = webhooks::active_endpoints(&mut tx).await?;
+    let [endpoint] = found.as_slice() else {
+        return Err("one endpoint".into());
+    };
+    assert_eq!((endpoint.id, endpoint.position), (id, 0));
+    let all = webhooks::pending(&mut tx, endpoint, 10).await?;
+    let ids: Vec<Uuid> = all.events.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [mine.id, mine_too.id]);
+    assert_eq!(all.through, all.events[1].position, "the newest position");
+    assert!(!all.skipped);
+    let one = webhooks::pending(&mut tx, endpoint, 1).await?;
+    assert_eq!(one.events.len(), 1);
+    assert_eq!(one.through, one.events[0].position);
+
+    assert_eq!(webhooks::progress(&mut tx, endpoint, mine.id).await?, None);
+    for (number, status) in [(1, None), (2, Some(500))] {
+        let attempt = Attempt {
+            event_id: mine.id,
+            number,
+            status,
+            duration_ms: 12,
+        };
+        webhooks::record(&mut tx, endpoint, &attempt).await?;
+    }
+    let progress = webhooks::progress(&mut tx, endpoint, mine.id)
+        .await?
+        .ok_or("attempts were recorded")?;
+    assert_eq!(progress.attempts, 2);
+    let current = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert!(
+        current
+            .failing_for
+            .is_some_and(|f| f >= progress.since_last)
+    );
+
+    assert!(webhooks::advance(&mut tx, endpoint, all.through).await?);
+    assert!(!webhooks::advance(&mut tx, endpoint, all.through).await?);
+    assert!(webhooks::halt(&mut tx, endpoint, Halt::OwnerGone).await?);
+    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing).await?);
+    // The holder is cleared after each write, so the role still writes nothing on its own.
+    let stray = sqlx::query("UPDATE webhook_endpoints SET position = position + 1")
+        .execute(&mut *tx)
+        .await?;
+    assert_eq!(stray.rows_affected(), 0);
+    assert!(webhooks::active_endpoints(&mut tx).await?.is_empty());
+    tx.commit().await?;
+
+    // Records go after 7 days.
+    let later = s.clock.now() + KEEP_DELIVERIES + SignedDuration::from_hours(1);
+    let mut tx = s.db.store.cross_organization().await?;
+    DeliveriesRemoval.run(&mut tx, later).await?;
+    tx.commit().await?;
+    let mut admin = s.db.connect_admin().await?;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM webhook_deliveries")
+        .fetch_one(&mut admin)
+        .await?;
+    assert_eq!(left, 0);
     Ok(())
 }

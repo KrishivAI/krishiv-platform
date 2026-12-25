@@ -4,7 +4,7 @@
      differ, unless asked) and the changed parts of the definition. -->
 <script lang="ts">
   import { badgeClass } from "#lib/computes/model.ts";
-  import { dataBytes, durationText } from "#lib/format.ts";
+  import { durationText } from "#lib/format.ts";
   import * as cm from "#lib/i18n/gen/jobs-comparison.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -18,8 +18,6 @@
   const busy = (r: Run) => runStateView(r.state).busy;
   const time = (iso: string) => startedText(iso, now, loc);
   const tookText = (ms: number | null | undefined) => (ms == null ? m.noValue() : durationText(ms, loc));
-  const count = (n: number | null | undefined) => (n == null ? m.noValue() : new Intl.NumberFormat(loc).format(n));
-  const bytes = (n: number | null | undefined) => (n == null ? m.noValue() : dataBytes(n, loc));
 
   const FACTS = ["job", "outcome", "version", "definition", "parameters"] as const;
   const factText: Record<(typeof FACTS)[number], () => string> = {
@@ -65,7 +63,6 @@
     {#if t}
       {@const v = attemptStateView(t.state)}
       <span class={badgeClass(v.tone)}>{v.word}</span>
-      {#if t.replayed}<span class="jb-quiet">{cm.replayed()}</span>{/if}
     {:else}
       <span class="jb-quiet">{cm.notRun()}</span>
     {/if}
@@ -159,8 +156,6 @@
               <th>{m.colTask()}</th>
               <th>{cm.outcome()}</th>
               <th>{cm.took()}</th>
-              <th>{cm.colRows()}</th>
-              <th>{cm.colRead()}</th>
               <th>{cm.colCode()}</th>
             </tr>
           </thead>
@@ -182,8 +177,6 @@
                   </dl>
                 </td>
                 <td data-label={cm.took()}>{@render pair(t.a, t.b, (x) => tookText(x.duration_ms))}</td>
-                <td data-label={cm.colRows()}>{@render pair(t.a, t.b, (x) => count(x.rows_written))}</td>
-                <td data-label={cm.colRead()}>{@render pair(t.a, t.b, (x) => bytes(x.bytes_scanned))}</td>
                 <td class="jc-code" data-label={cm.colCode()}>
                   {#if code}<a href="#jc-definition">{cm.codeChanged()}</a>
                   {:else}{code === undefined ? cm.codeUnknown() : cm.codeSame()}{/if}

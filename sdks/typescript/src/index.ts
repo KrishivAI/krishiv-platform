@@ -41,17 +41,26 @@ export interface Options {
   fetch?: (request: Request) => Promise<Response>;
 }
 
+/** `url` without the slashes at its end. A loop: `/\/+$/` takes quadratic time on many slashes in the middle. */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end--;
+  return url.slice(0, end);
+}
+
 /**
  * A typed client of one installation: `client.GET("/api/v1/w/{ws}/computes", ...)`. Every `POST` carries an
  * `Idempotency-Key` (set your own to make a retry of yours safe too); an error status throws `ApiError`.
+ * A deprecated operation is named once on `console.warn`.
  */
 export function createKrishivClient(options: Options): Client<paths> {
   const client = createClient<paths>({
-    baseUrl: options.baseUrl.replace(/\/+$/, ""),
+    baseUrl: withoutTrailingSlashes(options.baseUrl),
     fetch: options.fetch,
     // Following a redirect could send the token elsewhere.
     redirect: "error",
   });
+  const warned = new Set<string>();
   const middleware: Middleware = {
     onRequest({ request }) {
       request.headers.set("Authorization", `Bearer ${options.token}`);
@@ -60,7 +69,13 @@ export function createKrishivClient(options: Options): Client<paths> {
       }
       return request;
     },
-    async onResponse({ response }) {
+    async onResponse({ request, response, schemaPath }) {
+      const operation = `${request.method} ${schemaPath}`;
+      if (response.headers.has("Deprecation") && !warned.has(operation)) {
+        warned.add(operation);
+        const sunset = response.headers.get("Sunset");
+        console.warn(`krishiv: ${operation} is deprecated${sunset ? ` and stops working after ${sunset}` : ""}`);
+      }
       if (response.ok) return undefined;
       const body = (await response.clone().json().catch(() => undefined)) as ErrorEnvelope | undefined;
       const after = response.headers.get("Retry-After");

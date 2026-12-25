@@ -89,7 +89,7 @@ macro_rules! field {
 }
 
 /// A message struct and its `prost::Message` impl: each field `name: Type = tag kind module`, `module` one of
-/// `prost::encoding`'s (`string`, `bool`, `int32`, `int64`, `bytes`, `message`).
+/// `prost::encoding`'s (`string`, `bool`, `int32`, `int64`, `uint32`, `double`, `bytes`, `message`).
 macro_rules! message {
     (
         $(#[$m:meta])*
@@ -144,10 +144,80 @@ message! {
 }
 
 message! {
-    /// `spark.connect.SQL` (only `query`: the statement routes send no parameters).
+    /// `Expression.Literal.Decimal`: the value as text, with its type's precision and scale.
+    LiteralDecimal {
+        /// The digits, with a sign and a point when it has them.
+        value: String = 1 scalar string,
+        /// The type's precision.
+        precision: Option<i32> = 2 optional int32,
+        /// The type's scale.
+        scale: Option<i32> = 3 optional int32,
+    }
+}
+
+message! {
+    /// `Expression.Literal.Array`.
+    LiteralArray {
+        /// The element's type (deprecated in Spark 4.1 for the root literal's `data_type`, which this client sends
+        /// as well; every engine reads this one).
+        element_type: Option<DataType> = 1 optional message,
+        /// The elements, in order.
+        elements: Vec<Literal> = 2 repeated message,
+    }
+}
+
+message! {
+    /// `Expression.Literal`: the `literal_type` arms a statement parameter uses (set exactly one), and the
+    /// literal's own type.
+    Literal {
+        /// `null = 1`: a null of this type.
+        null: Option<DataType> = 1 optional message,
+        /// `boolean = 3`.
+        boolean: Option<bool> = 3 optional bool,
+        /// `integer = 6`.
+        integer: Option<i32> = 6 optional int32,
+        /// `long = 7`.
+        long: Option<i64> = 7 optional int64,
+        /// `double = 11`.
+        double: Option<f64> = 11 optional double,
+        /// `decimal = 12`.
+        decimal: Option<LiteralDecimal> = 12 optional message,
+        /// `string = 13`.
+        string: Option<String> = 13 optional string,
+        /// `date = 16`: days since 1970-01-01.
+        date: Option<i32> = 16 optional int32,
+        /// `timestamp = 17`: microseconds since the epoch.
+        timestamp: Option<i64> = 17 optional int64,
+        /// `timestamp_ntz = 18`: microseconds since 1970-01-01T00:00 of a wall clock.
+        timestamp_ntz: Option<i64> = 18 optional int64,
+        /// `array = 22`.
+        array: Option<LiteralArray> = 22 optional message,
+        /// `data_type = 100`: the literal's type (Spark 4.1+), sent on an array.
+        data_type: Option<DataType> = 100 optional message,
+    }
+}
+
+message! {
+    /// One entry of `SQL.named_arguments` (`map<string, Expression>`: on the wire a map is its entries, each a
+    /// message with the key as field 1 and the value as field 2).
+    NamedArgument {
+        /// The parameter's name, without the colon.
+        key: String = 1 scalar string,
+        /// Its value.
+        value: Option<Expression> = 2 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.SQL`: the text and its parameters, named (`:name`) or positional (`?`), never both. The
+    /// deprecated `args` and `pos_args` are not sent.
     Sql {
         /// The statement text.
         query: String = 1 scalar string,
+        /// `named_arguments = 4`.
+        named_arguments: Vec<NamedArgument> = 4 repeated message,
+        /// `pos_arguments = 5`.
+        pos_arguments: Vec<Expression> = 5 repeated message,
     }
 }
 
@@ -168,8 +238,123 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Relation`: the `rel_type` arms `sql` and `catalog`.
+    /// `Read.DataSource`: files read by path, which only a load's plan does ([`crate::load`]).
+    DataSource {
+        /// The format's name.
+        format: Option<String> = 1 optional string,
+        /// The reader's options.
+        options: BTreeMap<String, String> = 3 map string,
+        /// The files.
+        paths: Vec<String> = 4 repeated string,
+    }
+}
+
+message! {
+    /// `spark.connect.Read`: only the `read_type` arm `data_source`.
+    Read {
+        /// `data_source = 2`.
+        data_source: Option<DataSource> = 2 optional message,
+    }
+}
+
+message! {
+    /// `Expression.UnresolvedAttribute`.
+    UnresolvedAttribute {
+        /// The name as Spark's parser reads one: quoted.
+        unparsed_identifier: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `Expression.Alias`.
+    Alias {
+        /// What is named.
+        expr: Option<Box<Expression>> = 1 optional message,
+        /// The name's parts, as they are.
+        name: Vec<String> = 2 repeated string,
+    }
+}
+
+message! {
+    /// `Expression.Cast`, to a type by its text.
+    Cast {
+        /// What is cast.
+        expr: Option<Box<Expression>> = 1 optional message,
+        /// The type, in Spark's DDL words.
+        type_str: Option<String> = 3 optional string,
+        /// `EvalMode`: 2 ANSI (a value that does not fit fails), 3 TRY (it becomes NULL).
+        eval_mode: i32 = 4 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.Expression`: the `expr_type` arms this client sends: `literal` for a statement parameter, the
+    /// others for a load.
+    Expression {
+        /// `literal = 1`.
+        literal: Option<Literal> = 1 optional message,
+        /// `unresolved_attribute = 2`.
+        unresolved_attribute: Option<UnresolvedAttribute> = 2 optional message,
+        /// `alias = 6`.
+        alias: Option<Alias> = 6 optional message,
+        /// `cast = 7`.
+        cast: Option<Cast> = 7 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Project`.
+    Project {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The columns.
+        expressions: Vec<Expression> = 3 repeated message,
+    }
+}
+
+message! {
+    /// `spark.connect.Limit`.
+    Limit {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The most rows.
+        limit: i32 = 2 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.WriteOperationV2`.
+    WriteOperationV2 {
+        /// The rows to write.
+        input: Option<Relation> = 1 optional message,
+        /// The table, as Spark's parser reads a name: each part quoted.
+        table_name: String = 2 scalar string,
+        /// The write's options.
+        options: BTreeMap<String, String> = 5 map string,
+        /// `Mode`: 4 is append.
+        mode: i32 = 7 scalar int32,
+    }
+}
+
+message! {
+    /// `spark.connect.Command`: the `command_type` arms `write_operation_v2` and `sql_command`.
+    Command {
+        /// `write_operation_v2 = 4`.
+        write_operation_v2: Option<WriteOperationV2> = 4 optional message,
+        /// `sql_command = 5`.
+        sql_command: Option<SqlCommand> = 5 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Relation`: the `rel_type` arms this client sends.
     Relation {
+        /// `read = 2`.
+        read: Option<Read> = 2 optional message,
+        /// `project = 3`.
+        project: Option<Project> = 3 optional message,
+        /// `limit = 8`.
+        limit: Option<Limit> = 8 optional message,
         /// `sql = 10`.
         sql: Option<Sql> = 10 optional message,
         /// `catalog = 200`.
@@ -178,10 +363,20 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Plan`: only the `op_type` arm `root`.
+    /// `spark.connect.SqlCommand`: the statement as a relation.
+    SqlCommand {
+        /// `input = 6`.
+        input: Option<Relation> = 6 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Plan`: the `op_type` arms `root` and `command`.
     Plan {
         /// `root = 1`.
         root: Option<Relation> = 1 optional message,
+        /// `command = 2`.
+        command: Option<Command> = 2 optional message,
     }
 }
 
@@ -216,6 +411,10 @@ message! {
         request_options: Vec<RequestOption> = 5 repeated message,
         /// The client's operation id.
         operation_id: Option<String> = 6 optional string,
+        /// The operation's tags. None holds a comma.
+        tags: Vec<String> = 7 repeated string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 8 optional string,
     }
 }
 
@@ -228,6 +427,14 @@ message! {
         data: Vec<u8> = 2 scalar bytes,
         /// The batch's first row in the result.
         start_offset: Option<i64> = 3 optional int64,
+    }
+}
+
+message! {
+    /// `ExecutePlanResponse.SqlCommandResult`.
+    SqlCommandResult {
+        /// A command's rows (an arm not read here), or for a query its own `sql` relation: the engine only analyzed it.
+        relation: Option<Relation> = 1 optional message,
     }
 }
 
@@ -268,6 +475,8 @@ message! {
     ArrayType {
         /// The element's type.
         element_type: Option<Box<DataType>> = 1 optional message,
+        /// Whether an element may be null.
+        contains_null: bool = 2 scalar bool,
     }
 }
 
@@ -300,10 +509,47 @@ message! {
 }
 
 message! {
-    /// `spark.connect.DataType` (`types.proto`): only the arms whose Spark type says more than its Arrow type
+    /// A `DataType` arm that says nothing but its kind (`DataType.Boolean`, `DataType.Long`, ...).
+    PlainType {
+        /// `type_variation_reference` (never set by this client).
+        type_variation_reference: u32 = 1 scalar uint32,
+    }
+}
+
+message! {
+    /// `DataType.Decimal`.
+    DecimalType {
+        /// The scale; `None` is 0.
+        scale: Option<i32> = 1 optional int32,
+        /// The precision; `None` is 10.
+        precision: Option<i32> = 2 optional int32,
+    }
+}
+
+message! {
+    /// `spark.connect.DataType` (`types.proto`). Read: only the arms whose Spark type says more than its Arrow type
     /// (collation, interval fields, a time's precision) and the nested arms that can hold them; any other arm is
-    /// skipped, and the type is then read from the Arrow schema alone.
+    /// skipped, and the type is then read from the Arrow schema alone. Sent: the arms a statement parameter's type
+    /// uses (set exactly one).
     DataType {
+        /// `null = 1`.
+        null: Option<PlainType> = 1 optional message,
+        /// `boolean = 3`.
+        boolean: Option<PlainType> = 3 optional message,
+        /// `integer = 6`.
+        integer: Option<PlainType> = 6 optional message,
+        /// `long = 7`.
+        long: Option<PlainType> = 7 optional message,
+        /// `double = 9`.
+        double: Option<PlainType> = 9 optional message,
+        /// `decimal = 10`.
+        decimal: Option<DecimalType> = 10 optional message,
+        /// `date = 14`.
+        date: Option<PlainType> = 14 optional message,
+        /// `timestamp = 15`.
+        timestamp: Option<PlainType> = 15 optional message,
+        /// `timestamp_ntz = 16`.
+        timestamp_ntz: Option<PlainType> = 16 optional message,
         /// `string = 11`.
         string: Option<StringType> = 11 optional message,
         /// `year_month_interval = 18`.
@@ -328,6 +574,8 @@ message! {
         session_id: String = 1 scalar string,
         /// `arrow_batch = 2`.
         arrow_batch: Option<ArrowBatch> = 2 optional message,
+        /// `sql_command_result = 5`.
+        sql_command_result: Option<SqlCommandResult> = 5 optional message,
         /// The result's schema: sent once, in the result's first response.
         schema: Option<DataType> = 7 optional message,
         /// The operation id.
@@ -363,6 +611,8 @@ message! {
         client_type: Option<String> = 4 optional string,
         /// Resume after this response (`None`: from the first one still held).
         last_response_id: Option<String> = 5 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 6 optional string,
     }
 }
 
@@ -394,6 +644,8 @@ message! {
         release_all: Option<ReleaseAll> = 5 optional message,
         /// `release_until = 6`.
         release_until: Option<ReleaseUntil> = 6 optional message,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 7 optional string,
     }
 }
 
@@ -423,6 +675,8 @@ message! {
         interrupt_type: i32 = 4 scalar int32,
         /// `operation_id = 6`.
         operation_id: Option<String> = 6 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 7 optional string,
     }
 }
 
@@ -455,6 +709,8 @@ message! {
         client_type: Option<String> = 3 optional string,
         /// The operations asked about.
         operation_status: Option<OperationStatusRequest> = 5 optional message,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 4 optional string,
     }
 }
 
@@ -479,6 +735,48 @@ message! {
 }
 
 message! {
+    /// `ConfigRequest.GetOption`.
+    ConfigGetOption {
+        /// The settings asked for.
+        keys: Vec<String> = 1 repeated string,
+    }
+}
+
+message! {
+    /// `ConfigRequest.Operation`: only the arm `get_option`.
+    ConfigOperation {
+        /// `get_option = 4`.
+        get_option: Option<ConfigGetOption> = 4 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.ConfigRequest`.
+    ConfigRequest {
+        /// The session id.
+        session_id: String = 1 scalar string,
+        /// Who the session is for.
+        user_context: Option<UserContext> = 2 optional message,
+        /// What is asked.
+        operation: Option<ConfigOperation> = 3 optional message,
+        /// The client's name.
+        client_type: Option<String> = 4 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 8 optional string,
+    }
+}
+
+message! {
+    /// `spark.connect.ConfigResponse`: the fields read.
+    ConfigResponse {
+        /// The session id.
+        session_id: String = 1 scalar string,
+        /// The server's session id.
+        server_side_session_id: String = 4 scalar string,
+    }
+}
+
+message! {
     /// `spark.connect.ReleaseSessionRequest`.
     ReleaseSessionRequest {
         /// The session id.
@@ -497,6 +795,8 @@ message! {
     ReleaseSessionResponse {
         /// The session id.
         session_id: String = 1 scalar string,
+        /// The server-side id of the session released; empty when the engine had none.
+        server_side_session_id: String = 2 scalar string,
     }
 }
 
@@ -524,6 +824,8 @@ message! {
         error_id: String = 3 scalar string,
         /// The client's name.
         client_type: Option<String> = 4 optional string,
+        /// The server-side id the session must still have.
+        client_observed_server_side_session_id: Option<String> = 5 optional string,
     }
 }
 
@@ -611,7 +913,7 @@ message! {
 }
 
 // The admin service (`krishiv.admin.v1`, the engine's `proto/krishiv/admin/v1/admin.proto`): only the readiness
-// probe's and the idle stop's calls.
+// probe's, the idle stop's and the limits' calls.
 
 message! {
     /// `krishiv.admin.v1.GetVersionRequest`.
@@ -633,8 +935,9 @@ message! {
     }
 }
 
-/// The first `admin_v1_revision` whose `GetVersionResponse` carries `member_id` (CM-E1).
-pub const MEMBER_ID_REVISION: i64 = 5;
+/// The first `admin_v1_revision` whose `GetVersionResponse` carries `member_id` (CM-E1). Revision 5 adds other calls
+/// and has no member id.
+pub const MEMBER_ID_REVISION: i64 = 6;
 
 message! {
     /// `krishiv.admin.v1.GetReadinessRequest`.
@@ -670,6 +973,177 @@ message! {
     }
 }
 
+message! {
+    /// `krishiv.admin.v1.ListSessionsRequest` (its filters are not used).
+    ListSessionsRequest {
+        /// The most sessions in the answer.
+        page_size: i32 = 1 scalar int32,
+        /// The `next_page_token` of the page before; empty for the first.
+        page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigRequest`.
+    GetResourceGroupConfigRequest {}
+}
+
+message! {
+    /// `krishiv.admin.v1.GetResourceGroupConfigResponse` (its load time is skipped).
+    GetResourceGroupConfigResponse {
+        /// The document in force, as the engine's canonical JSON; empty without a group file.
+        document: String = 1 scalar string,
+        /// SHA-256 (hex) of `document`.
+        etag: String = 2 scalar string,
+        /// The etag of the file as it is on disk; empty when it cannot be read.
+        file_etag: String = 4 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.Session`.
+    AdminSession {
+        /// Its id.
+        session_id: String = 1 scalar string,
+        /// Whose it is: the act-as user of a statement the platform carried, else the `sub` of the token.
+        principal: String = 2 scalar string,
+        /// Who opened it for the principal; empty when nobody did.
+        delegated_by: String = 3 scalar string,
+        /// What the client called itself.
+        client_type: String = 4 scalar string,
+        /// The protocol it was opened with.
+        transport: String = 5 scalar string,
+        /// `open`, `closed`, `expired` or `killed`.
+        state: String = 6 scalar string,
+        /// When it was opened.
+        created: Option<Timestamp> = 7 optional message,
+        /// When it was last used.
+        last_active: Option<Timestamp> = 8 optional message,
+        /// Its queries that run now.
+        queries_running: i64 = 12 scalar int64,
+    }
+}
+
+message! {
+    /// `google.protobuf.Timestamp`.
+    Timestamp {
+        /// Seconds since 1970-01-01T00:00:00Z.
+        seconds: i64 = 1 scalar int64,
+        /// The nanoseconds of the second.
+        nanos: i32 = 2 scalar int32,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListResourceGroupsRequest`.
+    ListResourceGroupsRequest {
+        /// The most groups of one page; 0 for the engine's own size.
+        page_size: i32 = 1 scalar int32,
+        /// Where the page starts; empty for the first.
+        page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListResourceGroupsResponse`.
+    ListResourceGroupsResponse {
+        /// The groups of this page, a parent before its subgroups.
+        groups: Vec<ResourceGroup> = 1 repeated message,
+        /// The next page's token; empty on the last page.
+        next_page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ResourceGroup` (its document's etag and load time are skipped).
+    ResourceGroup {
+        /// Its dotted path.
+        group_id: String = 1 scalar string,
+        /// The path of its parent; empty for a root.
+        parent_id: String = 2 scalar string,
+        /// `active`, or `removed`: left by a reload, still holding queries.
+        state: String = 3 scalar string,
+        /// `weighted_fair` or `query_priority`.
+        scheduling_policy: String = 4 scalar string,
+        /// Its share among its siblings.
+        scheduling_weight: i32 = 5 scalar int32,
+        /// Its priority.
+        priority: i32 = 6 scalar int32,
+        /// Its workload class.
+        workload_class: String = 7 scalar string,
+        /// The most queries that run at once.
+        hard_concurrency_limit: i32 = 8 scalar int32,
+        /// The most queries that wait.
+        max_queued: i32 = 9 scalar int32,
+        /// The memory above which nothing more starts; absent for no limit.
+        soft_memory_limit_bytes: Option<i64> = 10 optional int64,
+        /// The most memory of one query; absent for no limit.
+        per_query_memory_limit_bytes: Option<i64> = 11 optional int64,
+        /// The bytes that may be scanned in one period; absent for no limit.
+        scan_quota_bytes: Option<i64> = 12 optional int64,
+        /// The length of that period in seconds.
+        scan_quota_period_s: Option<i64> = 13 optional int64,
+        /// The queries that run in it and below it; absent where the caller may not see them.
+        running: Option<i32> = 14 optional int32,
+        /// The queries that wait in it and below it.
+        queued: Option<i32> = 15 optional int32,
+        /// The memory its queries hold.
+        memory_reserved_bytes: Option<i64> = 16 optional int64,
+        /// The bytes scanned in the current period.
+        scan_bytes_in_window: Option<i64> = 17 optional int64,
+        /// When the current period ends.
+        scan_window_resets_at: Option<Timestamp> = 18 optional message,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigRequest`.
+    ReplaceResourceGroupConfigRequest {
+        /// The new document.
+        document: String = 1 scalar string,
+        /// The etag the caller read.
+        etag: String = 2 scalar string,
+        /// The idempotency key.
+        request_id: String = 3 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ListSessionsResponse`.
+    ListSessionsResponse {
+        /// The sessions of this page.
+        sessions: Vec<AdminSession> = 1 repeated message,
+        /// The next page's token; empty on the last page.
+        next_page_token: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.KillSessionRequest`.
+    KillSessionRequest {
+        /// The session.
+        session_id: String = 1 scalar string,
+        /// Names the call in the engine's own records.
+        request_id: String = 2 scalar string,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.KillSessionResponse`.
+    KillSessionResponse {
+        /// How many of its queries were cancelled.
+        queries_cancelled: i64 = 1 scalar int64,
+    }
+}
+
+message! {
+    /// `krishiv.admin.v1.ReplaceResourceGroupConfigResponse` (its load time is skipped).
+    ReplaceResourceGroupConfigResponse {
+        /// The etag of the document now in force.
+        etag: String = 1 scalar string,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use prost::Message as _;
@@ -689,15 +1163,19 @@ mod tests {
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: "SELECT 1".into(),
+                        ..Default::default()
                     }),
                     ..Default::default()
                 }),
+                command: None,
             }),
             client_type: Some("c".into()),
             request_options: vec![RequestOption {
                 reattach_options: Some(ReattachOptions { reattachable: true }),
             }],
             operation_id: Some("o".into()),
+            tags: vec!["t=1".into()],
+            client_observed_server_side_session_id: Some("e".into()),
         };
         let bytes = request.encode_to_vec();
         // session_id = 1 (0x0a), user_context = 2 (0x12) holding user_id = 1, and no empty user_name.
@@ -706,12 +1184,55 @@ mod tests {
         // plan = 3 { root = 1 { sql = 10 (0x52) { query = 1 } } }.
         let plan = Plan {
             root: Some(Relation {
-                sql: Some(Sql { query: "x".into() }),
+                sql: Some(Sql {
+                    query: "x".into(),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
+            command: None,
         }
         .encode_to_vec();
         assert_eq!(plan, vec![0x0a, 5, 0x52, 3, 0x0a, 1, b'x']);
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_goes_out_with_its_arguments_by_name() -> Result<(), prost::DecodeError> {
+        let value = Expression {
+            literal: Some(Literal {
+                string: Some("v".into()),
+                ..Default::default()
+            }),
+            ..Expression::default()
+        };
+        let plan = Plan {
+            root: None,
+            command: Some(Command {
+                write_operation_v2: None,
+                sql_command: Some(SqlCommand {
+                    input: Some(Relation {
+                        sql: Some(Sql {
+                            query: "x".into(),
+                            named_arguments: vec![NamedArgument {
+                                key: "k".into(),
+                                value: Some(value),
+                            }],
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                }),
+            }),
+        };
+        // command = 2 { sql_command = 5 { input = 6 { sql = 10 { query = 1, named_arguments = 4 { key = 1,
+        // value = 2 { literal = 1 { string = 13 } } } } } } }.
+        let bytes = [
+            0x12, 21, 0x2a, 19, 0x32, 17, 0x52, 15, 0x0a, 1, b'x', 0x22, 10, 0x0a, 1, b'k', 0x12,
+            5, 0x0a, 3, 0x6a, 1, b'v',
+        ];
+        assert_eq!(plan.encode_to_vec(), bytes);
+        assert_eq!(Plan::decode(&bytes[..])?, plan);
         Ok(())
     }
 
@@ -723,8 +1244,8 @@ mod tests {
         };
         assert_eq!(done.encode_to_vec(), vec![0x72, 0]);
         assert_eq!(ExecutePlanResponse::decode(&[0x72u8, 0][..])?, done);
-        // sql_command_result = 5 (0x2a, empty) and response_id = 13 (0x6a): the arm is skipped, the id read.
-        let other = ExecutePlanResponse::decode(&[0x2au8, 0, 0x6a, 1, b'r'][..])?;
+        // metrics = 4 (0x22, empty) and response_id = 13 (0x6a): the arm is skipped, the id read.
+        let other = ExecutePlanResponse::decode(&[0x22u8, 0, 0x6a, 1, b'r'][..])?;
         assert_eq!(
             other,
             ExecutePlanResponse {
@@ -747,6 +1268,70 @@ mod tests {
             FetchErrorDetailsResponse::decode(&[0x08u8, 0][..])?.root_error_idx,
             Some(0)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_parameter_is_a_map_entry_and_a_oneof_arm_is_sent_at_its_default()
+    -> Result<(), prost::DecodeError> {
+        let long_zero = Expression {
+            literal: Some(Literal {
+                long: Some(0),
+                ..Default::default()
+            }),
+            ..Expression::default()
+        };
+        let named = Sql {
+            query: "q".into(),
+            named_arguments: vec![NamedArgument {
+                key: "a".into(),
+                value: Some(long_zero.clone()),
+            }],
+            pos_arguments: Vec::new(),
+        };
+        // query = 1; named_arguments = 4: the entry {key = 1 "a", value = 2 {literal = 1 {long = 7: 0}}}.
+        let bytes = vec![
+            0x0a, 1, b'q', 0x22, 9, 0x0a, 1, b'a', 0x12, 4, 0x0a, 2, 0x38, 0,
+        ];
+        assert_eq!(named.encode_to_vec(), bytes);
+        assert_eq!(Sql::decode(bytes.as_slice())?, named);
+        // pos_arguments = 5.
+        let positional = Sql {
+            query: "q".into(),
+            named_arguments: Vec::new(),
+            pos_arguments: vec![long_zero],
+        };
+        assert_eq!(
+            positional.encode_to_vec(),
+            vec![0x0a, 1, b'q', 0x2a, 4, 0x0a, 2, 0x38, 0]
+        );
+        // A false boolean, an empty string and an array of nothing are sent too: an arm is present when set.
+        for (literal, bytes) in [
+            (
+                Literal {
+                    boolean: Some(false),
+                    ..Default::default()
+                },
+                vec![0x18, 0],
+            ),
+            (
+                Literal {
+                    string: Some(String::new()),
+                    ..Default::default()
+                },
+                vec![0x6a, 0],
+            ),
+            (
+                Literal {
+                    array: Some(LiteralArray::default()),
+                    ..Default::default()
+                },
+                vec![0xb2, 0x01, 0],
+            ),
+        ] {
+            assert_eq!(literal.encode_to_vec(), bytes);
+            assert_eq!(Literal::decode(bytes.as_slice())?, literal);
+        }
         Ok(())
     }
 }

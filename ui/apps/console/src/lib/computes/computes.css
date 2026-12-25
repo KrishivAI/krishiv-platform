@@ -90,6 +90,22 @@ dialog.k-confirm {
   padding: 0;
   color: var(--text);
 }
+/* A dialog taller than the screen scrolls between its title and its buttons, which stay in sight. */
+dialog.k-confirm[open] {
+  display: flex;
+  max-height: calc(100dvh - 15vh - var(--space-3));
+}
+dialog.k-confirm > form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+dialog.k-confirm > form > .body {
+  min-height: 0;
+  overflow-y: auto;
+}
 dialog.k-confirm::backdrop {
   background: var(--scrim);
 }
@@ -155,19 +171,6 @@ dialog.k-confirm::backdrop {
 .c-note {
   margin: 0;
   padding: 12px 16px;
-  overflow-wrap: anywhere;
-}
-/* Advisor: long table and column names break anywhere; the other candidates are a plain list. */
-.c-wrap {
-  overflow-wrap: anywhere;
-}
-.c-candidates {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.c-candidates span {
-  display: block;
   overflow-wrap: anywhere;
 }
 .c-list .sub {

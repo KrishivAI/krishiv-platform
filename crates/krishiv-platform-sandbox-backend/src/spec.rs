@@ -540,7 +540,7 @@ fn is_plain(path: &Path) -> bool {
 }
 
 /// A host name of the DNS in lower case: no wildcard, no address, no port.
-fn is_host_name(name: &str) -> bool {
+pub(crate) fn is_host_name(name: &str) -> bool {
     let label_ok = |label: &str| {
         (1..=63).contains(&label.len())
             && !label.starts_with('-')
@@ -552,8 +552,9 @@ fn is_host_name(name: &str) -> bool {
     let last = name.rsplit('.').next().unwrap_or_default();
     name.len() <= 253
         && name.split('.').all(label_ok)
-        // `10.0.0.1` has the form of a name; a resolver would take it as an address.
+        // `10.0.0.1` and `127.0.0.0x1` have the form of a name; a resolver would take them as addresses.
         && !last.bytes().all(|b| b.is_ascii_digit())
+        && !last.starts_with("0x")
 }
 
 /// SHA-256 over values that cannot run into each other: every text has its length before it, every list its count,
@@ -707,6 +708,24 @@ mod tests {
         assert_eq!(no_hosts.validate(), Ok(()));
     }
 
+    /// What the setting's write takes, a sandbox takes too: a list that was stored never fails the task that reads it.
+    #[test]
+    fn a_stored_list_of_hosts_is_accepted() {
+        let longest = [["a"; 63].concat(), ["b"; 63].concat(), "example".into()].join(".");
+        let stored = serde_json::json!([
+            {"name": "pypi.org", "port": null},
+            {"name": "packages.example.com", "port": 1},
+            {"name": "packages.example.com", "port": 65535},
+            {"name": "localhost"},
+            {"name": longest},
+        ]);
+        let spec = AllowedHost::list(&stored).map(|hosts| SandboxSpec {
+            egress: Egress::Allowlist(hosts),
+            ..task()
+        });
+        assert_eq!(spec.map(|s| s.validate()), Ok(Ok(())));
+    }
+
     #[test]
     fn what_no_backend_may_run_is_refused() {
         let cases: Vec<(Change, SpecProblem)> = vec![
@@ -824,6 +843,9 @@ mod tests {
             "pypi.org.",
             "pypi.org:443",
             "10.0.0.1",
+            "2130706433",
+            "0x7f000001",
+            "127.0.0.0x1",
             "::1",
             "-a.org",
             "a-.org",

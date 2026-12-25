@@ -21,7 +21,6 @@
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { MIN_PASSWORD, tooShort } from "#lib/auth/password.ts";
   import { consolePath } from "#lib/nav.ts";
-  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -336,8 +335,13 @@
     },
   }));
   function passwordRefusal(error: unknown): string {
-    if (error instanceof ApiError && error.code === "wrong_password") return m.passwordWrong();
-    if (error instanceof ApiError && error.code === "password_sign_in_off") return m.passwordOff();
+    if (error instanceof ApiError && [error.errorClass, error.code].some((c) => /^(krishiv_)?wrong_password$/i.test(c)))
+      return m.passwordWrong();
+    if (
+      error instanceof ApiError &&
+      [error.errorClass, error.code].some((c) => /^(krishiv_)?password_sign_in_off$/i.test(c))
+    )
+      return m.passwordOff();
     return m.passwordFailed({ reason: reason(error) });
   }
   function confirmPassword() {
@@ -368,8 +372,6 @@
     },
     onMutate: () => report(""),
     onSuccess: () => {
-      // As after a sign-out (Frame): the next person in this tab gets their own first-run redirect (AO1-7).
-      forgetSetupRedirects();
       client.clear();
       location.assign(consolePath("/login"));
     },

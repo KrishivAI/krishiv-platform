@@ -111,6 +111,7 @@ fn token(f: &Fixture, kind: TokenKind, holder: Uuid) -> InternalCaller {
         org_id: f.org,
         workload: None,
         person_id: None,
+        statement: None,
     })
 }
 
@@ -150,6 +151,7 @@ fn batch(lines: &[String], final_batch: bool) -> IngestBatch {
             generation: 1,
             line,
             text: text.clone(),
+            lost_before: 0,
         })
         .collect();
     let through = Position {
@@ -160,6 +162,8 @@ fn batch(lines: &[String], final_batch: bool) -> IngestBatch {
         records,
         through,
         final_batch,
+        read_through: None,
+        lost: None,
     }
 }
 
@@ -305,7 +309,7 @@ async fn the_window_starts_at_the_oldest_partition() -> TestResult {
 #[test]
 fn module_entries_join_the_frame() -> Result<(), Box<dyn Error>> {
     let entries = krishiv_platform_records::entries();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 12);
     assert!(entries.iter().any(|e| std::ptr::eq(*e, &INGEST)));
     let mut all = krishiv_platform_api::frame_entries();
     all.extend(entries);

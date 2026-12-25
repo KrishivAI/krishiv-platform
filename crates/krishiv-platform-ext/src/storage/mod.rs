@@ -13,14 +13,18 @@
 //! - [`sigv4`]: AWS Signature Version 4 for the `static` and `sts` backends.
 //! - [`s3`]: an S3-compatible store behind an injected [`S3Transport`], and key mode `static` on it.
 //! - [`sts`]: key mode `sts`, keys from `AssumeRole` scoped by lock 1, with the cutter's cache.
+//! - [`KeyRecorder`]: where `sts` records each key before it hands it out.
 
 pub mod checksum;
 mod error;
 pub mod folder;
+mod limits;
 mod mode;
 mod object;
 pub mod policy;
 mod prefix;
+mod read_url;
+mod record;
 pub mod s3;
 pub mod sigv4;
 pub mod sts;
@@ -34,11 +38,13 @@ pub use error::StorageError;
 pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
 pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
+pub use read_url::{ReadUrl, check_read_url};
+pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
-    MAX_PART_URL_SECS, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS, PartSpec, PartUrl, UploadedPart,
-    check_upload,
+    MAX_PART_URL_SECS, MAX_UPLOAD_BYTES, MAX_UPLOAD_PARTS, PartSpec, PartUrl, StoredPart,
+    UploadedPart, check_upload,
 };
 
 /// The shortest life of a key, and the default (`krishiv.platform.storage.keyTtl`): 900 seconds.
@@ -180,6 +186,23 @@ pub trait StorageBackend: Send + Sync {
         max: u64,
     ) -> impl Future<Output = Result<[u8; 32], StorageError>> + Send;
 
+    /// Exactly the `len` bytes from byte `offset` of the object at one exact key, with the backend's own key, for
+    /// a caller that brings a large object over in pieces and knows its size and `etag` from [`Self::stat`]. No
+    /// bytes for a `len` of 0. [`StorageError::NotFound`] when it is not there; [`StorageError::BadResponse`] when
+    /// the object ends before `offset + len`, or on S3 when it no longer has `etag`.
+    ///
+    /// The folder store does **not** compare `etag`: it is the hash of the whole file, so each piece would cost the
+    /// whole file. A caller there reads a key nothing writes twice, or hashes the bytes it brought over.
+    ///
+    /// **Cost:** one `GetObject` on S3; up to `len` bytes are held.
+    fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> impl Future<Output = Result<Vec<u8>, StorageError>> + Send;
+
     /// Whether this store's `ETag` is the SHA-256 of the object's bytes (the folder store), so two objects with
     /// the same `ETag` hold the same bytes. `false` on S3, where an `ETag` is not a content hash a caller may rely on.
     fn etag_is_content_sha256(&self) -> bool {
@@ -208,8 +231,27 @@ pub trait StorageBackend: Send + Sync {
     /// Deletes one exact key; a key that is not there is not an error.
     fn delete(&self, key: &Prefix) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// Copies one exact key to another inside the store as `request` says: by default to a new key only, with
-    /// no metadata of its own. Answers the target's `ETag` and store version where the store has them.
+    /// Deletes one exact key only while it holds the object whose `ETag` is `etag` (quoted, as the store sent it):
+    /// whether it did; `false` when another object, or none, is there. An S3 store sends the delete with
+    /// `If-Match`. **A store may ignore that header**, and this default reads the key
+    /// and then deletes it, so a caller compares [`StorageBackend::stat`] first and a write in between can still
+    /// be deleted (kept as a noncurrent version where the store has versions).
+    fn delete_match(
+        &self,
+        key: &Prefix,
+        etag: &str,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send {
+        async move {
+            if self.stat(key).await?.is_none_or(|found| found.etag != etag) {
+                return Ok(false);
+            }
+            self.delete(key).await?;
+            Ok(true)
+        }
+    }
+
+    /// Copies one exact key to another inside the store as `request` says: by default to a new key only,
+    /// with no metadata of its own. Answers the target's `ETag` and store version where the store has them.
     fn copy_with(
         &self,
         request: &CopyRequest,
@@ -218,6 +260,7 @@ pub trait StorageBackend: Send + Sync {
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
     /// and signed with a key cut for `request` (mode `write` on `key` alone).
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`]: nobody could send its parts.
     fn start_upload(
         &self,
         request: &KeyRequest,
@@ -226,7 +269,8 @@ pub trait StorageBackend: Send + Sync {
 
     /// A pre-signed URL for `part` of the upload, signing the part's size (`content-length`) and SHA-256, valid
     /// `expires_secs` (at most [`MAX_PART_URL_SECS`]). [`StorageError::Unsupported`] on a store with no URL of
-    /// its own (the folder store: parts go through [`StorageBackend::put_part`]).
+    /// its own (the folder store: parts go through [`StorageBackend::put_part`]);
+    /// [`StorageError::NoPublicAddress`] on one whose address its URLs' holders cannot reach.
     fn part_url(
         &self,
         request: &KeyRequest,
@@ -235,6 +279,28 @@ pub trait StorageBackend: Send + Sync {
         part: &PartSpec,
         expires_secs: u32,
     ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send;
+
+    /// A pre-signed URL that reads the object at the exact key `key` as a download named `file_name`, signed with a
+    /// key cut for `request` (mode `read` on `key` alone) and valid `expires_secs` (at most [`MAX_PART_URL_SECS`]).
+    /// The object is not looked for: a key with nothing at it answers the URL's reader `404`.
+    /// [`StorageError::Unsupported`] on a store with no URL of its own, this default's answer;
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`].
+    fn read_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        file_name: &str,
+        expires_secs: u32,
+    ) -> impl Future<Output = Result<ReadUrl, StorageError>> + Send {
+        let _ = (file_name, expires_secs);
+        let answer = check_read_url(request, key).and_then(|()| {
+            Err(StorageError::Unsupported {
+                what: "a read URL (the store has no HTTP endpoint)",
+                key: key.to_string(),
+            })
+        });
+        async move { answer }
+    }
 
     /// Sends `body` as part `part` of the upload, with its SHA-256.
     fn put_part(
@@ -245,6 +311,15 @@ pub trait StorageBackend: Send + Sync {
         part: u16,
         body: Vec<u8>,
     ) -> impl Future<Output = Result<UploadedPart, StorageError>> + Send;
+
+    /// The parts the store holds of the upload, by rising number, each the last one sent under its number. An upload
+    /// completed, aborted or never started is [`StorageError::Refused`] with `404 NoSuchUpload`.
+    fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> impl Future<Output = Result<Vec<StoredPart>, StorageError>> + Send;
 
     /// Completes the upload from `parts` (rising part numbers) as a new object, create-only
     /// ([`StorageError::AlreadyExists`]). After [`StorageError::write_is_unknown`] the object may be there; the
@@ -350,6 +425,48 @@ async fn within_write_timeout(
         })
 }
 
+/// The shape of a key the task-log writes take: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>`,
+/// every segment non-empty and none starting with `.`. `platformd`'s `task_logs` builds it; change the two together.
+fn check_log_chunk(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, task, attempt, chunk]
+            if [org, ws, volume, run, task, attempt, chunk]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one chunk of a task log, o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>",
+        })
+    }
+}
+
+/// The shape of the folder the removal of a run's logs takes: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, every segment
+/// non-empty and none starting with `.`, so it reaches the logs of one run and nothing beside them.
+fn check_run_logs(folder: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = folder.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, ""]
+            if [org, ws, volume, run]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && folder.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: folder.to_string(),
+            expected: "the logs of one run, o/<org>/w/<ws>/v/<volume>/jobs/<run>/",
+        })
+    }
+}
+
 /// The check every backend runs first in [`StorageBackend::put_new`], so it holds in the key modes with no lock 1
 /// too: the request's mode is `commit`, `key` is one exact key, and it lies under the `metadata/` folder of the
 /// request's prefix (a folder), which is what a `commit` key covers. The caller is checked by the cut.
@@ -404,7 +521,8 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
 ///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
-/// client key above volume roots or inside a volume's reserved folders.
+/// client key above volume roots, inside a volume's reserved folders or in a workspace's `_staging/`, and for an
+/// [`Caller::Ingest`] key on anything but one load attempt's folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -412,11 +530,27 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
             caller: request.caller,
         });
     }
-    if request.caller != Caller::Client {
-        return Ok(());
+    let place = request.prefix.place();
+    let refused = match request.caller {
+        Caller::Client => client_refused(request, place),
+        // Its two modes, `stage` and `read`, are both for one attempt's whole folder and nothing else.
+        Caller::Ingest => place != Place::LoadAttempt,
+        _ => false,
+    };
+    if refused {
+        Err(StorageError::ReservedPrefix {
+            prefix: request.prefix.to_string(),
+            mode: request.mode,
+        })
+    } else {
+        Ok(())
     }
-    let refused = match request.prefix.place() {
-        Place::AboveVolumes => true,
+}
+
+/// Whether a client's key is refused for the place it names.
+fn client_refused(request: &KeyRequest, place: Place) -> bool {
+    match place {
+        Place::AboveVolumes | Place::LoadStaging | Place::LoadAttempt => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()
                 || !match request.mode {
@@ -426,13 +560,5 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
                 }
         }
         Place::VolumeRoot | Place::Other => false,
-    };
-    if refused {
-        Err(StorageError::ReservedPrefix {
-            prefix: request.prefix.to_string(),
-            mode: request.mode,
-        })
-    } else {
-        Ok(())
     }
 }

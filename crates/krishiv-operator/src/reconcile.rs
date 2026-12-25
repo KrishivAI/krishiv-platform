@@ -50,6 +50,8 @@ pub struct PodFacts {
     pub owner_uid: Option<String>,
     /// It has a deletion timestamp: its delete was asked already.
     pub deleting: bool,
+    /// The grace that delete was asked with.
+    pub deletion_grace_seconds: Option<i64>,
     /// Kueue's admission gate is on it.
     pub gated: bool,
     /// It carries the Kueue queue label.
@@ -75,6 +77,8 @@ pub struct PodFacts {
     pub pod_message: Option<String>,
     /// The fetch init container ended with this non-zero exit code.
     pub fetch_failed: Option<i32>,
+    /// The stage init container ended with this non-zero exit code.
+    pub stage_failed: Option<i32>,
 }
 
 impl PodFacts {
@@ -108,13 +112,17 @@ impl PodFacts {
             .and_then(|c| c.state.as_ref())
             .and_then(|s| s.terminated.as_ref())
             .map(|t| (t.exit_code, t.finished_at.clone()));
-        let fetch_failed = status
-            .and_then(|s| s.init_container_statuses.as_ref())
-            .and_then(|c| c.iter().find(|c| c.name == pod::FETCH_CONTAINER))
-            .and_then(|c| c.state.as_ref())
-            .and_then(|s| s.terminated.as_ref())
-            .map(|t| t.exit_code)
-            .filter(|code| *code != 0);
+        let init_failed = |name: &str| {
+            status
+                .and_then(|s| s.init_container_statuses.as_ref())
+                .and_then(|c| c.iter().find(|c| c.name == name))
+                .and_then(|c| c.state.as_ref())
+                .and_then(|s| s.terminated.as_ref())
+                .map(|t| t.exit_code)
+                .filter(|code| *code != 0)
+        };
+        let fetch_failed = init_failed(pod::FETCH_CONTAINER);
+        let stage_failed = init_failed(pod::STAGE_CONTAINER);
         Self {
             pod_over: matches!(
                 status.and_then(|s| s.phase.as_deref()),
@@ -122,8 +130,10 @@ impl PodFacts {
             ),
             pod_message: status.and_then(|s| s.message.clone()),
             fetch_failed,
+            stage_failed,
             owner_uid,
             deleting: pod.metadata.deletion_timestamp.is_some(),
+            deletion_grace_seconds: pod.metadata.deletion_grace_period_seconds,
             gated,
             queued,
             ready: cond("Ready").is_some(),
@@ -256,14 +266,38 @@ pub fn after_create(
     }
 }
 
+/// The step when the member's Service cannot be had and no retry would change that. `obj` is the object as read,
+/// before `PodCreated`, so no Pod was or will be made. `None` for an answer that a later try may get past.
+#[must_use]
+pub fn without_service(obj: &KrishivCompute, outcome: &CreateOutcome, now: &Time) -> Option<Step> {
+    let mut s = Status::of(obj);
+    match outcome {
+        CreateOutcome::AlreadyExists(_) => {
+            s.refuse(
+                reason::POD_NAME_TAKEN,
+                "a Service of this object's name has another owner",
+                now,
+            );
+        }
+        CreateOutcome::QuotaExceeded(m) => s.exit(reason::QUOTA, Some(m), now),
+        CreateOutcome::Rejected(m) => s.refuse(reason::POD_REJECTED, m, now),
+        CreateOutcome::Created(_) | CreateOutcome::Unknown(_) => return None,
+    }
+    Some(s.step(Action::None))
+}
+
 /// Whether `f` is the object's own Pod: its controller owner is the object's uid.
 fn ours(obj: &KrishivCompute, f: &PodFacts) -> bool {
     f.owner_uid.is_some() && f.owner_uid == obj.metadata.uid
 }
 
-/// A delete of `f` when it is ours and not already going.
+/// A delete of `f` when it is ours and not already going, or going with more grace than the object now asks for
+/// (Kubernetes takes a shorter grace on a second delete).
 fn delete_ours(obj: &KrishivCompute, f: &PodFacts) -> Action {
-    if ours(obj, f) && !f.deleting {
+    let longer = f
+        .deletion_grace_seconds
+        .is_some_and(|g| g > i64::from(obj.spec.drain_grace_seconds));
+    if ours(obj, f) && (!f.deleting || longer) {
         Action::DeletePod {
             uid: f.uid.clone(),
             grace_seconds: obj.spec.drain_grace_seconds,
@@ -546,7 +580,8 @@ impl Status {
     /// 4. otherwise `EngineExited`.
     ///
     /// A Pod that is over (`Failed` or `Succeeded`) while the engine never ended is `Exited` too, after 1 and 2: a
-    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, anything else
+    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, a failed secret
+    /// stage `PodRejected` with its exit code, anything else
     /// (`OutOfcpu`, `NodeAffinity`, ...) `PodRejected` with the kubelet's words. None of these is `EngineExited`, so
     /// none counts toward the crash loop.
     fn observe_pod(&mut self, f: &PodFacts, spec: &KrishivComputeSpec, now: &Time) {
@@ -589,6 +624,13 @@ impl Status {
                         _ => reason::ENVIRONMENT_FETCH_FAILED,
                     },
                     format!("the environment fetch exited with {code}"),
+                ),
+                (None, None) if f.stage_failed.is_some() => (
+                    reason::POD_REJECTED,
+                    format!(
+                        "the secret stage exited with {}",
+                        f.stage_failed.unwrap_or_default()
+                    ),
                 ),
                 (None, None) => (
                     reason::POD_REJECTED,
@@ -691,9 +733,9 @@ mod tests {
 [operator]
 install_id = "inst-1"
 namespace = "krishiv-computes"
-image_prefixes = ["ghcr.io/krishiv-ai/"]
-operator_image = "ghcr.io/krishiv-ai/operator:1"
-collector_image = "ghcr.io/krishiv-ai/collector:1"
+image_prefixes = ["ghcr.io/krishivai/"]
+operator_image = "ghcr.io/krishivai/operator:1"
+collector_image = "ghcr.io/krishivai/collector:1"
 engine_min_version = "0.4.0"
 "#;
 
@@ -733,7 +775,7 @@ engine_min_version = "0.4.0"
             "m-abc",
             KrishivComputeSpec {
                 member_id: "mem_1".to_owned(),
-                image: "ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00".to_owned(),
+                image: "ghcr.io/krishivai/krishiv:0.4.0@sha256:00".to_owned(),
                 spark_version: "4.2".to_owned(),
                 workers: 0,
                 managed_by: None,
@@ -1171,6 +1213,29 @@ engine_min_version = "0.4.0"
             next(&obj, &deleting, &good(), &config(), &at(4)).action,
             Action::None
         );
+        // A shorter grace asked for later (the kill after a graceful stop) is a second delete.
+        obj.spec.drain_grace_seconds = 1;
+        let long = PodView::Present(PodFacts {
+            deleting: true,
+            deletion_grace_seconds: Some(900),
+            ..ours()
+        });
+        assert_eq!(
+            next(&obj, &long, &good(), &config(), &at(4)).action,
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 1
+            }
+        );
+        let short = PodView::Present(PodFacts {
+            deleting: true,
+            deletion_grace_seconds: Some(1),
+            ..ours()
+        });
+        assert_eq!(
+            next(&obj, &short, &good(), &config(), &at(4)).action,
+            Action::None
+        );
         let s = next(&obj, &PodView::Absent, &good(), &config(), &at(5));
         apply(&mut obj, &s);
         assert_eq!(phase(&obj), (Phase::Exited, Some(reason::SUSPENDED.into())));
@@ -1415,9 +1480,9 @@ engine_min_version = "0.4.0"
     #[test]
     fn an_image_or_settings_the_engine_cannot_take_get_no_pod() {
         let mut digest_only = object(None);
-        digest_only.spec.image = "ghcr.io/krishiv-ai/krishiv@sha256:00".into();
+        digest_only.spec.image = "ghcr.io/krishivai/krishiv@sha256:00".into();
         let mut old = object(None);
-        old.spec.image = "ghcr.io/krishiv-ai/krishiv:0.3.1@sha256:00".into();
+        old.spec.image = "ghcr.io/krishivai/krishiv:0.3.1@sha256:00".into();
         let no_trust = Settings::Found(BTreeMap::new());
         let cases = [
             (digest_only, good(), reason::ENGINE_TOO_OLD),
@@ -1476,6 +1541,7 @@ engine_min_version = "0.4.0"
             pod_reason: pod_reason.map(str::to_owned),
             pod_message: Some("Node didn't have enough resource: cpu".to_owned()),
             fetch_failed: fetch,
+            stage_failed: None,
             ..ours()
         };
         for (facts, want) in [
@@ -1505,6 +1571,24 @@ engine_min_version = "0.4.0"
                 Some("False".into())
             );
         }
+        let stage = PodFacts {
+            stage_failed: Some(1),
+            ..over(None, None)
+        };
+        let obj = exited_with(stage, false);
+        assert_eq!(
+            phase(&obj),
+            (Phase::Exited, Some(reason::POD_REJECTED.into()))
+        );
+        let status = obj.status.clone().unwrap_or_default();
+        let ready = status
+            .conditions
+            .iter()
+            .find(|c| c.type_ == condition::READY);
+        assert_eq!(
+            ready.map(|c| c.message.as_str()),
+            Some("the secret stage exited with 1")
+        );
         let obj = exited_with(over(Some("OutOfcpu"), None), false);
         let message = obj
             .status
@@ -1520,11 +1604,23 @@ engine_min_version = "0.4.0"
         let obj = exited_with(
             PodFacts {
                 fetch_failed: Some(pod::fetch_exit::MISMATCH),
+                stage_failed: None,
                 ..ours()
             },
             false,
         );
         assert_eq!(phase(&obj).0, Phase::Starting);
+    }
+
+    #[test]
+    fn pod_facts_read_a_failed_stage() -> Result<(), serde_json::Error> {
+        let pod: Pod = serde_json::from_value(serde_json::json!({
+            "status": {"phase": "Failed", "initContainerStatuses": [{"name": "stage", "image": "i", "imageID": "",
+                "ready": false, "restartCount": 0, "state": {"terminated": {"exitCode": 1}}}]}
+        }))?;
+        let f = PodFacts::of(&pod);
+        assert_eq!((f.stage_failed, f.fetch_failed), (Some(1), None));
+        Ok(())
     }
 
     #[test]

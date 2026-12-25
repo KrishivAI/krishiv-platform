@@ -3,7 +3,7 @@
 //! The session policy of lock 1: the JSON document a `sts` backend sends with `AssumeRole`, so the key it gets
 //! reaches only the prefix and only the mode's actions.
 //!
-//! Phase 1 writes the templates of the client modes and of `commit` and `maintain`; the copy, Git, keeper and
+//! Phase 1 writes the templates of the client modes and of `commit`, `maintain` and `stage`; the copy, Git, keeper and
 //! cloud modes are later items (ST-T15g, ST-T9, ST-T6) and are refused here. No template ever holds
 //! `s3:DeleteObjectVersion` or `s3:PutLifecycleConfiguration`.
 //!
@@ -16,12 +16,14 @@
 //! **The volume's `.staging/` and `.versions/`** are denied to whole-volume client keys with `s3:*` on their
 //! objects and `s3:ListBucket` with those `s3:prefix` values. A listing of the volume's own prefix, or of any
 //! shorter prefix of the two folders (`<volume>/.staging` without its `/`, `<volume>/.`), still returns their
-//! keys, because S3 cannot filter a listing: "can neither list" holds for a listing of the two folders, not for
-//! one of the whole volume (a queue row to the spec's owner).
+//! entries, because S3 cannot filter a listing: "can neither list" holds for a listing of the two folders, not for
+//! one of the whole volume. A `read` key for one exact file is alike: S3 reads the one `s3:prefix` it may list as a
+//! string, so it also returns the entries of files whose keys begin with that file's. An entry holds the key, size,
+//! time and `ETag`; the objects themselves stay unreadable.
 
 use serde_json::{Value, json};
 
-use super::{AccessMode, KeyMode, Place, Prefix, StorageError};
+use super::{AccessMode, KeyMode, Place, Prefix, Reserved, StorageError};
 
 /// Which STS reads the policy (`krishiv.platform.storage.sts.dialect`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -31,7 +33,27 @@ pub enum PolicyDialect {
     Aws,
     /// MinIO's STS, which refuses a policy holding `s3:if-none-match` or `s3:ObjectCreationOperation` (MinIO
     /// RELEASE.2026-11-09): create-only puts become plain `PutObject`, so a `write` or `commit` key can overwrite.
+    /// It has no `${*}`, `${?}` and `${$}` either: `a${*}/` is `a${`, any text, `}/`, another person's folder. So a path
+    /// with `*`, `?` or `${` gets no key, and any other is written as it is.
     Minio,
+}
+
+impl PolicyDialect {
+    /// `prefix` as a resource ARN or an `s3:prefix` value of this dialect names it, and nothing else.
+    fn literal(self, prefix: &Prefix) -> Result<String, StorageError> {
+        match self {
+            Self::Aws => Ok(prefix.iam_escaped()),
+            Self::Minio => {
+                let path = prefix.as_str();
+                if path.contains(['*', '?']) || path.contains("${") {
+                    return Err(StorageError::PatternInPath {
+                        prefix: path.to_owned(),
+                    });
+                }
+                Ok(path.to_owned())
+            }
+        }
+    }
 }
 
 /// The session policy for `mode` on `prefix` in `bucket`, for AWS STS, on a store whose root is the bucket's
@@ -52,8 +74,8 @@ pub fn session_policy(
 /// `/`). `prefix` is relative to `root`: the volume layout is read on it, before the root goes in front.
 ///
 /// # Errors
-/// As [`session_policy`], and [`StorageError::PrefixTooLong`] when the root and the prefix together pass the
-/// limit.
+/// As [`session_policy`]; [`StorageError::PrefixTooLong`] when the root and the prefix together pass the limit;
+/// [`StorageError::PatternInPath`] for a path the dialect cannot name.
 pub fn session_policy_for(
     bucket: &str,
     root: &str,
@@ -73,21 +95,30 @@ pub fn session_policy_for(
     } else {
         Prefix::key(&full)?
     };
-    let objects = object_arn(bucket, prefix);
+    let objects = object_arn(bucket, prefix, dialect)?;
     let mut statements = match mode {
-        AccessMode::Read => read(bucket, prefix, &[]),
+        AccessMode::Read => read(bucket, prefix, dialect, &[])?,
         AccessMode::Write => {
-            let mut s = read(bucket, prefix, &["s3:AbortMultipartUpload"]);
+            // An upload's resume lists its parts: on the one staging key alone, so no table's or volume's key has it.
+            let one_staging_key =
+                !prefix.is_folder() && place == Place::VolumeReserved(Reserved::Staging);
+            let extra: &[&str] = if one_staging_key {
+                &["s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
+            } else {
+                &["s3:AbortMultipartUpload"]
+            };
+            let mut s = read(bucket, prefix, dialect, extra)?;
             s.extend(create_only(&objects, dialect));
             s
         }
         AccessMode::WriteFiles => read(
             bucket,
             prefix,
+            dialect,
             &["s3:PutObject", "s3:AbortMultipartUpload", "s3:DeleteObject"],
-        ),
+        )?,
         AccessMode::DeleteFiles | AccessMode::Maintain => {
-            read(bucket, prefix, &["s3:DeleteObject"])
+            read(bucket, prefix, dialect, &["s3:DeleteObject"])?
         }
         AccessMode::Commit => {
             if !prefix.is_folder() {
@@ -97,7 +128,18 @@ pub fn session_policy_for(
                 });
             }
             let metadata = Prefix::folder(&format!("{}metadata", prefix.as_str()))?;
-            let objects = object_arn(bucket, &metadata);
+            let objects = object_arn(bucket, &metadata, dialect)?;
+            let mut s = vec![allow(&["s3:AbortMultipartUpload"], &objects)];
+            s.extend(create_only(&objects, dialect));
+            s
+        }
+        AccessMode::Stage => {
+            if place != Place::LoadAttempt {
+                return Err(StorageError::WrongShape {
+                    prefix: prefix.to_string(),
+                    expected: "one load attempt's staging folder",
+                });
+            }
             let mut s = vec![allow(&["s3:AbortMultipartUpload"], &objects)];
             s.extend(create_only(&objects, dialect));
             s
@@ -120,7 +162,7 @@ pub fn session_policy_for(
     // does not reach the root's folders, and its own `.staging/` is a user's folder. Client keys above volume
     // roots or inside the two folders are refused before this (`check_caller`).
     if place == Place::VolumeRoot && mode.is_client() {
-        let p = prefix.iam_escaped();
+        let p = dialect.literal(prefix)?;
         statements.push(json!({
             "Effect": "Deny",
             "Action": "s3:*",
@@ -142,9 +184,14 @@ pub fn session_policy_for(
     Ok(json!({ "Version": "2012-10-17", "Statement": statements }))
 }
 
-fn object_arn(bucket: &str, prefix: &Prefix) -> String {
+fn object_arn(
+    bucket: &str,
+    prefix: &Prefix,
+    dialect: PolicyDialect,
+) -> Result<String, StorageError> {
     let star = if prefix.is_folder() { "*" } else { "" };
-    format!("arn:aws:s3:::{bucket}/{}{star}", prefix.iam_escaped())
+    let path = dialect.literal(prefix)?;
+    Ok(format!("arn:aws:s3:::{bucket}/{path}{star}"))
 }
 
 fn allow(actions: &[&str], resource: &str) -> Value {
@@ -153,23 +200,29 @@ fn allow(actions: &[&str], resource: &str) -> Value {
 
 /// `GetObject` and `extra` on the prefix's objects in one statement, and `ListBucket` under it: names the
 /// prefix once per statement, as few times as the mode allows.
-fn read(bucket: &str, prefix: &Prefix, extra: &[&str]) -> Vec<Value> {
+fn read(
+    bucket: &str,
+    prefix: &Prefix,
+    dialect: PolicyDialect,
+    extra: &[&str],
+) -> Result<Vec<Value>, StorageError> {
+    let path = dialect.literal(prefix)?;
     let condition = if prefix.is_folder() {
-        json!({ "StringLike": { "s3:prefix": [format!("{}*", prefix.iam_escaped())] } })
+        json!({ "StringLike": { "s3:prefix": [format!("{path}*")] } })
     } else {
-        json!({ "StringEquals": { "s3:prefix": [prefix.iam_escaped()] } })
+        json!({ "StringEquals": { "s3:prefix": [path] } })
     };
     let mut actions = vec!["s3:GetObject"];
     actions.extend_from_slice(extra);
-    vec![
-        allow(&actions, &object_arn(bucket, prefix)),
+    Ok(vec![
+        allow(&actions, &object_arn(bucket, prefix, dialect)?),
         json!({
             "Effect": "Allow",
             "Action": ["s3:ListBucket"],
             "Resource": format!("arn:aws:s3:::{bucket}"),
             "Condition": condition,
         }),
-    ]
+    ])
 }
 
 /// Create-only puts: every upload call is the one action `s3:PutObject`, so the object-creating requests
@@ -240,6 +293,27 @@ mod tests {
                 "s3:PutObject"
             ]
         );
+    }
+
+    #[test]
+    fn only_a_key_on_one_staging_key_lists_parts() {
+        let lists = |mode, prefix: &Prefix| {
+            let p = session_policy("lake", mode, prefix).unwrap();
+            actions(&p, "Allow")
+                .iter()
+                .any(|a| a == "s3:ListMultipartUploadParts")
+        };
+        let staged = Prefix::key("o/a/w/b/v/c/.staging/h").unwrap();
+        assert!(lists(AccessMode::Write, &staged));
+        assert!(!lists(AccessMode::Read, &staged));
+        let others = [
+            table(),
+            Prefix::folder("o/a/w/b/v/c").unwrap(),
+            Prefix::key("o/a/w/b/v/c/f/file").unwrap(),
+        ];
+        for other in others {
+            assert!(!lists(AccessMode::Write, &other), "{other}");
+        }
     }
 
     #[test]
@@ -413,6 +487,54 @@ mod tests {
     }
 
     #[test]
+    fn a_stage_key_only_puts_under_its_one_attempt() {
+        use super::{PolicyDialect, session_policy_for};
+        let attempt = Prefix::folder("o/a/w/b/_staging/loads/op/1").unwrap();
+        for dialect in [PolicyDialect::Aws, PolicyDialect::Minio] {
+            let p =
+                session_policy_for("lake", "eu/", AccessMode::Stage, &attempt, dialect).unwrap();
+            for action in actions(&p, "Allow") {
+                assert!(
+                    ["s3:PutObject", "s3:AbortMultipartUpload"].contains(&action.as_str()),
+                    "{action}"
+                );
+            }
+            for s in p["Statement"].as_array().unwrap() {
+                assert_eq!(
+                    s["Resource"],
+                    "arn:aws:s3:::lake/eu/o/a/w/b/_staging/loads/op/1/*"
+                );
+            }
+        }
+        let aws = session_policy("lake", AccessMode::Stage, &attempt).unwrap();
+        assert!(aws.to_string().contains("s3:if-none-match"));
+        // An attempt named like a pattern is one folder, not a pattern.
+        let odd = Prefix::folder("o/a/w/b/_staging/loads/o*p/1?$").unwrap();
+        let p = session_policy("lake", AccessMode::Stage, &odd).unwrap();
+        for s in p["Statement"].as_array().unwrap() {
+            assert_eq!(
+                s["Resource"],
+                "arn:aws:s3:::lake/o/a/w/b/_staging/loads/o${*}p/1${?}${$}/*"
+            );
+        }
+        assert!(matches!(
+            session_policy_for("lake", "", AccessMode::Stage, &odd, PolicyDialect::Minio),
+            Err(StorageError::PatternInPath { .. })
+        ));
+        for elsewhere in [
+            table(),
+            Prefix::folder("o/a/w/b/_staging/loads/op").unwrap(),
+            Prefix::key("o/a/w/b/_staging/loads/op/1/f").unwrap(),
+            Prefix::folder("o/a/w/b/v/vol").unwrap(),
+        ] {
+            assert!(matches!(
+                session_policy("lake", AccessMode::Stage, &elsewhere),
+                Err(StorageError::WrongShape { .. })
+            ));
+        }
+    }
+
+    #[test]
     fn the_minio_dialect_has_no_condition_keys_minio_refuses() {
         use super::{PolicyDialect, session_policy_for};
         for mode in [AccessMode::Write, AccessMode::Commit] {
@@ -428,6 +550,49 @@ mod tests {
             assert!(!actions(&minio, "Allow").contains(&"s3:DeleteObject".to_owned()));
         }
         assert_eq!(PolicyDialect::default(), PolicyDialect::Aws);
+    }
+
+    #[test]
+    fn a_path_minio_reads_as_a_pattern_gets_no_key_there() {
+        use super::{PolicyDialect, session_policy_for};
+        let minio = |mode, prefix: &Prefix| {
+            session_policy_for("lake", "", mode, prefix, PolicyDialect::Minio)
+        };
+        for name in ["a*", "a?", "a${x}", "${aws:username}"] {
+            let path = format!("o/a/w/b/v/vol/{name}");
+            for prefix in [Prefix::folder(&path).unwrap(), Prefix::key(&path).unwrap()] {
+                for mode in [
+                    AccessMode::Read,
+                    AccessMode::Write,
+                    AccessMode::WriteFiles,
+                    AccessMode::DeleteFiles,
+                ] {
+                    let got = minio(mode, &prefix);
+                    assert!(
+                        matches!(got, Err(StorageError::PatternInPath { .. })),
+                        "{mode:?} {prefix}: {got:?}"
+                    );
+                    session_policy("lake", mode, &prefix).unwrap();
+                }
+            }
+        }
+        // The root counts too: it is part of the path the policy names.
+        assert!(matches!(
+            session_policy_for(
+                "lake",
+                "l*/",
+                AccessMode::Read,
+                &table(),
+                PolicyDialect::Minio
+            ),
+            Err(StorageError::PatternInPath { .. })
+        ));
+        let plain = Prefix::folder("o/a/w/b/v/vol/a$x$").unwrap();
+        let policy = minio(AccessMode::Read, &plain).unwrap();
+        assert_eq!(
+            policy["Statement"][0]["Resource"],
+            "arn:aws:s3:::lake/o/a/w/b/v/vol/a$x$/*"
+        );
     }
 
     #[test]

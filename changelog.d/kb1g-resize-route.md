@@ -1,0 +1,1 @@
+- Added: `POST /computes/{compute}:resize` changes a compute's size (`MANAGE`). The operation's `progress.mode` says `replace` or `stop_start`; this build has no router setting, so it is `stop_start`.

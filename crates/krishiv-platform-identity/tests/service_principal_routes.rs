@@ -24,7 +24,9 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::service_principal::{self, Refused};
 use krishiv_platform_identity::service_principal_routes::PRINCIPAL_DEACTIVATED;
-use krishiv_platform_identity::service_principal_routes::{self, PRINCIPAL_IN_USE};
+use krishiv_platform_identity::service_principal_routes::{
+    self, PRINCIPAL_IN_USE, SERVICE_PRINCIPAL_NAME_TAKEN,
+};
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -47,6 +49,7 @@ const CATALOGS: OwnedKind = OwnedKind {
     kind: "'catalog'",
     owner: "owner_id",
     touch: "version = version + 1, updated_at = now()",
+    live: "deleted_at IS NULL",
 };
 
 const CONSOLE: &str = "https://krishiv.example.com";
@@ -215,6 +218,32 @@ impl World {
         Ok(())
     }
 
+    /// A grant on the workspace `ws` that `principal` held until an hour ago, not swept yet.
+    async fn lapsed_grant(&self, ws: Uuid, principal: Uuid) -> TestResult {
+        self.exec(
+            Some(ws),
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                                 granted_by, granted_at, expires_at) \
+             VALUES ($1, $2, gen_random_uuid(), 'workspace', $2::text, 'USE', '', $3, $4, \
+                     now() - interval '2 hours', now() - interval '1 hour')",
+            &[self.org, ws, principal, self.asha],
+        )
+        .await?;
+        assert_eq!(self.grants_kept(principal).await?, 1);
+        Ok(())
+    }
+
+    /// The rows of `grants` that name `principal`, the lapsed ones too, which only a superuser sees.
+    async fn grants_kept(&self, principal: Uuid) -> Result<i64, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(
+            sqlx::query_scalar("SELECT count(*) FROM grants WHERE grantee_id = $1")
+                .bind(principal)
+                .fetch_one(&mut admin)
+                .await?,
+        )
+    }
+
     /// The count `sql` (binds `org`, `principal`) answers in the workspace `ws` (`None`: the organization).
     async fn count(
         &self,
@@ -363,20 +392,35 @@ impl World {
             .collect()
     }
 
-    /// `(object_id, object_name)` of the organization's audit records with `action`, oldest first.
+    /// `(object_id, object_name)` of the organization's audit records of changes made with `action`,
+    /// oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT object_id, object_name FROM org_audit_records \
+             WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;
         Ok(rows)
+    }
+
+    /// How many records with `action` say that the change failed.
+    async fn failed(&self, action: &str) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let n = sqlx::query_scalar(
+            "SELECT count(*) FROM org_audit_records WHERE action = $1 AND outcome = 'failed'",
+        )
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(n)
     }
 }
 
@@ -390,6 +434,38 @@ fn id_of(body: &Value) -> Result<Uuid, Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn a_service_principal_keeps_a_name_older_than_the_rules() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "loader"})))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    w.exec(
+        None,
+        "UPDATE principals SET name = 'Nightly loader', name_key = 'nightly loader' \
+         WHERE org_id = $1 AND name_key = 'loader' AND id <> $2",
+        &[w.org, Uuid::nil()],
+    )
+    .await?;
+
+    // The same legacy name again writes nothing; another one of that form is refused.
+    let url = format!("{BASE}/{id}");
+    let legacy = json!({"name": "Nightly loader"});
+    let same = w
+        .call(&t, "PATCH", &url, Some("\"1\""), Some(legacy))
+        .await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!(same.etag.as_deref(), Some("\"1\""));
+    let bad = json!({"name": "two words"});
+    let refused = w.call(&t, "PATCH", &url, Some("\"1\""), Some(bad)).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(w.records("service_principal.update").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> TestResult {
     let w = World::new().await?;
     let t = w.token(TokenScope::Write).await?;
@@ -400,7 +476,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
             "POST",
             BASE,
             None,
-            Some(json!({"name": "Nightly loader"})),
+            Some(json!({"name": "Nightly-loader"})),
         )
         .await?;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
@@ -410,20 +486,41 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
     assert_eq!(made.body["deactivated"], json!(false));
     assert_eq!(
         w.records("service_principal.create").await?,
-        [(Some(id.clone()), Some("Nightly loader".to_owned()))]
+        [(Some(id.clone()), Some("Nightly-loader".to_owned()))]
     );
     let second = w
         .call(&t, "POST", BASE, None, Some(json!({"name": "alpha"})))
         .await?;
     assert_eq!(second.status, StatusCode::CREATED);
 
-    // A blank name is a field problem.
-    let blank = w
-        .call(&t, "POST", BASE, None, Some(json!({"name": "  "})))
-        .await?;
-    assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{}", blank.body);
+    // A name in the wrong form, in an id's form or reserved is a field problem.
+    for bad in [
+        "  ".to_owned(),
+        "two words".to_owned(),
+        "sp_01arz3ndektsv4rrffq69g5fav".to_owned(),
+        "Admin".to_owned(),
+    ] {
+        let refused = w
+            .call(&t, "POST", BASE, None, Some(json!({"name": bad})))
+            .await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    }
+    // A name another service principal has, by its fold, is 409: on a create and on a rename.
+    for (method, path, version) in [
+        ("POST", BASE.to_owned(), None),
+        ("PATCH", format!("{BASE}/{id}"), Some("\"1\"")),
+    ] {
+        let taken = w
+            .call(&t, method, &path, version, Some(json!({"name": "ALPHA"})))
+            .await?;
+        assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+        assert_eq!(class(&taken.body), Some(SERVICE_PRINCIPAL_NAME_TAKEN));
+    }
+    // Each refusal left one failed record.
+    assert_eq!(w.failed("service_principal.create").await?, 5);
+    assert_eq!(w.failed("service_principal.update").await?, 1);
 
-    // One page of one, by name fold: "alpha" before "Nightly loader".
+    // One page of one, by name fold: "alpha" before "Nightly-loader".
     let page = w
         .call(&t, "GET", &format!("{BASE}?page_size=1"), None, None)
         .await?;
@@ -439,7 +536,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
             None,
         )
         .await?;
-    assert_eq!(rest.body["items"][0]["name"], json!("Nightly loader"));
+    assert_eq!(rest.body["items"][0]["name"], json!("Nightly-loader"));
     assert!(rest.body.get("next_page_token").is_none_or(Value::is_null));
 
     let one = w
@@ -471,12 +568,13 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
             "PATCH",
             &format!("{BASE}/{id}"),
             Some("\"1\""),
-            Some(json!({"name": "Nightly loader"})),
+            Some(json!({"name": "Nightly-loader"})),
         )
         .await?;
     assert_eq!(same.status, StatusCode::OK);
     assert_eq!(same.etag.as_deref(), Some("\"1\""));
     assert!(w.records("service_principal.update").await?.is_empty());
+    assert_eq!(w.failed("service_principal.update").await?, 2);
     let renamed = w
         .call(
             &t,
@@ -506,6 +604,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
         w.records("service_principal.delete").await?,
         [(Some(id.clone()), Some("Loader".to_owned()))]
     );
+    assert_eq!(w.failed("service_principal.delete").await?, 1);
     let after = w
         .call(&t, "GET", &format!("{BASE}/{id}"), None, None)
         .await?;
@@ -702,7 +801,7 @@ async fn a_delete_is_refused_while_a_membership_or_grant_is_held() -> TestResult
             "This service principal still has access that must be removed first: workspace memberships."
         ))
     );
-    // Nothing went: the row, its token and no record.
+    // Nothing went: the row and its token are there, and the only record is the refusal's.
     let still = w
         .call(&t, "GET", &format!("{BASE}/{id}"), None, None)
         .await?;
@@ -710,6 +809,7 @@ async fn a_delete_is_refused_while_a_membership_or_grant_is_held() -> TestResult
     let tokens = "SELECT count(*) FROM api_tokens WHERE org_id = $1 AND principal_id = $2";
     assert_eq!(w.count(None, tokens, sp).await?, 1);
     assert!(w.records("service_principal.delete").await?.is_empty());
+    assert_eq!(w.failed("service_principal.delete").await?, 1);
 
     w.exec(
         Some(ws),
@@ -722,6 +822,27 @@ async fn a_delete_is_refused_while_a_membership_or_grant_is_held() -> TestResult
         .await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     assert_eq!(w.count(None, tokens, sp).await?, 0);
+    Ok(())
+}
+
+/// A lapsed grant is no holding: it neither refuses the delete nor, hidden from the server's role, fails it.
+#[tokio::test]
+async fn a_lapsed_grant_does_not_hold_up_a_delete() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("a").await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "bot"})))
+        .await?;
+    let sp = id_of(&made.body)?;
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    w.lapsed_grant(ws, sp).await?;
+
+    let gone = w
+        .call(&t, "DELETE", &format!("{BASE}/{id}"), Some("\"1\""), None)
+        .await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    assert_eq!(w.grants_kept(sp).await?, 0);
     Ok(())
 }
 
@@ -1110,6 +1231,7 @@ async fn a_deactivated_service_principal_gets_no_token() -> TestResult {
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
     assert_eq!(class(&refused.body), Some(PRINCIPAL_DEACTIVATED));
     assert!(w.records("token.create").await?.is_empty());
+    assert_eq!(w.failed("token.create").await?, 1);
     let missing = w
         .call(
             &console,

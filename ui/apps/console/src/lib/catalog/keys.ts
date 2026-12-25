@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The catalog pages' query keys, on their own so these pages load no other page's and no other page loads them.
+export const catalogKeys = {
+  // The catalog tree and explorer: roots are the subject types of catalog's events, so `object.created`
+  // in a schema refreshes that schema's level without touching the others.
+  catalogs: (ws: string) => ["w", ws, "catalog", "list"] as const,
+  schemas: (ws: string, cat: string) => ["w", ws, "schema", "list", cat] as const,
+  objects: (ws: string, sch: string) => ["w", ws, "object", "list", sch] as const,
+  object: (ws: string, id: string) => ["w", ws, "object", "one", id] as const,
+  /** An object's grants, whoever they are for: the key and the answer of its Grants tab, so the two make one request. */
+  grants: (ws: string, object: string) => ["w", ws, "grant", object, ""] as const,
+  // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or
+  // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
+  // `object.undropped`).
+  lookup: (ws: string, name: string, kind?: string) => ["w", ws, "object", "lookup", name, kind ?? ""] as const,
+  catalog: (ws: string, cat: string) => ["w", ws, "catalog", "one", cat] as const,
+  schema: (ws: string, sch: string) => ["w", ws, "schema", "one", sch] as const,
+  // External databases: `connection` is the subject type of `connection.*`; a registered database's live lists sit
+  // under its catalog, so a change of the catalog reads them again.
+  connections: (ws: string) => ["w", ws, "connection", "list"] as const,
+  connection: (ws: string, con: string) => ["w", ws, "connection", "one", con] as const,
+  connectionCapabilities: (ws: string, con: string) => ["w", ws, "connection", "one", con, "capabilities"] as const,
+  connectionSessions: (ws: string, con: string) => ["w", ws, "connection", "one", con, "sessions"] as const,
+  foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
+  // `branch` is the subject type of `branch.created` and `branch.discarded`. A table's list is under the same root.
+  branchAll: (ws: string) => ["w", ws, "branch"] as const,
+  branches: (ws: string, table?: string) => ["w", ws, "branch", "list", table ?? ""] as const,
+  commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
+  /** Under the same root as the commits: a commit changes both. */
+  stats: (ws: string, id: string) => ["w", ws, "table", "stats", id] as const,
+  dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
+  /**
+   * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
+   */
+  places: (ws: string) => ["w", ws, "volume", "places"] as const,
+  /** Every folder of a volume, for an upload that ends while another folder is open. */
+  filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
+  files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
+  /** A load of a file into a table (or its preview), and the preview's rows. No event names them. */
+  tableLoad: (ws: string, op: string) => ["w", ws, "table-load", op] as const,
+  tableLoadPreview: (ws: string, op: string) => ["w", ws, "table-load", op, "preview"] as const,
+  /** A file's versions, or the files deleted at its path: read again with the folders. No prefix has this shape. */
+  fileVersions: (ws: string, vol: string, path: string, which: "live" | "deleted") =>
+    ["w", ws, "volume", "files", vol, "versions", path, which] as const,
+};

@@ -45,10 +45,11 @@ pub use krishiv_platform_compute_kubernetes::settings::ENGINE_CONF_KEY;
 pub const MAX_ARG_BYTES: usize = 4096;
 
 /// The settings the operator passes itself; the ConfigMap may not name them.
-pub const OPERATOR_KEYS: [&str; 3] = [
+pub const OPERATOR_KEYS: [&str; 4] = [
     "krishiv.server.tls.certFile",
     "krishiv.server.tls.keyFile",
     "krishiv.spill.dir",
+    k8s_settings::GROUPS_FILE_SETTING,
 ];
 
 /// The trust settings `platformd` writes for every member (`Authority::member_trust`), with the value each must
@@ -146,6 +147,7 @@ pub fn conf_args(
         }
     };
     let invalid = |message: String| refuse(reason::ENGINE_CONFIG_INVALID, message);
+    let has_groups = data.contains_key(k8s_settings::GROUPS_KEY);
     let data = parse_conf(data).map_err(invalid)?;
     let data = &data;
     let client_ca = format!("{}/{}", paths::IDENTITY, paths::CLIENT_CA_FILE);
@@ -205,15 +207,29 @@ pub fn conf_args(
             )));
         }
     }
+    if has_groups {
+        args.push("--conf".to_owned());
+        args.push(format!(
+            "{}={}/{}",
+            k8s_settings::GROUPS_FILE_SETTING,
+            paths::GROUPS,
+            k8s_settings::GROUPS_KEY
+        ));
+    }
     Ok(args)
 }
 
-/// The settings in the ConfigMap's `data`: its one key [`ENGINE_CONF_KEY`], read as `KEY=VALUE` lines.
+/// The settings in the ConfigMap's `data`: the key [`ENGINE_CONF_KEY`], read as `KEY=VALUE` lines, and the
+/// resource groups document [`k8s_settings::GROUPS_KEY`], which is not read here.
 fn parse_conf(data: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
-    if let Some(other) = data.keys().find(|k| *k != ENGINE_CONF_KEY) {
+    if let Some(other) = data
+        .keys()
+        .find(|k| *k != ENGINE_CONF_KEY && *k != k8s_settings::GROUPS_KEY)
+    {
         return Err(format!(
-            "the settings ConfigMap holds key {:?}; it may hold only {ENGINE_CONF_KEY}",
-            truncate(other)
+            "the settings ConfigMap holds key {:?}; it may hold only {ENGINE_CONF_KEY} and {}",
+            truncate(other),
+            k8s_settings::GROUPS_KEY
         ));
     }
     let text = data
@@ -507,27 +523,80 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn a_resource_groups_document_adds_one_conf_for_its_file_and_no_other_key_is_taken()
+    -> Result<(), String> {
+        let c = config()?;
+        let base: String = good().iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let with = |extra: &[(&str, &str)]| {
+            let mut data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), base.clone())]);
+            data.extend(
+                extra
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+            );
+            Settings::Found(data)
+        };
+        let none = conf_args(IMAGE, &with(&[]), &c).map_err(|r| format!("{r:?}"))?;
+        assert!(!none.iter().any(|a| a.contains("resourceGroups")));
+        let some = conf_args(IMAGE, &with(&[("resource-groups.json", "{}")]), &c)
+            .map_err(|r| format!("{r:?}"))?;
+        assert_eq!(some.len(), none.len() + 2);
+        assert_eq!(
+            &some[some.len() - 2..],
+            [
+                "--conf",
+                "krishiv.workload.resourceGroups.file=/var/run/krishiv/groups/resource-groups.json"
+            ]
+        );
+        // The ConfigMap may not set the file itself, and no third key is taken.
+        let own = format!("{base}krishiv.workload.resourceGroups.file=/x\n");
+        let data = Settings::Found(BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), own)]));
+        assert_eq!(
+            reason_of(conf_args(IMAGE, &data, &c))?.0,
+            reason::ENGINE_CONFIG_INVALID
+        );
+        let third = with(&[("resource-groups.json", "{}"), ("other", "x")]);
+        assert_eq!(
+            reason_of(conf_args(IMAGE, &third, &c))?.0,
+            reason::ENGINE_CONFIG_INVALID
+        );
+        Ok(())
+    }
+
     /// The exact settings `platformd` gives every member (`Authority::member_trust`), `spiffe://` keys included,
     /// pass through `engine.conf` as one `--conf` each.
     #[test]
     fn the_member_trust_platformd_writes_passes() -> Result<(), String> {
+        use krishiv_platform_identity::authority::AdminTrust;
+
         let authority = krishiv_platform_identity::authority::Authority::create(
             "inst-1",
             std::time::SystemTime::now(),
         )
         .map_err(|e| e.to_string())?;
-        let trust = authority
-            .member_trust("statements")
-            .map_err(|e| e.to_string())?;
-        assert!(trust.settings.iter().any(|(k, _)| k.contains("spiffe://")));
-        let text = k8s_settings::engine_conf(&trust.settings);
-        let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;
-        assert_eq!(args.len(), trust.settings.len() * 2);
-        for (k, _) in &trust.settings {
+        for admin in [AdminTrust::Both, AdminTrust::Manager] {
+            let trust = authority.member_trust(admin);
+            assert!(trust.settings.iter().any(|(k, _)| k.contains("spiffe://")));
             assert!(
-                args.iter().any(|a| a.starts_with(&format!("{k}="))),
-                "{k} missing"
+                trust
+                    .settings
+                    .contains(&("krishiv.flightSql.enabled".to_owned(), "false".to_owned()))
             );
+            let text = k8s_settings::engine_conf(&trust.settings);
+            let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;
+            assert_eq!(args.len(), trust.settings.len() * 2);
+            for (k, v) in &trust.settings {
+                // `engine_conf` makes the client certificate optional in a Pod and `conf_args` writes the trust
+                // anchor's path; the rest is as given.
+                let v = if k == k8s_settings::CLIENT_CERTIFICATES_KEY {
+                    k8s_settings::CLIENT_CERTIFICATES.to_owned()
+                } else {
+                    let client_ca = format!("{}/{}", paths::IDENTITY, paths::CLIENT_CA_FILE);
+                    v.replace(CLIENT_CA_PATH, &client_ca)
+                };
+                assert!(args.contains(&format!("{k}={v}")), "{k}={v} missing");
+            }
         }
         Ok(())
     }

@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use sha2::{Digest as _, Sha256};
 
 use super::s3::{S3Store, S3Transport, error_code, exact, header};
-use super::sigv4::Method;
+use super::sigv4::{HttpRequest, Method};
 use super::{HttpResponse, ObjectStat, Prefix, StorageError, VendedKey, xml};
 
 impl<T: S3Transport> S3Store<T> {
@@ -205,6 +205,77 @@ impl<T: S3Transport> S3Store<T> {
         }
     }
 
+    /// Exactly the `len` bytes from byte `offset` of the object at one exact key while it has `etag`, with the
+    /// store's own key: one `GetObject` with `Range` and `If-Match`. A `len` of 0 asks nothing.
+    ///
+    /// # Errors
+    /// [`StorageError::NotFound`]; [`StorageError::BadResponse`] for an object that no longer has `etag` or ends
+    /// before the range does, or an answer that is not the range asked for; [`StorageError::Refused`] or
+    /// [`StorageError::Io`].
+    pub async fn read_range(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        const OP: &str = "GetObject";
+        exact(key)?;
+        let full = self.in_bucket(key)?;
+        let bad = |reason| StorageError::BadResponse {
+            operation: OP,
+            key: key.to_string(),
+            reason,
+        };
+        let Some(ahead) = len.checked_sub(1) else {
+            return Ok(Vec::new());
+        };
+        let end = offset
+            .checked_add(ahead)
+            .ok_or(bad("a range past the largest object"))?;
+        let mut http = self.request(Method::Get, Some(full.as_str()));
+        http.headers
+            .push(("range".to_owned(), format!("bytes={offset}-{end}")));
+        http.headers.push(("if-match".to_owned(), etag.to_owned()));
+        http.max_response_body = Some(len.max(MAX_ERROR_DOCUMENT));
+        let response = self.send(http, key.as_str()).await.map_err(|e| match e {
+            StorageError::Io { source, .. } if source.kind() == ErrorKind::FileTooLarge => {
+                bad("an answer longer than the range asked for")
+            }
+            e => e,
+        })?;
+        match response.status {
+            // A store that ignores the range sends the whole object: the range only when it is all of it.
+            200 if offset == 0 && received(&response) == len => Ok(response.body),
+            200 => Err(bad("the whole object for a range of it")),
+            206 => {
+                let (first, last, total) = header(&response, "content-range")
+                    .as_deref()
+                    .and_then(range_of)
+                    .ok_or(bad("a partial answer does not say its range"))?;
+                if (first, last) != (offset, end) || last >= total || received(&response) != len {
+                    return Err(bad("a partial answer is not the range asked for"));
+                }
+                Ok(response.body)
+            }
+            412 | 416 => Err(bad("the object changed while it was read")),
+            status => {
+                let code = error_code(&response.body);
+                if status == 404 && code == "NoSuchKey" {
+                    return Err(StorageError::NotFound {
+                        key: key.to_string(),
+                    });
+                }
+                Err(StorageError::Refused {
+                    operation: OP,
+                    key: key.to_string(),
+                    status,
+                    code,
+                })
+            }
+        }
+    }
+
     /// The answer for a key whose range from byte 0 the store could not satisfy: no bytes, when it is empty.
     async fn read_empty(&self, key: &Prefix, full: &Prefix) -> Result<Vec<u8>, StorageError> {
         const OP: &str = "HeadObject";
@@ -330,46 +401,86 @@ impl<T: S3Transport> S3Store<T> {
         key: &Prefix,
         body: Vec<u8>,
     ) -> Result<(), StorageError> {
-        const OP: &str = "PutObject";
+        let http = self.create_only(key, body)?;
+        written(key, self.send_as(vended, http, key.as_str()).await)
+    }
+
+    /// Writes one chunk of a task log at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is
+    /// there), signed with the store's own key: the platform's log writer is the only writer of the hidden volume the
+    /// logs lie in, so no key is vended for it. Not on [`StorageBackend`](super::StorageBackend), so no client or
+    /// compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as
+    /// [`StorageBackend::put_new`](super::StorageBackend::put_new).
+    pub async fn put_log_chunk(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        super::check_log_chunk(key)?;
+        super::within_write_timeout(key, async {
+            let http = self.create_only(key, body)?;
+            written(key, self.send(http, key.as_str()).await)
+        })
+        .await
+    }
+
+    /// Deletes every object of one run's logs, the folder `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, signed with the
+    /// store's own key. A folder with nothing in it is no error, so a removal that was cut off can be repeated. Not on
+    /// [`StorageBackend`](super::StorageBackend), so no client or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for anything but one run's folder, with nothing sent; the store's errors of the
+    /// listing and the deletes.
+    pub async fn remove_run_logs(&self, folder: &Prefix) -> Result<(), StorageError> {
+        super::check_run_logs(folder)?;
+        for entry in self.list(folder).await? {
+            self.delete(&Prefix::key(&entry.key)?).await?;
+        }
+        Ok(())
+    }
+
+    /// The `PutObject` of `body` at `key` that fails when the key is there.
+    fn create_only(&self, key: &Prefix, body: Vec<u8>) -> Result<HttpRequest, StorageError> {
         let full = self.in_bucket(key)?;
         let mut http = self.request(Method::Put, Some(full.as_str()));
         http.headers
             .push(("if-none-match".to_owned(), "*".to_owned()));
         http.body = body;
-        let unknown = |source| StorageError::WriteUnknown {
-            key: key.to_string(),
-            source: Box::new(source),
-        };
-        let response = self
-            .send_as(vended, http, key.as_str())
-            .await
-            .map_err(|e| match e {
-                // Lost on the way there or back; any other failure is before the send.
-                e @ StorageError::Io { .. } => unknown(e),
-                e => e,
-            })?;
-        let code = error_code(&response.body);
-        let refused = |status| StorageError::Refused {
+        Ok(http)
+    }
+}
+
+/// What the answer to a create-only `PutObject` of `key` says about the write.
+fn written(key: &Prefix, answer: Result<HttpResponse, StorageError>) -> Result<(), StorageError> {
+    const OP: &str = "PutObject";
+    let unknown = |source| StorageError::WriteUnknown {
+        key: key.to_string(),
+        source: Box::new(source),
+    };
+    let response = answer.map_err(|e| match e {
+        // Lost on the way there or back; any other failure is before the send.
+        e @ StorageError::Io { .. } => unknown(e),
+        e => e,
+    })?;
+    let code = error_code(&response.body);
+    let refused = |status| StorageError::Refused {
+        operation: OP,
+        key: key.to_string(),
+        status,
+        code: code.clone(),
+    };
+    match response.status {
+        // `PutObject`'s success has an empty body; a 200 with anything else in it may not have written.
+        200 if response.body.iter().all(u8::is_ascii_whitespace) => Ok(()),
+        200 if code.is_empty() => Err(unknown(StorageError::BadResponse {
             operation: OP,
             key: key.to_string(),
-            status,
-            code: code.clone(),
-        };
-        match response.status {
-            // `PutObject`'s success has an empty body; a 200 with anything else in it may not have written.
-            200 if response.body.iter().all(u8::is_ascii_whitespace) => Ok(()),
-            200 if code.is_empty() => Err(unknown(StorageError::BadResponse {
-                operation: OP,
-                key: key.to_string(),
-                reason: "a write's 200 answer carries a body",
-            })),
-            412 => Err(StorageError::AlreadyExists {
-                key: key.to_string(),
-            }),
-            // A 408 may come from something between that had passed the body on.
-            status if (400..500).contains(&status) && status != 408 => Err(refused(status)),
-            status => Err(unknown(refused(status))),
-        }
+            reason: "a write's 200 answer carries a body",
+        })),
+        412 => Err(StorageError::AlreadyExists {
+            key: key.to_string(),
+        }),
+        // A 408 may come from something between that had passed the body on.
+        status if (400..500).contains(&status) && status != 408 => Err(refused(status)),
+        status => Err(unknown(refused(status))),
     }
 }
 

@@ -16,9 +16,12 @@
 //!   `max(init, sum of the others)`).
 //! - **Ephemeral volumes**: `env` is `unpackedBytes` plus 10%, rounded up; `spill` is `ephemeralStorageBytes`
 //!   less `env` and the collector's share.
-//! - **Secrets**: mounted as whole directories (never `subPath`, so a rewritten Secret reaches the Pod):
-//!   `materialRef` and `memberTokenRef` in the engine, `collectorTokenRef` in the collector only, `memberTokenRef`
-//!   in the fetch only.
+//! - **Secrets**: mounted as whole directories (never `subPath`): `materialRef` in the stage container only,
+//!   `memberTokenRef` in the stage and fetch containers, `collectorTokenRef` in the collector only.
+//! - **Stage**: the init container runs the operator's own image as `krishiv-operator stage` ([`crate::stage`]),
+//!   which copies `materialRef` and `memberTokenRef` into memory volumes the engine mounts read-only. The engine
+//!   never mounts a Secret, and a rotated Secret reaches it only in a new Pod. Its share is the collector's and
+//!   moves no sum.
 //! - **Kueue**: `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
 //!   Kueue's to add.
 //! - **Ready**: the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
@@ -57,11 +60,12 @@ pub const READY_PATH: &str = "/readyz";
 /// The Kueue queue label.
 pub const QUEUE_LABEL: &str = "kueue.x-k8s.io/queue-name";
 /// The labels (TA2.14) copied from the object to its Pod and Service; the member label also selects the Pod.
-pub const COPIED_LABELS: [&str; 5] = [
+pub const COPIED_LABELS: [&str; 6] = [
     INSTALL_LABEL,
     "krishiv.ai/org",
     "krishiv.ai/workspace",
     "krishiv.ai/compute",
+    "krishiv.ai/owner",
     MEMBER_LABEL,
 ];
 /// The member label, the Service's selector with the install label; its value is `spec.memberId`.
@@ -74,6 +78,15 @@ pub const RUN_AS: i64 = 65_532;
 
 /// The fetch init container's name (only with an environment).
 pub const FETCH_CONTAINER: &str = "fetch";
+
+/// The size limit of the `groups` volume: the document is one ConfigMap value, under 1 MiB, and is replaced whole.
+const GROUPS_LIMIT: u64 = 4 << 20;
+
+/// The stage init container's name.
+pub const STAGE_CONTAINER: &str = "stage";
+
+/// The size limit of each memory volume the stage fills: a Secret holds at most 1 MiB.
+const STAGED_BYTES: u64 = 2 << 20;
 
 /// The exit codes of `krishiv-operator fetch`, each read back as a reason word. Any
 /// other non-zero code is `EnvironmentFetchFailed`.
@@ -88,20 +101,26 @@ pub mod fetch_exit {
 
 /// Mount paths inside the Pod.
 pub mod paths {
-    /// `materialRef`: certificate, key, verification keys and `client-ca.pem` (engine).
+    /// `materialRef`: certificate, key, verification keys and `client-ca.pem` (engine, staged copy).
     pub const IDENTITY: &str = "/var/run/krishiv/identity";
     /// The client certificates' anchor in [`IDENTITY`].
     pub const CLIENT_CA_FILE: &str = "client-ca.pem";
     /// The token's file in [`MEMBER_TOKEN`].
     pub const TOKEN_FILE: &str = "token";
-    /// `memberTokenRef` (engine, fetch).
+    /// `memberTokenRef` (engine's staged copy, fetch).
     pub const MEMBER_TOKEN: &str = "/var/run/krishiv/member-token";
+    /// The `materialRef` Secret as the stage container reads it.
+    pub const IDENTITY_SOURCE: &str = "/var/run/krishiv/source/identity";
+    /// The `memberTokenRef` Secret as the stage container reads it.
+    pub const MEMBER_TOKEN_SOURCE: &str = "/var/run/krishiv/source/member-token";
     /// `collectorTokenRef` (collector).
     pub const COLLECTOR_TOKEN: &str = "/var/run/krishiv/collector-token";
     /// `engineConfigRef` (engine, read-only).
     pub const ENGINE_CONFIG: &str = "/etc/krishiv/engine";
     /// The `spill` volume: the engine's spill directory and its `TMPDIR` (the root filesystem is read-only).
     pub const SPILL: &str = "/var/run/krishiv/spill";
+    /// The `groups` volume: the resource groups document, which the engine may replace.
+    pub const GROUPS: &str = "/var/run/krishiv/groups";
     /// The `env` volume: the unpacked Python environment (fetch writes, engine reads).
     pub const ENV: &str = "/var/run/krishiv/env";
 }
@@ -117,7 +136,17 @@ pub struct Share {
     pub ephemeral_bytes: u64,
 }
 
-/// The collector's share, also the fetch init container's.
+/// The token sidecar's name ([`crate::stage`]).
+pub const RENEW_CONTAINER: &str = "token-renew";
+
+/// The token sidecar's share: it copies one small file.
+pub const RENEW: Share = Share {
+    cpu_millis: 10,
+    memory_bytes: 16 << 20,
+    ephemeral_bytes: 16 << 20,
+};
+
+/// The collector's share, also the fetch and stage init containers'.
 pub const COLLECTOR: Share = Share {
     cpu_millis: 100,
     memory_bytes: 128 << 20,
@@ -237,13 +266,17 @@ pub fn build(
             ..Volume::default()
         },
         empty_dir("spill", spill_bytes),
+        empty_dir("groups", GROUPS_LIMIT),
+        memory_dir("identity-staged"),
+        memory_dir("member-token-staged"),
     ];
-    let mut init_containers = vec![collector(config, spec)];
+    let mut init_containers = vec![collector(config, spec), stage(config), renew(config)];
     let mut engine_mounts = vec![
-        mount("identity", paths::IDENTITY, true),
-        mount("member-token", paths::MEMBER_TOKEN, true),
+        mount("identity-staged", paths::IDENTITY, true),
+        mount("member-token-staged", paths::MEMBER_TOKEN, true),
         mount("engine-config", paths::ENGINE_CONFIG, true),
         mount("spill", paths::SPILL, false),
+        mount("groups", paths::GROUPS, false),
     ];
     if let (Some(env), Some(bytes)) = (&spec.environment_ref, env_bytes) {
         volumes.push(empty_dir("env", bytes));
@@ -358,7 +391,8 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
     if s.ephemeral_storage_bytes < 2 * COLLECTOR.ephemeral_bytes {
         return Err(BuildError::SizeTooSmall("ephemeralStorageBytes"));
     }
-    let engine_ephemeral = s.ephemeral_storage_bytes - COLLECTOR.ephemeral_bytes;
+    let engine_ephemeral =
+        s.ephemeral_storage_bytes - COLLECTOR.ephemeral_bytes - RENEW.ephemeral_bytes;
     let env_bytes = spec
         .environment_ref
         .as_ref()
@@ -373,8 +407,8 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
     }
     Ok((
         Share {
-            cpu_millis: s.cpu_millis - COLLECTOR.cpu_millis,
-            memory_bytes: s.memory_bytes - COLLECTOR.memory_bytes,
+            cpu_millis: s.cpu_millis - COLLECTOR.cpu_millis - RENEW.cpu_millis,
+            memory_bytes: s.memory_bytes - COLLECTOR.memory_bytes - RENEW.memory_bytes,
             ephemeral_bytes: engine_ephemeral,
         },
         spill,
@@ -417,6 +451,42 @@ fn collector(config: &OperatorConfig, spec: &KrishivComputeSpec) -> Container {
         ]),
         volume_mounts: Some(vec![mount("collector-token", paths::COLLECTOR_TOKEN, true)]),
         resources: Some(resources(COLLECTOR)),
+        security_context: Some(restricted()),
+        ..Container::default()
+    }
+}
+
+fn stage(config: &OperatorConfig) -> Container {
+    Container {
+        name: STAGE_CONTAINER.to_owned(),
+        image: Some(config.operator_image().to_owned()),
+        args: Some(vec!["stage".to_owned()]),
+        volume_mounts: Some(vec![
+            mount("identity", paths::IDENTITY_SOURCE, true),
+            mount("member-token", paths::MEMBER_TOKEN_SOURCE, true),
+            mount("identity-staged", paths::IDENTITY, false),
+            mount("member-token-staged", paths::MEMBER_TOKEN, false),
+            mount("engine-config", paths::ENGINE_CONFIG, true),
+            mount("groups", paths::GROUPS, false),
+        ]),
+        resources: Some(resources(COLLECTOR)),
+        security_context: Some(restricted()),
+        ..Container::default()
+    }
+}
+
+/// The sidecar that keeps the engine's copy of the member token current.
+fn renew(config: &OperatorConfig) -> Container {
+    Container {
+        name: RENEW_CONTAINER.to_owned(),
+        image: Some(config.operator_image().to_owned()),
+        args: Some(vec!["stage".to_owned(), "--renew".to_owned()]),
+        restart_policy: Some("Always".to_owned()),
+        volume_mounts: Some(vec![
+            mount("member-token", paths::MEMBER_TOKEN_SOURCE, true),
+            mount("member-token-staged", paths::MEMBER_TOKEN, false),
+        ]),
+        resources: Some(resources(RENEW)),
         security_context: Some(restricted()),
         ..Container::default()
     }
@@ -480,6 +550,18 @@ fn empty_dir(name: &str, limit: u64) -> Volume {
     }
 }
 
+/// A volume in memory: what the stage writes never reaches the node's disk.
+fn memory_dir(name: &str) -> Volume {
+    Volume {
+        name: name.to_owned(),
+        empty_dir: Some(EmptyDirVolumeSource {
+            medium: Some("Memory".to_owned()),
+            size_limit: Some(Quantity(STAGED_BYTES.to_string())),
+        }),
+        ..Volume::default()
+    }
+}
+
 fn mount(name: &str, path: &str, read_only: bool) -> VolumeMount {
     VolumeMount {
         name: name.to_owned(),
@@ -525,9 +607,9 @@ mod tests {
 [operator]
 install_id = "inst-1"
 namespace = "krishiv-computes"
-image_prefixes = ["ghcr.io/krishiv-ai/"]
-operator_image = "ghcr.io/krishiv-ai/operator:1"
-collector_image = "ghcr.io/krishiv-ai/collector:1"
+image_prefixes = ["ghcr.io/krishivai/"]
+operator_image = "ghcr.io/krishivai/operator:1"
+collector_image = "ghcr.io/krishivai/collector:1"
 engine_min_version = "0.4.0"
 fetch_max_entries = 1000
 "#;
@@ -542,7 +624,7 @@ fetch_max_entries = 1000
             "m-abc",
             KrishivComputeSpec {
                 member_id: "mem_1".to_owned(),
-                image: "ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00".to_owned(),
+                image: "ghcr.io/krishivai/krishiv:0.4.0@sha256:00".to_owned(),
                 spark_version: "4.2".to_owned(),
                 workers: 0,
                 managed_by: None,
@@ -574,6 +656,7 @@ fetch_max_entries = 1000
             (INSTALL_LABEL.to_owned(), "inst-1".to_owned()),
             (MEMBER_LABEL.to_owned(), "mem_1".to_owned()),
             ("krishiv.ai/org".to_owned(), "org_1".to_owned()),
+            ("krishiv.ai/owner".to_owned(), "owner_1".to_owned()),
             ("unrelated".to_owned(), "x".to_owned()),
         ]));
         obj
@@ -652,7 +735,7 @@ fetch_max_entries = 1000
                     spec.init_containers
                         .iter()
                         .flatten()
-                        .filter(|c| c.name != "fetch"),
+                        .filter(|c| c.name != "fetch" && c.name != "stage"),
                 )
                 .collect();
             for (key, want) in [
@@ -704,13 +787,16 @@ fetch_max_entries = 1000
     #[test]
     fn spill_and_env_volumes_share_the_ephemeral_size() -> Result<(), String> {
         let spec = pod_spec(&built(&object(None, None))?);
-        assert_eq!(volume_limit(&spec, "spill"), Some(100 * GIB - (256 << 20)));
+        assert_eq!(
+            volume_limit(&spec, "spill"),
+            Some(100 * GIB - (256 << 20) - (16 << 20))
+        );
         assert_eq!(volume_limit(&spec, "env"), None);
         let spec = pod_spec(&built(&object(Some(10 * GIB), None))?);
         assert_eq!(volume_limit(&spec, "env"), Some(11 * GIB));
         assert_eq!(
             volume_limit(&spec, "spill"),
-            Some(100 * GIB - 11 * GIB - (256 << 20))
+            Some(100 * GIB - 11 * GIB - (256 << 20) - (16 << 20))
         );
         assert_eq!(env_limit(10), 11);
         assert_eq!(env_limit(11), 13);
@@ -730,8 +816,40 @@ fetch_max_entries = 1000
         };
         assert_eq!(
             mounts(&by_name("engine")),
-            ["identity", "member-token", "engine-config", "spill", "env"]
+            [
+                "identity-staged",
+                "member-token-staged",
+                "engine-config",
+                "spill",
+                "groups",
+                "env"
+            ]
         );
+        assert_eq!(
+            mounts(&by_name("stage")),
+            [
+                "identity",
+                "member-token",
+                "identity-staged",
+                "member-token-staged",
+                "engine-config",
+                "groups"
+            ]
+        );
+        assert_eq!(by_name("stage").args, Some(vec!["stage".to_owned()]));
+        let renew = by_name("token-renew");
+        assert_eq!(mounts(&renew), ["member-token", "member-token-staged"]);
+        assert_eq!(renew.restart_policy.as_deref(), Some("Always"));
+        for name in ["identity-staged", "member-token-staged"] {
+            let medium = spec
+                .volumes
+                .iter()
+                .flatten()
+                .find(|v| v.name == name)
+                .and_then(|v| v.empty_dir.as_ref())
+                .and_then(|e| e.medium.as_deref());
+            assert_eq!(medium, Some("Memory"), "{name}");
+        }
         assert_eq!(mounts(&by_name("collector")), ["collector-token"]);
         assert_eq!(mounts(&by_name("fetch")), ["member-token", "env"]);
         let init: Vec<String> = spec
@@ -740,16 +858,13 @@ fetch_max_entries = 1000
             .flatten()
             .map(|c| c.name.clone())
             .collect();
-        assert_eq!(init, ["collector", "fetch"]);
+        assert_eq!(init, ["collector", "stage", "token-renew", "fetch"]);
         assert_eq!(
             by_name("collector").restart_policy.as_deref(),
             Some("Always")
         );
         let fetch = by_name("fetch");
-        assert_eq!(
-            fetch.image.as_deref(),
-            Some("ghcr.io/krishiv-ai/operator:1")
-        );
+        assert_eq!(fetch.image.as_deref(), Some("ghcr.io/krishivai/operator:1"));
         assert_eq!(fetch.args, Some(vec!["fetch".to_owned()]));
         let env: BTreeMap<String, String> = fetch
             .env
@@ -778,7 +893,11 @@ fetch_max_entries = 1000
                 );
                 let writable = matches!(
                     (c.name.as_str(), vm.name.as_str()),
-                    ("engine", "spill") | ("fetch", "env")
+                    ("engine", "spill" | "groups")
+                        | ("stage", "groups")
+                        | ("fetch", "env")
+                        | ("stage", "identity-staged" | "member-token-staged")
+                        | ("token-renew", "member-token-staged")
                 );
                 assert_eq!(vm.read_only, Some(!writable), "{} {}", c.name, vm.name);
             }
@@ -808,6 +927,10 @@ fetch_max_entries = 1000
         assert_eq!(
             labels.get("krishiv.ai/org").map(String::as_str),
             Some("org_1")
+        );
+        assert_eq!(
+            labels.get("krishiv.ai/owner").map(String::as_str),
+            Some("owner_1")
         );
         assert!(!labels.contains_key("unrelated"));
         let svc_labels = m.service.metadata.labels.clone().unwrap_or_default();
@@ -861,7 +984,7 @@ fetch_max_entries = 1000
         );
         assert_eq!(
             engine.image.as_deref(),
-            Some("ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00")
+            Some("ghcr.io/krishivai/krishiv:0.4.0@sha256:00")
         );
         Ok(())
     }

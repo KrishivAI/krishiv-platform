@@ -17,16 +17,18 @@ use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, I
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, RouteEntry, RouteTable};
 
-use krishiv_platform_api::{Caller, CallerToken};
+use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{TableFacts, Writer};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
-use krishiv_platform_catalog::iceberg::gate::{Gate, Object, Verb, View, ViewFuture};
+use krishiv_platform_catalog::iceberg::gate::{
+    Gate, Object, PolicedFuture, Verb, View, ViewFuture,
+};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_catalog::iceberg::store;
 use krishiv_platform_catalog::iceberg::store::TableRow;
@@ -69,6 +71,16 @@ impl View for Open {
 impl Gate for Open {
     fn view<'a>(&'a self, _: &'a Caller, _: Uuid) -> ViewFuture<'a> {
         Box::pin(async move { Ok(Some(Box::new(Open) as Box<dyn View>)) })
+    }
+
+    fn policed<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: Uuid,
+        _: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 }
 
@@ -122,13 +134,13 @@ impl TableFiles for Memory {
 }
 
 impl Commits for Memory {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         Arc::new(self.clone())
     }
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async move {
@@ -138,7 +150,7 @@ impl Commits for Memory {
             })
         })
     }
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(self.clone())
     }
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
@@ -246,6 +258,9 @@ fn json(files: &Stored, path: &str) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_slice(bytes)?)
 }
 
+/// `(operation, added records, total records, inconsistent)`.
+type StatsRow = (Option<String>, Option<i64>, Option<i64>, bool);
+
 #[tokio::test]
 async fn an_install_makes_the_catalog_the_schema_and_eight_tables_with_their_data() -> TestResult {
     let w = Ws::new().await?;
@@ -299,6 +314,16 @@ async fn an_install_makes_the_catalog_the_schema_and_eight_tables_with_their_dat
     }
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    // Each table's one append left its numbers.
+    let stats: Vec<StatsRow> = sqlx::query_as(
+        "SELECT operation, added_records, total_records, inconsistent FROM table_commit_stats",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(
+        stats,
+        vec![(Some("append".to_owned()), Some(3), Some(3), false); tpch::TABLES.len()]
+    );
     let (catalog, schema): (String, String) = sqlx::query_as(
         "SELECT c.name, s.name FROM schemas s JOIN catalogs c ON c.id = s.catalog_id WHERE s.id = $1 \
          AND c.id = $2",

@@ -3,7 +3,7 @@
 //! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
 //! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
-//! wrapper, and what an event takes away ([`Revocation`]).
+//! wrapper, what an event takes away ([`Revocation`]), and the closed registry of product-analytics [`events`].
 //!
 //! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
 //! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
@@ -13,11 +13,14 @@
 mod audit;
 pub mod clock;
 mod error;
+pub mod events;
+pub mod flags;
 mod id;
 pub mod log;
 mod money;
 pub mod names;
 mod page;
+mod parameter;
 mod principal;
 mod revocation;
 mod secret;
@@ -25,17 +28,20 @@ pub mod secret_match;
 mod support;
 
 pub use audit::{
-    AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, AuditRecords, audit_action,
+    AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, AuditRecordId, AuditRecords,
+    NotAnAuditRecordId, audit_action,
 };
 pub use error::{
     ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem, Hidden, HiddenObject,
 };
 pub use id::{
-    AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
-    ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId,
-    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId,
-    has_id_form,
+    AgentCredentialId, AlertId, BranchId, BudgetId, CatalogId, ComputeId, ComputePolicyId,
+    ContextItemId, CredentialId, DashboardId, FileId, FileWriteHandleId, GrantId, ID_ALPHABET,
+    ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId, McpClientId,
+    NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId, SavedQueryId,
+    ServicePrincipalId, SessionId, StatementId, TableId, TagAssignmentId, TagId, TagPolicyId,
+    TeamId, TokenId, TriggerId, TrustRuleId, VolumeId, WebhookId, WorkspaceId, has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,
@@ -43,6 +49,7 @@ pub use money::{
     UNIT_PRICE_MAX_INTEGER_DIGITS, UNIT_PRICE_MAX_SCALE, UNIT_PRICE_MAX_TEXT, UnitPrice,
 };
 pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageRequest, PageSize, PageToken};
+pub use parameter::{ParamType, ParamValue, Parameters};
 pub use principal::{PrincipalKind, PrincipalRef};
 pub use revocation::Revocation;
 pub use secret::Secret;

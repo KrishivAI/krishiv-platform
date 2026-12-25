@@ -7,16 +7,28 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use crate::internal::{CallerKind, Object};
-use crate::openapi::Doc;
+use crate::openapi::{Doc, SchemaFn};
+use crate::respond::ProtocolErrors;
 
 /// The one `GET` that changes state: the OIDC callback, because a provider redirects with `GET` (`api.md`
 /// section 1 rule 2). A list of one; an addition is an ADR change.
 pub const STATE_CHANGING_GETS: &[&str] = &["/api/v1/auth/oidc/{provider}/callback"];
 
+/// The literals that name a file, so they have its extension: what a client saves is what it asked for. The trust
+/// roots' PEM bundle (`computes.md` section 10) is the only one.
+pub const FILE_LITERALS: &[&str] = &["trust-roots.pem"];
+
 /// The default number of SQL statements an operation may run (`api.md` section 8).
 pub const DEFAULT_SQL_STATEMENTS: u32 = 10;
+
+/// The request points of a read (PL3).
+pub const READ_POINTS: u32 = 1;
+
+/// The request points of a change (PL3).
+pub const CHANGE_POINTS: u32 = 5;
 
 /// An HTTP method a route may have (`api.md` section 1 rule 2; no `HEAD` or `OPTIONS` entries).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -143,6 +155,16 @@ impl VersionField {
     }
 }
 
+/// The error body of a route that follows another specification than the API's: the OAuth token route's is RFC 6749
+/// section 5.2's.
+#[derive(Debug, Clone, Copy)]
+pub struct OwnErrors {
+    /// Writes an error.
+    pub write: ProtocolErrors,
+    /// The body's schema.
+    pub schema: SchemaFn,
+}
+
 /// One route (`api.md` section 2). Build it with [`RouteEntry::new`] and the `const` setters, as a `static`.
 ///
 /// An internal route ([`RouteEntry::internal`]) also declares its callers' kinds and the object they may
@@ -161,8 +183,8 @@ pub struct RouteEntry {
     pub audit: Audit,
     /// Whether a repeat of the request is harmless without a key (every method but `POST`).
     pub idempotent: bool,
-    /// Request points one call costs (PL3). Carried for the limiter of row PL3, which is not this crate's: no
-    /// layer here reads it yet (see `api.md` section 1 item 10).
+    /// Request points one call costs (PL3): what the limiter of `krishiv-platform-api` takes from the caller's budget
+    /// before the handler runs, when the install limits requests.
     pub request_points: u32,
     /// The SQL statements one call may run (`api.md` section 8).
     pub sql_statements: u32,
@@ -174,6 +196,8 @@ pub struct RouteEntry {
     pub version_field: Option<VersionField>,
     /// The release that deprecated the route.
     pub deprecated_since: Option<&'static str>,
+    /// The day the deprecation was released (RFC 3339 date), the `Deprecation` header of every answer.
+    pub deprecated_on: Option<&'static str>,
     /// The date after which the route answers `410` (RFC 3339 date).
     pub sunset_at: Option<&'static str>,
     /// What the documents say of it; required of every entry on a documented listener ([`crate::openapi`]).
@@ -203,11 +227,20 @@ pub struct RouteEntry {
     pub records_own_denials: bool,
     /// The media type of a request body that is bytes and not JSON ([`RouteEntry::bytes_body`]).
     pub bytes_body: Option<&'static str>,
+    /// The request body is a form (`application/x-www-form-urlencoded`) instead of JSON: the OAuth token request of
+    /// RFC 6749 section 4.1.3. Its schema is [`Doc::request`]'s.
+    pub form_body: bool,
+    /// How the frame writes this route's errors, for a route whose specification has its own error body; `None`:
+    /// the API's envelope.
+    pub errors: Option<OwnErrors>,
+    /// The route's request deadline, in place of the frame's ([`crate::respond::FrameConfig::deadline`]), when set.
+    pub deadline: Option<Duration>,
 }
 
 impl RouteEntry {
-    /// A stable phase-0 route on the public listener with the defaults: one request point,
-    /// [`DEFAULT_SQL_STATEMENTS`], idempotent unless `POST`, no version field, not deprecated.
+    /// A stable phase-0 route on the public listener with the defaults: [`READ_POINTS`] for a `GET` and
+    /// [`CHANGE_POINTS`] for the rest, [`DEFAULT_SQL_STATEMENTS`], idempotent unless `POST`, no version field, not
+    /// deprecated.
     #[must_use]
     pub const fn new(
         method: Method,
@@ -222,12 +255,17 @@ impl RouteEntry {
             credential,
             audit,
             idempotent: !matches!(method, Method::Post),
-            request_points: 1,
+            request_points: if method.is_write() {
+                CHANGE_POINTS
+            } else {
+                READ_POINTS
+            },
             sql_statements: DEFAULT_SQL_STATEMENTS,
             phase: 0,
             stability: Stability::Stable,
             version_field: None,
             deprecated_since: None,
+            deprecated_on: None,
             sunset_at: None,
             doc: None,
             list_order: None,
@@ -240,6 +278,9 @@ impl RouteEntry {
             body_optional: false,
             records_own_denials: false,
             bytes_body: None,
+            form_body: false,
+            errors: None,
+            deadline: None,
         }
     }
 
@@ -248,6 +289,22 @@ impl RouteEntry {
     #[must_use]
     pub const fn bytes_body(mut self, media_type: &'static str) -> Self {
         self.bytes_body = Some(media_type);
+        self
+    }
+
+    /// The request body is a form instead of JSON ([`RouteEntry::form_body`]).
+    #[must_use]
+    pub const fn form_body(mut self) -> Self {
+        self.form_body = true;
+        self
+    }
+
+    /// Every error of the route, the frame's own too, is written in `errors`' body ([`RouteEntry::errors`]). As under
+    /// a protocol root, the frame drops a request's cookies: the caller is a program that another specification
+    /// describes.
+    #[must_use]
+    pub const fn errors(mut self, errors: OwnErrors) -> Self {
+        self.errors = Some(errors);
         self
     }
 
@@ -298,6 +355,13 @@ impl RouteEntry {
         entry.object = Some(object);
         entry.phase = 1;
         entry
+    }
+
+    /// Sets the route's own request deadline, in place of the frame's.
+    #[must_use]
+    pub const fn deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = Some(deadline);
+        self
     }
 
     /// Sets the largest request body, in bytes.
@@ -365,14 +429,17 @@ impl RouteEntry {
         self
     }
 
-    /// Marks the route deprecated, with its sunset date if one is set.
+    /// Marks the route deprecated in the release `since`, released on the day `on`, with its sunset date if one
+    /// is set.
     #[must_use]
     pub const fn deprecated(
         mut self,
         since: &'static str,
+        on: &'static str,
         sunset_at: Option<&'static str>,
     ) -> Self {
         self.deprecated_since = Some(since);
+        self.deprecated_on = Some(on);
         self.sunset_at = sunset_at;
         self
     }
@@ -415,9 +482,22 @@ pub enum QueryKind {
         /// The value when it is absent.
         default: u32,
     },
+    /// `true` or `false`, `false` when absent unless the description says otherwise.
+    Boolean,
 }
 
 impl QueryParam {
+    /// An optional `true` or `false`.
+    #[must_use]
+    pub const fn boolean(name: &'static str, description: &'static str) -> Self {
+        Self {
+            name,
+            description,
+            required: false,
+            kind: QueryKind::Boolean,
+        }
+    }
+
     /// A parameter a request may leave out, any string.
     #[must_use]
     pub const fn optional(name: &'static str, description: &'static str) -> Self {
@@ -779,7 +859,8 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
                 }
             }
             None => {
-                if !is_word(body) {
+                let file = verb.is_none() && i == last_index && FILE_LITERALS.contains(&body);
+                if !file && !is_word(body) {
                     rules.push(format!(
                         "`{segment}`: a literal is lower case letters, digits and hyphens"
                     ));
@@ -831,6 +912,14 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
     }
     if entry.sunset_at.is_some() && entry.deprecated_since.is_none() {
         rules.push("a sunset needs a deprecation".to_owned());
+    }
+    if entry.deprecated_since.is_some() != entry.deprecated_on.is_some() {
+        rules.push("a deprecation names its release and its day".to_owned());
+    }
+    for day in [entry.deprecated_on, entry.sunset_at].into_iter().flatten() {
+        if day.parse::<jiff::civil::Date>().is_err() {
+            rules.push(format!("`{day}` is not a date"));
+        }
     }
     if entry.idempotent == (entry.method == Method::Post) {
         rules.push("every method but `POST` is idempotent, and `POST` is not".to_owned());
@@ -1064,6 +1153,25 @@ mod tests {
     }
 
     #[test]
+    fn a_file_literal_is_the_whole_last_segment_of_a_known_name() {
+        const fn get(path: &'static str) -> RouteEntry {
+            RouteEntry::new(Method::Get, path, READ, Audit::ReadNotRecorded)
+        }
+        static ROOTS: RouteEntry = get("/api/v1/w/{ws}/trust-roots.pem");
+        static OTHER: RouteEntry = get("/api/v1/w/{ws}/other-roots.pem");
+        static INSIDE: RouteEntry = get("/api/v1/w/{ws}/trust-roots.pem/jobs");
+        assert!(problems(&ROOTS).is_empty());
+        assert_eq!(
+            problems(&OTHER),
+            ["`other-roots.pem`: a literal is lower case letters, digits and hyphens"]
+        );
+        assert_eq!(
+            problems(&INSIDE),
+            ["`trust-roots.pem`: a literal is lower case letters, digits and hyphens"]
+        );
+    }
+
+    #[test]
     fn a_list_is_a_get_whose_order_ends_in_the_id() {
         static GOOD: RouteEntry = RouteEntry::new(
             Method::Get,
@@ -1124,6 +1232,34 @@ mod tests {
         );
         let found = RouteTable::new(vec![&A, &B, &C]).err().unwrap_or_default();
         assert_eq!(found.len(), 3, "{found:?}");
+    }
+
+    #[test]
+    fn a_deprecation_names_its_release_and_day_as_dates() {
+        static NO_DAY: RouteEntry = RouteEntry {
+            deprecated_since: Some("0.1.0"),
+            ..RouteEntry::new(
+                Method::Get,
+                "/api/v1/w/{ws}/jobs",
+                Credential::Public,
+                Audit::ReadNotRecorded,
+            )
+        };
+        static BAD: RouteEntry = RouteEntry::new(
+            Method::Get,
+            "/api/v1/w/{ws}/runs",
+            Credential::Public,
+            Audit::ReadNotRecorded,
+        )
+        .deprecated("0.1.0", "2027-13-01", Some("soon"));
+        assert_eq!(
+            problems(&NO_DAY),
+            ["a deprecation names its release and its day"]
+        );
+        assert_eq!(
+            problems(&BAD),
+            ["`2027-13-01` is not a date", "`soon` is not a date"]
+        );
     }
 
     #[test]

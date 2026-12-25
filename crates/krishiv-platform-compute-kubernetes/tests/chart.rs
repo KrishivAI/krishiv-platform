@@ -11,9 +11,12 @@
 //!   and bind the service accounts of the release namespace.
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
 //!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount.
+//! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports.
+//! - the chart names its images in one place, `images`, and they are the ones the release workflow pushes.
 
 use std::path::PathBuf;
 
+use krishiv_platform_compute_kubernetes::backend::{ADMIN_PORT, CONNECT_PORT, MEMBER_LABEL};
 use krishiv_platform_compute_kubernetes::crd;
 
 fn read(rel: &str) -> Result<String, String> {
@@ -273,6 +276,122 @@ fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), Strin
         || !claim.contains("name: {{ .Release.Name }}-platformd-data")
     {
         return Err("the data volume is not platformd's claim".to_owned());
+    }
+    Ok(())
+}
+
+#[test]
+fn members_take_connections_from_platformd_only() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/networkpolicy.yaml")?;
+    let (_, spec) = text
+        .split_once("\nspec:\n")
+        .ok_or("networkpolicy.yaml has no spec")?;
+    let spec: Vec<&str> = spec
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    let install = format!(
+        r#"      {}: {{{{ include "krishiv.installId" . | quote }}}}"#,
+        crd::INSTALL_LABEL
+    );
+    let member = format!("      - {{key: {MEMBER_LABEL}, operator: Exists}}");
+    let connect = format!("        - {{protocol: TCP, port: {CONNECT_PORT}}}");
+    let admin = format!("        - {{protocol: TCP, port: {ADMIN_PORT}}}");
+    // The whole spec: one added peer, port or rule would open the members further.
+    let want = [
+        "  podSelector:",
+        "    matchLabels:",
+        &install,
+        "    matchExpressions:",
+        &member,
+        r#"  policyTypes: ["Ingress"]"#,
+        "  ingress:",
+        "    - from:",
+        "        - namespaceSelector:",
+        "            matchLabels:",
+        "              kubernetes.io/metadata.name: {{ .Release.Namespace }}",
+        "          podSelector:",
+        "            matchLabels:",
+        "              app.kubernetes.io/instance: {{ .Release.Name }}",
+        "              app.kubernetes.io/component: platformd",
+        "      ports:",
+        &connect,
+        &admin,
+    ];
+    if spec != want {
+        return Err(format!(
+            "the members' NetworkPolicy differs:\n{}",
+            spec.join("\n")
+        ));
+    }
+    if !text.contains(r#"namespace: {{ include "krishiv.computeNamespace" . }}"#) {
+        return Err("the members' NetworkPolicy is not in the compute namespace".to_owned());
+    }
+    Ok(())
+}
+
+/// Images of the chart that no release has yet. One leaves this list in the change that makes the release build it.
+const NOT_RELEASED: [&str; 1] = ["collector"];
+
+#[test]
+fn the_charts_images_are_the_releases() -> Result<(), String> {
+    let values = read("charts/krishiv/values.yaml")?;
+    let registry = values
+        .lines()
+        .find_map(|l| l.strip_prefix("  registry: "))
+        .ok_or("values.yaml has no images.registry")?;
+    let helpers = read("charts/krishiv/templates/_helpers.tpl")?;
+    let names: Vec<&str> = helpers
+        .split(r#"include "krishiv.image" (dict "root" . "name" ""#)
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"').map(|(name, _)| name))
+        .collect();
+    if names != ["platformd", "operator", "collector"] {
+        return Err(format!("the chart's images are {names:?}"));
+    }
+    let release = read(".github/workflows/release.yml")?;
+    for name in names {
+        let repo = format!("_REPO: {registry}/{name}");
+        let released = release.lines().any(|l| l.trim_end().ends_with(&repo));
+        if released == NOT_RELEASED.contains(&name) {
+            return Err(format!(
+                "release.yml has `{repo}`: {released}; keep the chart, the release and NOT_RELEASED equal"
+            ));
+        }
+    }
+    // The default tag is the chart's appVersion, and a release's tag is the workspace version (release.yml checks it).
+    // The chart's own version changes in the same commit (RELEASING.md).
+    // The chart of the custom kinds has a version only.
+    for (file, keys) in [
+        ("charts/krishiv/Chart.yaml", &["version", "appVersion"][..]),
+        ("charts/krishiv-crds/Chart.yaml", &["version"][..]),
+    ] {
+        let chart = read(file)?;
+        for key in keys {
+            let found = chart
+                .lines()
+                .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+                .ok_or_else(|| format!("{file} has no {key}"))?;
+            if found != env!("CARGO_PKG_VERSION") {
+                return Err(format!(
+                    "{file}: {key} is {found}, the workspace version is {}: they change in one commit",
+                    env!("CARGO_PKG_VERSION")
+                ));
+            }
+        }
+    }
+    // An image written out anywhere else in the chart would be a second source.
+    for file in ["platformd", "operator", "networkpolicy", "preflight"] {
+        let text = read(&format!("charts/krishiv/templates/{file}.yaml"))?;
+        if let Some(line) = text.lines().find(|l| l.contains("ghcr.io/")) {
+            return Err(format!("{file}.yaml names an image itself: {line}"));
+        }
+    }
+    let written = values.lines().filter(|l| l.contains("ghcr.io/")).count();
+    if written != 1 {
+        return Err(format!(
+            "values.yaml names a registry {written} times: only images.registry may"
+        ));
     }
     Ok(())
 }

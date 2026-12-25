@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::branches::view::BranchCommitError;
 use crate::iceberg::commit::admission::AdmissionRefusal;
 use crate::iceberg::commit::check::{CheckError, ReadError};
 use crate::iceberg::commit::hooks::HookRefusal;
@@ -75,6 +76,12 @@ pub enum IcebergError {
     /// statements exist.
     #[error("{0}")]
     PrincipalRequired(&'static str),
+    /// A row filter or a column mask applies to the caller's read of this table, and an Iceberg client would get
+    /// its files whole.
+    #[error(
+        "a row filter or a column mask applies to your reads of `{0}`, so its files are not handed out; read it through a compute"
+    )]
+    PolicyRequiresEngine(String),
     /// The admission gate refused the commit.
     #[error("{0}")]
     Admission(#[from] AdmissionRefusal),
@@ -96,6 +103,14 @@ pub enum IcebergError {
     /// A veto hook refused the commit.
     #[error("{0}")]
     Hook(#[from] HookRefusal),
+    /// A commit sets or removes a ref under the prefix the platform keeps for its branches.
+    #[error(
+        "the ref name `{0}` is kept for the platform's branches: use another name, or discard the branch"
+    )]
+    BranchRefReserved(String),
+    /// A commit through a branch that the branch cannot take.
+    #[error("{0}")]
+    Branch(#[from] BranchCommitError),
     /// The commit did not finish within its deadline: it did not happen, and the client may retry.
     #[error("the commit did not finish in time; retry it")]
     CommitDeadline,
@@ -127,6 +142,16 @@ impl From<CheckError> for IcebergError {
 }
 
 impl IcebergError {
+    /// Whether a commit was refused because the table had changed since its writer read it. An object store that did not
+    /// answer is none, though a client is told to try again in the same way.
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        matches!(
+            self,
+            Self::CommitFailed(_) | Self::Branch(BranchCommitError::Stale { .. })
+        )
+    }
+
     /// The HTTP status.
     #[must_use]
     pub fn status(&self) -> u16 {
@@ -147,11 +172,17 @@ impl IcebergError {
             | Self::BadRequest(_)
             | Self::PathOutsideTable(_)
             | Self::ManagedLocation(_)
+            | Self::BranchRefReserved(_)
             | Self::RegisterNotAllowed => 400,
             Self::UpdatedAndRemoved(_) => 422,
+            Self::Branch(BranchCommitError::Stale { .. }) => 409,
+            Self::Branch(_) => 400,
             Self::NotOffered(_) => 501,
             Self::NotAuthorized => 401,
-            Self::ReadOnlyCatalog | Self::Forbidden(_) | Self::PrincipalRequired(_) => 403,
+            Self::ReadOnlyCatalog
+            | Self::Forbidden(_)
+            | Self::PrincipalRequired(_)
+            | Self::PolicyRequiresEngine(_) => 403,
             Self::Admission(e) => e.status(),
             Self::Hook(e) => e.status(),
             Self::Store(_) | Self::Transaction(_) => 500,
@@ -178,13 +209,20 @@ impl IcebergError {
             | Self::BadRequest(_)
             | Self::PathOutsideTable(_)
             | Self::ManagedLocation(_)
-            | Self::RegisterNotAllowed => "BadRequestException",
+            | Self::RegisterNotAllowed
+            | Self::BranchRefReserved(_)
+            | Self::Hook(
+                HookRefusal::SnapshotPinnedByBranch { .. } | HookRefusal::BranchBaseNotRead { .. },
+            ) => "BadRequestException",
+            Self::Branch(BranchCommitError::Stale { .. }) => "CommitFailedException",
+            Self::Branch(_) => "BadRequestException",
             Self::NotOffered(_) => "UnsupportedOperationException",
             Self::UpdatedAndRemoved(_) => "UnprocessableEntityException",
             Self::NotAuthorized => "NotAuthorizedException",
             Self::ReadOnlyCatalog
             | Self::Forbidden(_)
             | Self::PrincipalRequired(_)
+            | Self::PolicyRequiresEngine(_)
             | Self::Hook(_) => "ForbiddenException",
             Self::Store(_) | Self::Transaction(_) => "ServiceFailureException",
         }
@@ -201,8 +239,16 @@ impl IcebergError {
             Self::BadName(e) => e.error_class(),
             Self::Admission(e) => Some(e.error_class()),
             Self::Hook(e) => Some(e.error_class()),
+            Self::BranchRefReserved(_) => Some("KRISHIV_BRANCH_REF_RESERVED"),
+            Self::Branch(
+                BranchCommitError::TableChange(_) | BranchCommitError::ForeignStatistics { .. },
+            ) => Some("KRISHIV_BRANCH_TABLE_CHANGE"),
+            Self::Branch(BranchCommitError::OtherRef(_) | BranchCommitError::MainRef(_)) => {
+                Some("KRISHIV_BRANCH_OTHER_REF")
+            }
             Self::CommitDeadline => Some("KRISHIV_COMMIT_DEADLINE"),
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
+            Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
             _ => None,
         }
     }
@@ -232,6 +278,17 @@ impl IcebergError {
             Self::Hook(HookRefusal::ExpiryBelowFloor { snapshot_id, .. }) => {
                 BTreeMap::from([("snapshot_id".to_owned(), snapshot_id.to_string())])
             }
+            Self::Hook(HookRefusal::SnapshotPinnedByBranch {
+                snapshot_id,
+                branch,
+            }) => BTreeMap::from([
+                ("snapshot_id".to_owned(), snapshot_id.to_string()),
+                ("branch".to_owned(), branch.clone()),
+            ]),
+            Self::Hook(HookRefusal::BranchBaseNotRead { branch }) => {
+                BTreeMap::from([("branch".to_owned(), branch.clone())])
+            }
+            Self::BranchRefReserved(name) => BTreeMap::from([("ref".to_owned(), name.clone())]),
             _ => BTreeMap::new(),
         }
     }
@@ -348,9 +405,28 @@ mod tests {
                 501,
                 "UnsupportedOperationException",
             ),
+            (
+                BranchCommitError::TableChange("add-schema").into(),
+                400,
+                "BadRequestException",
+            ),
+            (
+                BranchCommitError::Stale {
+                    expected: None,
+                    found: Some(1),
+                }
+                .into(),
+                409,
+                "CommitFailedException",
+            ),
             (IcebergError::NotAuthorized, 401, "NotAuthorizedException"),
             (
                 IcebergError::Forbidden("no".into()),
+                403,
+                "ForbiddenException",
+            ),
+            (
+                IcebergError::PolicyRequiresEngine("s.t".into()),
                 403,
                 "ForbiddenException",
             ),
@@ -430,6 +506,29 @@ mod tests {
         let error = IcebergError::from(HookRefusal::SyncTargetOwned);
         assert_eq!(error.error_class(), Some("KRISHIV_SYNC_TARGET_OWNED"));
         assert!(error.details().is_empty());
+    }
+
+    #[test]
+    fn only_a_changed_table_is_a_conflict() {
+        let stale = BranchCommitError::Stale {
+            expected: Some(1),
+            found: Some(2),
+        };
+        for e in [
+            IcebergError::CommitFailed(CommitFailed("x".into())),
+            IcebergError::Branch(stale),
+        ] {
+            assert!(e.is_conflict(), "{e:?}");
+        }
+        // Each asks the client to try again as a conflict does, but no other commit came first.
+        for e in [
+            IcebergError::ObjectStore("read: no route".into()),
+            IcebergError::CommitDeadline,
+            IcebergError::from(AdmissionRefusal::TableReconciling),
+        ] {
+            assert_eq!(e.status(), 409, "{e:?}");
+            assert!(!e.is_conflict(), "{e:?}");
+        }
     }
 
     #[test]

@@ -50,6 +50,9 @@ pub trait TrashRights: Send + Sync {
     /// above.
     fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool;
 
+    /// The caller may create a workspace branch: `CREATE BRANCH` on the workspace (its admins have it).
+    fn may_branch(&self) -> bool;
+
     /// The caller has `need` on the last step of `path`; `foreign` says the path's catalog is a foreign one. A
     /// securable of a kind no grant can name is there for who has `MANAGE` on what it lies in.
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool;
@@ -87,6 +90,17 @@ pub trait TrashGate: Send + Sync {
         workspace: Uuid,
         ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<BTreeMap<Uuid, i64>, StoreError>>;
+
+    /// The row filters and column masks that apply to the caller's read of the last step of `path`; none when the
+    /// caller reads it as it is. `foreign` is as in [`TrashRights::may`].
+    fn policed<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+        path: &'a [Step],
+        foreign: bool,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StoreError>>;
 
     /// The display names of the principals `ids`; one that is no longer in the organization is left out.
     fn names<'a>(

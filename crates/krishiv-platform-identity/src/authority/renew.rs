@@ -46,11 +46,12 @@ pub const LOCK_WAIT: Duration = Duration::from_secs(30);
 const LOCK_PAUSE: Duration = Duration::from_millis(50);
 
 /// Holds the directory's lock until dropped.
-struct DirLock(fs::File);
+#[derive(Debug)]
+pub(crate) struct DirLock(fs::File);
 
 impl DirLock {
     /// Takes the lock of `dir` (made `0600` when it is not there), waiting at most `wait` for a holder.
-    fn take(dir: &Path, wait: Duration) -> Result<Self, AuthorityError> {
+    pub(crate) fn take(dir: &Path, wait: Duration) -> Result<Self, AuthorityError> {
         let path = dir.join(LOCK_FILE);
         let failed = |source| AuthorityError::Io {
             path: path.clone(),
@@ -295,7 +296,7 @@ mod tests {
         let root = old.root_sha256()?;
         assert!(made);
         // A member started before the renewal keeps its anchor and its server leaf.
-        let anchor = old.member_trust("statements")?.program_ca_pem;
+        let anchor = old.program_ca_pem().to_owned();
         let near = start + ISSUER_LIFE - 10 * DAY;
         let member_leaf = old.issue_member_server("m0", near)?;
         let before_leaf = old.issue_program("statements", near)?;
@@ -331,11 +332,7 @@ mod tests {
             member_takes(&anchor, &before_leaf, near)?,
             "old anchor, old leaf"
         );
-        assert!(member_takes(
-            &renewed.member_trust("statements")?.program_ca_pem,
-            &before_leaf,
-            near
-        )?);
+        assert!(member_takes(renewed.program_ca_pem(), &before_leaf, near)?);
         assert!(platformd_takes(old.root_pem(), &member_leaf, "m0", near)?);
         let new_member = renewed.issue_member_server("m0", after_old_end)?;
         assert!(platformd_takes(
@@ -566,7 +563,7 @@ mod tests {
     fn a_held_program_certificate_takes_the_renewed_authority() -> Res {
         let start = SystemTime::now();
         let old = Arc::new(Authority::create(INSTALL, start)?);
-        let anchor = old.member_trust("statements")?.program_ca_pem;
+        let anchor = old.program_ca_pem().to_owned();
         let near = start + ISSUER_LIFE - DAY;
         let held = ProgramCertificate::new(Arc::clone(&old), "statements", near)?;
         let renewed = Arc::new(old.recertified(near)?);

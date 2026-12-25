@@ -3,8 +3,9 @@
 <!-- Compute detail, `/w/{ws}/computes/{compute}` (wireframe compute.html):
      header with state, size, price (cloud) and engine; Connect (PySpark, JDBC, Flight SQL, MCP snippets, no
      password); tabs Overview, Sessions (polled every 10 s while visible: no `session.changed` in phase 1),
-     Workload (the engine's resource groups, polled the same way), Advisor (partition advice, read on open and on
-     request), Events and Settings. An engine too old for a view says which version adds it (capabilities).
+     Workload (the engine's resource groups, polled the same way), Events and Settings. A part whose routes the
+     server does not answer yet is not shown (`served.ts`). An engine too old for a view says which version adds it
+     (capabilities).
      Metrics is not designed yet; Logs is absent
      until the engine side is checked; Grants comes with the Share dialog (UI-F). -->
 <script lang="ts">
@@ -15,7 +16,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { api, ApiError, ifMatch } from "#lib/api/client.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import {
@@ -43,6 +44,7 @@
     computeSessionsQuery,
     computeSizesQuery,
   } from "#lib/computes/queries.ts";
+  import { SERVED } from "#lib/computes/served.ts";
   import { clients, needsRoots, ROOTS_FILE, snippet, type Client } from "#lib/computes/snippets.ts";
   import * as shared from "#lib/i18n/gen/compute.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
@@ -55,9 +57,9 @@
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
-  // These tabs' code is loaded when one is opened: the page stays inside its size budget (U5).
+  // This tab's code is loaded when it is opened: the page stays inside its size budget (U5).
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
-  const advisorPanel = () => import("#lib/computes/AdvisorPanel.svelte");
 
   type Tab = DetailTab;
 
@@ -65,8 +67,11 @@
   const name = $derived(page.params.compute ?? "");
   const compute = createQuery(() => computeQuery(ws, name));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const workspaceId = createQuery(() => workspaceIdQuery(ws));
-  const caps = createQuery(() => ({ ...computeCapabilitiesQuery(ws, name), enabled: compute.isSuccess }));
+  const workspaceId = createQuery(() => ({ ...workspaceIdQuery(ws), enabled: SERVED.roots }));
+  const caps = createQuery(() => ({
+    ...computeCapabilitiesQuery(ws, name),
+    enabled: compute.isSuccess && (SERVED.sessions || SERVED.workload),
+  }));
   const client = useQueryClient();
   const c = $derived(compute.data);
   const missing = $derived(compute.error instanceof ApiError && compute.error.status === 404);
@@ -74,8 +79,8 @@
   $effect(() => getLive()?.watch(["compute.state"]));
 
   const fromUrl = page.url.searchParams.get("tab");
-  // Advisor needs MANAGE and a registered compute has no Workload or Advisor: a tab the person cannot see
-  // falls back to Overview, also when it came from the address.
+  // A tab that is not there (a part that is not served, the Workload of a registered compute) falls back to
+  // Overview, also when it came from the address.
   const TABS = $derived(detailTabs(c));
   let chosen = $state<Tab>(DETAIL_TABS.includes(fromUrl as Tab) ? (fromUrl as Tab) : "overview");
   const tab = $derived<Tab>(c === undefined || TABS.includes(chosen) ? chosen : "overview");
@@ -107,19 +112,21 @@
         ? m.tabSessions()
         : t === "workload"
           ? m.tabWorkload()
-          : t === "advisor"
-            ? m.tabAdvisor()
-            : t === "events"
-              ? m.tabEvents()
-              : m.tabSettings();
+          : t === "events"
+            ? m.tabEvents()
+            : m.tabSettings();
 
   // The page is visible: the sessions poll stops in a hidden tab (refetchIntervalInBackground: false).
-  // Sessions, workload and advice are read only while a member takes sessions.
+  // Sessions and workload are read only while a member takes sessions.
   const running = $derived(c !== undefined && takesSessions(c.state));
   const registered = $derived(c?.backend === "registered");
   const sessionsView = $derived(caps.data?.views.sessions);
   const sessionsOn = $derived(
-    running && !registered && (sessionsView?.available ?? true) && (tab === "overview" || tab === "sessions"),
+    SERVED.sessions &&
+      running &&
+      !registered &&
+      (sessionsView?.available ?? true) &&
+      (tab === "overview" || tab === "sessions"),
   );
   const sessions = createQuery(() => computeSessionsQuery(ws, name, compute.isSuccess && sessionsOn));
   const events = createQuery(() => computeEventsQuery(ws, name, compute.isSuccess && tab === "events"));
@@ -274,6 +281,11 @@
         {:else if action === "stop"}
           <button class="k-btn" disabled={lifecycle.isPending} onclick={() => (stopOpen = true)}>{m.stop()}</button>
         {/if}
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`compute/${c.id}`} name={c.name} />
+          {/snippet}
+        </Lazy>
       </div>
     </div>
     {#if c.start_refusal && (c.state === "stopped" || c.state === "failed")}
@@ -332,13 +344,13 @@
                   <dt>{m.queries()}</dt>
                   <dd>{m.queriesValue({ running: c.running_queries, queued: c.queued_queries ?? 0 })}</dd>
                 {/if}
-                <dt>{m.stopsWhenIdle()}</dt>
+                <dt>{shared.stopsWhenIdle()}</dt>
                 <dd>
                   {c.idle_timeout == null
-                    ? m.idleNeverLong()
+                    ? shared.idleNeverLong()
                     : c.state === "running" && c.idle_stop_at
                       ? idleCell(c, now)
-                      : m.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
+                      : shared.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
                 </dd>
                 <dt>{m.backend()}</dt>
                 <dd>
@@ -373,16 +385,18 @@
                 {#if available.length > 0 && needsRoots(c.endpoints)}
                   <!-- computes section 10 "TLS in both forms": the install's roots, scoped to the one connection. -->
                   <div class="row">
-                    <p class="muted">{m.rootsNote({ file: ROOTS_FILE })}</p>
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie), not a console route -->
-                    <a
-                      class="k-btn k-btn--sm"
-                      href={workspaceId.data && `/api/v1/w/${encodeURIComponent(workspaceId.data)}/trust-roots.pem`}
-                      download={ROOTS_FILE}
-                    >
-                      {m.rootsDownload()}
-                    </a>
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    <p class="muted">{m.rootsNote({ file: ROOTS_FILE })}{SERVED.roots ? "" : ` ${m.rootsAsk()}`}</p>
+                    {#if SERVED.roots}
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie), not a console route -->
+                      <a
+                        class="k-btn k-btn--sm"
+                        href={workspaceId.data && `/api/v1/w/${encodeURIComponent(workspaceId.data)}/trust-roots.pem`}
+                        download={ROOTS_FILE}
+                      >
+                        {m.rootsDownload()}
+                      </a>
+                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {/if}
                   </div>
                 {:else if available.length > 0 && c.endpoints.tls_root === "admin"}
                   <p class="muted">{m.rootsAdmin()}</p>
@@ -422,7 +436,7 @@
         </div>
       {/if}
 
-      {#if tab === "overview" || tab === "sessions"}
+      {#if SERVED.sessions && (tab === "overview" || tab === "sessions")}
         <section class="k-panel k-panel--flush" aria-labelledby="sessions-h">
           <div class="k-panel-head">
             <h2 id="sessions-h">{m.sessionsLabel()}</h2>
@@ -503,14 +517,6 @@
         </Lazy>
       {/if}
 
-      {#if tab === "advisor"}
-        <Lazy load={advisorPanel}>
-          {#snippet children(AdvisorPanel)}
-            <AdvisorPanel {ws} compute={name} computeState={c.state} view={caps.data?.views.advisor} />
-          {/snippet}
-        </Lazy>
-      {/if}
-
       {#if tab === "events"}
         <section class="k-panel k-panel--flush" aria-labelledby="events-h">
           <div class="k-panel-head"><h2 id="events-h">{m.eventsLabel()}</h2></div>
@@ -547,7 +553,7 @@
             <dl class="kv">
               <dt>{m.size()}</dt>
               <dd>{sizeLine(c.size, sizes.data?.items, locale())}</dd>
-              <dt>{m.stopsWhenIdle()}</dt>
+              <dt>{shared.stopsWhenIdle()}</dt>
               <dd>
                 {c.idle_timeout == null ? shared.idleNever() : minutesText(Math.round(c.idle_timeout / 60), true)}
               </dd>

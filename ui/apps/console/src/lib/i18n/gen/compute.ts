@@ -6,14 +6,6 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("compute", { "en-XA": () => import("./compute.en-XA.json") });
 
-export const stateRunning = (): string => msg("compute", "stateRunning", "Running");
-export const stateStarting = (): string => msg("compute", "stateStarting", "Starting");
-export const stateQueued = (): string => msg("compute", "stateQueued", "Queued");
-export const stateUpgrading = (): string => msg("compute", "stateUpgrading", "Upgrading");
-export const stateStopping = (): string => msg("compute", "stateStopping", "Stopping");
-export const stateFailedRestarting = (): string => msg("compute", "stateFailedRestarting", "Failed, restarting");
-export const stateFailed = (): string => msg("compute", "stateFailed", "Failed");
-export const stateStopped = (): string => msg("compute", "stateStopped", "Stopped");
 export const refusalPlan = (): string => msg("compute", "refusalPlan", "Your plan does not allow this compute to start.");
 export const refusalSpendingCap = (): string => msg("compute", "refusalSpendingCap", "The organization reached its spending cap.");
 export const refusalQuota = (): string => msg("compute", "refusalQuota", "The install's compute budget is used up.");
@@ -21,7 +13,6 @@ export const refusalCrashLoop = (): string => msg("compute", "refusalCrashLoop",
 export const refusalCertificateUnavailable = (): string => msg("compute", "refusalCertificateUnavailable", "Its certificate is not available yet.");
 export const refusalStoppedByUser = (): string => msg("compute", "refusalStoppedByUser", "Someone stopped it. It starts again only with Start.");
 export const sizeLine = (values: { size: string | number; cpu: string | number; memory: string | number }): string => msg("compute", "sizeLine", "{size}, {cpu} vCPU, {memory}", values);
-export const credits = (values: { count: number }): string => plural("compute", "credits", {"one":"{count} credit","other":"{count} credits"} as { other: string }, values);
 export const idleAfter = (values: { duration: string | number }): string => msg("compute", "idleAfter", "after {duration}", values);
 export const idleIn = (values: { duration: string | number }): string => msg("compute", "idleIn", "in {duration}", values);
 export const idleNever = (): string => msg("compute", "idleNever", "Never");
@@ -29,12 +20,9 @@ export const minutes = (values: { count: number }): string => plural("compute", 
 export const hours = (values: { count: number }): string => plural("compute", "hours", {"one":"{count} hour","other":"{count} hours"} as { other: string }, values);
 export const durationHm = (values: { h: string | number; min: string | number }): string => msg("compute", "durationHm", "{h} h {min} min", values);
 export const minutesLong = (values: { count: number }): string => plural("compute", "minutesLong", {"one":"{count} minute","other":"{count} minutes"} as { other: string }, values);
-export const pickerLabel = (values: { name: string | number; meta: string | number }): string => msg("compute", "pickerLabel", "{name} {meta}. Change compute", values);
-export const pickerHeading = (): string => msg("compute", "pickerHeading", "Computes you may use");
-export const pickerPrice = (values: { price: string | number }): string => msg("compute", "pickerPrice", "{price} an hour", values);
-export const pickerManage = (): string => msg("compute", "pickerManage", "Manage computes");
-export const pickerMeta = (values: { size: string | number; state: string | number }): string => msg("compute", "pickerMeta", "{size}, {state}", values);
-export const stateUnreachable = (): string => msg("compute", "stateUnreachable", "Unreachable");
+export const stopsWhenIdle = (): string => msg("compute", "stopsWhenIdle", "Stops when idle");
+export const idleAfterLong = (values: { duration: string | number }): string => msg("compute", "idleAfterLong", "after {duration} without a query", values);
+export const idleNeverLong = (): string => msg("compute", "idleNeverLong", "Never: it runs, and costs, until someone stops it");
 export const healthNotChecked = (): string => msg("compute", "healthNotChecked", "not checked yet");
 export const healthDns = (): string => msg("compute", "healthDns", "its name does not resolve");
 export const healthConnectionRefused = (): string => msg("compute", "healthConnectionRefused", "connection refused");

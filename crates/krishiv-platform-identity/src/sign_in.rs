@@ -296,14 +296,7 @@ pub(crate) async fn password_allowed(
 /// # Errors
 /// A database refusal.
 pub(crate) async fn methods(conn: &mut PgConnection, org_id: Uuid) -> Result<String, sqlx::Error> {
-    let methods: Option<String> = sqlx::query_scalar(concat!(
-        "SELECT ",
-        crate::common::org_setting_text!("sign_in.methods")
-    ))
-    .bind(org_id)
-    .fetch_one(&mut *conn)
-    .await?;
-    Ok(methods.unwrap_or_else(|| PASSWORD_METHOD.to_owned()))
+    krishiv_platform_store::ways_in::methods(conn, org_id).await
 }
 
 fn failed(tx: TenantTx, principal_id: Option<Uuid>, failure: Failure) -> Attempt {

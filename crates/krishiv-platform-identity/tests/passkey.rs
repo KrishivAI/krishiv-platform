@@ -842,10 +842,12 @@ async fn passkey_only_refuses_a_credential_that_is_not_discoverable() -> TestRes
     );
     key.extensions = json!({ "credProps": { "rk": true } });
     register(&db, &enrol, &mut key).await??;
+    Ok(())
+}
 
-    // Under the default methods a key that is not discoverable is still a second step.
-    // One database at a time: a test that alters the roles may be waiting for this one to end.
-    drop(db);
+#[tokio::test]
+async fn the_default_methods_take_a_credential_that_is_not_discoverable() -> TestResult {
+    // Such a key is still a second step.
     let db = TestDb::new().await?;
     let (_, _, enrol) = enrolling(&db).await?;
     let mut key = Authenticator::new(1)?;
@@ -1062,6 +1064,34 @@ async fn two_registrations_at_once_answer_one_set_of_codes() -> TestResult {
         10,
         "one set of codes"
     );
+    Ok(())
+}
+
+/// A session ended between the request's check and the finish (a new code, a reset) registers nothing.
+#[tokio::test]
+async fn a_session_that_ended_registers_no_passkey() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, asha, enrol) = enrolling(&db).await?;
+    let full = Live {
+        stage: Stage::Full,
+        ..enrol.clone()
+    };
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2")
+        .bind(org)
+        .bind(asha)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for (seed, caller) in [(1, &enrol), (2, &full)] {
+        let refused = register(&db, caller, &mut Authenticator::new(seed)?).await?;
+        assert!(
+            matches!(refused, Err(PasskeyError::SessionEnded)),
+            "{refused:?}"
+        );
+    }
+    let kept = "SELECT count(*) FROM credentials WHERE kind IN ('passkey', 'recovery')";
+    assert_eq!(scalar(&db, org, kept).await?, 0);
     Ok(())
 }
 

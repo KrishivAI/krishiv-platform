@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+
+//! The catalog's objects, the trash, a volume's files, the samples and the context items.
+
+use std::error::Error;
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_catalog::Level;
+use krishiv_platform_catalog::trash::STOP_OBJECTS;
+use krishiv_platform_store::TenantTx;
+use platformd::trash::trash;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::{Area, Run, TestResult, World, leaves_its_records, stale, text, to, with};
+
+pub(crate) const AREA: Area = Area {
+    name: "catalog",
+    operations: &OPERATIONS,
+    without_allowed: &[],
+    without_failed: &WITHOUT_FAILED,
+    elsewhere: &[&FILES, &CATALOG],
+};
+
+#[test]
+fn each_operation_leaves_its_records() -> TestResult {
+    leaves_its_records(&AREA, async |run| {
+        context(run).await?;
+        objects(run).await
+    })
+}
+
+/// The served operations of the area that record and need a caller, by name.
+const OPERATIONS: [&str; 31] = [
+    "abort_file_upload",
+    "complete_file_upload",
+    "create_branch",
+    "create_catalog",
+    "create_context_item",
+    "create_schema",
+    "delete_context_item",
+    "delete_file",
+    "discard_branch",
+    "drop_catalog",
+    "drop_object",
+    "drop_schema",
+    "get_volume_credentials",
+    "install_samples",
+    "move_file",
+    "mute_table_stats",
+    "patch_catalog",
+    "patch_object",
+    "patch_schema",
+    "purge_catalog",
+    "purge_object",
+    "purge_schema",
+    "read_file",
+    "rename_object",
+    "restore_file",
+    "start_file_upload",
+    "undrop_catalog",
+    "undrop_object",
+    "undrop_schema",
+    "unmute_table_stats",
+    "update_context_item",
+];
+
+/// No failing call here, and why.
+const WITHOUT_FAILED: [&str; 1] = [
+    // Fails above the purge safety stop, which one object reaches only beside running purges (`platformd`'s
+    // `trash_routes` tests hold the `failed` record of a purge); else only an error of ours.
+    "purge_object",
+];
+
+/// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
+/// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
+/// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
+/// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
+const CATALOG: [&str; 12] = [
+    "create_branch",
+    "create_catalog",
+    "create_schema",
+    "discard_branch",
+    "drop_catalog",
+    "drop_object",
+    "drop_schema",
+    "mute_table_stats",
+    "patch_catalog",
+    "patch_schema",
+    "rename_object",
+    "unmute_table_stats",
+];
+
+/// The operations on a volume's files, which have no call here: a folder install takes no upload, so there is no file
+/// to call them on, and gives no storage keys (`volume_files::keys` holds a key's records). The catalog crate's route tests hold the records of their allowed and failed calls.
+const FILES: [&str; 8] = [
+    "abort_file_upload",
+    "complete_file_upload",
+    "delete_file",
+    "get_volume_credentials",
+    "move_file",
+    "read_file",
+    "restore_file",
+    "start_file_upload",
+];
+
+/// The samples, and what the workspace wrote about its tables.
+async fn context(run: &mut Run<'_>) -> TestResult {
+    let mut admin = run.w.db.connect_admin().await?;
+    // Another catalog has the name of the samples'.
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'samples', 'samples', 'managed', $3, $3)",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(run.w.person)
+    .execute(&mut admin)
+    .await?;
+    run.fails("install_samples", to("")).await?;
+    sqlx::query("DELETE FROM catalogs WHERE name_key = 'samples'")
+        .execute(&mut admin)
+        .await?;
+    run.made("install_samples", to("")).await?;
+
+    // What the workspace wrote about its tables: a second item of the name is refused, and so is a change from an
+    // old version.
+    let term = |definition: &str| {
+        json!({
+            "name": "Churn", "source": "the data team", "published": true,
+            "document": {"kind": "term", "definition": definition},
+        })
+    };
+    let item = run
+        .made("create_context_item", with("", term("Customers who left.")))
+        .await?;
+    let item = text(&item, "id")?;
+    run.fails("create_context_item", with("", term("Another meaning.")))
+        .await?;
+    run.made("update_context_item", with(&item, term("Who left.")))
+        .await?;
+    run.fails("update_context_item", stale(&item, term("Who stayed.")))
+        .await?;
+    run.fails("delete_context_item", stale(&item, Value::Null))
+        .await?;
+    run.made("delete_context_item", to(&item)).await?;
+    Ok(())
+}
+
+/// The catalog's comment change, and the trash's undrops and purges.
+async fn objects(run: &mut Run<'_>) -> TestResult {
+    let lake = Lake::new(run.w).await?;
+    run.made("patch_object", with(&lake.notes, json!({"comment": "raw"})))
+        .await?;
+    run.fails("patch_object", stale(&lake.notes, json!({"comment": "x"})))
+        .await?;
+    for (operation, [back, twin]) in [
+        ("undrop_catalog", &lake.catalogs),
+        ("undrop_schema", &lake.schemas),
+        ("undrop_object", &lake.views),
+    ] {
+        run.made(operation, with(back, json!({}))).await?;
+        // A live one has its name.
+        run.fails(operation, with(twin, json!({}))).await?;
+    }
+    for (operation, [gone, big]) in [
+        ("purge_catalog", &lake.purged_catalogs),
+        ("purge_schema", &lake.purged_schemas),
+    ] {
+        run.made(operation, to(gone)).await?;
+        // Above the purge safety stop.
+        run.fails(operation, to(big)).await?;
+    }
+    run.made("purge_object", to(&lake.gone)).await?;
+    Ok(())
+}
+
+/// Catalog rows of the first workspace for the catalog's calls, made in SQL and dropped through the trash. Each pair
+/// is one the call takes and one it refuses after the access check: a twin's name is taken by a live row, and a big
+/// one holds more tables than the purge safety stop.
+struct Lake {
+    /// A live view.
+    notes: String,
+    /// Dropped catalogs, schemas and views: one to undrop and a twin.
+    catalogs: [String; 2],
+    schemas: [String; 2],
+    views: [String; 2],
+    /// Dropped catalogs and schemas: an empty one and a big one.
+    purged_catalogs: [String; 2],
+    purged_schemas: [String; 2],
+    /// A dropped view to purge.
+    gone: String,
+}
+
+impl Lake {
+    async fn new(w: &World) -> Result<Self, Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let mut lake = Rows { tx: &mut tx, w };
+        let main = lake.catalog("lake").await?;
+        let sales = lake.schema(main, "sales").await?;
+        let notes = lake.object(sales, "notes").await?;
+        let mut catalogs = Vec::new();
+        for name in ["c_back", "c_twin", "c_gone", "c_big"] {
+            let id = lake.catalog(name).await?;
+            if name == "c_big" {
+                let big = lake.schema(id, "big").await?;
+                lake.tables(big).await?;
+            }
+            lake.drop(Level::Catalog, id).await?;
+            catalogs.push(id);
+        }
+        let mut schemas = Vec::new();
+        for name in ["s_back", "s_twin", "s_gone", "s_big"] {
+            let id = lake.schema(main, name).await?;
+            if name == "s_big" {
+                lake.tables(id).await?;
+            }
+            lake.drop(Level::Schema, id).await?;
+            schemas.push(id);
+        }
+        let mut views = Vec::new();
+        for name in ["v_back", "v_twin", "v_gone"] {
+            let id = lake.object(sales, name).await?;
+            lake.drop(Level::Object, id).await?;
+            views.push(id);
+        }
+        // The twins' names, live again.
+        lake.catalog("c_twin").await?;
+        lake.schema(main, "s_twin").await?;
+        lake.object(sales, "v_twin").await?;
+        tx.commit().await?;
+        let text = |ids: &[Uuid]| -> [String; 2] { [ids[0].to_string(), ids[1].to_string()] };
+        Ok(Self {
+            notes: notes.to_string(),
+            catalogs: text(&catalogs[..2]),
+            schemas: text(&schemas[..2]),
+            views: text(&views[..2]),
+            purged_catalogs: text(&catalogs[2..]),
+            purged_schemas: text(&schemas[2..]),
+            gone: views[2].to_string(),
+        })
+    }
+}
+
+/// Makes and drops catalog rows in one transaction.
+struct Rows<'a> {
+    tx: &'a mut TenantTx,
+    w: &'a World,
+}
+
+impl Rows<'_> {
+    async fn catalog(&mut self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $3, 'managed', $4, $4) RETURNING id",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(name)
+        .bind(self.w.person)
+        .fetch_one(&mut **self.tx)
+        .await?)
+    }
+
+    async fn schema(&mut self, catalog: Uuid, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $4, $5, $5) RETURNING id",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(catalog)
+        .bind(name)
+        .bind(self.w.person)
+        .fetch_one(&mut **self.tx)
+        .await?)
+    }
+
+    /// A view.
+    async fn object(&mut self, schema: Uuid, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        Ok(sqlx::query_scalar(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'view', 'relation', $4, $4, $5, $5) RETURNING id",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(schema)
+        .bind(name)
+        .bind(self.w.person)
+        .fetch_one(&mut **self.tx)
+        .await?)
+    }
+
+    /// One table more than the purge safety stop.
+    async fn tables(&mut self, schema: Uuid) -> Result<(), Box<dyn Error>> {
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             SELECT $1, $2, gen_random_uuid(), $3, 'table', 'relation', 't' || n, 't' || n, $4, $4 \
+             FROM generate_series(1, $5::bigint + 1) n",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(schema)
+        .bind(self.w.person)
+        .bind(STOP_OBJECTS)
+        .execute(&mut **self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Drops `id` with what lies in it.
+    async fn drop(&mut self, level: Level, id: Uuid) -> Result<(), Box<dyn Error>> {
+        let (by, now, period) = (
+            self.w.person,
+            Timestamp::now(),
+            SignedDuration::from_hours(168),
+        );
+        let trash = trash();
+        match level {
+            Level::Catalog => trash.drop_catalog(self.tx, id, true, by, now, period).await,
+            Level::Schema => trash.drop_schema(self.tx, id, true, by, now, period).await,
+            Level::Object => trash.drop_object(self.tx, id, by, now, period).await,
+        }?;
+        Ok(())
+    }
+}

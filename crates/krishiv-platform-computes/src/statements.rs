@@ -8,8 +8,8 @@
 //! id, commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member
 //! ([`submitting`]) and only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's
 //! end makes it final ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A
-//! repeat with the same key and request answers the stored row; it may submit again with the same ids only while
-//! [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
+//! repeat with the same key and request answers the stored row; one that only reads may submit again with the same ids
+//! while [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
 //! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of
 //! it.
 //!
@@ -25,14 +25,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_engine_client::SessionMode;
+use krishiv_platform_engine_client::load::LoadStep;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::ParseError;
+use crate::admission::Admission;
 use crate::claims::{ComputeKey, opt_time, time};
-use crate::start::{AskError, Asked, AskedStart, Outside, ask_start, gate_unlocked};
+use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
+use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_unlocked};
+use crate::start_queue::{self, EndedAs};
 use crate::statement_history::{Ends, record_ends};
 
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
@@ -56,6 +61,14 @@ pub const MEMBER_LOST: &str = "KRISHIV_STATEMENT_MEMBER_LOST";
 pub const EXPIRED: &str = "KRISHIV_STATEMENT_EXPIRED";
 /// A row over the console's 64 MiB: `422`, and the statement `failed` with it.
 pub const ROW_TOO_LARGE: &str = "KRISHIV_STATEMENT_ROW_TOO_LARGE";
+/// The class of a statement still open at [`STATEMENT_TIME_LIMIT`]: the housekeeping ends its row so, then cancels
+/// it in the engine. (The name is proposed; it is settled with the statement API's owner.)
+pub const TIME_LIMIT: &str = "KRISHIV_STATEMENT_TIME_LIMIT";
+
+/// How long a statement may stay open (`pending` or `running`), from its submission or, never submitted, its
+/// creation: queue time counts. The token route and the catalog's acting check read a row older than this as
+/// closed already, so a statement token never outlives its statement's limit.
+pub const STATEMENT_TIME_LIMIT: SignedDuration = SignedDuration::from_hours(23);
 
 /// Final rows a housekeeping step removes at most.
 const BATCH: i64 = 100;
@@ -72,6 +85,11 @@ pub const REATTACH_CALL: Duration = Duration::from_secs(5);
 /// step (it is not ended). Half the lease, so a step's calls never outlast it; the first call always has
 /// [`REATTACH_CALL`] whole, so every step makes progress.
 pub const REATTACH_BUDGET: Duration = Duration::from_secs(15);
+
+/// How long after its insert a `run_query` row still open is ended by the housekeeping and stopped on its member:
+/// far past the tool's longest answer, so only a process that ended left it. Nobody reads such a row again, so it
+/// is never reattached.
+pub const MCP_LIFE: SignedDuration = SignedDuration::from_mins(2);
 
 /// How long after a `running` or `succeeded` row's last write the housekeeping asks the engine about it: under the housekeeping's
 /// period, so every row is asked each period, and far under the engine's 5 min without a stream.
@@ -149,6 +167,11 @@ pub enum Origin {
         /// The token's `jti` (not empty).
         jti: String,
     },
+    /// A table load, which `platformd` runs itself. Its session may read by path, so the statement routes read no such row.
+    Load,
+    /// The analysis of a view for its lineage, which `platformd` runs itself as the view's owner. It only reads, and
+    /// one that its process lost is ended as `run_query`'s are.
+    Lineage,
 }
 
 impl Origin {
@@ -156,12 +179,14 @@ impl Origin {
         match self {
             Self::Console => "console",
             Self::Mcp { .. } => "mcp",
+            Self::Load => "load",
+            Self::Lineage => "lineage",
         }
     }
 
     fn jti(&self) -> Option<&str> {
         match self {
-            Self::Console => None,
+            Self::Console | Self::Load | Self::Lineage => None,
             Self::Mcp { jti } => Some(jti),
         }
     }
@@ -170,6 +195,8 @@ impl Origin {
         match (word, jti) {
             ("console", None) => Ok(Self::Console),
             ("mcp", Some(jti)) => Ok(Self::Mcp { jti }),
+            ("load", None) => Ok(Self::Load),
+            ("lineage", None) => Ok(Self::Lineage),
             (w, _) => Err(StoreError::Refused(format!(
                 "console_statements: origin {w:?} with that jti"
             ))),
@@ -231,6 +258,8 @@ pub struct Statement {
     pub session_id: Uuid,
     /// `operation_id`.
     pub operation_id: Uuid,
+    /// `writes`: what its session may do, once it names a member (before that [`SessionMode::Read`]).
+    pub mode: SessionMode,
     /// `engine_handle`.
     pub engine_handle: Option<String>,
     /// `page_cursor`.
@@ -391,6 +420,10 @@ pub enum StatementError {
     /// `idempotency_mismatch` (api.md rule 4).
     #[error("the Idempotency-Key was used with another request")]
     KeyMismatch,
+    /// The principal has [`MCP_CALLS_AT_ONCE`] MCP statements that have not ended in this workspace. Nothing was
+    /// written.
+    #[error("too many MCP statements at once")]
+    TooManyAtOnce,
     /// The database.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -414,6 +447,7 @@ struct Raw {
     member_id: Option<Uuid>,
     session_id: Uuid,
     operation_id: Uuid,
+    writes: bool,
     engine_handle: Option<String>,
     page_cursor: Option<String>,
     result_types: Option<Value>,
@@ -434,6 +468,7 @@ impl Raw {
             workspace_id: self.workspace_id,
             id: self.id,
             owner_principal: self.owner_principal,
+            mode: mode(self.origin == LOAD, self.writes),
             origin: Origin::read(&self.origin, self.jti)?,
             compute_id: self.compute_id,
             member_id: self.member_id,
@@ -456,6 +491,58 @@ impl Raw {
     }
 }
 
+/// How many `run_query` statements of one principal may be open at once in one workspace.
+pub const MCP_CALLS_AT_ONCE: i64 = 4;
+
+/// The first key of the two-key advisory lock that serialises one principal's MCP statements in one workspace: the
+/// bytes of `mcpq`. The two-key locks are a key space of their own.
+const MCP_CALLS_LOCK: i32 = 0x6d63_7071;
+
+/// Whether the owner has no room for one more MCP statement. The lock lasts to the transaction's end, so two calls
+/// at once, on any replica, never both take the last place. Two principals whose hashes are equal only wait for
+/// each other.
+async fn mcp_full(tx: &mut TenantTx, owner: &Owner) -> Result<bool, sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(MCP_CALLS_LOCK)
+        .bind(format!("{}:{}", owner.workspace_id, owner.principal))
+        .execute(&mut **tx)
+        .await?;
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND origin = 'mcp' \
+           AND state IN ('pending', 'running')",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(owner.principal)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(open >= MCP_CALLS_AT_ONCE)
+}
+
+/// `console_statements.origin` of a table load.
+const LOAD: &str = "load";
+
+/// Whether a row of `mode` is a table load's, and its `writes`: what [`mode`] reads back.
+const fn kind(mode: SessionMode) -> (bool, bool) {
+    match mode {
+        SessionMode::Read => (false, false),
+        SessionMode::Write => (false, true),
+        SessionMode::Load(LoadStep::Preview) => (true, false),
+        SessionMode::Load(LoadStep::Append) => (true, true),
+    }
+}
+
+/// The mode of a row: a table load's or a statement's, with its `writes`.
+const fn mode(load: bool, writes: bool) -> SessionMode {
+    match (load, writes) {
+        (false, false) => SessionMode::Read,
+        (false, true) => SessionMode::Write,
+        (true, false) => SessionMode::Load(LoadStep::Preview),
+        (true, true) => SessionMode::Load(LoadStep::Append),
+    }
+}
+
 fn later(at: Timestamp, by: SignedDuration) -> Result<Timestamp, StoreError> {
     at.checked_add(by)
         .map_err(|e| StoreError::Refused(format!("console_statements: {at} + {by}: {e}")))
@@ -464,10 +551,12 @@ fn later(at: Timestamp, by: SignedDuration) -> Result<Timestamp, StoreError> {
 /// Commits a statement `pending`. The same owner's same key (in the same origin, and for the MCP route the same
 /// `jti`) with the same request hash answers the stored row; with another hash [`StatementError::KeyMismatch`].
 /// Two people's equal keys never meet. The row expires [`RESULT_LIFE`] after `created_at` unless it is running
-/// then (housekeeping removes only final rows).
+/// then (housekeeping removes only final rows). An MCP statement is refused while its owner has
+/// [`MCP_CALLS_AT_ONCE`] open in the workspace.
 ///
 /// # Errors
-/// [`StatementError::KeyMismatch`], or the database (a compute not in the workspace is refused by its key).
+/// [`StatementError::KeyMismatch`], [`StatementError::TooManyAtOnce`], or the database (a compute not in the
+/// workspace is refused by its key).
 pub async fn insert(
     store: &Store,
     owner: &Owner,
@@ -475,6 +564,9 @@ pub async fn insert(
 ) -> Result<Inserted, StatementError> {
     let expires = later(s.created_at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    if matches!(s.origin, Origin::Mcp { .. }) && mcp_full(&mut tx, owner).await? {
+        return Err(StatementError::TooManyAtOnce);
+    }
     let done = sqlx::query!(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
                                          session_id, operation_id, idempotency_key, request_hash, created_at, \
@@ -505,7 +597,7 @@ pub async fn insert(
     let raw = sqlx::query_as!(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
-                operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -541,7 +633,7 @@ pub async fn get(store: &Store, owner: &Owner, id: Uuid) -> Result<Option<Statem
     let raw = sqlx::query_as!(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
-                operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
                 (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
@@ -586,43 +678,47 @@ pub async fn belongs_to_another(
 /// What [`submitting`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submitting {
-    /// The row had no member: `member_id` is recorded now. Submit.
+    /// The row had no member: `member_id` and the session's mode are recorded now. Submit.
     Recorded,
     /// The row names this member already (a repeat to the same member). Submit again with the same ids: the
     /// engine attaches the same text to the operation it has and answers as the first submit. A refusal of the id
-    /// means another text under it, which the platform never sends; the route's reattach then is a guard.
-    Same,
+    /// means another text under it, which the platform never sends; the route's reattach then is a guard. The mode
+    /// is the row's, whatever this call asked: the session was opened with it.
+    Same(SessionMode),
     /// The row names another member: a row's member is written once, so the route **never submits** to the
     /// one it has; it reattaches at the stored member, and when that member is gone the row ends
-    /// [`OUTCOME_UNKNOWN`].
-    Other(Uuid),
+    /// [`OUTCOME_UNKNOWN`]. With the row's mode.
+    Other(Uuid, SessionMode),
     /// Not the owner's, not `pending`, or past the resubmit window by `at`: submit nothing, read the row again.
     Closed,
 }
 
 /// The route is about to submit a `pending` row to `member_id`: written **before** the call, so a `pending` row
 /// with no member was never submitted ([`NOT_RUN`] past the window) and the reattach has one member to ask. The
-/// member is written **once**: a row that names one keeps it ([`Submitting::Same`] or [`Submitting::Other`]). The
+/// member and the session's `mode` are written **once**, together: a row that names one keeps both ([`Submitting::Same`] or [`Submitting::Other`]). The
 /// store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
 /// [`Submitting::Closed`]. The row is locked, so this and the housekeeping's end of the row are ordered: either
 /// the member is recorded first (the housekeeping then never ends it [`NOT_RUN`]) or the end comes first and this
 /// answers `Closed`.
 ///
 /// # Errors
-/// The database.
+/// The database, and a `mode` of the other kind than the row's origin: a load's session for a statement's row would let
+/// the statement's text read by path, so nothing is recorded.
 pub async fn submitting(
     store: &Store,
     owner: &Owner,
     id: Uuid,
     member_id: Uuid,
+    mode: SessionMode,
     at: Timestamp,
 ) -> Result<Submitting, StoreError> {
+    let (load, writes) = kind(mode);
     let window_start = at
         .checked_sub(RESUBMIT_WINDOW)
         .map_err(|e| StoreError::Refused(format!("console_statements: {at} - window: {e}")))?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let row = sqlx::query!(
-        "SELECT member_id, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
+        "SELECT member_id, writes, origin, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
          FROM console_statements \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 FOR UPDATE",
         owner.org_id,
@@ -633,23 +729,29 @@ pub async fn submitting(
     )
     .fetch_optional(&mut *tx)
     .await?;
+    if row.as_ref().is_some_and(|r| (r.origin == LOAD) != load) {
+        return Err(StoreError::Refused(
+            "console_statements: the session is not of the row's kind".to_owned(),
+        ));
+    }
     let found = match row {
         Some(r) if r.open => match r.member_id {
             None => Submitting::Recorded,
-            Some(m) if m == member_id => Submitting::Same,
-            Some(m) => Submitting::Other(m),
+            Some(m) if m == member_id => Submitting::Same(self::mode(load, r.writes)),
+            Some(m) => Submitting::Other(m, self::mode(load, r.writes)),
         },
         _ => Submitting::Closed,
     };
     if found == Submitting::Recorded {
         sqlx::query!(
-            "UPDATE console_statements SET member_id = $4, updated_at = to_timestamp($5::bigint / 1000000.0) \
+            "UPDATE console_statements SET member_id = $4, writes = $6, updated_at = to_timestamp($5::bigint / 1000000.0) \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND member_id IS NULL",
             owner.org_id,
             owner.workspace_id,
             id,
             member_id,
             at.as_microsecond(),
+            writes,
         )
         .execute(&mut *tx)
         .await?;
@@ -792,12 +894,61 @@ pub const OUTCOME_UNKNOWN_MESSAGE: &str =
     "the statement was submitted and may have run: check its effect before running it again";
 /// The row's fixed message of a [`MEMBER_LOST`] end.
 pub const MEMBER_LOST_MESSAGE: &str = "the member that ran the statement is gone";
+/// The row's fixed message of a [`TIME_LIMIT`] end.
+pub const TIME_LIMIT_MESSAGE: &str =
+    "the statement reached its 23-hour time limit and was cancelled: it may have run in part";
 /// The row's fixed message of a [`ROW_TOO_LARGE`] end.
 pub const ROW_TOO_LARGE_MESSAGE: &str = "a row of the result is larger than the console reads: read it through a \
                                          notebook or a client of the compute";
 
-/// A `pending` row that names **no member** ends `failed` [`NOT_RUN`] (rather than submitting late). `false` when
-/// the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
+/// Why a statement was never submitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRun {
+    /// No member took sessions in time, or the compute is not asked to run any more: [`NOT_RUN`].
+    NoMember,
+    /// The compute's start got no start slot in time: `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`.
+    QueueTimeout,
+    /// The queue of starts was full, or the start lost its place in it: `KRISHIV_COMPUTE_START_QUEUE_FULL`.
+    QueueFull,
+}
+
+impl NotRun {
+    /// The row's class.
+    #[must_use]
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::NoMember => NOT_RUN,
+            Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
+            Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
+        }
+    }
+
+    /// The row's fixed message.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::NoMember => NOT_RUN_MESSAGE,
+            Self::QueueTimeout => {
+                "the compute got no turn to start in time: the statement did not run and is safe to run again"
+            }
+            Self::QueueFull => {
+                "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
+            }
+        }
+    }
+}
+
+impl From<EndedAs> for NotRun {
+    fn from(why: EndedAs) -> Self {
+        match why {
+            EndedAs::Timeout => Self::QueueTimeout,
+            EndedAs::OverShare => Self::QueueFull,
+        }
+    }
+}
+
+/// A `pending` row that names **no member** ends `failed` with `why`'s class (rather than submitting late). `false`
+/// when the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
 /// submits): that row is not this caller's to end.
 ///
 /// # Errors
@@ -806,11 +957,12 @@ pub async fn not_run(
     store: &Store,
     owner: &Owner,
     id: Uuid,
+    why: NotRun,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
     let end = End::Failed {
-        class: NOT_RUN.to_owned(),
-        error: Some(ErrorDetail::Platform(NOT_RUN_MESSAGE)),
+        class: why.class().to_owned(),
+        error: Some(ErrorDetail::Platform(why.message())),
     };
     end_pending(store, owner, id, &end, at, Unsubmitted::Only).await
 }
@@ -950,6 +1102,9 @@ pub struct Placement {
     pub compute_name: String,
     /// The member's address; `None` when the statement names no member or the member is gone.
     pub member_address: Option<String>,
+    /// The member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6); `false`
+    /// when the member is gone.
+    pub member_act_as_statement: bool,
 }
 
 /// The [`Placement`] of a statement on `compute_id` with `member_id`. `None` when the compute row is gone.
@@ -964,7 +1119,7 @@ pub async fn placement(
 ) -> Result<Option<Placement>, StoreError> {
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     let row = sqlx::query!(
-        "SELECT c.name, m.address \
+        "SELECT c.name, m.address, coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\" \
          FROM computes c \
          LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id \
               AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') \
@@ -980,6 +1135,7 @@ pub async fn placement(
     Ok(row.map(|r| Placement {
         compute_name: r.name,
         member_address: r.address,
+        member_act_as_statement: r.act_as_statement,
     }))
 }
 
@@ -992,6 +1148,8 @@ pub enum ForStatement {
         member_id: Uuid,
         /// Its in-cell address.
         address: String,
+        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+        act_as_statement: bool,
     },
     /// No member takes sessions: the start gate passed and the compute is starting (the row stays `pending`).
     Starting(Asked),
@@ -1010,31 +1168,49 @@ pub async fn start_for_statement(
     store: &Store,
     key: &ComputeKey,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<ForStatement, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    if !gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? {
+    if gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? != Gate::Open {
         tx.commit().await?;
         return Ok(ForStatement::Starting(
-            ask_start(store, key, AskedStart::Statement, outside).await?,
+            ask_start(store, key, AskedStart::Statement, outside, admission).await?,
         ));
     }
     let serving = serving_member(&mut tx, key).await?;
     tx.commit().await?;
-    if let Some((member_id, address)) = serving {
-        return Ok(ForStatement::Serving { member_id, address });
+    if let Some(ServingMember {
+        member_id,
+        address,
+        act_as_statement,
+    }) = serving
+    {
+        return Ok(ForStatement::Serving {
+            member_id,
+            address,
+            act_as_statement,
+        });
     }
     Ok(ForStatement::Starting(
-        ask_start(store, key, AskedStart::Statement, outside).await?,
+        ask_start(store, key, AskedStart::Statement, outside, admission).await?,
     ))
 }
 
-/// The newest member of the compute that takes sessions, with its in-cell address.
-async fn serving_member(
+/// A member that takes sessions, as [`serving_member`] reads it.
+pub(crate) struct ServingMember {
+    pub(crate) member_id: Uuid,
+    pub(crate) address: String,
+    pub(crate) act_as_statement: bool,
+}
+
+/// The newest member of the compute that takes sessions, with its in-cell address and act-as path.
+pub(crate) async fn serving_member(
     tx: &mut sqlx::PgConnection,
     key: &ComputeKey,
-) -> Result<Option<(Uuid, String)>, StoreError> {
+) -> Result<Option<ServingMember>, StoreError> {
     let serving = sqlx::query!(
-        "SELECT id, address AS \"address!\" FROM compute_members \
+        "SELECT id, address AS \"address!\", act_as_path = 'statement' AS \"act_as_statement!\" \
+         FROM compute_members \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
            AND state = 'running' AND accepts_new AND address IS NOT NULL \
          ORDER BY created_at DESC, id LIMIT 1",
@@ -1045,7 +1221,11 @@ async fn serving_member(
     .fetch_optional(&mut *tx)
     .await
     .map_err(StoreError::Database)?;
-    Ok(serving.map(|m| (m.id, m.address)))
+    Ok(serving.map(|m| ServingMember {
+        member_id: m.id,
+        address: m.address,
+        act_as_statement: m.act_as_statement,
+    }))
 }
 
 /// Where a start a statement waits on is, read **without writing**: the route that waits polls this, so a wait
@@ -1058,12 +1238,16 @@ pub enum Waiting {
         member_id: Uuid,
         /// Its in-cell address.
         address: String,
+        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+        act_as_statement: bool,
     },
     /// The compute should run and the gate passes, but no member takes sessions yet.
     Starting,
-    /// The compute is no longer asked to run (a person stopped or deleted it, or it is gone), or the gate refuses
-    /// now: the statement will not run on this start.
-    Off,
+    /// The gate passes and the compute's start waits for a start slot.
+    Queued,
+    /// The compute is no longer asked to run (a person stopped or deleted it, it is gone, or its start got no start
+    /// slot), or the gate refuses now: the statement will not run on this start.
+    Off(NotRun),
 }
 
 /// The [`Waiting`] of a compute a statement waits on: the start gate on the unlocked compute row and the
@@ -1077,22 +1261,56 @@ pub async fn waiting_for_start(
     outside: &Outside,
 ) -> Result<Waiting, StoreError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let open = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
-        Ok(open) => open,
-        Err(AskError::Refused(_) | AskError::NotFound | AskError::NotRunning) => false,
+    let gate = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
+        Ok(gate) => gate,
+        Err(
+            AskError::Refused(_)
+            | AskError::NotFound
+            | AskError::NotRunning
+            | AskError::Full(_)
+            | AskError::Quota(_),
+        ) => Gate::Closed,
         Err(AskError::Store(e)) => return Err(e),
     };
-    let serving = if open {
+    let serving = if gate == Gate::Open {
         serving_member(&mut tx, key).await?
     } else {
         None
     };
+    let ended = if gate == Gate::Closed {
+        ended_turn(&mut tx, key).await?
+    } else {
+        None
+    };
     tx.commit().await?;
-    Ok(match (open, serving) {
-        (false, _) => Waiting::Off,
-        (true, None) => Waiting::Starting,
-        (true, Some((member_id, address))) => Waiting::Serving { member_id, address },
+    Ok(match (gate, serving) {
+        (Gate::Closed, _) => Waiting::Off(ended.map_or(NotRun::NoMember, NotRun::from)),
+        (Gate::Queued, _) => Waiting::Queued,
+        (Gate::Open, None) => Waiting::Starting,
+        (Gate::Open, Some(m)) => Waiting::Serving {
+            member_id: m.member_id,
+            address: m.address,
+            act_as_statement: m.act_as_statement,
+        },
     })
+}
+
+/// Why the compute's last asked start got no start slot, until the next start is asked.
+async fn ended_turn(
+    tx: &mut sqlx::PgConnection,
+    key: &ComputeKey,
+) -> Result<Option<EndedAs>, StoreError> {
+    let stored = sqlx::query_scalar!(
+        "SELECT start_ended_as FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    start_queue::ended_as(stored.as_deref())
 }
 
 /// What a [`Reattach`] learned of a `pending` row past the resubmit window.
@@ -1122,21 +1340,27 @@ pub struct HeldOperation {
     pub workspace_id: Uuid,
     /// `id`.
     pub id: Uuid,
-    /// The row came from the platform MCP's route (`origin = 'mcp'`), the only one that may end
-    /// [`End::NotStarted`].
-    pub mcp: bool,
+    /// The row is a call that one process runs from its submit to its rows (`origin` `mcp` or `lineage`): nothing
+    /// reattaches it, and only such a row may end [`End::NotStarted`].
+    pub one_call: bool,
     /// `compute_id`.
     pub compute_id: Uuid,
     /// `member_id`, if the route recorded one.
     pub member_id: Option<Uuid>,
     /// That member's in-cell address, while it is not stopped or failed.
     pub address: Option<String>,
+    /// That member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
+    pub act_as_statement: bool,
+    /// `created_at`: the time the statement's assertion is signed at.
+    pub created_at: Timestamp,
     /// `owner_principal`: the session's user.
     pub owner_principal: Uuid,
     /// `session_id`.
     pub session_id: Uuid,
     /// `operation_id`.
     pub operation_id: Uuid,
+    /// `writes`: what its session may do.
+    pub mode: SessionMode,
     /// `engine_handle`.
     pub engine_handle: Option<String>,
 }
@@ -1161,6 +1385,18 @@ pub trait Reattach: Send + Sync {
     /// Frees what the members hold for removed rows. Returns at once and is best effort: an engine frees an idle
     /// session by itself later.
     fn release(&self, removed: Vec<HeldOperation>);
+
+    /// Cancels the operations of rows the step ended [`TIME_LIMIT`] (those that name a reachable member; never a
+    /// `run_query` row, which [`MCP_LIFE`] ends first). Their sessions stay until the rows expire. Returns
+    /// at once and is best effort, after the rows' final write: the engine's own limit stops what this misses. By
+    /// default nothing, for a process with no engine.
+    fn cancel(&self, timed_out: Vec<HeldOperation>) {
+        let _ = timed_out;
+    }
+
+    /// Cancels `run_query` statements the housekeeping ended ([`MCP_LIFE`]) and frees their sessions. Returns at
+    /// once and is best effort, as [`Self::release`].
+    fn stop(&self, _ended: Vec<HeldOperation>) {}
 }
 
 /// A [`Reattach`] that finds nothing: every `pending` row past the window ends [`OUTCOME_UNKNOWN`]. For a process
@@ -1181,17 +1417,22 @@ impl Reattach for NoReattach {
 }
 
 /// A [`HeldOperation`] as its queries read it.
+#[derive(sqlx::FromRow)]
 struct HeldRow {
     org_id: Uuid,
     workspace_id: Uuid,
     id: Uuid,
-    mcp: bool,
+    one_call: bool,
+    load: bool,
     compute_id: Uuid,
     member_id: Option<Uuid>,
     address: Option<String>,
+    act_as_statement: bool,
+    created_us: i64,
     owner_principal: Uuid,
     session_id: Uuid,
     operation_id: Uuid,
+    writes: bool,
     engine_handle: Option<String>,
 }
 
@@ -1201,13 +1442,17 @@ impl From<HeldRow> for HeldOperation {
             org_id: r.org_id,
             workspace_id: r.workspace_id,
             id: r.id,
-            mcp: r.mcp,
+            one_call: r.one_call,
             compute_id: r.compute_id,
             member_id: r.member_id,
             address: r.address,
+            act_as_statement: r.act_as_statement,
+            // A time out of jiff's range (none Postgres writes for `now()`) signs an assertion already expired.
+            created_at: Timestamp::from_microsecond(r.created_us).unwrap_or(Timestamp::UNIX_EPOCH),
             owner_principal: r.owner_principal,
             session_id: r.session_id,
             operation_id: r.operation_id,
+            mode: mode(r.load, r.writes),
             engine_handle: r.engine_handle,
         }
     }
@@ -1216,7 +1461,8 @@ impl From<HeldRow> for HeldOperation {
 /// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],
 /// one workspace a step, it removes final rows past `expires_at`, ends `running` rows whose member is gone (no
 /// row, or `stopped`/`failed`: a draining member serves until its grace ends) with [`MEMBER_LOST`], and ends
-/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers.
+/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers, and ends each open row past
+/// [`STATEMENT_TIME_LIMIT`] with [`TIME_LIMIT`], then cancels it in the engine.
 #[derive(Clone)]
 pub struct StatementHousekeeping {
     reattach: Arc<dyn Reattach>,
@@ -1264,7 +1510,7 @@ impl StatementHousekeeping {
                 .await
                 .unwrap_or(Reattached::Unknown);
             let answer = match answer {
-                Reattached::Ended(End::NotStarted) if !s.mcp => Reattached::Unknown,
+                Reattached::Ended(End::NotStarted) if !s.one_call => Reattached::Unknown,
                 Reattached::Running { member_id, .. } if member_id != member => Reattached::Unknown,
                 a => a,
             };
@@ -1302,6 +1548,12 @@ impl StatementHousekeeping {
         let follow_before = now
             .checked_sub(FOLLOW_EVERY)
             .map_err(|e| StoreError::Refused(format!("console_statements: {now} - follow: {e}")))?;
+        let limit_start = now
+            .checked_sub(STATEMENT_TIME_LIMIT)
+            .map_err(|e| StoreError::Refused(format!("console_statements: {now} - limit: {e}")))?;
+        let mcp_before = now.checked_sub(MCP_LIFE).map_err(|e| {
+            StoreError::Refused(format!("console_statements: {now} - run_query: {e}"))
+        })?;
         let expires = later(now, RESULT_LIFE)?;
         // No holder: the role reads every organization and writes nothing. Find one workspace with work.
         sqlx::query!(
@@ -1314,7 +1566,7 @@ impl StatementHousekeeping {
               WHERE finished_at IS NOT NULL AND expires_at <= to_timestamp($1::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
-              WHERE state = 'pending' AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
+              WHERE state = 'pending' AND origin NOT IN ('mcp', 'lineage') AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
              UNION ALL \
              (SELECT s.org_id, s.workspace_id FROM console_statements s \
               WHERE s.state = 'running' AND NOT EXISTS ( \
@@ -1324,13 +1576,23 @@ impl StatementHousekeeping {
               LIMIT 1) \
              UNION ALL \
              (SELECT org_id, workspace_id FROM console_statements \
+              WHERE state IN ('pending', 'running') AND origin NOT IN ('mcp', 'lineage') \
+                AND coalesce(submitted_at, created_at) <= to_timestamp($5::bigint / 1000000.0) LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
               WHERE (state = 'running' OR state = 'succeeded' AND expires_at > to_timestamp($1::bigint / 1000000.0)) \
-                AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
+                AND origin NOT IN ('mcp', 'lineage') AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
               ORDER BY updated_at LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
+              WHERE state IN ('pending', 'running') AND origin IN ('mcp', 'lineage') \
+                AND created_at <= to_timestamp($4::bigint / 1000000.0) LIMIT 1) \
              LIMIT 1",
             now.as_microsecond(),
             window_start.as_microsecond(),
             follow_before.as_microsecond(),
+            mcp_before.as_microsecond(),
+            limit_start.as_microsecond(),
         )
         .fetch_optional(&mut **tx)
         .await?
@@ -1346,13 +1608,14 @@ impl StatementHousekeeping {
         .await?;
         let pending: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+                    m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
+                    (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' \
-               AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+               AND s.origin NOT IN ('mcp', 'lineage') AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
              ORDER BY s.created_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1366,13 +1629,14 @@ impl StatementHousekeeping {
         .collect();
         let due: Vec<HeldOperation> = sqlx::query_as!(
             HeldRow,
-            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
-                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle \
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+                    m.address AS \"address?\", coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\", \
+                    (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle \
              FROM console_statements s \
              LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
                   AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) \
-               AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
+               AND s.origin NOT IN ('mcp', 'lineage') AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
              ORDER BY s.updated_at, s.id LIMIT $4",
             holder.org_id,
             holder.workspace_id,
@@ -1400,15 +1664,48 @@ impl StatementHousekeeping {
                  WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL \
                    AND expires_at <= to_timestamp($3::bigint / 1000000.0) \
                  LIMIT $4) \
-             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
                  (SELECT m.address FROM compute_members m \
                   WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
                     AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
-                 s.owner_principal, s.session_id, s.operation_id, s.engine_handle",
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
             holder.org_id,
             holder.workspace_id,
             now.as_microsecond(),
             BATCH,
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        // Open rows past the time limit end first: no answer of this step's calls ends them otherwise (each end
+        // below holds only for a row still open).
+        let timed_out: Vec<HeldOperation> = sqlx::query_as!(
+            HeldRow,
+            "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, \
+                 finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), \
+                 expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('pending', 'running') AND s.origin NOT IN ('mcp', 'lineage') \
+               AND coalesce(s.submitted_at, s.created_at) <= to_timestamp($7::bigint / 1000000.0) \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS \"one_call!\", s.origin = 'load' AS \"load!\", s.compute_id, s.member_id, \
+                 (SELECT m.address FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS \"act_as_statement!\", \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_us!\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+            holder.org_id,
+            holder.workspace_id,
+            TIME_LIMIT,
+            ErrorDetail::Platform(TIME_LIMIT_MESSAGE).to_value(),
+            now.as_microsecond(),
+            expires.as_microsecond(),
+            limit_start.as_microsecond(),
         )
         .fetch_all(&mut **tx)
         .await?
@@ -1440,6 +1737,40 @@ impl StatementHousekeeping {
         .into_iter()
         .map(|id| (id, Some(MEMBER_LOST.to_owned())))
         .collect();
+        ended.extend(
+            timed_out
+                .iter()
+                .map(|s| (s.id, Some(TIME_LIMIT.to_owned()))),
+        );
+        // A `run_query` row no process answers any more. Its rows are read by nobody, so it is stopped, not followed.
+        let stopped: Vec<HeldOperation> = sqlx::query_as::<_, HeldRow>(
+            "UPDATE console_statements s SET \
+                 state = CASE WHEN s.state = 'pending' AND s.member_id IS NULL THEN 'not_started' ELSE 'cancelled' END, \
+                 finished_at = to_timestamp($4::bigint / 1000000.0), updated_at = to_timestamp($4::bigint / 1000000.0), \
+                 expires_at = greatest(s.expires_at, to_timestamp($5::bigint / 1000000.0)) \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.origin IN ('mcp', 'lineage') AND s.state IN ('pending', 'running') \
+               AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin IN ('mcp', 'lineage') AS one_call, s.origin = 'load' AS load, s.compute_id, s.member_id, \
+                 (SELECT m.address FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS address, \
+                 coalesce((SELECT m.act_as_path = 'statement' FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')), false) AS act_as_statement, \
+                 (extract(epoch FROM s.created_at) * 1000000)::bigint AS created_us, \
+                 s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
+        )
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
+        .bind(mcp_before.as_microsecond())
+        .bind(now.as_microsecond())
+        .bind(expires.as_microsecond())
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        ended.extend(stopped.iter().map(|s| (s.id, None)));
         for (s, end) in ends {
             let done = sqlx::query!(
                 "UPDATE console_statements SET state = $4, error_class = $5, error = $6, \
@@ -1545,6 +1876,19 @@ impl StatementHousekeeping {
                 .filter(|s| s.address.is_some())
                 .collect(),
         );
+        self.reattach.cancel(
+            timed_out
+                .into_iter()
+                .filter(|s| s.address.is_some())
+                .collect(),
+        );
+        // A rolled back step leaves the row open and the operation stopped: the next step ends the row.
+        self.reattach.stop(
+            stopped
+                .into_iter()
+                .filter(|s| s.address.is_some())
+                .collect(),
+        );
         Ok(Step::More)
     }
 }
@@ -1568,228 +1912,4 @@ impl Work for StatementHousekeeping {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_state_reads_back_and_only_pending_and_running_are_open() {
-        for s in StatementState::ALL {
-            assert_eq!(s.as_str().parse::<StatementState>(), Ok(s));
-            assert_eq!(
-                s.is_final(),
-                !matches!(s, StatementState::Pending | StatementState::Running)
-            );
-        }
-        assert!("done".parse::<StatementState>().is_err());
-    }
-
-    #[test]
-    fn a_repeat_may_submit_only_while_pending_inside_the_window() -> Result<(), jiff::Error> {
-        let at = Timestamp::from_second(1_800_000_000)?;
-        let s = Statement {
-            org_id: Uuid::nil(),
-            workspace_id: Uuid::nil(),
-            id: Uuid::nil(),
-            owner_principal: Uuid::nil(),
-            origin: Origin::Console,
-            compute_id: Uuid::nil(),
-            member_id: None,
-            session_id: Uuid::nil(),
-            operation_id: Uuid::nil(),
-            engine_handle: None,
-            page_cursor: None,
-            result_types: None,
-            state: StatementState::Pending,
-            error_class: None,
-            error: None,
-            created_at: at,
-            submitted_at: None,
-            finished_at: None,
-            expires_at: at,
-        };
-        let edge = at.checked_add(RESUBMIT_WINDOW)?;
-        assert!(s.may_submit(at));
-        assert!(s.may_submit(edge.checked_sub(SignedDuration::from_micros(1))?));
-        assert!(!s.may_submit(edge), "the window is half open");
-        let running = Statement {
-            state: StatementState::Running,
-            ..s
-        };
-        assert!(!running.may_submit(at));
-        Ok(())
-    }
-
-    /// Answers after `delay` (or never), and counts its calls.
-    struct Slow {
-        delay: Option<Duration>,
-        calls: std::sync::atomic::AtomicUsize,
-        answer: Reattached,
-    }
-
-    impl Reattach for Slow {
-        fn reattach<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Reattached> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Box::pin(async move {
-                match self.delay {
-                    Some(d) => tokio::time::sleep(d).await,
-                    None => std::future::pending::<()>().await,
-                }
-                self.answer.clone()
-            })
-        }
-
-        fn follow<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Box::pin(async move {
-                match self.delay {
-                    Some(d) => tokio::time::sleep(d).await,
-                    None => std::future::pending::<()>().await,
-                }
-                match &self.answer {
-                    Reattached::Ended(end) => Some(end.clone()),
-                    Reattached::Running { .. } | Reattached::Unknown => None,
-                }
-            })
-        }
-
-        fn release(&self, _removed: Vec<HeldOperation>) {}
-    }
-
-    fn pending_rows(n: usize, mcp: bool) -> Vec<HeldOperation> {
-        (0..n)
-            .map(|_| HeldOperation {
-                org_id: Uuid::nil(),
-                workspace_id: Uuid::nil(),
-                id: Uuid::nil(),
-                mcp,
-                compute_id: Uuid::nil(),
-                member_id: Some(Uuid::nil()),
-                session_id: Uuid::nil(),
-                operation_id: Uuid::nil(),
-                engine_handle: None,
-                address: Some("127.0.0.1:1".to_owned()),
-                owner_principal: Uuid::nil(),
-            })
-            .collect()
-    }
-
-    fn housekeeping(slow: Slow) -> (Arc<Slow>, StatementHousekeeping) {
-        let slow = Arc::new(slow);
-        (slow.clone(), StatementHousekeeping::new(slow))
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_call_that_never_answers_is_unknown_at_its_bound() -> Result<(), StoreError> {
-        let (_, work) = housekeeping(Slow {
-            delay: None,
-            calls: 0.into(),
-            answer: Reattached::Ended(End::Succeeded),
-        });
-        let started = tokio::time::Instant::now();
-        let answers = work.ask(pending_rows(1, false)).await?;
-        assert_eq!(started.elapsed(), REATTACH_CALL);
-        assert_eq!(answers.len(), 1);
-        assert_eq!(answers[0].1, Reattached::Unknown);
-        Ok(())
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_step_stops_calling_at_its_budget_and_leaves_the_rest_unanswered()
-    -> Result<(), StoreError> {
-        let (slow, work) = housekeeping(Slow {
-            delay: Some(Duration::from_millis(4_900)),
-            calls: 0.into(),
-            answer: Reattached::Ended(End::Succeeded),
-        });
-        let started = tokio::time::Instant::now();
-        let answers = work.ask(pending_rows(10, false)).await?;
-        // 0, 4.9 and 9.8 s leave a whole call's bound; 14.7 s does not.
-        assert_eq!(answers.len(), 3);
-        assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 3);
-        assert!(started.elapsed() <= REATTACH_BUDGET);
-        assert!(
-            answers
-                .iter()
-                .all(|(_, a)| *a == Reattached::Ended(End::Succeeded))
-        );
-        Ok(())
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn running_rows_are_asked_at_once_within_one_call() {
-        let (slow, work) = housekeeping(Slow {
-            delay: None,
-            calls: 0.into(),
-            answer: Reattached::Unknown,
-        });
-        let started = tokio::time::Instant::now();
-        assert!(work.follow(pending_rows(50, false)).await.is_empty());
-        assert_eq!(started.elapsed(), REATTACH_CALL);
-        assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 50);
-
-        let (_, work) = housekeeping(Slow {
-            delay: Some(Duration::from_secs(1)),
-            calls: 0.into(),
-            answer: Reattached::Ended(End::Succeeded),
-        });
-        let ends = work.follow(pending_rows(3, false)).await;
-        assert_eq!(ends.len(), 3);
-        let (_, work) = housekeeping(Slow {
-            delay: Some(Duration::ZERO),
-            calls: 0.into(),
-            answer: Reattached::Ended(End::NotStarted),
-        });
-        assert!(work.follow(pending_rows(1, true)).await.is_empty());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_row_with_no_member_is_never_asked() -> Result<(), StoreError> {
-        let (slow, work) = housekeeping(Slow {
-            delay: None,
-            calls: 0.into(),
-            answer: Reattached::Ended(End::Succeeded),
-        });
-        let mut rows = pending_rows(3, false);
-        for r in &mut rows {
-            r.member_id = None;
-        }
-        let answers = work.ask(rows).await?;
-        assert_eq!(answers.len(), 3);
-        assert!(answers.iter().all(|(_, a)| *a == Reattached::Unknown));
-        assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        Ok(())
-    }
-
-    #[test]
-    fn a_sqlstate_is_five_letters_or_digits_and_the_detail_has_no_message() {
-        assert_eq!(
-            Sqlstate::new("22012").map(|s| s.as_str().to_owned()),
-            Some("22012".to_owned())
-        );
-        assert_eq!(Sqlstate::new("2201"), None);
-        assert_eq!(Sqlstate::new("22 12"), None);
-        let detail = ErrorDetail::Engine {
-            sqlstate: Sqlstate::new("22012"),
-            start: Some(7),
-            stop: None,
-        };
-        assert_eq!(
-            detail.to_value(),
-            serde_json::json!({ "sqlstate": "22012", "start": 7 })
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn not_started_is_unknown_for_a_console_row_only() -> Result<(), StoreError> {
-        let (_, work) = housekeeping(Slow {
-            delay: Some(Duration::ZERO),
-            calls: 0.into(),
-            answer: Reattached::Ended(End::NotStarted),
-        });
-        let console = work.ask(pending_rows(1, false)).await?;
-        assert_eq!(console[0].1, Reattached::Unknown);
-        let mcp = work.ask(pending_rows(1, true)).await?;
-        assert_eq!(mcp[0].1, Reattached::Ended(End::NotStarted));
-        Ok(())
-    }
-}
+mod tests;

@@ -34,14 +34,19 @@
 .qy-live-main progress {
   max-width: 320px;
 }
+/* Wraps instead of being cut, so the list fits every width (`listText` keeps it short). */
 .qy-text {
   font-family: var(--font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.qy-cell-text {
-  max-width: 44ch;
+.k-grid.qy-list th,
+.k-grid.qy-list td:not(.num) {
+  white-space: normal;
+}
+.k-grid td.qy-cell-text {
+  min-width: 24ch;
+  padding-block: 8px;
 }
 .qy-cell-text .qy-text {
   display: block;

@@ -1,0 +1,584 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The job definition: what a console save, the API and a developer
+//! deploy write as one immutable `job_versions.definition`.
+//!
+//! Unknown keys are refused, so a typo is an error and not a silently ignored field. [`JobDefinition::check`]
+//! finds every problem at once, each with the JSON pointer of the field, for `KRISHIV_JOB_DEFINITION_INVALID` and
+//! `KRISHIV_JOB_CYCLE`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::cron::{CronError, Schedule};
+use crate::model::{OverlapPolicy, RunIf, TaskKind};
+
+/// Most tasks in one job.
+pub const MAX_TASKS: usize = 100;
+/// Most retries of one task.
+pub const MAX_RETRIES: u32 = 10;
+/// Most triggers of one job.
+pub const MAX_TRIGGERS: usize = 10;
+/// Failed scheduled runs in a row that pause a job whose definition names no number.
+pub const PAUSE_AFTER_FAILURES: u32 = 5;
+/// Most failed runs in a row a definition may name: the Sweeper reads that many runs on every pass.
+pub const MAX_PAUSE_AFTER_FAILURES: u32 = 100;
+
+/// One job version's definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobDefinition {
+    /// The tasks; their `after` lists make a DAG.
+    pub tasks: Vec<TaskDefinition>,
+    /// The triggers; empty for a job that only runs by hand.
+    #[serde(default)]
+    pub triggers: Vec<TriggerDefinition>,
+    /// Parameters with their defaults; a run's parameters override them by name.
+    #[serde(default)]
+    pub parameters: BTreeMap<String, String>,
+    /// The run's timeout in seconds; none by default.
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
+    /// `auto` (the default), `shared:<name>` or `job:<size>`.
+    #[serde(default = "auto")]
+    pub compute: String,
+    /// The job pauses itself after this many failed scheduled runs in a row: [`PAUSE_AFTER_FAILURES`] when absent,
+    /// never when 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_after_failures: Option<u32>,
+}
+
+fn auto() -> String {
+    String::from("auto")
+}
+
+fn compute_ok(compute: &str) -> bool {
+    compute == "auto"
+        || ["shared:", "job:"]
+            .iter()
+            .any(|p| compute.strip_prefix(p).is_some_and(|name| !name.is_empty()))
+}
+
+/// One task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskDefinition {
+    /// The task's key, unique in the job: `[a-z][a-z0-9_]{0,63}`.
+    pub key: String,
+    /// What the task runs. (A plain field, not a flattened enum: `serde` cannot refuse unknown keys next to a
+    /// flattened field, so each kind's own fields are checked by [`JobDefinition::check`].)
+    pub kind: TaskKind,
+    /// A `sql` task's statements, run in order in one engine session; parameters are bound by name, never pasted
+    /// into the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statements: Vec<String>,
+    /// A `python` task's file in the workspace (a volume or a Git folder).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The keys of the tasks that end before this one starts.
+    #[serde(default)]
+    pub after: Vec<String>,
+    /// How the tasks of `after` must have ended for this one to run.
+    #[serde(default)]
+    pub run_if: RunIf,
+    /// Retries after a failed attempt (a `lost` attempt uses none).
+    #[serde(default)]
+    pub retries: u32,
+    /// The first retry's wait in seconds; doubled for each later retry.
+    #[serde(default = "default_backoff")]
+    pub retry_backoff_seconds: u32,
+    /// One attempt's timeout in seconds.
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
+}
+
+const fn default_backoff() -> u32 {
+    30
+}
+
+/// A trigger of this bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TriggerDefinition {
+    /// A cron schedule in a time zone.
+    Cron {
+        /// Five fields, minute first, or six with the seconds first (`crate::cron`).
+        expression: String,
+        /// An IANA zone name; fires follow its daylight-saving changes.
+        time_zone: String,
+        /// What a fire does while a run is active.
+        #[serde(default = "skip")]
+        overlap: OverlapPolicy,
+    },
+}
+
+const fn skip() -> OverlapPolicy {
+    OverlapPolicy::Skip
+}
+
+/// A problem of a definition, at a JSON pointer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    /// The field's JSON pointer, as `details` of `KRISHIV_JOB_DEFINITION_INVALID` carries it.
+    pub pointer: String,
+    /// What is wrong, in the platform's words.
+    pub message: String,
+    /// Whether this problem is a cycle (`KRISHIV_JOB_CYCLE` instead of the general class).
+    pub cycle: bool,
+}
+
+impl Problem {
+    fn at(pointer: String, message: impl Into<String>) -> Self {
+        Self {
+            pointer,
+            message: message.into(),
+            cycle: false,
+        }
+    }
+}
+
+pub(crate) fn key_ok(key: &str) -> bool {
+    let mut chars = key.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && key.len() <= 64
+}
+
+impl JobDefinition {
+    /// Every problem of the definition; empty when it can be saved. A cron trigger has the
+    /// problems `crate::cron` finds in it.
+    #[must_use]
+    pub fn check(&self) -> Vec<Problem> {
+        let mut problems = Vec::new();
+        if self.tasks.is_empty() {
+            problems.push(Problem::at(
+                String::from("/tasks"),
+                "a job has at least one task",
+            ));
+        }
+        if self.tasks.len() > MAX_TASKS {
+            problems.push(Problem::at(
+                String::from("/tasks"),
+                format!("a job has at most {MAX_TASKS} tasks"),
+            ));
+        }
+        if self.triggers.len() > MAX_TRIGGERS {
+            problems.push(Problem::at(
+                String::from("/triggers"),
+                format!("a job has at most {MAX_TRIGGERS} triggers"),
+            ));
+        }
+        if self.timeout_seconds == Some(0) {
+            problems.push(Problem::at(
+                String::from("/timeout_seconds"),
+                "a timeout is at least 1 second",
+            ));
+        }
+        if !compute_ok(&self.compute) {
+            problems.push(Problem::at(
+                String::from("/compute"),
+                "`compute` is `auto`, `shared:<name>` or `job:<size>`",
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, task) in self.tasks.iter().enumerate() {
+            if !key_ok(&task.key) {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/key"),
+                    "a task key is [a-z][a-z0-9_]{0,63}",
+                ));
+            }
+            if !seen.insert(task.key.as_str()) {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/key"),
+                    "the key is used by an earlier task",
+                ));
+            }
+            if task.retries > MAX_RETRIES {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/retries"),
+                    format!("at most {MAX_RETRIES} retries"),
+                ));
+            }
+            if task.timeout_seconds == Some(0) {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/timeout_seconds"),
+                    "a timeout is at least 1 second",
+                ));
+            }
+            if task.kind == TaskKind::Python {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/kind"),
+                    "`python` tasks are not run yet",
+                ));
+            }
+            if task.after.is_empty() && task.run_if != RunIf::default() {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/run_if"),
+                    "`run_if` needs the tasks it reads in `after`",
+                ));
+            }
+            let (wants, refuses) = match task.kind {
+                TaskKind::Sql => (task.statements.is_empty(), task.file.is_some()),
+                TaskKind::Python => (task.file.is_none(), !task.statements.is_empty()),
+            };
+            let (needed, extra) = match task.kind {
+                TaskKind::Sql => ("statements", "file"),
+                TaskKind::Python => ("file", "statements"),
+            };
+            if wants {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/{needed}"),
+                    format!("a {} task needs `{needed}`", task.kind.as_str()),
+                ));
+            }
+            if refuses {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/{extra}"),
+                    format!("a {} task has no `{extra}`", task.kind.as_str()),
+                ));
+            }
+        }
+        for (i, task) in self.tasks.iter().enumerate() {
+            for (j, up) in task.after.iter().enumerate() {
+                if !seen.contains(up.as_str()) {
+                    problems.push(Problem::at(
+                        format!("/tasks/{i}/after/{j}"),
+                        "no task has this key",
+                    ));
+                } else if *up == task.key {
+                    problems.push(Problem {
+                        cycle: true,
+                        ..Problem::at(
+                            format!("/tasks/{i}/after/{j}"),
+                            "a task cannot follow itself",
+                        )
+                    });
+                }
+            }
+        }
+        for (i, trigger) in self.triggers.iter().enumerate() {
+            let TriggerDefinition::Cron {
+                expression,
+                time_zone,
+                ..
+            } = trigger;
+            if let Err(e) = Schedule::parse(expression, time_zone) {
+                let field = match e {
+                    CronError::Zone => "time_zone",
+                    _ => "expression",
+                };
+                problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+            }
+        }
+        if self
+            .pause_after_failures
+            .is_some_and(|n| n > MAX_PAUSE_AFTER_FAILURES)
+        {
+            problems.push(Problem::at(
+                String::from("/pause_after_failures"),
+                format!("at most {MAX_PAUSE_AFTER_FAILURES}; 0 turns the pause off"),
+            ));
+        }
+        // The cycle search assumes unique, known keys: it runs only on an otherwise valid graph.
+        if problems.is_empty()
+            && let Some(i) = self.first_in_cycle()
+        {
+            problems.push(Problem {
+                pointer: format!("/tasks/{i}/after"),
+                message: String::from("the tasks' `after` lists make a cycle through this task"),
+                cycle: true,
+            });
+        }
+        problems
+    }
+
+    /// The index of a task on a cycle (Kahn's algorithm over the known keys), if any.
+    fn first_in_cycle(&self) -> Option<usize> {
+        let index: BTreeMap<&str, usize> = self
+            .tasks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.key.as_str(), i))
+            .collect();
+        let mut waiting: Vec<usize> = self
+            .tasks
+            .iter()
+            .map(|t| {
+                t.after
+                    .iter()
+                    .filter(|u| index.contains_key(u.as_str()) && **u != t.key)
+                    .count()
+            })
+            .collect();
+        let mut ready: Vec<usize> = waiting
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n == 0)
+            .map(|(i, _)| i)
+            .collect();
+        let mut done = 0;
+        while let Some(i) = ready.pop() {
+            done += 1;
+            let Some(done_key) = self.tasks.get(i).map(|t| t.key.as_str()) else {
+                continue;
+            };
+            for (j, t) in self.tasks.iter().enumerate() {
+                // Each `after` entry naming the finished task counts once, as `waiting` counted it.
+                let edges = t
+                    .after
+                    .iter()
+                    .filter(|u| *u == done_key && t.key != done_key)
+                    .count();
+                if edges > 0
+                    && let Some(n) = waiting.get_mut(j)
+                {
+                    *n = n.saturating_sub(edges);
+                    if *n == 0 {
+                        ready.push(j);
+                    }
+                }
+            }
+        }
+        if done == self.tasks.len() {
+            return None;
+        }
+        // A task left over may only follow the cycle: walk back through left-over tasks until one repeats.
+        let left = |i: usize| waiting.get(i).is_some_and(|n| *n > 0);
+        let mut at = waiting.iter().position(|n| *n > 0)?;
+        let mut seen = BTreeSet::new();
+        while seen.insert(at) {
+            at = self
+                .tasks
+                .get(at)?
+                .after
+                .iter()
+                .filter_map(|u| index.get(u.as_str()).copied())
+                .find(|&j| j != at && left(j))?;
+        }
+        Some(at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sql(key: &str, after: &[&str]) -> TaskDefinition {
+        TaskDefinition {
+            key: String::from(key),
+            kind: TaskKind::Sql,
+            statements: vec![String::from("SELECT 1")],
+            file: None,
+            after: after.iter().map(|s| String::from(*s)).collect(),
+            run_if: RunIf::AllSucceeded,
+            retries: 0,
+            retry_backoff_seconds: 30,
+            timeout_seconds: None,
+        }
+    }
+
+    fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {
+        JobDefinition {
+            tasks,
+            triggers: Vec::new(),
+            parameters: BTreeMap::new(),
+            timeout_seconds: None,
+            compute: auto(),
+            pause_after_failures: None,
+        }
+    }
+
+    #[test]
+    fn a_cycle_is_reported_at_a_task_on_it_not_at_one_that_follows_it() {
+        let def = job(vec![
+            sql("report", &["a"]),
+            sql("a", &["b"]),
+            sql("b", &["a"]),
+        ]);
+        assert!(matches!(def.first_in_cycle(), Some(1 | 2)));
+    }
+
+    #[test]
+    fn run_if_needs_a_task_to_follow() {
+        let mut alert = sql("alert", &["load"]);
+        alert.run_if = RunIf::AnyFailed;
+        assert!(
+            job(vec![sql("load", &[]), alert.clone()])
+                .check()
+                .is_empty()
+        );
+        alert.after.clear();
+        let problems = job(vec![alert]).check();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].pointer, "/tasks/0/run_if");
+    }
+
+    #[test]
+    fn a_three_task_dag_is_valid() {
+        let def = job(vec![
+            sql("load", &[]),
+            sql("clean", &["load"]),
+            sql("report", &["load", "clean"]),
+        ]);
+        assert_eq!(def.check(), Vec::new());
+    }
+
+    #[test]
+    fn a_cycle_is_its_own_class() {
+        let def = job(vec![
+            sql("a", &["c"]),
+            sql("b", &["a"]),
+            sql("c", &["b"]),
+            sql("d", &[]),
+        ]);
+        let problems = def.check();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems.iter().all(|p| p.cycle));
+    }
+
+    #[test]
+    fn a_task_that_follows_itself_is_a_cycle() {
+        let problems = job(vec![sql("a", &["a"])]).check();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems.iter().all(|p| p.cycle));
+    }
+
+    #[test]
+    fn unknown_upstreams_duplicates_and_bad_keys_each_have_a_pointer() {
+        let def = job(vec![sql("a", &["nope"]), sql("a", &[]), sql("Bad", &[])]);
+        let pointers: Vec<String> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            pointers,
+            ["/tasks/1/key", "/tasks/2/key", "/tasks/0/after/0"]
+        );
+    }
+
+    #[test]
+    fn counts_retries_kinds_and_self_follows_each_have_a_pointer() {
+        let pointers = |def: JobDefinition| -> Vec<String> {
+            def.check().into_iter().map(|p| p.pointer).collect()
+        };
+        assert_eq!(pointers(job(vec![])), ["/tasks"]);
+        let many = (0..=MAX_TASKS)
+            .map(|i| sql(&format!("t{i}"), &[]))
+            .collect();
+        assert_eq!(pointers(job(many)), ["/tasks"]);
+
+        let mut pausing = job(vec![sql("a", &[])]);
+        pausing.pause_after_failures = Some(MAX_PAUSE_AFTER_FAILURES);
+        assert!(pointers(pausing.clone()).is_empty());
+        pausing.pause_after_failures = Some(MAX_PAUSE_AFTER_FAILURES + 1);
+        assert_eq!(pointers(pausing), ["/pause_after_failures"]);
+
+        let mut bounds = sql("a", &[]);
+        bounds.timeout_seconds = Some(0);
+        let mut unbounded = job(vec![bounds]);
+        unbounded.timeout_seconds = Some(0);
+        unbounded.compute = String::from("shared:");
+        unbounded.triggers = vec![
+            TriggerDefinition::Cron {
+                expression: String::from("0 * * * *"),
+                time_zone: String::from("UTC"),
+                overlap: OverlapPolicy::Skip,
+            };
+            MAX_TRIGGERS + 1
+        ];
+        assert_eq!(
+            unbounded
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>(),
+            [
+                "/triggers",
+                "/timeout_seconds",
+                "/compute",
+                "/tasks/0/timeout_seconds"
+            ]
+        );
+
+        let mut retries = sql("a", &[]);
+        retries.retries = MAX_RETRIES + 1;
+        let mut sql_with_file = sql("b", &[]);
+        sql_with_file.statements.clear();
+        sql_with_file.file = Some(String::from("/Volumes/x.py"));
+        let mut python = sql("c", &[]);
+        python.kind = TaskKind::Python;
+        assert_eq!(
+            pointers(job(vec![retries, sql_with_file, python, sql("d", &["d"])])),
+            [
+                "/tasks/0/retries",
+                "/tasks/1/statements",
+                "/tasks/1/file",
+                "/tasks/2/kind",
+                "/tasks/2/file",
+                "/tasks/2/statements",
+                "/tasks/3/after/0",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_task_reads_and_unknown_fields_are_refused() {
+        let good =
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"], "retries": 2}]}"#;
+        assert!(serde_json::from_str::<JobDefinition>(good).is_ok_and(|d| d.check().is_empty()));
+        let text =
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"], "retires": 2}]}"#;
+        assert!(serde_json::from_str::<JobDefinition>(text).is_err());
+    }
+
+    #[test]
+    fn a_bad_schedule_has_a_pointer_to_its_field() -> Result<(), serde_json::Error> {
+        let cron = |expression: &str, time_zone: &str| TriggerDefinition::Cron {
+            expression: expression.to_owned(),
+            time_zone: time_zone.to_owned(),
+            overlap: OverlapPolicy::Skip,
+        };
+        let text = r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}]}"#;
+        let mut def: JobDefinition = serde_json::from_str(text)?;
+        def.triggers = vec![
+            cron("0 2 * * *", "Europe/Berlin"),
+            cron("0 25 * * *", "UTC"),
+            cron("0 2 * * *", "Mars/Olympus"),
+            cron("0 0 30 2 *", "UTC"),
+        ];
+        let problems: Vec<_> = def
+            .check()
+            .into_iter()
+            .map(|p| (p.pointer, p.message))
+            .collect();
+        let want = [
+            (
+                "/triggers/1/expression",
+                "field 2 of the cron expression is not valid: out of range",
+            ),
+            ("/triggers/2/time_zone", "unknown time zone"),
+            (
+                "/triggers/3/expression",
+                "no date matches the cron expression, so it would never fire",
+            ),
+        ];
+        assert_eq!(problems, want.map(|(p, m)| (p.to_owned(), m.to_owned())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_cron_trigger_reads_with_its_defaults() -> Result<(), serde_json::Error> {
+        let text = r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}],
+            "triggers": [{"kind": "cron", "expression": "0 2 * * *", "time_zone": "Europe/Berlin"}]}"#;
+        let def: JobDefinition = serde_json::from_str(text)?;
+        assert_eq!(def.compute, "auto");
+        assert_eq!(
+            def.triggers,
+            [TriggerDefinition::Cron {
+                expression: String::from("0 2 * * *"),
+                time_zone: String::from("Europe/Berlin"),
+                overlap: OverlapPolicy::Skip,
+            }]
+        );
+        Ok(())
+    }
+}
