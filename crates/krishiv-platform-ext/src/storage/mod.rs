@@ -425,6 +425,48 @@ async fn within_write_timeout(
         })
 }
 
+/// The shape of a key the task-log writes take: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>`,
+/// every segment non-empty and none starting with `.`. `platformd`'s `task_logs` builds it; change the two together.
+fn check_log_chunk(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, task, attempt, chunk]
+            if [org, ws, volume, run, task, attempt, chunk]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one chunk of a task log, o/<org>/w/<ws>/v/<volume>/jobs/<run>/<task>/<attempt>/<chunk>",
+        })
+    }
+}
+
+/// The shape of the folder the removal of a run's logs takes: `o/<org>/w/<ws>/v/<volume>/jobs/<run>/`, every segment
+/// non-empty and none starting with `.`, so it reaches the logs of one run and nothing beside them.
+fn check_run_logs(folder: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = folder.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "v", volume, "jobs", run, ""]
+            if [org, ws, volume, run]
+                .iter()
+                .all(|s| !s.is_empty() && !s.starts_with('.'))
+    );
+    if fits && folder.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: folder.to_string(),
+            expected: "the logs of one run, o/<org>/w/<ws>/v/<volume>/jobs/<run>/",
+        })
+    }
+}
+
 /// The check every backend runs first in [`StorageBackend::put_new`], so it holds in the key modes with no lock 1
 /// too: the request's mode is `commit`, `key` is one exact key, and it lies under the `metadata/` folder of the
 /// request's prefix (a folder), which is what a `commit` key covers. The caller is checked by the cut.
@@ -479,7 +521,8 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
 ///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
-/// client key above volume roots or inside a volume's reserved folders.
+/// client key above volume roots, inside a volume's reserved folders or in a workspace's `_staging/`, and for an
+/// [`Caller::Ingest`] key on anything but one load attempt's folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -487,11 +530,27 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
             caller: request.caller,
         });
     }
-    if request.caller != Caller::Client {
-        return Ok(());
+    let place = request.prefix.place();
+    let refused = match request.caller {
+        Caller::Client => client_refused(request, place),
+        // Its two modes, `stage` and `read`, are both for one attempt's whole folder and nothing else.
+        Caller::Ingest => place != Place::LoadAttempt,
+        _ => false,
+    };
+    if refused {
+        Err(StorageError::ReservedPrefix {
+            prefix: request.prefix.to_string(),
+            mode: request.mode,
+        })
+    } else {
+        Ok(())
     }
-    let refused = match request.prefix.place() {
-        Place::AboveVolumes => true,
+}
+
+/// Whether a client's key is refused for the place it names.
+fn client_refused(request: &KeyRequest, place: Place) -> bool {
+    match place {
+        Place::AboveVolumes | Place::LoadStaging | Place::LoadAttempt => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()
                 || !match request.mode {
@@ -501,13 +560,5 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
                 }
         }
         Place::VolumeRoot | Place::Other => false,
-    };
-    if refused {
-        Err(StorageError::ReservedPrefix {
-            prefix: request.prefix.to_string(),
-            mode: request.mode,
-        })
-    } else {
-        Ok(())
     }
 }

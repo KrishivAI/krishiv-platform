@@ -133,6 +133,14 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         .bind(Uuid::new_v4())
         .execute(&mut *tx)
         .await?;
+        // The request points of a principal (PL3).
+        sqlx::query(
+            "INSERT INTO request_budgets (org_id, holder_id, full_at) VALUES ($1, $2, now())",
+        )
+        .bind(org)
+        .bind(principal)
+        .execute(&mut *tx)
+        .await?;
         sqlx::query(
             "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) \
              VALUES ($1, $2, 'test', 'workspace', $3, $4)",
@@ -256,8 +264,6 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
             "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
              target_kind, first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id) \
              VALUES ($1, $2, 'path:a', 'path:b', 'ingest', 'path', 'path', now(), now(), 1, gen_random_uuid(), 'p-1')",
-            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
-             VALUES ($1, $2, '00000000-0000-0000-0000-000000000001', 1, 'path:a', 'path')",
             "INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) \
              VALUES ($1, $2, 'alr_00000000000000000000000001', 'r', 'query_long', '{\"seconds\": 600}', 'p-1')",
             "INSERT INTO alert_rule_state (org_id, workspace_id, rule_id) \
@@ -377,6 +383,10 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
                VALUES ({org}, {ws}, gen_random_uuid(), 'pii', 'pii', {p}, {p}) RETURNING id) \
     INSERT INTO tag_assignments (org_id, workspace_id, id, tag_id, object_type, object_id, assigned_by) \
     SELECT {org}, {ws}, gen_random_uuid(), id, 'catalog', 'x', {p} FROM t; \
+    INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FROM tags; \
+    INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
+    VALUES ({org}, {ws}, 'table', 'x', 'certified', 'n', {p}); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
@@ -451,6 +461,8 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
     SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) \
+    SELECT org_id, workspace_id, view_id, 1, 'path:a', 'path' FROM lineage_views; \
     INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
                               resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
     SELECT org_id, workspace_id, id, 'x', '0.1', 'sql', 'SELECT 1', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', \
@@ -539,7 +551,12 @@ const JOBS_WORKSPACE_ROWS: &str = "\
                                           task_kind, job_version_id) \
                SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
          tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
-                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r), \
+         bf AS (INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal, \
+                                       run_as_principal, operation_id, state, start_at, end_at, step, time_zone, \
+                                       max_concurrency, skip_succeeded, succeeded_steps, parameters) \
+                SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, {p}, {p}, gen_random_uuid(), 'running', \
+                       now(), now() + interval '1 day', '1d', 'UTC', 1, false, 0, '{}' FROM v) \
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
@@ -665,9 +682,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
+    ("request_budgets", "org_id", "full_at = now()"),
     ("org_operations", "org_id", "kind = 'renamed'"),
     ("operations", "org_id", "kind = 'renamed'"),
     ("principals", "org_id", "name = 'renamed'"),
@@ -710,6 +729,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("workspace_settings", "org_id", "value = 'renamed'"),
     ("tags", "org_id", "version = 2"),
     ("tag_assignments", "org_id", "value = 'renamed'"),
+    ("tag_policies", "org_id", "expression = 'true'"),
+    ("certifications", "org_id", "note = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),
@@ -755,6 +776,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("query_diagnoses_first_pass", "org_id", "began_at = now()"),
     ("lineage_events", "org_id", "source_name = 'renamed'"),
     ("lineage_edges", "org_id", "source_name = 'renamed'"),
+    ("lineage_views", "org_id", "attempts = 1"),
     ("lineage_view_edges", "org_id", "incomplete = true"),
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),

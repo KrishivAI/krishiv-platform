@@ -196,6 +196,24 @@ pub fn snapshot_count_unreadable() {
     UNREADABLE_COUNTS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Iceberg commits refused because the table had changed.
+pub static ICEBERG_COMMIT_CONFLICTS: MetricDef = MetricDef {
+    name: "krishiv_platform_iceberg_commit_conflicts_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Iceberg commits refused because the table had changed since the writer read it: a requirement of the \
+           commit was not met, or another commit came first. The writer reads the table again and retries. A commit \
+           that failed because the object store did not answer is not counted.",
+};
+
+/// The process's count of them: the commit path holds no [`Metrics`].
+static COMMIT_CONFLICTS: AtomicU64 = AtomicU64::new(0);
+
+/// Counts a commit refused because the table had changed.
+pub fn iceberg_commit_conflict() {
+    COMMIT_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+}
+
 /// The limit on computes that start at once.
 pub static START_SLOTS: MetricDef = MetricDef {
     name: "krishiv_platform_admission_start_slots",
@@ -302,6 +320,16 @@ pub static JOBS_WAITING: MetricDef = MetricDef {
            whole install's number: take one copy's, not the sum.",
 };
 
+/// How far the event triggers are behind.
+pub static JOBS_TRIGGER_LAG: MetricDef = MetricDef {
+    name: "krishiv_platform_jobs_trigger_lag_seconds",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Seconds since the oldest event that a job's event trigger has still to read; 0 when every one is read. Every \
+           copy that runs the scheduler reports the whole install's number: take one copy's, not the sum. A copy that \
+           cannot read it keeps its last value.",
+};
+
 /// Leases a copy lost.
 pub static JOBS_LEASES_LOST: MetricDef = MetricDef {
     name: "krishiv_platform_jobs_leases_lost_total",
@@ -350,6 +378,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &AGENT_SESSIONS_ENDED,
     &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
+    &ICEBERG_COMMIT_CONFLICTS,
     &START_SLOTS,
     &STARTS_QUEUED,
     &START_WAIT,
@@ -361,6 +390,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &JOBS_RUN_DURATION,
     &JOBS_DISPATCH_LATENCY,
     &JOBS_WAITING,
+    &JOBS_TRIGGER_LAG,
     &JOBS_LEASES_LOST,
     &JOBS_LEASES_TAKEN_OVER,
     &STATEMENT_EXCHANGES_LIMITED,
@@ -439,6 +469,7 @@ struct JobSeries {
     dispatch_latency: Distribution,
     /// By reason; empty until the scheduler runs here.
     waiting: BTreeMap<&'static str, u64>,
+    trigger_lag: Option<Duration>,
     leases_lost: u64,
     leases_taken_over: u64,
 }
@@ -450,6 +481,7 @@ impl Default for JobSeries {
             run_duration: Distribution::new(RUN_BUCKETS),
             dispatch_latency: Distribution::new(BUCKETS),
             waiting: BTreeMap::new(),
+            trigger_lag: None,
             leases_lost: 0,
             leases_taken_over: 0,
         }
@@ -626,6 +658,11 @@ impl Metrics {
         self.jobs().waiting = waiting;
     }
 
+    /// Sets how long the oldest event a job trigger has still to read has waited.
+    pub fn job_trigger_lag(&self, behind: Duration) {
+        self.jobs().trigger_lag = Some(behind);
+    }
+
     /// Counts a task attempt this program had to let go.
     pub fn job_lease_lost(&self) {
         self.jobs().leases_lost += 1;
@@ -684,6 +721,12 @@ impl Metrics {
             let def = &SNAPSHOT_COUNTS_UNREADABLE;
             header(&mut out, def);
             let _ = writeln!(out, "{} {unreadable}", def.name);
+        }
+        let conflicts = COMMIT_CONFLICTS.load(Ordering::Relaxed);
+        if conflicts > 0 {
+            let def = &ICEBERG_COMMIT_CONFLICTS;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {conflicts}", def.name);
         }
 
         let starts = self.starts().clone();
@@ -824,6 +867,11 @@ fn render_jobs(out: &mut String, jobs: &JobSeries) {
             let labels = label_text(JOBS_WAITING.labels, &[reason]);
             number(out, JOBS_WAITING.name, &labels, *count);
         }
+    }
+    if let Some(behind) = jobs.trigger_lag {
+        header(out, &JOBS_TRIGGER_LAG);
+        let seconds = behind.as_secs_f64().to_string();
+        line(out, JOBS_TRIGGER_LAG.name, "", &seconds);
     }
     for (def, count) in [
         (&JOBS_LEASES_LOST, jobs.leases_lost),
@@ -1066,6 +1114,8 @@ mod tests {
         metrics.job_attempt_started(Duration::from_millis(500));
         metrics.job_runs_waiting([("overlap", 4), ("quota", 1)]);
         metrics.job_runs_waiting([("overlap", 3), ("quota", 0)]);
+        metrics.job_trigger_lag(Duration::from_secs(9));
+        metrics.job_trigger_lag(Duration::from_millis(1500));
         metrics.job_leases_taken_over(2);
         let text = metrics.render();
         for wanted in [
@@ -1080,6 +1130,8 @@ mod tests {
             "# TYPE krishiv_platform_jobs_waiting_runs gauge",
             "krishiv_platform_jobs_waiting_runs{reason=\"overlap\"} 3",
             "krishiv_platform_jobs_waiting_runs{reason=\"quota\"} 0",
+            "# TYPE krishiv_platform_jobs_trigger_lag_seconds gauge",
+            "krishiv_platform_jobs_trigger_lag_seconds 1.5",
             "krishiv_platform_jobs_leases_lost_total 0",
             "krishiv_platform_jobs_leases_taken_over_total 2",
         ] {

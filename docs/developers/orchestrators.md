@@ -67,8 +67,8 @@ once `ended_at` is set. Never treat it as success.
 A run that someone repairs in Krishiv opens again with the same id. A tool that already stopped does not see that.
 
 Show the run's state and its id or console link in the orchestrator. Task errors are at
-`GET /api/v1/w/{ws}/runs/{run}/tasks`; logs stay in Krishiv. Give the orchestrator's task its own time limit, so a
-run that stays `queued` does not wait for ever.
+`GET /api/v1/w/{ws}/runs/{run}/tasks`, and the log of a task at `GET /api/v1/w/{ws}/runs/{run}/logs?task={key}`. Give
+the orchestrator's task its own time limit, so a run that stays `queued` does not wait for ever.
 
 ## Cancel a run
 
@@ -95,4 +95,4 @@ The [API overview](../reference/api/index.md) has the error shape.
 
 ## Not supported yet
 
-Starting backfills and triggers from the orchestrator, and reading logs through it.
+Starting backfills and triggers from the orchestrator.
