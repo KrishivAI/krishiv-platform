@@ -245,7 +245,7 @@ fn api_error(error: IngestError) -> ApiError {
                 .with_cause(refusal_cause(&r))
         }
         IngestError::Position(e) => {
-            ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(
+            ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.").with_cause(
                 Cause::new("stored ingest position: does not parse at line ")
                     .number(e.line())
                     .words(", column ")

@@ -52,12 +52,18 @@ export function teamsText(p: Person): string {
     .join(", ");
 }
 
+/** A role held in a workspace, in the words of the role picker; a role the console does not know yet as the server
+ * wrote it. */
+export function roleWord(role: string): string {
+  return (ADD_ROLES as readonly string[]).includes(role) ? addRoleWord(role as AddRole) : role;
+}
+
 /** The workspaces column, one `workspace: role` per direct membership, by
  * workspace name. */
 export function workspaceRoles(p: Person): string[] {
   return [...p.workspaces]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => m.workspaceRole({ workspace: w.name, role: w.role }));
+    .map((w) => m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }));
 }
 
 /**
@@ -119,10 +125,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   if (error.code === "reassign_not_member") {
     const where = notMemberOf(error, reassign.wsName);
     if (where.length === 0) return m.reassignNotMemberAny({ target, name });
-    const workspaces = where.join(", ");
-    return where.length === 1
-      ? m.reassignNotMember({ target, name, workspaces })
-      : m.reassignNotMemberMany({ target, name, workspaces });
+    return m.reassignNotMember({ target, name, workspaces: where.join(", ") });
   }
   if (error.code === "reassign_inactive") return m.reassignInactive({ target, name });
   if (error.code === "reassign_kind") return m.reassignKind({ name });

@@ -759,12 +759,17 @@ fn setup_refusal(error: SetupError) -> HttpError {
         SetupError::Invalid {
             field: name,
             problem,
-        } => field(name, problem, &format!("The {name} is refused.")),
-        SetupError::Password(problem) => field("password", problem, "The password is refused."),
+        } => field(name, problem, &format!("The {name} is not accepted.")),
+        SetupError::Password(problem) => {
+            field("password", problem, "The password is not accepted.")
+        }
         // D 6: the address is an active person's; the page says to use their own sign-in or a reset.
         SetupError::AddressTaken => HttpError(
-            ApiError::new(ErrorCode::Conflict, "The address is already a person's.")
-                .with_hint("Sign in as that person, or use another address."),
+            ApiError::new(
+                ErrorCode::Conflict,
+                "Someone already uses this email address.",
+            )
+            .with_hint("Sign in with it, or use another address."),
         ),
         SetupError::Conflict(cause) => HttpError(
             ApiError::new(ErrorCode::Conflict, "This setup link cannot be used.")
@@ -892,7 +897,7 @@ fn sign_in_refusal(error: SignInError) -> HttpError {
         SignInError::PasswordSignInOff => HttpError(
             ApiError::new(
                 ErrorCode::PermissionDenied,
-                "This organization signs in without a password.",
+                "Your organization does not sign in with a password. Use the other way to sign in.",
             )
             .with_class(PASSWORD_SIGN_IN_OFF, None),
         ),
@@ -919,9 +924,11 @@ pub(crate) fn store_failure(error: &StoreError) -> HttpError {
     };
     if unreachable {
         HttpError(
-            ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
-                .with_hint("Retry later.")
-                .with_cause(krishiv_platform_api::store_cause(error)),
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "Krishiv is not available right now. Try again in a minute.",
+            )
+            .with_cause(krishiv_platform_api::store_cause(error)),
         )
     } else if crossed {
         HttpError(
@@ -939,6 +946,28 @@ pub(crate) fn store_failure(error: &StoreError) -> HttpError {
 
 pub(crate) fn internal(cause: impl Into<Cause>) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause),
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.").with_cause(cause),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_cannot_be_reached_is_unavailable() {
+        for error in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        ] {
+            let error = store_failure(&StoreError::Database(error)).0;
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "Krishiv is not available right now. Try again in a minute."
+            );
+            assert!(error.cause().is_some());
+        }
+    }
 }
