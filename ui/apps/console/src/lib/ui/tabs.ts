@@ -39,13 +39,30 @@ export function showCurrent(row: HTMLElement): void {
   else if (at.right > around.right) row.scrollLeft += at.right - around.right;
 }
 
+/** Scrolls a row from its start, no further than its open link needs. Unlike `showCurrent`, the place does not depend on
+ * where the row stood, so not on the order in which names, counts and the font arrived. */
+function showFromStart(row: HTMLElement): void {
+  const link = row.querySelector<HTMLElement>("[aria-current]");
+  if (!link) return;
+  const start = row.getBoundingClientRect().left - row.scrollLeft;
+  const at = link.getBoundingClientRect();
+  row.scrollLeft = Math.max(0, Math.min(at.left - start, at.right - start - row.clientWidth));
+}
+
+const TOUCHED = ["pointerdown", "wheel", "focusin"] as const;
+
 /**
  * Keeps the open link of a row in view, also when another opens, a count arrives beside a name or the screen turns.
- * Returns what ends it.
+ * Once the reader has used the row, it moves only when the open link is out of view. Returns what ends it.
  */
 export function followCurrent(row: HTMLElement): () => void {
+  let touched = false;
+  const touch = () => {
+    touched = true;
+  };
+  for (const kind of TOUCHED) row.addEventListener(kind, touch, { once: true, passive: true });
   // An observer also reports the size it first sees, so this shows the open link at the start too.
-  const sizes = new ResizeObserver(() => showCurrent(row));
+  const sizes = new ResizeObserver(() => (touched ? showCurrent(row) : showFromStart(row)));
   const watch = () => {
     sizes.disconnect();
     for (const el of [row, ...row.children]) sizes.observe(el);
@@ -54,6 +71,7 @@ export function followCurrent(row: HTMLElement): () => void {
   links.observe(row, { childList: true, subtree: true, attributeFilter: ["aria-current"] });
   watch();
   return () => {
+    for (const kind of TOUCHED) row.removeEventListener(kind, touch);
     links.disconnect();
     sizes.disconnect();
   };
