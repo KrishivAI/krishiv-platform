@@ -8,8 +8,9 @@ use std::pin::Pin;
 use krishiv_platform_types::events::ProductEvent;
 use uuid::Uuid;
 
-use crate::storage::Prefix;
 use crate::storage::folder::FolderBackend;
+use crate::storage::s3::{S3Store, S3Transport};
+use crate::storage::{Prefix, StorageError};
 
 /// The folder under a managed storage root where the open sink leaves events for the loader.
 pub const EVENT_STAGING_PREFIX: &str = "system/product_events/_staging/";
@@ -40,21 +41,43 @@ pub enum EventSinkError {
 /// The open sink: each batch is one newline-JSON file, one event a line, directly under [`EVENT_STAGING_PREFIX`].
 /// The file's name is a `UUIDv7`, so names sort by the time of writing.
 ///
-/// On a folder root only: an S3 root has no such write.
+/// `S` is the root: a folder, or a bucket ([`S3Store`]).
 #[derive(Debug)]
-pub struct StagingEventSink {
-    store: FolderBackend,
+pub struct StagingEventSink<S = FolderBackend> {
+    store: S,
 }
 
-impl StagingEventSink {
+impl<S: EventStaging> StagingEventSink<S> {
     /// A sink over the managed storage root `store`.
     #[must_use]
-    pub fn new(store: FolderBackend) -> Self {
+    pub fn new(store: S) -> Self {
         Self { store }
     }
 }
 
-impl EventSink for StagingEventSink {
+/// A managed storage root that takes staged events.
+pub trait EventStaging: Send + Sync {
+    /// Writes `body` at the new key `key`, a file directly under [`EVENT_STAGING_PREFIX`], create-only.
+    fn put_staged_events(
+        &self,
+        key: &Prefix,
+        body: Vec<u8>,
+    ) -> impl Future<Output = Result<(), StorageError>> + Send;
+}
+
+impl EventStaging for FolderBackend {
+    async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        Self::put_staged_events(self, key, body).await
+    }
+}
+
+impl<T: S3Transport> EventStaging for S3Store<T> {
+    async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        Self::put_staged_events(self, key, body).await
+    }
+}
+
+impl<S: EventStaging> EventSink for StagingEventSink<S> {
     fn write<'a>(&'a self, batch: &'a [ProductEvent]) -> EventWrite<'a> {
         Box::pin(async move {
             if batch.is_empty() {
@@ -66,8 +89,7 @@ impl EventSink for StagingEventSink {
                     .map_err(|e| EventSinkError::Refused(e.to_string()))?;
                 body.push(b'\n');
             }
-            let unavailable =
-                |e: crate::storage::StorageError| EventSinkError::Unavailable(e.to_string());
+            let unavailable = |e: StorageError| EventSinkError::Unavailable(e.to_string());
             let name = Uuid::now_v7().hyphenated();
             let key = Prefix::key(&format!("{EVENT_STAGING_PREFIX}{name}.ndjson"))
                 .map_err(unavailable)?;
