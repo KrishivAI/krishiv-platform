@@ -441,21 +441,25 @@ impl Work<'_> {
             // It may still run: the row keeps its state, and the housekeeping stops and ends it.
             Seen::TimeOver(cause) => (None, LoadEnd::Unknown { over: false, cause }),
         };
-        if let Some(row) = &row {
-            self.end(row).await;
-        }
+        let ended = match &row {
+            Some(row) => self.end(row).await,
+            None => false,
+        };
         let keeps_rows = matches!(end, LoadEnd::Succeeded { .. })
             && self.mode == SessionMode::Load(LoadStep::Preview);
-        if row.is_some() && !keeps_rows {
+        if ended && !keeps_rows {
             release(self.api, target).await;
         }
         end
     }
 
-    /// Ends the row, whichever open state it has. A failed write leaves it to the housekeeping.
-    async fn end(&self, end: &End) {
+    /// Ends the row, whichever open state it has; `false` when the write failed. The row then stays open with its
+    /// session, and the housekeeping reads the end from the engine.
+    async fn end(&self, end: &End) -> bool {
         let now = self.api.clock.now();
-        let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
+        statements::finish(&self.api.store, &self.owner, self.id, end, now)
+            .await
+            .is_ok()
     }
 }
 

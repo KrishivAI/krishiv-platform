@@ -456,9 +456,13 @@ async fn a_load_the_engine_does_not_know_may_have_written() -> TestResult {
 async fn a_load_whose_member_is_gone_is_over_and_may_have_written() -> TestResult {
     let w = World::serving("load8", vec![None]).await?;
     let (end, stopped) = tokio::join!(w.append(), async {
-        while w.engine.script().loads.is_empty() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while w.engine.script().loads.is_empty() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .map_err(|_| "the load never reached the engine")?;
         w.members_are("failed").await
     });
     stopped?;

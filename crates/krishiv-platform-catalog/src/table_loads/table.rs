@@ -264,7 +264,7 @@ pub(super) async fn create(
         &mut scope.tx,
         OperationScope::Workspace(workspace_id),
         OperationId::from_uuid(operation_id),
-        Some(&json!({"step": "create_table", "table": table.wire_id()})),
+        Some(&json!({"step": "create_table", "table": table.wire_id(), "names": table.names})),
     )
     .await?;
     scope.tx.commit().await.map_err(|e| api_error(e.into()))?;

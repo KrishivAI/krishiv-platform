@@ -201,8 +201,9 @@ not list is left out.
   `decimal` to keep it.
 - A load takes at most 2,000 columns, from a file of at most 5 GB.
 
-The new table is a managed Apache Iceberg table. If the load fails, the table is removed, unless someone else wrote to
-it in the meantime.
+The new table is a managed Apache Iceberg table. If the load fails, the table is removed. It stays when someone
+else wrote to it or renamed it in the meantime, and when the platform cannot tell whether the rows arrived. The load then
+ends with `KRISHIV_LOAD_OUTCOME_UNKNOWN`: look at the table before you load the file again.
 
 ### Add rows to a table
 

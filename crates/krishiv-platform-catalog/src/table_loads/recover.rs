@@ -97,7 +97,10 @@ pub(super) async fn judge(
     let after = if creating {
         // A table the engine may still write to stays, as in the load's own run.
         if !submitted {
-            remove_empty(state, of, table, support_id).await?;
+            let names = progress
+                .get("names")
+                .and_then(|n| serde_json::from_value::<[String; 3]>(n.clone()).ok());
+            remove_empty(state, of, table, names, support_id).await?;
         }
         Some(0)
     } else {
@@ -115,13 +118,15 @@ pub(super) async fn judge(
     }
 }
 
-/// Removes the table a `create` made when it is as the create left it. A create that stopped before its first commit
+/// Removes the table a `create` made when it is as the create left it, under the `names` the create gave it: one that
+/// somebody renamed or moved is theirs now and stays. A create that stopped before its first commit
 /// left only a stage, which may have a file nobody recorded: it is left to expire
 /// ([`store::STAGE_SECONDS`]), and holds the name until then.
 async fn remove_empty(
     state: &IcebergState,
     of: (Uuid, Uuid),
     table: Uuid,
+    names: Option<[String; 3]>,
     support_id: &str,
 ) -> Result<(), ApiError> {
     let Some(metadata) = table::untouched(state, of, table)
@@ -142,15 +147,31 @@ async fn remove_empty(
     let Some((row, [catalog, schema])) = found else {
         return Ok(());
     };
+    let now = [catalog, schema, row.name];
+    if names.as_ref() != Some(&now) {
+        return Ok(());
+    }
     let made = Made {
         table: Loaded {
             id: table,
-            names: [catalog, schema, row.name],
+            names: now,
         },
         metadata,
     };
-    run::drop_made(state, of, &made, support_id).await;
-    Ok(())
+    match run::drop_made(state, of, &made, support_id).await {
+        Some(_) => Ok(()),
+        None => Err(left_empty()),
+    }
+}
+
+/// The end of a create whose empty table could not be removed: the caller has to know that it is there.
+fn left_empty() -> ApiError {
+    ApiError::new(
+        ErrorCode::Unavailable,
+        "The platform stopped during the load. Nothing was written, but the empty table it made could not be \
+         removed. Drop the table before you load the file again.",
+    )
+    .with_class(STOPPED_CLASS, None)
 }
 
 fn stopped() -> ApiError {

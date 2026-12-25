@@ -50,8 +50,11 @@ impl SourceFiles for OneFile {
             let file = at.file().map_err(LoadCopyError::Storage)?;
             let path = self.0.join(file.as_str());
             let dir = path.parent().unwrap_or(&self.0);
-            std::fs::create_dir_all(dir)
-                .and_then(|()| std::fs::write(&path, self.1))
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|_| LoadCopyError::NoSpace)?;
+            tokio::fs::write(&path, self.1)
+                .await
                 .map_err(|_| LoadCopyError::NoSpace)?;
             Ok(path.display().to_string())
         })
@@ -239,12 +242,15 @@ async fn the_route_creates_a_table_from_a_file_and_appends_to_it() -> TestResult
     let bad = route(&lab, "a,b\n3,z\nno,z\n")?;
     let (_, state, _, error) = load(&lab, &bad, "create", "never").await?;
     assert_eq!(state, "failed", "{error}");
-    assert!(
-        lab.ask(Method::GET, "/namespaces/n/tables/never", String::new())
-            .await
-            .is_err(),
-        "the table made for the load is still there"
-    );
+    let gone = lab
+        .ask(Method::GET, "/namespaces/n/tables/never", String::new())
+        .await
+        .err()
+        .ok_or("the table made for the load is still there")?
+        .to_string();
+    assert!(gone.contains(": 404 "), "{gone}");
+    let (_, state, _, error) = load(&lab, &good, "create", "never").await?;
+    assert_eq!(state, "succeeded", "its name is free again: {error}");
     let (id, state, _, error) = load(&lab, &bad, "append", "made").await?;
     assert_eq!(state, "failed", "{error}");
     assert_eq!(commits_under(&lab, id).await?, 0);

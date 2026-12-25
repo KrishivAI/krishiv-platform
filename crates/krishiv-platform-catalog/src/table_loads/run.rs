@@ -239,10 +239,7 @@ impl Loads {
     async fn after_create(&self, job: &Job, made: &Made, end: EngineEnd) -> Result<Done, ApiError> {
         let table = made.table.id;
         if let EngineEnd::Succeeded { rows } = end {
-            return Ok(Done {
-                table: Some(table),
-                rows,
-            });
+            return self.confirmed(job, table, Some(0), rows).await;
         }
         if matches!(end, EngineEnd::Unknown { over: false, .. }) {
             // The engine may still be at it, and it names the table: a table of the same name made after a drop
@@ -277,13 +274,34 @@ impl Loads {
         end: EngineEnd,
     ) -> Result<Done, ApiError> {
         match end {
-            EngineEnd::Succeeded { rows } => Ok(Done {
-                table: Some(table),
-                rows,
-            }),
+            EngineEnd::Succeeded { rows } => self.confirmed(job, table, after, rows).await,
             EngineEnd::NotRun(error) => Err(error),
             end => self.by_key(job, table, after, end).await,
         }
+    }
+
+    /// The end of a load the engine says is done. It names the table, so a table of the same name made after a rename
+    /// or a drop may have the rows: a history that surely lacks the load's key is no success. A load of no rows may
+    /// commit nothing.
+    async fn confirmed(
+        &self,
+        job: &Job,
+        table: Uuid,
+        after: Option<i64>,
+        rows: Option<u64>,
+    ) -> Result<Done, ApiError> {
+        let of = (job.caller.org_id, job.workspace_id);
+        if rows != Some(0)
+            && table::look(&self.state, of, table, job.operation_id, after).await == Look::Absent
+        {
+            return Err(unknown(Cause::new(
+                "the engine says the load is done, and the table does not have it",
+            )));
+        }
+        Ok(Done {
+            table: Some(table),
+            rows,
+        })
     }
 
     /// The end of a load the engine did not confirm, by the load's key in the table's history.

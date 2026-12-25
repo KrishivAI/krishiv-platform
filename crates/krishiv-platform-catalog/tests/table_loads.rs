@@ -897,6 +897,18 @@ async fn an_append_without_its_key_is_failed_or_unknown() -> TestResult {
     Ok(())
 }
 
+/// The engine names the table, so its success may be about another table of that name.
+#[tokio::test]
+async fn a_success_the_table_does_not_have_is_unknown() -> TestResult {
+    let b = with_table(Setup::of(Writes::Nothing, Ends::Succeeded)).await?;
+    b.load("append", "t").await?.is("failed", UNKNOWN);
+
+    let b = Bench::new(Setup::of(Writes::Nothing, Ends::Succeeded)).await?;
+    b.load("create", "t").await?.is("failed", UNKNOWN);
+    assert_eq!(b.count("tables").await?, 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_preview_reads_and_writes_no_table() -> TestResult {
     let b = Bench::new(Setup {
@@ -1143,6 +1155,17 @@ async fn a_start_ends_what_a_stop_left_open() -> TestResult {
         .await?
         .is("failed", STOPPED);
     assert_eq!(b.count("tables").await?, 0, "the empty table is gone");
+
+    let b = Bench::new(Setup::of(Writes::Nothing, Ends::Waits)).await?;
+    let (status, body) = b.send(&b.body("create", "t"), Some("renamed")).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    b.reaches("create_table", false).await?;
+    rename_table(&b.at.store, (b.at.caller.org_id, b.at.ws), "t")
+        .await
+        .map_err(|e| e.to_string())?;
+    assert_eq!(b.loads.recover().await?, 1);
+    b.last().await?.is("failed", STOPPED);
+    assert_eq!(b.count("tables").await?, 1, "a renamed table stays");
 
     let b = with_table(set(Writes::Nothing)).await?;
     b.stopped("append", "append", true)
