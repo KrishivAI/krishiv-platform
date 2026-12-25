@@ -314,11 +314,11 @@
 .jb-add {
   justify-self: start;
 }
-.jb-task {
+.jb-form .jb-form-task {
   padding: var(--space-3) 0;
   border-bottom: 1px solid var(--border);
 }
-.jb-task:last-of-type {
+.jb-form .jb-form-task:last-of-type {
   border-bottom: 0;
 }
 .jb-task-head {

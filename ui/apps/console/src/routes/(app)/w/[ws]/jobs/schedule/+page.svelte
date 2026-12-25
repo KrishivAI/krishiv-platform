@@ -142,16 +142,16 @@
       {/snippet}
     </Empty>
   {:else if narrow.current}
-    <label class="jb-pick-day">
-      <span>{sm.day()}</span>
-      <select class="k-select" bind:value={shownDay}>
+    <div class="jb-pick-day">
+      <label for="jb-day">{sm.day()}</label>
+      <select id="jb-day" class="k-select" bind:value={shownDay}>
         {#each days as day, i (day.start)}
           <option value={i}>
             {i === 0 ? sm.dayToday({ day: dayText.format(day.start) }) : dayText.format(day.start)}: {dayCount(day)}
           </option>
         {/each}
       </select>
-    </label>
+    </div>
     {@const day = days[shownDay]}
     {#if day}
       <section class="jb-day" aria-labelledby="day-shown">

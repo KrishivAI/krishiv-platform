@@ -47,6 +47,7 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await page.getByLabel("Only what differs").uncheck();
   await expect(runs.getByRole("row").last()).toContainText("Queued");
   await expect(tasks.getByRole("row").filter({ hasText: "prepare" })).not.toContainText("Changed");
+  await expect(tasks.getByRole("row").last()).toContainText("prepare");
 
   const diff = page.getByRole("region", { name: "Change of Task extract: statements" });
   await expect(diff.locator(".del")).toHaveText("  try_divide(sum(temp_c), count(*)) AS avg_temp");

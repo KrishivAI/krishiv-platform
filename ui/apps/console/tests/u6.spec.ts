@@ -456,6 +456,20 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const doc = document.documentElement;
     if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
+    // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
+    // background): the text it covers is a scroll away, so it is no overlap. Two texts in the same bar still are.
+    const bottomBar = (el: HTMLElement): HTMLElement | null => {
+      for (let e: HTMLElement | null = el; e; e = e.parentElement) {
+        const s = getComputedStyle(e);
+        if (
+          s.position === "sticky" &&
+          s.bottom === "0px" &&
+          !/^rgba\(.*, 0(\.\d+)?\)$|^transparent$/.test(s.backgroundColor)
+        )
+          return e;
+      }
+      return null;
+    };
     for (const el of document.querySelectorAll<HTMLElement>("body *")) {
       if (el.id === "svelte-announcer" || el.closest("#svelte-announcer")) continue;
       const r = el.getBoundingClientRect();
@@ -488,7 +502,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
           b.r.left < a.r.right - 0.5 &&
           a.r.top < b.r.bottom - 0.5 &&
           b.r.top < a.r.bottom - 0.5;
-        if (overlap)
+        if (overlap && bottomBar(a.el) === bottomBar(b.el))
           out.push(
             `overlap: ${a.el.tagName} "${a.el.textContent?.slice(0, 30)}" / ${b.el.tagName} "${b.el.textContent?.slice(0, 30)}"`,
           );

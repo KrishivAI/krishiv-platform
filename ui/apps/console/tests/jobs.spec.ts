@@ -172,7 +172,10 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
       },
     },
   });
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "Job views" })
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
   const versions = page.getByRole("region", { name: "Versions of this job" });
   await expect(versions.getByRole("row").filter({ hasText: "Current" })).toContainText("3");
   await expect(versions.getByRole("row").filter({ hasText: "Current" })).toContainText("Asha Rao");
@@ -749,7 +752,7 @@ test("an unknown run says so and links back to its job", async ({ page }) => {
       json: { error: { code: "not_found", message: "no such run", support_id: "s-1" } },
     },
   });
-  await expect(page.getByRole("heading", { name: "No such run" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "No such run" })).toBeVisible();
   await expect(page.getByRole("link", { name: "daily_device_stats" }).last()).toHaveAttribute(
     "href",
     "/w/acme/jobs/daily_device_stats",

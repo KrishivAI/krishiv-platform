@@ -189,7 +189,7 @@
             {@const at = `/definition/tasks/${i}`}
             {@const choices = afterChoices(values, i)}
             {@const ap = `${at}/after`}
-            <fieldset class="jb-task stack" aria-labelledby="{id}-t{i}-legend">
+            <fieldset class="jb-form-task stack" aria-labelledby="{id}-t{i}-legend">
               <div class="jb-task-head">
                 <h3 id="{id}-t{i}-legend">{em.formTask({ n: i + 1, key: task.key.trim() || em.formTaskUnnamed() })}</h3>
                 {#if values.tasks.length > 1}
@@ -346,7 +346,7 @@
           {#if values.triggers.length === 0}<p class="help">{em.formManualOnly()}</p>{/if}
           {#each values.triggers as trigger, i (trigger)}
             {@const at = `/definition/triggers/${i}`}
-            <fieldset class="jb-task stack" aria-labelledby="{id}-g{i}-legend">
+            <fieldset class="jb-form-task stack" aria-labelledby="{id}-g{i}-legend">
               <div class="jb-task-head">
                 <h3 id="{id}-g{i}-legend">{em.formSchedule({ n: i + 1 })}</h3>
                 <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => values.triggers.splice(i, 1)}>
