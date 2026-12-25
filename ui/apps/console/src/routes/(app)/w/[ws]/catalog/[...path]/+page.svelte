@@ -77,7 +77,8 @@
   let certifySaid = $state("");
   let copied = $state(false);
   // The page stays mounted from object to object: neither the open form nor what was said belongs to the next one.
-  beforeNavigate(() => {
+  beforeNavigate(({ to }) => {
+    if (to?.url.pathname === page.url.pathname) return;
     certifying = false;
     certifySaid = "";
     copied = false;

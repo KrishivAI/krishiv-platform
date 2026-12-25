@@ -1,0 +1,1 @@
+- Internal: the nightly workflow runs the install authority's tests against the pinned engine release (job `real-engine`).

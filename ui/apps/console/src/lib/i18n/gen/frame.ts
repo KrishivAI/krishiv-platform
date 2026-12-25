@@ -91,3 +91,7 @@ export const moreActions = (values: { name: string | number }): string => msg("f
 export const filters = (): string => msg("frame", "filters", "Filters");
 export const filtersSet = (values: { n: string | number }): string => msg("frame", "filtersSet", "Filters ({n})", values);
 export const crumbs = (): string => msg("frame", "crumbs", "Breadcrumb");
+export const homeMorning = (values: { name: string | number }): string => msg("frame", "homeMorning", "Good morning, {name}", values);
+export const homeAfternoon = (values: { name: string | number }): string => msg("frame", "homeAfternoon", "Good afternoon, {name}", values);
+export const homeEvening = (values: { name: string | number }): string => msg("frame", "homeEvening", "Good evening, {name}", values);
+export const homeNewQuery = (): string => msg("frame", "homeNewQuery", "New query");

@@ -1983,7 +1983,7 @@ export type Stubs = {
 export type Answer = { status?: number; json?: unknown };
 /**
  * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
- * A list answers one call each, in order; its last goes on answering.
+ * A list answers one call each, in order; its last goes on answering. A `json` function answers for the call's parameters.
  */
 export type Overrides = Record<string, Answer | Answer[]>;
 
@@ -2294,7 +2294,10 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       overrideCalls.set(key, nth + 1);
       await (override.json === undefined
         ? route.fulfill({ status: override.status ?? 200 })
-        : route.fulfill({ status: override.status ?? 200, json: override.json }));
+        : route.fulfill({
+            status: override.status ?? 200,
+            json: typeof override.json === "function" ? override.json(url.searchParams) : override.json,
+          }));
       answer(url);
       return;
     }
@@ -2533,7 +2536,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs":
         // `job=` takes an id alone, as the server does: a name is answered with a 400 (here: nothing to serve).
-        return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
+        if (!(url.searchParams.get("job") ?? "job_").startsWith("job_")) return undefined;
+        return { items: JOB_RUNS.items.filter((r) => r.state === (url.searchParams.get("state") ?? r.state)) };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
