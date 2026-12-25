@@ -256,7 +256,7 @@ fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
 fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 fn bad_field(field: &str, problem: &str) -> ApiError {

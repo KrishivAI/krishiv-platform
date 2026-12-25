@@ -1722,7 +1722,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`. */
+        /** Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, or four of the workspace are: `429`, which leaves no audit record. */
         post: operations["evaluate_alert"];
         delete?: never;
         options?: never;
@@ -2572,6 +2572,23 @@ export interface paths {
         patch: operations["update_external_location"];
         trace?: never;
     };
+    "/api/v1/w/{ws}/failure-causes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many of a workspace's failed queries the diagnosis rules explained, by week, with the causes and the most frequent error classes of the failures no rule explained. */
+        get: operations["get_failure_causes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/flags": {
         parameters: {
             query?: never;
@@ -3090,6 +3107,57 @@ export interface paths {
         post?: never;
         /** Takes a tag off an object or one of its columns; needs `WRITE` on the tag and `MANAGE` on the object. */
         delete: operations["unassign_tag"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's setup steps in the workspace, each computed on read from the install's records, and the workspace's sample. No route sets a step. */
+        get: operations["get_onboarding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/onboarding:dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hides the setup page for the caller in the workspace. Sets no step. */
+        post: operations["dismiss_onboarding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/onboarding:restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shows the caller the setup page again: undoes `:dismiss`. */
+        post: operations["restore_onboarding"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5389,6 +5457,16 @@ export interface components {
              */
             version: number;
         };
+        /** @description How many failures had a cause. */
+        CauseCount: {
+            /** @description The cause's fixed word (`query_error`, `time_limit`). */
+            cause: string;
+            /**
+             * Format: int64
+             * @description The failures with it.
+             */
+            count: number;
+        };
         /** @description The certification of one object. */
         Certification: {
             /**
@@ -6252,6 +6330,39 @@ export interface components {
              * @description Raised by every change; the `ETag`. `0` while nothing was ever declared.
              */
             version: number;
+        };
+        /** @description One week's failures. */
+        CoverageWeek: {
+            /** @description The causes of the explained failures, the most frequent first. */
+            causes: components["schemas"]["CauseCount"][];
+            /** @description Whether the week is still running. */
+            current: boolean;
+            /** @description The next Monday, 00:00 UTC (RFC 3339). */
+            ends_at: string;
+            /**
+             * Format: int64
+             * @description Failures a rule explained, by the rules of the time each was diagnosed.
+             */
+            explained: number;
+            /**
+             * Format: int64
+             * @description Every failure: `explained`, `unexplained` and `undiagnosed` together.
+             */
+            failures: number;
+            /** @description Whether part of the week is older than the kept history, so its counts are too low. */
+            partly_kept: boolean;
+            /** @description The week's Monday, 00:00 UTC (RFC 3339). */
+            starts_at: string;
+            /**
+             * Format: int64
+             * @description Failures without a diagnosis yet.
+             */
+            undiagnosed: number;
+            /**
+             * Format: int64
+             * @description Failures no rule explained when they were diagnosed (their cause is `unknown`).
+             */
+            unexplained: number;
         };
         /** @description `POST /org/agents`. */
         CreateAgent: {
@@ -8244,6 +8355,42 @@ export interface components {
          * @enum {string}
          */
         OnNoData: "no_data" | "ok" | "triggered";
+        /** @description The answer of `GET /api/v1/w/{ws}/onboarding`. */
+        Onboarding: {
+            /** @description The caller hid the page (`:dismiss`). */
+            dismissed: boolean;
+            /** @description The workspace's sample. */
+            sample: components["schemas"]["OnboardingSample"];
+            /** @description The five steps in the page's order. */
+            steps: components["schemas"]["OnboardingStep"][];
+            /** @description The workspace (`ws_...`). */
+            workspace_id: string;
+        };
+        /** @description The workspace's sample. */
+        OnboardingSample: {
+            /** @description The install's operation id while one runs or after it failed. */
+            operation: string | null;
+            /** @description Where it stands. */
+            state: components["schemas"]["OnboardingSampleState"];
+        };
+        /** @description Where the workspace's sample stands. */
+        OnboardingSampleState: ("absent" | "installing" | "installed" | "failed") | string;
+        /** @description One setup step. */
+        OnboardingStep: {
+            /**
+             * Format: date-time
+             * @description When it was done (RFC 3339); null while it is not.
+             */
+            at: string | null;
+            /** @description Whether it is done. */
+            done: boolean;
+            /** @description The record the step reads (for people, not parsed). */
+            from: string;
+            /** @description Its name. */
+            step: components["schemas"]["OnboardingStepName"];
+        };
+        /** @description A setup step's name. */
+        OnboardingStepName: ("installed" | "organization" | "mcp_connected" | "data_connected" | "first_query") | string;
         /** @description A one-use code shown once to the admin: an invitation or a reset. */
         OneUseCode: {
             /** @description The code, shown once. */
@@ -9247,6 +9394,23 @@ export interface components {
             /** @description Every role the principal holds here after the call. */
             roles: ("viewer" | "operator" | "admin" | "org_admin")[];
         };
+        /** @description How many failures the rules explained, by week. */
+        RuleCoverage: {
+            /** @description When it was read (RFC 3339). */
+            checked_at: string;
+            /**
+             * Format: int32
+             * @description How many days of query history are certain to be here still (at most 30); absent when all of it is kept.
+             */
+            kept_days?: number | null;
+            /**
+             * @description The most frequent error classes of the failures no rule explained, over all these weeks, the most frequent
+             *     first.
+             */
+            unexplained_classes: components["schemas"]["FailureCount"][];
+            /** @description The weeks with kept history, the current one first. */
+            weeks: components["schemas"]["CoverageWeek"][];
+        };
         /**
          * @description A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as
          *     `unknown`.
@@ -9311,7 +9475,8 @@ export interface components {
             /**
              * @description The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a
              *     `/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not
-             *     included; every panel of a run has the same two instants.
+             *     included; every panel of a run has the same two instants. When it is absent and
+             *     the document's own does not read, the run is refused with `400` on `document`.
              */
             time_range?: string | null;
             /**
@@ -15296,6 +15461,8 @@ export interface operations {
                 page_size?: number;
                 /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
                 page_token?: string;
+                /** @description `deleting`: only the deleted workspaces, for an organization admin; anyone else gets an empty page. Absent: only the ones that are not deleted. */
+                state?: "deleting";
             };
             header?: never;
             path?: never;
@@ -19988,6 +20155,45 @@ export interface operations {
             };
         };
     };
+    get_failure_causes: {
+        parameters: {
+            query?: {
+                /** @description How many weeks to answer, the current one included: 1 to 12, 4 when absent. */
+                weeks?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The weeks with kept history, the current one first. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleCoverage"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_workspace_flags: {
         parameters: {
             query?: never;
@@ -22051,6 +22257,120 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Removed. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_onboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's setup steps. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Onboarding"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    dismiss_onboarding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Hidden; also when it already was. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_onboarding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shown; also when it already was. */
             204: {
                 headers: {
                     /** @description The request's support id. */

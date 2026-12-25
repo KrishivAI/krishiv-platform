@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   ui:
-    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -79,7 +79,7 @@ jobs:
     # stubs, so the order is free.
     needs: ui
     if: inputs.full
-    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -136,7 +136,7 @@ jobs:
     needs: e2e
     # Timing on a loaded queue runner is noise: a schedule (nightly) or a dispatch only.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:

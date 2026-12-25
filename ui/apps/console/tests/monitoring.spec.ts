@@ -3,7 +3,8 @@
 // The workspace's Monitoring page: what it shows of each part, that it reads again by itself, and that a check that
 // cannot be read is never shown as zeros or as healthy.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES, HEALTH, MONITORING_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, FAILURE_CAUSES, HEALTH, MONITORING_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const READ = `GET ${WS}/health`;
@@ -182,4 +183,71 @@ test("the menu has the entry only when the capability report names it", async ({
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
   await expect(page.locator(".ac-tabs [aria-current=page]")).toHaveText("Health");
   await expect(entry).toHaveCount(0);
+});
+
+const CAUSES = `GET ${WS}/failure-causes`;
+const week = (page: Page, days: string) => part(page, "Failures by cause").getByRole("row").filter({ hasText: days });
+
+test("failures by cause: a row for each week with its share, its causes and what no rule explains", async ({
+  page,
+}) => {
+  await open(page);
+  const causes = part(page, "Failures by cause");
+  await expect(causes.getByRole("row")).toHaveCount(5);
+  const now = week(page, "This week so far");
+  await expect(now).toContainText(/Nov 23\s–\s29, 2026/u);
+  // 118 of the 129 diagnosed ones: the two not diagnosed yet are not part of the share.
+  await expect(now.getByRole("cell")).toHaveText([/Nov 23/u, "131", "118", "11", "2", "91%", /Object not found: 61/u]);
+  await expect(now).toContainText("Error in the query: 38");
+  await expect(now).toContainText("Other causes: 7");
+  await expect(now).not.toContainText("Time limit");
+  await expect(week(page, "Only part of this week is kept")).toContainText("100%");
+  await expect(week(page, "Nov 9").getByRole("cell").nth(5)).toHaveText("None");
+  await expect(causes.getByRole("listitem")).toHaveCount(2);
+  await expect(causes.getByRole("listitem").first()).toContainText("KRISHIV_SHUFFLE_FETCH_FAILED");
+  await expect(causes.getByRole("listitem").first()).toContainText("96 times");
+  await expect(causes).toContainText("Query history is kept for 21 days");
+});
+
+test("failure causes that cannot be read leave the health figures, and are read again on a press", async ({ page }) => {
+  const { all } = await open(page, {
+    [CAUSES]: { status: 503, json: { error: { code: "UNAVAILABLE", message: "" } } },
+  });
+  const causes = part(page, "Failures by cause");
+  await expect(causes.getByRole("alert")).toBeVisible();
+  await expect(causes.getByRole("table")).toHaveCount(0);
+  await expect(stat(page, "Queries", "Finished")).toHaveText("1,842");
+  delete all[CAUSES];
+  await causes.getByRole("button", { name: "Try again" }).click();
+  await expect(causes.getByRole("table")).toBeVisible();
+  await expect(causes.getByRole("alert")).toHaveCount(0);
+});
+
+test("weeks without a failed query say so instead of showing a table of zeros", async ({ page }) => {
+  await open(page, {
+    [CAUSES]: {
+      json: {
+        checked_at: "2026-11-28T17:40:56Z",
+        weeks: FAILURE_CAUSES.weeks.map((w) => ({
+          ...w,
+          failures: 0,
+          explained: 0,
+          unexplained: 0,
+          undiagnosed: 0,
+          causes: [],
+        })),
+        unexplained_classes: [],
+      },
+    },
+  });
+  const causes = part(page, "Failures by cause");
+  await expect(causes).toContainText("No query failed in these weeks.");
+  await expect(causes.getByRole("table")).toHaveCount(0);
+  await expect(causes).not.toContainText("Query history is kept");
+});
+
+test("failures by cause fit every screen size, light and dark", async ({ page }) => {
+  test.slow();
+  await open(page);
+  await fitsEverywhere(page, part(page, "Failures by cause"));
 });

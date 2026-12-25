@@ -38,12 +38,12 @@ export const elapsedLine = (values: { elapsed: string | number }): string => msg
 export const queuedLine = (): string => msg("queries", "queuedLine", "Waiting to start");
 export const cancel = (): string => msg("queries", "cancel", "Cancel");
 export const cancelName = (values: { query: string | number }): string => msg("queries", "cancelName", "Cancel the query {query}", values);
-export const cancelFailed = (values: { reason: string | number }): string => msg("queries", "cancelFailed", "Could not cancel the query: {reason}", values);
+export const cancelFailed = (values: { reason: string | number }): string => msg("queries", "cancelFailed", "Could not cancel the query. {reason}", values);
 export const cancelFinished = (): string => msg("queries", "cancelFinished", "The query had already finished.");
 export const runAgain = (): string => msg("queries", "runAgain", "Run again");
 export const runAgainName = (values: { query: string | number }): string => msg("queries", "runAgainName", "Run again: open the query {query} in the SQL editor", values);
-export const runAgainFailed = (values: { reason: string | number }): string => msg("queries", "runAgainFailed", "Could not open the query in the SQL editor: {reason}", values);
-export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "its record holds no text.");
+export const runAgainFailed = (values: { reason: string | number }): string => msg("queries", "runAgainFailed", "Could not open the query in the SQL editor. {reason}", values);
+export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "Its record holds no text.");
 export const againMasked = (): string => msg("queries", "againMasked", "The text as the query's record keeps it: its values are masked. Check them before you run it.");
 export const finishedTitle = (): string => msg("queries", "finishedTitle", "Finished queries");
 export const listLabel = (): string => msg("queries", "listLabel", "List of finished queries");
