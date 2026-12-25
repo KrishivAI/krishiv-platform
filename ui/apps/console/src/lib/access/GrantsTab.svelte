@@ -17,18 +17,8 @@
   import { ended, endText } from "./ends.ts";
   import GrantDialog from "./GrantDialog.svelte";
   import { type Change, changeBody, directRow, type Ending, writeGrant } from "./grants.ts";
-  import {
-    type Grant,
-    type ObjectGrants,
-    grantsQuery,
-    membersQuery,
-    nameOf,
-    objectWord,
-    parentRef,
-    sourceWord,
-    verbWord,
-    warningText,
-  } from "./model.ts";
+  import { type Grant, type ObjectGrants, membersQuery } from "./model.ts";
+  import { grantsQuery, nameOf, objectWord, parentRef, sourceWord, verbWord, warningText } from "./objects.ts";
 
   let { ws, object, manage = true }: { ws: string; object: string; manage?: boolean } = $props();
   const id = $props.id();

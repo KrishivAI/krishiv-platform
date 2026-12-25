@@ -4,23 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 import { accessTab } from "#lib/access/tabs.ts";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-import {
-  addable,
-  chainText,
-  kindWord,
-  listRows,
-  type Member,
-  objectRef,
-  objectWord,
-  parentRef,
-  type RoleBinding,
-  roleWord,
-  rows,
-  sourceWord,
-  strongest,
-  verbWord,
-  warningText,
-} from "./model";
+import { addable, kindWord, listRows, type Member, type RoleBinding, roleWord, rows, strongest } from "./model";
+import { chainText, objectRef, objectWord, parentRef, sourceWord, verbWord, warningText } from "./objects";
 
 const member = (id: string, name: string, kind = "person"): Member =>
   ({ id, name, principal: { id, kind }, added_at: "2026-11-01T09:00:00Z", email: `${id}@acme.com` }) as Member;

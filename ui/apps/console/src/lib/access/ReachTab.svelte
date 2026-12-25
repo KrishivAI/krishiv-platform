@@ -16,7 +16,8 @@
   import Icon from "#lib/ui/Icon.svelte";
   import GrantDialog from "./GrantDialog.svelte";
   import GrantsTab from "./GrantsTab.svelte";
-  import { chainText, membersQuery, objectRef, objectWord, VERBS } from "./model.ts";
+  import { membersQuery, VERBS } from "./model.ts";
+  import { chainText, objectRef, objectWord } from "./objects.ts";
 
   let {
     ws,
