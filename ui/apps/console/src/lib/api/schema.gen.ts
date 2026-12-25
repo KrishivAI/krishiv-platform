@@ -4130,6 +4130,24 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/objects/{type}/{id}/certification": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Certifies or deprecates an object; a person only, with `WRITE` on the tag `krishiv.certification` and `SELECT` on the object. */
+    put: operations["set_certification"];
+    post?: never;
+    /** Removes an object's certification; the same rights as setting it. */
+    delete: operations["remove_certification"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9516,6 +9534,21 @@ export interface components {
     CredentialRename: {
       /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
       name: string;
+    };
+    /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/certification`. */
+    CertificationBody: {
+      /** @description Why (1 to 2,000 characters). */
+      note: string;
+      /**
+       * @description The object to use instead, `<kind>/<id>`: a table, view, materialized view or streaming table that the caller
+       *     sees.
+       */
+      replacement?: string;
+      /**
+       * @description Certified or deprecated.
+       * @enum {string}
+       */
+      status: "certified" | "deprecated";
     };
   };
   responses: never;
@@ -22266,6 +22299,94 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["CertificationPage"];
         };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  set_certification: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CertificationBody"];
+      };
+    };
+    responses: {
+      /** @description The certification. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Certification"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  remove_certification: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description An error: `code` is what a program branches on. */
       default: {

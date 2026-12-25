@@ -23,6 +23,7 @@ import {
   OBJECT_ORDER,
   searched,
   stubApi,
+  TAGS,
   WS_MEMBERS,
   type Overrides,
 } from "./stubs";
@@ -595,6 +596,73 @@ test.describe("Catalog explorer and object pages", () => {
     await expect.poll(() => stubs.sent.filter((s) => s.path.endsWith("/certifications")).length).toBeGreaterThan(0);
     await stubs.idle();
     await expect(page.getByRole("main")).not.toContainText(/Certified|Deprecated/);
+  });
+
+  const CERTIFY_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/table/tbl_order/certification";
+  /** The person may write the tag that certifying needs. */
+  const mayCertify = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags": {
+      json: { items: [{ ...TAGS.items[0], id: "tag_cert", key: "krishiv.certification" }] },
+    },
+  };
+  const certifyMenu = async (page: Page) => {
+    await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
+    return page.getByRole("menuitem", { name: "Certify or deprecate" });
+  };
+
+  test("a person who may certify deprecates a table and names what to use instead", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...certified({}),
+      ...mayCertify,
+      [`PUT ${CERTIFY_API}`]: { json: { id: "crt_1", object: "table/tbl_order", status: "deprecated" } },
+    });
+    await stubs.idle();
+    await (await certifyMenu(page)).click();
+    const form = page.getByRole("dialog", { name: "Certify or deprecate" });
+    await expect(form.getByLabel("Reason", { exact: true })).toHaveValue("Checked against the ledger every night.");
+    await expect(form.getByLabel("Use instead")).toHaveCount(0);
+    await form.getByLabel("Status").selectOption("deprecated");
+    await form.getByLabel("Use instead").fill("main.sales.order");
+    await form.getByLabel("Reason", { exact: true }).fill("Replaced.\nUse the new one.");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form.getByText("This is the one you are deprecating.")).toBeVisible();
+    expect(stubs.sent.filter((s) => s.method === "PUT")).toEqual([]);
+    await form.getByLabel("Use instead").fill("");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toBeHidden();
+    await expect(page.getByRole("status").filter({ hasText: "Deprecated." })).toHaveCount(1);
+    expect(stubs.sent.filter((s) => s.method === "PUT")).toMatchObject([
+      { path: CERTIFY_API, status: "deprecated", note: "Replaced. Use the new one." },
+    ]);
+  });
+
+  test("the certify form fits every size, and Neither takes the mark off", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...certified({}),
+      ...mayCertify,
+      [`DELETE ${CERTIFY_API}`]: { status: 204 },
+    });
+    await stubs.idle();
+    await (await certifyMenu(page)).click();
+    const form = page.getByRole("dialog", { name: "Certify or deprecate" });
+    await form.getByLabel("Status").selectOption("deprecated");
+    await fitsEverywhere(page, form, { modal: true });
+    await form.getByLabel("Status").selectOption("none");
+    await expect(form.getByLabel("Reason", { exact: true })).toHaveCount(0);
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toBeHidden();
+    expect(stubs.sent.filter((s) => s.method === "DELETE").map((s) => s.path)).toEqual([CERTIFY_API]);
+  });
+
+  test("a person who may not certify is not offered it", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...certified({}),
+      ...mayCertify,
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: false, chain: [] } },
+    });
+    await stubs.idle();
+    await expect(await certifyMenu(page)).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Copy name" })).toBeVisible();
   });
 
   test("an address with names reads the lookup once, then the object by id", async ({ page }) => {

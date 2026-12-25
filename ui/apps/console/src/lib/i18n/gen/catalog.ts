@@ -150,6 +150,7 @@ export const about = (): string => msg("catalog", "about", "About");
 export const query = (): string => msg("catalog", "query", "Query");
 export const copyName = (): string => msg("catalog", "copyName", "Copy name");
 export const nameCopied = (): string => msg("catalog", "nameCopied", "Name copied.");
+export const certify = (): string => msg("catalog", "certify", "Certify or deprecate");
 export const factRows = (): string => msg("catalog", "factRows", "Rows");
 export const factSize = (): string => msg("catalog", "factSize", "Size");
 export const factUpdated = (): string => msg("catalog", "factUpdated", "Updated");
