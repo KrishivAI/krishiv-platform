@@ -12,7 +12,7 @@ description: "What a one-machine install starts, where its computes run, and wha
 | `postgres` | The platform's own database |
 | `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; tables are not in it |
 
-A fourth, `migrate`, runs once before each start and ends. After `./krishiv backup init` one more, `backup-worker`, runs
+A fourth, `migrate`, runs once before each start and ends. After `bin/krishiv-host backup init` one more, `backup-worker`, runs
 as well (see [Backups](#backups)).
 
 ## Secrets
@@ -117,10 +117,11 @@ password. If the passkey was stolen and not just lost, stop the install (`./kris
 ## Backups
 
 A backup holds the platform's own database: accounts, organizations, permissions, saved queries, notebooks, jobs, the
-catalog. It does not hold the files of tables and volumes, nor the install's authority folder. Set backups up once:
+catalog. It does not hold the files of tables and volumes, nor the install's authority folder. Set backups up once, in the install
+folder:
 
 ```sh
-./krishiv backup init /path/to/krishiv-backup-kit
+bin/krishiv-host backup init /path/to/krishiv-backup-kit
 ```
 
 It gives the database role `krishiv_platform_backup` a password, makes the keys, writes the **kit** to the file you name
@@ -148,9 +149,9 @@ kit also holds the install's authority folder. `backup init` cannot check that y
 
 | Command | What it does |
 |---|---|
-| `./krishiv backup init <kit>` | Sets backups up. Refuses when they are |
-| `./krishiv backup init --replace <kit>` | Makes new keys for the backups from now on. Keep the old kit for the older ones: the worker no longer deletes those, so delete their folders yourself when you no longer need them |
-| `./krishiv backup kit <old kit> <new kit>` | Writes a kit with the same keys and the authority folder as it is now |
+| `bin/krishiv-host backup init <kit>` | Sets backups up. Refuses when they are |
+| `bin/krishiv-host backup init --replace <kit>` | Makes new keys for the backups from now on. Keep the old kit for the older ones: the worker no longer deletes those, so delete their folders yourself when you no longer need them |
+| `bin/krishiv-host backup kit <old kit> <new kit>` | Writes a kit with the same keys and the authority folder as it is now |
 
 **The first store protects against a mistake or a bad upgrade, not against losing this machine**, since the backups are
 in the install's own object store, `minio`. To send them elsewhere, name a store in the settings file (`platformd.toml`,

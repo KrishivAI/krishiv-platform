@@ -21,8 +21,10 @@ as the one that made the backup, at the same patch version or a later one. `GET 
 
 ## Try a backup first
 
+Run the commands on this page in the install folder.
+
 ```sh
-./krishiv restore <backup id> --kit /path/to/krishiv-backup-kit --dry-run
+bin/krishiv-host restore <backup id> --kit /path/to/krishiv-backup-kit --dry-run
 ```
 
 It loads the backup into a new database, checks every part against the signed list and counts the rows of each table.
@@ -33,7 +35,7 @@ backup that was never restored is a hope.
 ## Restore
 
 ```sh
-./krishiv restore <backup id> --kit /path/to/krishiv-backup-kit
+bin/krishiv-host restore <backup id> --kit /path/to/krishiv-backup-kit
 ```
 
 1. The backup is loaded and checked as in a dry run, while the install keeps running. If anything is wrong, the command
@@ -43,7 +45,7 @@ backup that was never restored is a hope.
    compares the tables and volumes with their files.
 4. It starts the install, **held**.
 
-When it stops half-way, run the same command again: it goes on from there. `./krishiv restore --undo` goes back instead.
+When it stops half-way, run the same command again: it goes on from there. `bin/krishiv-host restore --undo` goes back instead.
 The old database is not deleted; the command prints its name.
 
 ## While the install is held
@@ -70,13 +72,13 @@ the backup, but it takes no commits: they are refused with `KRISHIV_TABLE_RECONC
 For each one, decide that the older version is right:
 
 ```sh
-./krishiv restore accept <table id>
+bin/krishiv-host restore accept <table id>
 ```
 
 What was written after the backup is then no longer in the table. Its files stay where they are. The decision holds until
 the next restore: a later check doesn't ask again for that table.
 
-`./krishiv restore check-files` makes the comparison again and also lists:
+`bin/krishiv-host restore check-files` makes the comparison again and also lists:
 
 - tables whose metadata file is gone. Restore their folders from your copy of the storage, then run `check-files`
   again before you end the hold: a table that turns out to be newer then waits for `accept` too. Ending the hold does
@@ -90,8 +92,8 @@ the backup, a query of that table can fail with a missing file although the chec
 ## End the hold, or go back
 
 ```sh
-./krishiv restore release     # keep the restored install
-./krishiv restore --undo      # go back to the install from before; only while it is held
+bin/krishiv-host restore release     # keep the restored install
+bin/krishiv-host restore --undo      # go back to the install from before; only while it is held
 ```
 
 `release` refuses while a table still waits for `accept`. It does not refuse for tables or files that are gone: look at
@@ -116,12 +118,12 @@ error class `KRISHIV_RESTORED`. Computes that ran are shown as stopped.
 3. When the backups are in a store of your own, give the `restore` service the settings file and the credentials file, as
    [Install: Backups](../reference/install.md#backups) shows for `backup-worker`.
 4. Run the restore with the kit.
-5. Run `./krishiv backup init --replace <new kit file>`: the new machine has other backup keys than the kit's. It writes
+5. Run `bin/krishiv-host backup init --replace <new kit file>`: the new machine has other backup keys than the kit's. It writes
    a new kit, so name a file that does not exist yet.
 
 ## With your own Postgres
 
-`./krishiv restore` works with the Postgres of the install. With another server, make an empty database that the owner
+`bin/krishiv-host restore` works with the Postgres of the install. With another server, make an empty database that the owner
 role owns, and run the steps yourself with `platformd`. The kit is read from standard input:
 
 ```sh
@@ -145,7 +147,7 @@ Each of these stops before the install changes:
 | Message | What to do |
 |---|---|
 | `the kit is for installation …`, `the backup was made with the keys …` | Use the kit of that install and of that time |
-| `the install authority in the kit is not the one of the backup` | Use the kit that was written after the authority last changed. After each change, write a new one: `./krishiv backup kit <old kit> <new kit>` |
+| `the install authority in the kit is not the one of the backup` | Use the kit that was written after the authority last changed. After each change, write a new one: `bin/krishiv-host backup kit <old kit> <new kit>` |
 | `the backup's manifest was changed or was not signed by this installation`, `part … is missing or was changed` | Do not use this backup. Take another one |
 | `the backup … is in none of the stores` | Check the id, and that the `restore` service can reach the store |
 | The backup is of another version | Install the version it names, restore, then upgrade |
