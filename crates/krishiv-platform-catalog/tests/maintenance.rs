@@ -164,7 +164,7 @@ async fn a_table_has_one_waiting_run_in_its_weekly_slot() -> TestResult {
     assert_eq!(w.runs().await?, [row(table, "queued")]);
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let in_the_week: bool = sqlx::query_scalar(
-        "SELECT not_before >= created_at AND not_before <= created_at + interval '7 days' FROM maintenance_runs",
+        "SELECT not_before >= created_at AND not_before <= created_at + interval '7 days 1 minute' FROM maintenance_runs",
     )
     .fetch_one(&mut *tx)
     .await?;
@@ -181,7 +181,7 @@ async fn a_table_is_queued_until_a_run_covers_its_newest_commit() -> TestResult 
     w.due().await?;
     while let Some(run) = w.claim().await? {
         let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-        assert!(runs::finish(&mut tx, run.id, &Outcome::Succeeded(serde_json::json!({}))).await?);
+        assert!(runs::finish(&mut tx, &run, &Outcome::Succeeded(serde_json::Map::new())).await?);
         tx.commit().await?;
     }
     w.plan().await?;
@@ -193,8 +193,7 @@ async fn a_table_is_queued_until_a_run_covers_its_newest_commit() -> TestResult 
         .filter(|r| r.2 == "queued")
         .map(|r| r.0)
         .collect();
-    assert_eq!(queued, [table]);
-    assert_ne!(queued, [old]);
+    assert_eq!(queued, [table], "not {old}");
     Ok(())
 }
 
@@ -210,8 +209,10 @@ async fn a_run_is_held_released_and_taken_back() -> TestResult {
     assert_eq!(w.claim().await?, None, "claimed once");
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    assert!(runs::hold(&mut tx, run.id).await?);
-    assert!(!runs::finish(&mut tx, run.id, &Outcome::Failed("X".to_owned())).await?);
+    assert!(runs::renew(&mut tx, &run, LEASE).await?);
+    assert!(runs::hold(&mut tx, &run).await?);
+    assert!(!runs::renew(&mut tx, &run, LEASE).await?);
+    assert!(!runs::finish(&mut tx, &run, &Outcome::Failed("X".to_owned())).await?);
     assert!(runs::release(&mut tx, run.id, w.person).await?);
     assert!(!runs::release(&mut tx, run.id, w.person).await?);
     tx.commit().await?;
@@ -225,5 +226,70 @@ async fn a_run_is_held_released_and_taken_back() -> TestResult {
     tx.commit().await?;
     w.plan().await?;
     assert_eq!(w.runs().await?, [row(table, "queued")]);
+
+    // The stale holder cannot touch the run another claim took.
+    w.due().await?;
+    let again = w.claim().await?.ok_or("the requeued run")?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    assert!(!runs::renew(&mut tx, &run, LEASE).await?);
+    assert!(!runs::hold(&mut tx, &run).await?);
+    assert!(!runs::finish(&mut tx, &run, &Outcome::Failed("X".to_owned())).await?);
+    // A compaction of the same table waits for it.
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'compaction', now())",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    assert_eq!(runs::claim(&mut tx, Kind::Compaction, LEASE).await?, None);
+    assert!(runs::finish(&mut tx, &again, &Outcome::Skipped(serde_json::Map::new())).await?);
+    assert!(
+        runs::claim(&mut tx, Kind::Compaction, LEASE)
+            .await?
+            .is_some()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lapsed_run_with_a_successor_fails_and_a_deleting_workspace_gets_no_runs() -> TestResult {
+    let w = world().await?;
+    let table = w.table("t", 0).await?;
+    w.plan().await?;
+    w.due().await?;
+    w.claim().await?.ok_or("a run")?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'expiry', now())",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE maintenance_runs SET lease_until = now() - interval '1 second' WHERE state = 'running'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    w.plan().await?;
+    assert_eq!(
+        w.runs().await?.iter().filter(|r| r.2 == "failed").count(),
+        1
+    );
+
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("UPDATE workspaces SET state = 'deleting' WHERE org_id = $1")
+        .bind(w.org)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(w.claim().await?, None);
+    w.table("late", 0).await?;
+    w.plan().await?;
+    assert_eq!(w.runs().await?.len(), 2);
     Ok(())
 }

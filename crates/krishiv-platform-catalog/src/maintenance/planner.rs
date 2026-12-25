@@ -17,7 +17,8 @@ use super::runs;
 
 const NAME: &str = "catalog.maintenance_plan";
 const RUNS_A_STEP: i64 = 500;
-/// The default of `snapshot_expiry.keep_days`.
+/// The default of `snapshot_expiry.keep_days` in the open edition and Pro. The planner must read the table's own
+/// value once the settings exist (#309): with more days than this the last run would expire too little.
 const KEEP_DAYS: i32 = 7;
 
 /// The tables owed a run; `$1` is the days a snapshot is kept.
@@ -25,6 +26,7 @@ macro_rules! due_tables {
     () => {
         "FROM tables t \
          JOIN objects o ON o.org_id = t.org_id AND o.workspace_id = t.workspace_id AND o.id = t.object_id \
+         JOIN workspaces w ON w.org_id = t.org_id AND w.id = t.workspace_id AND w.state = 'active' \
          CROSS JOIN LATERAL (SELECT c.at FROM commit_log c WHERE c.org_id = t.org_id \
                  AND c.workspace_id = t.workspace_id AND c.table_id = t.object_id \
                  ORDER BY c.seq DESC LIMIT 1) newest \
@@ -39,7 +41,7 @@ macro_rules! due_tables {
     };
 }
 
-/// Queues the due expiry runs, one workspace a step.
+/// Queues the due expiry runs, workspace by workspace.
 #[derive(Debug, Clone)]
 pub struct Planner {
     store: Store,
@@ -54,21 +56,33 @@ impl Planner {
 
     async fn step(&self, tx: &mut CrossOrgTx) -> Result<Step, StoreError> {
         // The cross-organization role only reads here: each workspace writes its own rows.
-        let first: Option<(Uuid, Uuid)> = sqlx::query_as(concat!(
-            "(SELECT org_id, workspace_id FROM maintenance_runs \
-              WHERE state = 'running' AND lease_until <= statement_timestamp() LIMIT 1) \
-             UNION ALL (SELECT t.org_id, t.workspace_id ",
-            due_tables!(),
-            " LIMIT 1) LIMIT 1"
+        let owed: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
+            "SELECT org_id, workspace_id FROM maintenance_runs \
+              WHERE state = 'running' AND lease_until <= statement_timestamp() \
+             UNION SELECT t.org_id, t.workspace_id ",
+            due_tables!()
         ))
         .bind(KEEP_DAYS)
-        .fetch_optional(&mut **tx)
+        .fetch_all(&mut **tx)
         .await?;
-        let Some((org, workspace)) = first else {
-            return Ok(Step::Done);
-        };
+        let mut full = false;
+        for (org, workspace) in owed {
+            // One workspace's failure must not stop the others.
+            match self.plan(org, workspace).await {
+                Ok(queued) => full |= queued == RUNS_A_STEP.unsigned_abs(),
+                Err(error) => {
+                    tracing::warn!(%org, %workspace, %error, "maintenance runs not planned");
+                }
+            }
+        }
+        // Only a full batch leaves tables over, and it queued runs, so asking again does not spin.
+        Ok(if full { Step::More } else { Step::Done })
+    }
+
+    /// Takes back the lapsed runs of one workspace and queues its due tables; returns how many it queued.
+    async fn plan(&self, org: Uuid, workspace: Uuid) -> Result<u64, StoreError> {
         let mut own = self.store.workspace(org, workspace).await?;
-        let lapsed = runs::requeue_lapsed(&mut own).await?;
+        runs::requeue_lapsed(&mut own).await?;
         let queued = sqlx::query(concat!(
             "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
              SELECT t.org_id, t.workspace_id, gen_random_uuid(), t.object_id, 'expiry', \
@@ -83,12 +97,7 @@ impl Planner {
         .await?
         .rows_affected();
         own.commit().await?;
-        // A step that changed nothing (another planner was first) ends the run: asking again could spin.
-        Ok(if lapsed + queued == 0 {
-            Step::Done
-        } else {
-            Step::More
-        })
+        Ok(queued)
     }
 }
 

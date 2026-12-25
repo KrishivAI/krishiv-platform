@@ -1,1 +1,1 @@
-Added platformd queues snapshot expiry runs for managed Iceberg tables, one per table in a weekly slot. Nothing runs them yet.
+Added A snapshot expiry run is queued for each managed Iceberg table in a weekly slot. Nothing runs these runs yet.

@@ -19,6 +19,8 @@ CREATE TABLE maintenance_runs (
     started_at timestamptz,
     -- A running run whose lease has passed goes back to the queue.
     lease_until timestamptz,
+    -- Set anew by each claim: only its holder renews, holds or finishes the run.
+    claim_id uuid,
     finished_at timestamptz,
     -- Who let a held run go on.
     released_by uuid,
@@ -27,6 +29,7 @@ CREATE TABLE maintenance_runs (
     error_class text,
     PRIMARY KEY (org_id, workspace_id, id),
     CHECK ((state = 'running') = (lease_until IS NOT NULL)),
+    CHECK (state <> 'running' OR claim_id IS NOT NULL),
     CHECK ((released_by IS NULL) = (released_at IS NULL))
 );
 -- One run of a kind waits per table, and one run of any kind runs on it, so expiry and compaction never overlap.
