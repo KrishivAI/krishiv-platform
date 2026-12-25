@@ -15,6 +15,7 @@ import {
   METRIC_VIEW_PAGE,
   NOW,
   OBJECT_ORDER,
+  searched,
   stubApi,
   WS_MEMBERS,
   type Overrides,
@@ -800,6 +801,33 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("main.sales.order");
     await expect(page.getByText("One row per order.")).toBeVisible();
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);
+  });
+
+  test("part of a name lists what holds it: arrows choose, Enter opens, no lookup is asked", async ({ page }) => {
+    const names = searched(true, ["tbl_1", "table", "main.sales.orders_old"], ["tbl_o", "table", "main.sales.order"]);
+    const stubs = await open(page, "/w/acme/catalog", { ...LOOKUP, ...names });
+    const field = page.getByLabel("Go to", { exact: true });
+    await field.fill("ord");
+    const list = page.getByRole("listbox", { name: "Matching names" });
+    await expect(list.getByRole("option")).toHaveText([
+      /main\.sales\.orders_old\s*Table/,
+      /main\.sales\.order\s*Table/,
+    ]);
+    await expect(page.getByText("More names match. Type more to narrow the list.")).toBeVisible();
+    await field.press("Escape");
+    await expect(list).toBeHidden();
+    await field.press("ArrowDown");
+    await field.press("ArrowDown");
+    await expect(list.getByRole("option", { selected: true })).toContainText("main.sales.order");
+    expect(stubs.sent.filter((s) => s.path.endsWith("/lookup"))).toEqual([]);
+    await field.press("Enter");
+    await expect(page).toHaveURL("/w/acme/catalog/main/sales/order");
+  });
+
+  test("a text that matches nothing visible says only that", async ({ page }) => {
+    await open(page, "/w/acme/catalog", searched(false));
+    await page.getByLabel("Go to", { exact: true }).fill("zzz");
+    await expect(page.getByText("Nothing you can see matches “zzz”.")).toBeVisible();
   });
 
   test("Go to a name nobody can see says so and stays on the explorer", async ({ page }) => {

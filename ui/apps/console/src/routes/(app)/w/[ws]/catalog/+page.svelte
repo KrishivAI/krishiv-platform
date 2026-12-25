@@ -1,16 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Catalog explorer, `/w/{ws}/catalog`: the catalogs the person may USE (hidden means absent:
-     hidden means absent), each a link to its page, and "Go to" by dotted name through the lookup (alias rules are
-     the server's), so a known table is one name away. Recently deleted and
+     hidden means absent), each a link to its page, and "Go to" by part of a name. Recently deleted and
      Branches are linked from here; Branches only once the server serves them. -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { lookupQuery, nameParts, PAGE_PREFIX } from "#lib/catalog/objects.ts";
+  import NameSearch from "#lib/catalog/NameSearch.svelte";
   import { branchesQuery } from "#lib/catalog/branches.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
@@ -23,7 +21,6 @@
   import More from "#lib/states/More.svelte";
 
   const ws = $derived(page.params.ws ?? "");
-  const client = useQueryClient();
   const catalogs = createInfiniteQuery(() => catalogsQuery(ws));
   const items = $derived(catalogs.data?.pages.flatMap((p) => p.items) ?? []);
   // Connections join the page when the caller may use any; a server without them yet answers 404 and the page is whole.
@@ -42,25 +39,6 @@
     branches.isSuccess || (branches.isError && !(branches.error instanceof ApiError && branches.error.status === 404)),
   );
   const pathOf = (parts: string[]) => parts.map(encodeURIComponent).join("/");
-
-  let name = $state("");
-  let finding = $state(false);
-  let findError = $state<unknown>();
-  const notFound = $derived(findError instanceof ApiError && findError.status === 404);
-  async function find() {
-    const wanted = name.trim();
-    if (wanted === "" || wanted.startsWith(PAGE_PREFIX)) return;
-    finding = true;
-    findError = undefined;
-    try {
-      const hit = (await client.fetchQuery({ ...lookupQuery(ws, wanted), retry: false })).items[0];
-      if (hit) await goto(resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf(nameParts(hit.full_name)) }));
-    } catch (e) {
-      findError = e;
-    } finally {
-      finding = false;
-    }
-  }
 </script>
 
 <svelte:head><title>{m.explorerTitle()} · {ws} · {f.productName()}</title></svelte:head>
@@ -78,31 +56,7 @@
   </div>
   <p>{m.explorerIntro({ ws })}</p>
 
-  <form
-    class="e-find"
-    role="search"
-    onsubmit={(e) => {
-      e.preventDefault();
-      void find();
-    }}
-  >
-    <label for="e-name">{m.findLabel()}</label>
-    <input
-      id="e-name"
-      class="k-input"
-      type="text"
-      placeholder={m.findPlaceholder()}
-      autocomplete="off"
-      spellcheck="false"
-      bind:value={name}
-    />
-    <button class="k-btn k-btn--primary" type="submit" disabled={finding || name.trim() === ""}>{m.findGo()}</button>
-  </form>
-  {#if notFound}
-    <p role="alert">{m.findNone({ name: name.trim() })}</p>
-  {:else if findError}
-    <ErrorState read error={findError} onRetry={find} />
-  {/if}
+  <NameSearch {ws} />
 
   <h2>{m.explorerCatalogs()}</h2>
   {#if catalogs.isPending}
@@ -145,16 +99,6 @@
 </div>
 
 <style>
-  .e-find {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    align-items: center;
-    margin-bottom: var(--space-4);
-  }
-  .e-find input {
-    min-width: 20rem;
-  }
   .e-list {
     display: grid;
     gap: var(--space-2);

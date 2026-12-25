@@ -7,7 +7,7 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
+import { ME, type Overrides, searched, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
@@ -330,17 +330,38 @@ test.describe("what the palette lists in a workspace", () => {
     await expect(page).toHaveURL(/\/w\/acme\/queries\/q_7f3a91$/);
   });
 
-  test("typed, it finds what the page has loaded, asks the server nothing more, and opens it", async ({ page }) => {
+  test("typed, it asks once for the names, keeps what the page has loaded, and opens it", async ({ page }) => {
     const { stubs, palette } = await openPalette(page, "/w/acme/catalog");
     await expect(palette.getByRole("presentation").first()).toHaveText("Recent");
     const before = stubs.sent.length;
     await palette.getByRole("combobox").fill("main");
     await expect(palette.getByRole("option", { name: "main Catalog", exact: true })).toBeVisible();
     await stubs.idle();
-    expect(stubs.sent.slice(before)).toEqual([]);
+    expect(stubs.sent.slice(before).map((s) => s.path)).toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search"]);
     await palette.getByRole("option", { name: "main Catalog", exact: true }).click();
     await expect(palette).toBeHidden();
     await expect(page).toHaveURL(/\/w\/acme\/catalog\/main$/);
+  });
+
+  test("part of a name finds a table no page has read, and says that more match", async ({ page }) => {
+    const { palette } = await openPalette(page, "/w/acme", searched(true, ["tbl_o", "table", "main.sales.order"]));
+    await palette.getByRole("combobox").fill("sales.ord");
+    await expect(palette.getByRole("option", { name: "main.sales.order Table", exact: true })).toBeVisible();
+    await expect(palette.getByRole("status")).toHaveText("More names match. Type more to narrow the list.");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/acme\/catalog\/main\/sales\/order$/);
+  });
+
+  test("a search that fails says so and leaves the commands", async ({ page }) => {
+    const { palette } = await openPalette(page, "/w/acme", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search": {
+        status: 500,
+        json: { error: { code: "internal", message: "internal", support_id: "stub-500" } },
+      },
+    });
+    await palette.getByRole("combobox").fill("theme");
+    await expect(palette.getByRole("status")).toHaveText("Names could not be searched. Type again to retry.");
+    await expect(palette.getByRole("option", { name: "Theme: Dark" })).toBeVisible();
   });
 
   test("the code of the lists does not load: the commands are there and run", async ({ page }) => {

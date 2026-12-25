@@ -1785,6 +1785,15 @@ code {
   margin-left: auto;
   white-space: nowrap;
 }
+.k-palette .note {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.k-palette .note:empty {
+  display: none;
+}
 .k-palette footer {
   display: flex;
   gap: 14px;

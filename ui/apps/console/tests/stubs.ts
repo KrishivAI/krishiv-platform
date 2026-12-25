@@ -1346,6 +1346,12 @@ export const OBJECT_ORDER = {
 export const lookedUp = (id: string, kind: string, full_name: string): Overrides => ({
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { items: [{ id, kind, full_name }] } },
 });
+/** What the search by part of a name answers: `[id, kind, full_name]` each. */
+export const searched = (more: boolean, ...names: [id: string, kind: string, full_name: string][]): Overrides => ({
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search": {
+    json: { items: names.map(([id, kind, full_name]) => ({ id, kind, full_name })), more },
+  },
+});
 /** A schema's page for a person with MANAGE on it: its grants and the grant form show. */
 export const SCHEMA_PAGE: Overrides = {
   ...lookedUp("sch_sales", "schema", "main.sales"),
