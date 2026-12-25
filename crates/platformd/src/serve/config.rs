@@ -21,6 +21,7 @@ use crate::compute_loop::Computes;
 use crate::config::console_url;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
+use crate::programs_tls::ProgramsTlsConfig;
 use crate::sandbox_loop::LocalSandboxSettings;
 use crate::settings_file::{JobSettings, Settings};
 
@@ -73,6 +74,18 @@ pub const LISTEN_PROGRAMS: &str = "KRISHIV_LISTEN_PROGRAMS";
 /// server certificate.
 pub const LISTEN_COMPUTE_INTERNAL: &str = "KRISHIV_LISTEN_COMPUTE_INTERNAL";
 
+/// The program-internal TLS listener's address ([`crate::programs_tls`]); unset or empty: no such listener. Any
+/// address but an IPv4-mapped one or one another listener has; needs [`AUTHORITY_DIR`].
+pub const LISTEN_PROGRAMS_TLS: &str = "KRISHIV_LISTEN_PROGRAMS_TLS";
+
+/// The program TLS listener's server-certificate names: comma-separated DNS names, at least one.
+pub const LISTEN_PROGRAMS_TLS_NAMES: &str = "KRISHIV_LISTEN_PROGRAMS_TLS_NAMES";
+
+/// An absolute path `platformd` writes the install root's PEM to (mode 0444, by a rename) each time it reads or
+/// makes the install authority, for the router to trust the program TLS listener with; optional, and only with
+/// [`LISTEN_PROGRAMS_TLS`].
+pub const INSTALL_ROOT_FILE: &str = "KRISHIV_INSTALL_ROOT_FILE";
+
 /// The install authority's directory (`computes.md` section 6.8), under `platformd`'s data directory and
 /// readable by its user only; optional (unset or empty: no authority, and no program certificate for the engine
 /// calls). The first start or first use after `init` that finds no authority and no record of one makes it, with
@@ -102,8 +115,9 @@ pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 
 /// What `serve` needs: the four roles' connections, the two addresses and the object store.
 ///
-/// The listener rule is checked by [`ServeConfig::from_vars`], which `platformd serve` goes through; a config
-/// built by hand, as in the tests, is not checked.
+/// The rule for the public and ops listeners is checked by [`ServeConfig::from_vars`], which `platformd serve` goes
+/// through; for a config built by hand, as in the tests, [`start`](super::start) checks the compute-internal rules
+/// only.
 #[derive(Clone)]
 pub struct ServeConfig {
     /// The application role.
@@ -131,6 +145,8 @@ pub struct ServeConfig {
     pub programs_socket: Option<PathBuf>,
     /// The compute-internal listener's address ([`LISTEN_COMPUTE_INTERNAL`]); `None`: no compute-internal listener.
     pub compute_internal: Option<SocketAddr>,
+    /// The program TLS listener ([`LISTEN_PROGRAMS_TLS`]); `None`: no such listener.
+    pub programs_tls: Option<ProgramsTlsConfig>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
@@ -168,6 +184,7 @@ impl fmt::Debug for ServeConfig {
             .field("console_url", &self.console_url)
             .field("programs_socket", &self.programs_socket)
             .field("compute_internal", &self.compute_internal)
+            .field("programs_tls", &self.programs_tls)
             .field("authority_dir", &self.authority_dir)
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
@@ -211,7 +228,18 @@ impl ServeConfig {
                 computes.selector()
             )));
         }
+        let listening = var(LISTEN_COMPUTE_INTERNAL).is_some_and(|a| !a.is_empty());
+        Computes::check_access_check(computes.as_ref(), listening)?;
         let published = published_on_loopback(&var)?;
+        let public = check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?;
+        let ops = check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?;
+        let compute_internal = match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
+            Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
+            None => None,
+        };
+        let mut others = vec![(LISTEN_PUBLIC, public), (LISTEN_OPS, ops)];
+        others.extend(compute_internal.map(|a| (LISTEN_COMPUTE_INTERNAL, a)));
+        let programs_tls = ProgramsTlsConfig::from_vars(&var, &others, authority_dir.is_some())?;
         let object_store = ObjectStoreConfig::from_vars(&var)?;
         let bad_root = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
         let storage_root = var(STORAGE_ROOT)
@@ -228,8 +256,8 @@ impl ServeConfig {
             cross_org: url(XORG_URL_FILE)?,
             position: url(POSITION_URL_FILE)?,
             housekeeping: url(HOUSEKEEPING_URL_FILE)?,
-            public: check_plain_listener(LISTEN_PUBLIC, addr(LISTEN_PUBLIC)?, published)?,
-            ops: check_plain_listener(LISTEN_OPS, addr(LISTEN_OPS)?, published)?,
+            public,
+            ops,
             object_store,
             // An empty value is unset, as a shell's `KRISHIV_CONSOLE_DIR=` means.
             console_dir: var(CONSOLE_DIR)
@@ -240,10 +268,8 @@ impl ServeConfig {
             programs_socket: var(LISTEN_PROGRAMS)
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
-            compute_internal: match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
-                Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
-                None => None,
-            },
+            compute_internal,
+            programs_tls,
             authority_dir,
             sandboxes,
             computes,

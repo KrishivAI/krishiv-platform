@@ -11,10 +11,12 @@ use krishiv_platform_api::Metrics;
 use krishiv_platform_api::serve::{OpsProbe, ProbeFuture};
 use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::start_queue;
+use krishiv_platform_records::serve::IngestCounters;
 use krishiv_platform_store::migrate::{self, SchemaCompat};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 
+use super::reports::records_totals;
 use super::{RELEASE, log};
 use crate::log_text::log_error;
 
@@ -35,6 +37,8 @@ pub(super) struct Ready {
     pub(super) store: Store,
     /// The answers the public and ops listeners' frames counted.
     pub(super) metrics: Arc<Metrics>,
+    /// What this process's records ingest counted.
+    pub(super) records: Arc<IngestCounters>,
 }
 
 impl OpsProbe for Ready {
@@ -75,6 +79,8 @@ impl OpsProbe for Ready {
                     None
                 }
             };
+            self.metrics
+                .records_ingest(records_totals(self.records.snapshot()));
             self.metrics.render_with(queue)
         })
     }

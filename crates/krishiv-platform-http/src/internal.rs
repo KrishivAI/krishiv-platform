@@ -18,7 +18,9 @@
 //! How the caller is proven is an [`InternalAuth`]: on the compute-internal listener, an ES256 token of the
 //! compute-internal audience whose claims [`InternalClaims::caller`] reads (the signature is checked by the
 //! identity module's verifier, ID0-1, through [`VerifyToken`]); on the program-internal listener, the peer of a
-//! Unix socket on one machine ([`PeerPrograms`]), and a client certificate on the other forms of install.
+//! Unix socket on one machine ([`PeerPrograms`]), and a client certificate on the other forms of install
+//! ([`CertPrograms`]). A connection to the TCP program listener without a client certificate is a
+//! [`CallerKind::Bootstrap`] caller: only the route that issues a program its certificate admits it.
 //!
 //! The kinds and values here are closed lists ([`Program`], [`Profile`], [`Workload`]): a value is added here
 //! first, never invented by a caller. Phase 1 has no sandbox: no route lists a sandbox kind, so every sandbox
@@ -42,6 +44,10 @@ use uuid::Uuid;
 
 use crate::respond::HttpError;
 use crate::route::{Listener, RouteEntry};
+
+mod cert;
+
+pub use cert::{CertPrograms, PeerLeaf};
 
 /// The audience of every internal token: accepted on the compute-internal listener and nowhere else. A person's
 /// workspace token (`krishiv:ws:<workspace>`) is refused there. *The text is mine: the identity spec names the
@@ -79,6 +85,18 @@ impl Program {
             Self::Dataplane => "krishiv-dataplane",
             Self::Router => "krishiv-router",
             Self::Collector => "krishiv-collector",
+        }
+    }
+
+    /// The roles the bootstrap route may issue this program a certificate for: a closed list, the roles the route
+    /// declarations use. `platformd` has none: its leaf is the principal the members' engines trust, and the
+    /// bootstrap never issues it.
+    #[must_use]
+    pub const fn bootstrap_roles(self) -> &'static [&'static str] {
+        match self {
+            Self::Platformd => &[],
+            Self::Dataplane => &["default", "files", "platform-mcp"],
+            Self::Router | Self::Collector => &["default"],
         }
     }
 }
@@ -227,6 +245,9 @@ pub enum CallerKind {
         /// The workload the token must carry, or any.
         workload: Option<Workload>,
     },
+    /// A connection to the TCP program listener without a client certificate: only the route that issues a
+    /// program its certificate declares it, as its one kind. Program-internal listener.
+    Bootstrap,
 }
 
 impl CallerKind {
@@ -234,7 +255,7 @@ impl CallerKind {
     #[must_use]
     pub const fn listener(self) -> Listener {
         match self {
-            Self::Program { .. } => Listener::ProgramInternal,
+            Self::Program { .. } | Self::Bootstrap => Listener::ProgramInternal,
             Self::Compute { .. } | Self::Collector | Self::Sandbox { .. } => {
                 Listener::ComputeInternal
             }
@@ -252,6 +273,7 @@ impl CallerKind {
                 t.kind == TokenKind::Compute && (workload.is_none() || workload == t.workload)
             }
             (Self::Collector, InternalCaller::Token(t)) => t.kind == TokenKind::Collector,
+            (Self::Bootstrap, InternalCaller::Bootstrap) => true,
             (Self::Sandbox { profile, workload }, InternalCaller::Token(t)) => {
                 t.kind == TokenKind::Sandbox(profile)
                     && (workload.is_none() || workload == t.workload)
@@ -296,6 +318,7 @@ impl CallerKind {
                 None => "compute".to_owned(),
             },
             Self::Collector => "collector".to_owned(),
+            Self::Bootstrap => "bootstrap".to_owned(),
             Self::Sandbox { profile, workload } => match workload {
                 Some(w) => format!("sandbox:{}:{}", profile.as_str(), w.as_str()),
                 None => format!("sandbox:{}", profile.as_str()),
@@ -361,7 +384,7 @@ impl Object {
     fn allows(self, caller: &InternalCaller, value: Option<&str>) -> bool {
         let token = match caller {
             InternalCaller::Token(t) => Some(t),
-            InternalCaller::Program(_) => None,
+            InternalCaller::Program(_) | InternalCaller::Bootstrap => None,
         };
         match self {
             Self::Itself => true,
@@ -424,6 +447,16 @@ pub(crate) fn entry_problems(entry: &RouteEntry) -> Vec<String> {
                 "the caller kind `{}` is listed twice",
                 kind.label()
             ));
+        }
+    }
+    if entry.callers.contains(&CallerKind::Bootstrap) {
+        if entry.callers.len() > 1 {
+            rules.push("the bootstrap kind is its entry's only caller kind".to_owned());
+        }
+        if entry.object != Some(Object::Itself) {
+            rules.push(
+                "a bootstrap caller names nothing: its entry's object is `Itself`".to_owned(),
+            );
         }
     }
     match entry.object {
@@ -572,6 +605,9 @@ pub enum InternalCaller {
     Program(ProgramCaller),
     /// A token holder (compute-internal listener).
     Token(TokenCaller),
+    /// A connection to the TCP program listener without a client certificate ([`CertPrograms`]); the Unix
+    /// socket's proof never yields it.
+    Bootstrap,
 }
 
 impl InternalCaller {
@@ -580,6 +616,7 @@ impl InternalCaller {
         match self {
             Self::Program(_) => "a program",
             Self::Token(_) => "a token holder",
+            Self::Bootstrap => "a connection without a certificate",
         }
     }
 }
@@ -908,7 +945,22 @@ pub async fn check(
         Ok(caller) => caller,
         Err(e) => return HttpError(e).into_response(),
     };
-    if !check.entry.callers.iter().any(|k| k.admits(&caller)) {
+    let admitted = check.entry.callers.iter().any(|k| k.admits(&caller));
+    let bootstrap_route = check.entry.callers.contains(&CallerKind::Bootstrap);
+    if !admitted && (caller == InternalCaller::Bootstrap || bootstrap_route) {
+        // A connection without a certificate has no credential for any other route; the bootstrap route takes no
+        // certificate, so a caller with one (or a socket's peer) has none for it either.
+        return HttpError(unauthenticated(
+            Cause::new("")
+                .words(caller.kind_word())
+                .words(" on ")
+                .words(check.entry.method.as_str())
+                .words(" ")
+                .words(check.entry.path),
+        ))
+        .into_response();
+    }
+    if !admitted {
         return HttpError(
             // The chain stays empty: the kinds a route admits are not told to the caller (customer code reaches
             // the compute-internal listener); the cause, logged beside the support id, names them.
@@ -950,9 +1002,9 @@ pub async fn check(
 
 /// One caller of every kind there is, for the generated test of TA6.10 ([`crate::RouteTable`]'s internal
 /// entries are called with each): every program, a compute with and without each workload it may carry, a
-/// collector, a sandbox of each profile with each workload it may carry, and a statement token. The token callers share
-/// `workspace_id`, `org_id` and `holder_id`, so the test can name their own objects; the programs carry
-/// `install_id`.
+/// collector, a sandbox of each profile with each workload it may carry, a statement token, and a connection
+/// without a certificate. The token callers share `workspace_id`, `org_id` and `holder_id`, so the test can name
+/// their own objects; the programs carry `install_id`.
 #[must_use]
 pub fn every_caller(
     install_id: Uuid,
@@ -1011,6 +1063,7 @@ pub fn every_caller(
             principal_id: holder_id,
         }),
     }));
+    all.push(InternalCaller::Bootstrap);
     all
 }
 

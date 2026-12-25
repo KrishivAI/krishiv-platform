@@ -65,6 +65,17 @@ impl Started {
             .transpose()
     }
 
+    /// The program TLS listener's bound address; `None` when it is not served.
+    ///
+    /// # Errors
+    /// The socket's error.
+    pub fn programs_tls_addr(&self) -> io::Result<Option<SocketAddr>> {
+        self.programs_tls
+            .as_ref()
+            .map(|(l, _, _)| l.local_addr())
+            .transpose()
+    }
+
     /// Whether the program-internal socket is bound.
     #[must_use]
     pub const fn serves_programs(&self) -> bool {
@@ -219,6 +230,29 @@ impl Started {
                 }
             }
         });
+        // Taken before the listener's task takes the listener.
+        let listener_names = self
+            .programs_tls
+            .as_ref()
+            .map(|(_, _, tls)| tls.names().clone())
+            .unwrap_or_default();
+        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's.
+        let mut programs_tls = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let served = self.programs_tls.zip(self.authority.clone());
+            let metrics = Arc::clone(&self.ready.metrics);
+            async move {
+                match served {
+                    Some(((listener, router, tls), authority)) => {
+                        tls.serve(listener, router, authority, metrics, stop).await
+                    }
+                    None => {
+                        stop.await;
+                        Ok(())
+                    }
+                }
+            }
+        });
         let compute_internal_addr = self
             .compute_internal
             .as_ref()
@@ -331,6 +365,7 @@ impl Started {
                         admission,
                         metrics,
                         ingest,
+                        listener_names,
                         stop,
                     )
                     .await;
@@ -358,6 +393,7 @@ impl Started {
 
         let mut public_ended = None;
         let mut programs_ended = None;
+        let mut programs_tls_ended = None;
         let mut compute_internal_ended = None;
         let mut ops_ended = None;
         let mut loop_ended = None;
@@ -365,6 +401,7 @@ impl Started {
             () = shutdown => log("stopping", "shutdown"),
             ended = &mut public => public_ended = Some(ended),
             ended = &mut programs => programs_ended = Some(ended),
+            ended = &mut programs_tls => programs_tls_ended = Some(ended),
             ended = &mut compute_internal => compute_internal_ended = Some(ended),
             ended = &mut ops => ops_ended = Some(ended),
             ended = &mut housekeeping => loop_ended = Some(ended),
@@ -373,6 +410,8 @@ impl Started {
             Some("the public listener")
         } else if programs_ended.is_some() {
             Some("the program-internal listener")
+        } else if programs_tls_ended.is_some() {
+            Some("the program TLS listener")
         } else if compute_internal_ended.is_some() {
             Some("the compute-internal listener")
         } else if ops_ended.is_some() {
@@ -398,6 +437,10 @@ impl Started {
         let programs_ended = match programs_ended {
             Some(ended) => ended,
             None => programs.await,
+        };
+        let programs_tls_ended = match programs_tls_ended {
+            Some(ended) => ended,
+            None => programs_tls.await,
         };
         let compute_internal_ended = match compute_internal_ended {
             Some(ended) => ended,
@@ -438,6 +481,7 @@ impl Started {
         for ended in [
             public_ended,
             programs_ended,
+            programs_tls_ended,
             compute_internal_ended,
             ops_ended,
         ] {
