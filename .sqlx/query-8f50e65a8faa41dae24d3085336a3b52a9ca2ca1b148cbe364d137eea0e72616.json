@@ -1,0 +1,245 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.profile, s.owner_principal_id, s.requested_by, s.compute_id, s.cpu_millis::bigint AS \"cpu!\",\n               s.memory_bytes, s.disk_bytes, s.state, s.stop_reason, s.problem_class, s.problem, s.end_kind, s.end_value,\n               (extract(epoch FROM s.state_since) * 1000000)::bigint AS \"state_since!\",\n               (extract(epoch FROM s.created_at) * 1000000)::bigint AS \"created_at!\",\n               (extract(epoch FROM s.finished_at) * 1000000)::bigint AS finished_at,\n               (extract(epoch FROM s.last_activity_at) * 1000000)::bigint AS last_activity_at,\n               p.kind AS \"owner_kind?\", p.name AS \"owner_name?\"\n           FROM sandboxes s\n           LEFT JOIN principals p ON p.org_id = s.org_id AND p.id = s.owner_principal_id\n           WHERE s.org_id = $1 AND s.workspace_id = $2\n             AND ($3::uuid IS NULL OR s.id = $3)\n             AND ($4::uuid IS NULL OR s.owner_principal_id = $4)\n             AND ($5::uuid IS NULL OR s.owner_principal_id = $5)\n             AND ($6::text IS NULL OR s.profile = $6)\n             AND ($7::text IS NULL OR s.state = $7)\n             AND ($8::bigint IS NULL OR s.created_at < to_timestamp($8::bigint / 1000000.0)\n                  OR (s.created_at = to_timestamp($8::bigint / 1000000.0) AND s.id > $9::uuid))\n           ORDER BY s.created_at DESC, s.id\n           LIMIT $10",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "profile",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "profile"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "owner_principal_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "owner_principal_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "requested_by",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "requested_by"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "compute_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "cpu!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "cpu_millis"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "memory_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "memory_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "disk_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "disk_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "stop_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "stop_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "problem_class",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "problem_class"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "problem",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "problem"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "end_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "end_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "end_value",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "sandboxes",
+            "name": "end_value"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "state_since!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "created_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "finished_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "last_activity_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "owner_kind?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "owner_name?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "principals",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null,
+      null,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "8f50e65a8faa41dae24d3085336a3b52a9ca2ca1b148cbe364d137eea0e72616"
+}

@@ -314,7 +314,7 @@
     </table>
   </div>
 {/if}
-{#if me.data}<p class="sub t-max">{m.maxLine({ count: max })}</p>{/if}
+{#if me.data}<p class="sub t-max">{texts.maxLine({ count: max })}</p>{/if}
 
 {#if revoking}
   {@const t = revoking}
