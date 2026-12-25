@@ -4,7 +4,7 @@
 //! server certificate and [`MemberTrust::settings`], `platformd`'s program certificate runs a statement as its
 //! owner, and the member's own server leaf is refused as a client (it is not under the program issuing
 //! certificate). The manager certificate is answered on the admin service and acts for nobody, and no Flight SQL is
-//! served. Ignored by default (CI has no engine binary); run it with
+//! served. Ignored by default (a pull request's CI has no engine binary); the nightly `real-engine` job runs it, or by hand
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(real_engine_authority)'`.
 
 use std::error::Error;

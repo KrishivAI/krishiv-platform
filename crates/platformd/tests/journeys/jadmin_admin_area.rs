@@ -4,7 +4,7 @@
 //! Steps 1 to 3 pass in other tests, and the console half of step 4 too: README.md names them.
 
 use axum::http::{Method, StatusCode, header};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::common::{Install, Step, pending};
 
@@ -20,10 +20,9 @@ async fn s04_a_person_at_org_gets_not_found() -> Step {
     install.stop().await
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "A1b: the console half; the API half runs"]
-async fn s05_an_admin_invites_a_person() -> Step {
-    let install = Install::start().await?;
+/// The request the People page sends for one line of "Add people". The page itself, with the link it shows once, is
+/// `ui/apps/console/tests/people.spec.ts`, against stubbed answers.
+async fn invite_bo(install: &Install) -> Result<String, Box<dyn std::error::Error>> {
     let made = install
         .console(
             Method::POST,
@@ -31,21 +30,37 @@ async fn s05_an_admin_invites_a_person() -> Step {
             Some(&json!({ "name": "Bo Lee", "email": "bo@example.com" })),
             None,
         )
-        .await?;
-    assert!(made.status.is_success(), "{}: {}", made.status, made.body);
+        .await?
+        .expect(StatusCode::CREATED)?;
+    let link = made["invitation"]["url"].as_str().ok_or("a link")?;
+    assert!(!link.is_empty(), "the invitation link is empty");
+    Ok(made["person"]["id"].as_str().ok_or("a person id")?.into())
+}
+
+/// The item of a list answer with this `id`.
+fn item<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
+    list["items"].as_array()?.iter().find(|i| i["id"] == id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn s05_an_admin_invites_a_person() -> Step {
+    let install = Install::start().await?;
+    let bo = invite_bo(&install).await?;
     let people = install
         .admin(Method::GET, "/api/v1/org/people", None)
         .await?
         .expect(StatusCode::OK)?;
-    assert!(people.to_string().contains("bo@example.com"), "{people}");
+    let listed = item(&people, &bo).ok_or("the invited person is listed")?;
+    assert_eq!(listed["email"], "bo@example.com", "{listed}");
+    assert_eq!(listed["state"], "pending", "{listed}");
     install.stop().await
 }
 
+/// The Teams page's half is `ui/apps/console/tests/teams.spec.ts`, against stubbed answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "A1b: the console half; the API half runs"]
 async fn s06_an_admin_adds_a_team() -> Step {
     let install = Install::start().await?;
-    let (member, _) = install.service_principal("member").await?;
+    let bo = invite_bo(&install).await?;
     let team = install
         .console(
             Method::POST,
@@ -59,25 +74,20 @@ async fn s06_an_admin_adds_a_team() -> Step {
         "/api/v1/org/teams/{}/members",
         team["id"].as_str().ok_or("a team id")?
     );
-    let added = install
+    install
         .console(
             Method::POST,
             &members,
-            Some(&json!({ "principal": member })),
+            Some(&json!({ "principal": bo })),
             None,
         )
-        .await?;
-    assert!(
-        added.status.is_success(),
-        "{}: {}",
-        added.status,
-        added.body
-    );
+        .await?
+        .expect(StatusCode::CREATED)?;
     let listed = install
         .admin(Method::GET, &members, None)
         .await?
         .expect(StatusCode::OK)?;
-    assert!(listed.to_string().contains(&member), "{listed}");
+    assert!(item(&listed, &bo).is_some(), "{listed}");
     install.stop().await
 }
 

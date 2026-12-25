@@ -78,4 +78,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
             "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/org/audit/digests/{day}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
 ];

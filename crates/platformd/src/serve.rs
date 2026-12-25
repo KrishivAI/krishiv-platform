@@ -205,6 +205,7 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
+use crate::sandbox_loop::{self, LocalSandboxSettings};
 use crate::settings_file::{JobSettings, Settings};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
@@ -442,6 +443,9 @@ pub struct ServeConfig {
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
+    /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
+    /// sandbox asked to start stays starting.
+    pub sandboxes: Option<LocalSandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -506,6 +510,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
+        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -538,6 +543,7 @@ impl ServeConfig {
                 None => None,
             },
             authority_dir,
+            sandboxes,
             computes,
             storage_root: var(STORAGE_ROOT)
                 .filter(|root| !root.is_empty())
@@ -668,6 +674,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
@@ -764,6 +771,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
+    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
+    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -925,8 +934,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         volume_files::leave_out(&mut entries);
     }
     let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
-    // which the housekeeping loop's runner ends (see `Started::run`).
+    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
+    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
     let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
@@ -948,10 +957,15 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(RoleComputes::new(store.clone())),
         rules,
     );
+    let sandboxes = crate::sandboxes_mount::api(&store, Arc::clone(&clock));
     computes.metrics = Arc::clone(&metrics);
     computes.engine = authority
         .clone()
         .map(|authority| Arc::new(InstallMembers::new(authority)) as Arc<dyn MemberAdmin>);
+    let sandbox_manager = config
+        .sandboxes
+        .clone()
+        .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
     let frame = FrameConfig {
@@ -974,6 +988,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         recorder,
         ext,
     )?;
+    // The sandbox routes: one's own sandboxes, and every one of a workspace for its admin (see `sandboxes_mount`).
+    let router = krishiv_platform_sandboxes::sandbox_api::mount(router)?;
     // The query history (J6-D, AU-T3): a caller's own queries, and every query of a workspace for its admin.
     let queries = Queries::new(
         store.clone(),
@@ -992,6 +1008,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         store.clone(),
         auth,
         computes.clone(),
+        sandboxes,
         Arc::clone(&engine),
         webhooks,
     );
@@ -1158,6 +1175,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         signer,
+        sandbox_manager,
         ingest,
         admission: config.admission,
         job_loops,
@@ -1548,6 +1566,15 @@ impl Started {
                 }
             }
         });
+        // The sandbox manager stops with the compute loop. A sandbox it leaves behind ends with its lease.
+        let mut manager = sandbox_loop::spawn(
+            self.sandbox_manager,
+            self.authority.clone(),
+            self.store.clone(),
+            self.signer.clone(),
+            Arc::clone(&self.ready.metrics),
+            at(staged.clone(), 1),
+        );
         // Members of this machine reach the listener at its bound (loopback) address.
         let compute_internal_url = compute_internal_addr.map(|addr| format!("http://{addr}"));
         // The compute loop stops with the housekeeping loop, at the first stage (a pass has no bound either).
@@ -1677,6 +1704,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut manager).await {
+            log("sandbox_manager_failed", &e.to_string());
         }
         if let Err(e) = (&mut job_loops).await {
             log("job_loops_failed", &e.to_string());

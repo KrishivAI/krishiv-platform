@@ -230,3 +230,65 @@ J14 is named "Scheduled job" in the jobs topic and "cost per run" in the cost to
 J14 steps 8 to 10 need JB-2, planned to end about 01-18, after the journey's 01-16 checkpoint: the lead decides which of the two moves.
 
 The steps are a first reading of the 0.2 topics: the owner of each PR confirms or corrects its rows.
+
+## J24 Table from a file (UAT-2, merge 03-19)
+
+Needs the load route (WR1-e2 part 2) and a way to create the volume the file is in.
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | A preview of a CSV file in a volume answers its columns, their types and its first rows | WR1-e2 part 2 |
+| 2 | A preview whose column holds a value that does not fit its type gives an example of it | WR1-e2 part 2 |
+| 3 | A load creates the table with the file's rows and leaves one commit in its history | WR1-e2 part 2 |
+| 4 | A second load adds rows to the table, matched by column name | WR1-e2 part 2 |
+| 5 | A load of a file that changed after its preview is refused and writes nothing | WR1-e2 part 2 |
+| 6 | The console leads from New and from a volume's file row to Table from a file and opens the new table | WR1-e2 part 2 |
+
+## J25 Access requests (UAT-2, merge 03-19)
+
+The pages are on main and nothing links to them while the server has no requests.
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | A person who sees a table but may not read it asks for SELECT with a message | ACC-S |
+| 2 | Asking again while the request is open changes it and keeps its id | ACC-S |
+| 3 | Someone with MANAGE approves, and the person can then read the table | ACC-S |
+| 4 | A declined request grants nothing, and a second decision is a conflict | ACC-S |
+| 5 | A refused page offers the request, and the list shows it to both people | ACC-S |
+
+## J26 Changed outside a project (UAT-2, merge 03-19)
+
+The page is on main and nothing leads to it while the server does not answer the comparison.
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | Right after a deployment the comparison lists nothing | VC3-S |
+| 2 | A job edited in the workspace is listed with the deployed and the present value | VC3-S |
+| 3 | An object deleted outside the project is listed as deleted | VC3-S |
+| 4 | A secret field is marked hidden and carries no value | VC3-S |
+| 5 | A target's page leads to the changes, and from a row on to the job | VC3-S |
+
+## J27 Backups (UAT-2, merge 03-19)
+
+Needs the backup worker and routes (BKP-S) and the host's `restore` command.
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | An admin turns the schedule on with `If-Match`, and an unknown target is refused | BKP-S |
+| 2 | A backup asked for now appears in the list and ends as complete | BKP-S |
+| 3 | A second request while one runs is a conflict that names it | BKP-S |
+| 4 | The host's restore command brings the install back from the backup | BKP-S |
+| 5 | System health leads to Backups, which lists the backup and shows the restore command | BKP-S |
+
+## J28 Approvals (UAT-2, merge 03-19)
+
+The routes (#202) and the page (#238) are on main. UAT-2 writes the bodies of these steps.
+
+| # | Step | PR that makes it pass |
+|---|---|---|
+| 1 | An agent's call that needs approval files a proposal and changes nothing | UAT-2 |
+| 2 | Reading the proposal answers the exact arguments of the call | UAT-2 |
+| 3 | An agent or service principal is refused when it accepts or rejects | UAT-2 |
+| 4 | A person's approval runs the change once, and the audit log names the person and the agent | UAT-2 |
+| 5 | A rejected proposal changes nothing, and a later decision is refused | UAT-2 |
+| 6 | The console lists what waits, shows what would run and asks before it approves | UAT-2 |

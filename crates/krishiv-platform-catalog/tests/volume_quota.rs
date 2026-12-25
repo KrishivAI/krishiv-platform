@@ -289,7 +289,7 @@ async fn an_undrop_that_would_pass_the_limit_is_refused() -> TestResult {
     let v = personal(Some("10")).await?;
     v.commit(&v.cut("a", None, false).await?, 6).await?;
     let mut tx = v.db.store.workspace(v.org, v.ws).await?;
-    let (schema, catalog): (Uuid, Uuid) = sqlx::query_as("SELECT id, catalog_id FROM schemas")
+    let schema: Uuid = sqlx::query_scalar("SELECT id FROM schemas")
         .fetch_one(&mut *tx)
         .await?;
     let trash = Trash::default();
@@ -297,14 +297,16 @@ async fn an_undrop_that_would_pass_the_limit_is_refused() -> TestResult {
     trash
         .drop_schema(&mut tx, schema, true, v.person, now, OPEN_EDITION_PERIOD)
         .await?;
-    // What the holder wrote elsewhere while the schema was in the trash.
+    // What the holder wrote elsewhere while the schema was in the trash: in another catalog, as one holds a single
+    // live personal schema of a person.
     sqlx::query(
-        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by, personal_of, schema_bytes) \
-         VALUES ($1, $2, gen_random_uuid(), $3, 'other', 'other', $4, $4, $4, 5)",
+        "WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+                    VALUES ($1, $2, gen_random_uuid(), 'other', 'other', 'managed', $3, $3) RETURNING id) \
+         INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by, personal_of, schema_bytes) \
+         SELECT $1, $2, gen_random_uuid(), id, 'other', 'other', $3, $3, $3, 5 FROM c",
     )
     .bind(v.org)
     .bind(v.ws)
-    .bind(catalog)
     .bind(v.person)
     .execute(&mut *tx)
     .await?;
