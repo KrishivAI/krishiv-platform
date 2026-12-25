@@ -13,6 +13,7 @@ import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
+import { WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
   AUDIT_OVERRIDES,
@@ -126,7 +127,13 @@ const PAGES: Screen[] = [
     at: NOW,
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
-  { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  {
+    name: "settings",
+    path: "/w/acme/settings",
+    ready: "Settings",
+    at: NOW,
+    reads: [WORKSPACE_MAINTENANCE_PATH],
+  },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
