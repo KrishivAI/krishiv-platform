@@ -28,6 +28,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { startedText } from "#lib/queries/model.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -46,11 +47,10 @@
     return () => clearInterval(timer);
   });
 
-  let chosen = $state<List>(listFrom(page.url.searchParams));
+  const chosen = $derived(listFrom(shownUrl().searchParams));
   /** The list stays in the address, so a link, a reload or Back from a proposal opens the same one. */
   function choose(which: List) {
-    chosen = which;
-    const url = new URL(page.url.href);
+    const url = new URL(shownUrl().href);
     if (which === "waiting") url.searchParams.delete("list");
     else url.searchParams.set("list", which);
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
