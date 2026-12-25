@@ -10,8 +10,8 @@ mod assess;
 mod setup;
 
 pub use assess::{
-    Alert, Assessment, CHECK_EVERY, Check, KEPT_CHECKS, Outcome, Reading, Severity, Slot,
-    WalStatus, assess, write_rate,
+    Alert, Assessment, CHECK_EVERY, Check, KEPT_FOR, Outcome, Reading, Severity, Slot, WalStatus,
+    assess, write_rate,
 };
 pub use setup::{
     Limit, Publication, RowIdentity, SetupFinding, SetupRequest, SourceFacts, SourceTable,

@@ -35,7 +35,8 @@ impl SourceTable {
 /// How the source names the row that an update or a delete changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowIdentity {
-    /// By the primary key, or a unique index chosen for it.
+    /// By the primary key, or a unique index chosen for it. A deferrable primary key does not count: the source does
+    /// not use one for this.
     Key,
     /// By the whole old row (`REPLICA IDENTITY FULL`).
     Full,
@@ -59,8 +60,11 @@ pub struct TableFacts {
 /// The publication that the stream is to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Publication {
-    /// The tables in it.
+    /// The tables under whose names it sends changes (`pg_publication_tables`). A partitioned table is one of them only
+    /// with `publish_via_partition_root`; without it, its partitions are.
     pub tables: BTreeSet<SourceTable>,
+    /// Those of them that it sends only some rows or some columns of.
+    pub filtered: BTreeSet<SourceTable>,
     /// It sends inserts, updates, deletes and truncates, all four.
     pub every_change: bool,
 }
@@ -179,6 +183,8 @@ pub enum SetupFinding {
     Unreadable(SourceTable),
     /// The table is not in the publication.
     Unpublished(SourceTable),
+    /// The publication sends only some rows or columns of the table, so the copy would drift without an error.
+    Filtered(SourceTable),
     /// The table has no key. Publishing it would make the source's own updates and deletes of it fail.
     NoIdentity(SourceTable),
     /// Row-level security applies to our role: the first copy would miss rows that the slot then sends.
@@ -206,6 +212,7 @@ impl SetupFinding {
             | Self::NoTable(_)
             | Self::Unreadable(_)
             | Self::Unpublished(_)
+            | Self::Filtered(_)
             | Self::NoIdentity(_)
             | Self::RowSecurity(_) => true,
         }
@@ -231,6 +238,11 @@ impl SetupFinding {
             )),
             Self::Unpublished(table) => Some(format!(
                 "ALTER PUBLICATION {publication} ADD TABLE {};",
+                table.sql()
+            )),
+            // `SET TABLE` would do it in one, but it also drops every table that it does not name.
+            Self::Filtered(table) => Some(format!(
+                "ALTER PUBLICATION {publication} DROP TABLE {0};\nALTER PUBLICATION {publication} ADD TABLE {0};",
                 table.sql()
             )),
             // The way that works for every table. A primary key is better: this one logs the whole old row each time.
@@ -291,13 +303,12 @@ pub fn check_setup(request: &SetupRequest, source: &SourceFacts) -> Vec<SetupFin
         if facts.row_security {
             found.push(SetupFinding::RowSecurity(table.clone()));
         }
-        let published = |publication: &Publication| publication.tables.contains(table);
-        if source
-            .publication
-            .as_ref()
-            .is_some_and(|publication| !published(publication))
-        {
-            found.push(SetupFinding::Unpublished(table.clone()));
+        if let Some(publication) = &source.publication {
+            if !publication.tables.contains(table) {
+                found.push(SetupFinding::Unpublished(table.clone()));
+            } else if publication.filtered.contains(table) {
+                found.push(SetupFinding::Filtered(table.clone()));
+            }
         }
     }
     found
@@ -348,14 +359,18 @@ fn server(request: &SetupRequest, source: &SourceFacts) -> Vec<SetupFinding> {
     found
 }
 
-/// What the source's admin runs before the check: the role with the least it needs, and the publication. The admin puts
-/// the password in; we never show one. None when no table was chosen.
+/// What the source's admin runs before the check: the role with the least it needs, and the publication. It sets no
+/// password, so the role cannot sign in with one until the admin has: a stand-in would be a password that anyone can
+/// guess. None when no table was chosen.
 #[must_use]
 pub fn script(request: &SetupRequest) -> Option<String> {
     let publication = create_publication(request)?;
     let role = quoted(&request.role);
     let schemas: BTreeSet<_> = request.tables.iter().map(|table| &table.schema).collect();
-    let mut sql = format!("CREATE ROLE {role} LOGIN REPLICATION PASSWORD '…';\n");
+    let mut sql = format!(
+        "-- The role has no password yet. Set one after this, for example with \\password in psql.\n\
+         CREATE ROLE {role} LOGIN REPLICATION;\n"
+    );
     for schema in schemas {
         let _ = writeln!(sql, "GRANT USAGE ON SCHEMA {} TO {role};", quoted(schema));
     }
@@ -429,6 +444,7 @@ mod tests {
             senders: Limit { max: 10, used: 5 },
             publication: Some(Publication {
                 tables: request().tables,
+                filtered: BTreeSet::new(),
                 every_change: true,
             }),
             tables: vec![facts("orders"), facts("customers")],
@@ -570,6 +586,7 @@ mod tests {
             found(|s| {
                 s.publication = Some(Publication {
                     tables: names.iter().map(|name| table(name)).collect(),
+                    filtered: BTreeSet::new(),
                     every_change,
                 });
             })
@@ -589,6 +606,32 @@ mod tests {
         );
         assert_eq!(
             publication(&["customers", "orders", "staff"], true),
+            (vec![SetupFinding::ExtraTables(vec![table("staff")])], false)
+        );
+    }
+
+    #[test]
+    fn a_publication_that_filters_a_chosen_table_is_refused() {
+        let filtering = |name: &str| {
+            found(|s| {
+                if let Some(publication) = &mut s.publication {
+                    publication.tables.insert(table(name));
+                    publication.filtered.insert(table(name));
+                }
+            })
+        };
+        let filtered = SetupFinding::Filtered(table("orders"));
+        assert_eq!(filtering("orders"), (vec![filtered.clone()], true));
+        assert_eq!(
+            filtered.statement(&request()).as_deref(),
+            Some(
+                "ALTER PUBLICATION \"krishiv_shop\" DROP TABLE \"public\".\"orders\";\n\
+                 ALTER PUBLICATION \"krishiv_shop\" ADD TABLE \"public\".\"orders\";"
+            )
+        );
+        // One that was not chosen is thrown away whole.
+        assert_eq!(
+            filtering("staff"),
             (vec![SetupFinding::ExtraTables(vec![table("staff")])], false)
         );
     }
@@ -628,7 +671,8 @@ mod tests {
         assert_eq!(
             script(&request()).as_deref(),
             Some(
-                "CREATE ROLE \"krishiv_cdc\" LOGIN REPLICATION PASSWORD '…';\n\
+                "-- The role has no password yet. Set one after this, for example with \\password in psql.\n\
+                 CREATE ROLE \"krishiv_cdc\" LOGIN REPLICATION;\n\
                  GRANT USAGE ON SCHEMA \"public\" TO \"krishiv_cdc\";\n\
                  GRANT SELECT ON \"public\".\"customers\", \"public\".\"orders\" TO \"krishiv_cdc\";\n\
                  CREATE PUBLICATION \"krishiv_shop\" FOR TABLE \"public\".\"customers\", \"public\".\"orders\";\n"

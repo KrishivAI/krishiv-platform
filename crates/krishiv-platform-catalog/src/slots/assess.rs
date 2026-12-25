@@ -10,9 +10,10 @@ use jiff::Timestamp;
 /// How often a slot is checked.
 pub const CHECK_EVERY: Duration = Duration::from_secs(60);
 
-/// How many checks of a slot count, up to the newest one with an answer: the write rate and the alerts look no further
-/// back. Checks without an answer after that one do not push it out, so a long outage keeps what was last seen.
-pub const KEPT_CHECKS: usize = 10;
+/// How far back the checks of a slot count, from the newest one with an answer: ten checks at [`CHECK_EVERY`]. It is a
+/// time, so extra checks do not shorten it. Checks without an answer after that one do not push it out, so a long
+/// outage keeps what was last seen.
+pub const KEPT_FOR: Duration = Duration::from_mins(10);
 
 /// This many checks in a row without an answer, and the slot counts as not seen.
 const UNREAD_CHECKS: usize = 3;
@@ -50,14 +51,17 @@ pub enum WalStatus {
 pub struct Reading {
     /// A reader is connected to the slot.
     pub active: bool,
-    /// The state of the log the slot needs.
-    pub wal_status: WalStatus,
+    /// The state of the log the slot needs; none (NULL at the source) while the slot keeps no log yet.
+    pub wal_status: Option<WalStatus>,
+    /// The source says that the slot cannot be used any more, for any reason (`invalidation_reason`, from version 17;
+    /// false before).
+    pub invalidated: bool,
     /// The bytes that can still be written before the slot is lost. The source gives none without a bound, and none
     /// for a lost slot; it can be negative just before the loss.
     pub safe_wal_size: Option<i64>,
     /// The bytes of log the source may keep for a slot; none when it sets no bound.
     pub bound: Option<u64>,
-    /// The bytes of log kept for the slot.
+    /// The bytes of log kept for the slot: from its `restart_lsn` to the write position, zero without the first.
     pub retained: u64,
     /// The source's write position (`pg_current_wal_lsn()`), as a byte count.
     pub written: u64,
@@ -126,7 +130,7 @@ pub enum Alert {
     /// Nobody reads the slot, though its pipeline should.
     Inactive {
         /// Since then at least: the first of the kept checks that saw no reader, or when the pipeline should have
-        /// started. A longer idle time is not known here, as [`KEPT_CHECKS`] bounds how far back this looks.
+        /// started. A longer idle time is not known here, as [`KEPT_FOR`] bounds how far back this looks.
         since: Timestamp,
     },
     /// We cannot see this slot. The other alerts then speak of the last time it was seen.
@@ -167,8 +171,8 @@ impl Assessment {
     }
 }
 
-/// What `checks` (oldest first) mean at `now`. The caller passes at least the last [`KEPT_CHECKS`] up to the newest
-/// one with an answer, and every check after it.
+/// What `checks` (oldest first) mean at `now`. The caller passes at least those of the [`KEPT_FOR`] up to
+/// the newest one with an answer, and the first three after it: more of those change nothing.
 #[must_use]
 pub fn assess(slot: &Slot, checks: &[Check], now: Timestamp) -> Assessment {
     let (checks, unread) = last(checks);
@@ -177,7 +181,9 @@ pub fn assess(slot: &Slot, checks: &[Check], now: Timestamp) -> Assessment {
     let mut alerts = Vec::new();
     match seen.map(|check| check.outcome) {
         Some(Outcome::Gone) => alerts.push(Alert::Lost),
-        Some(Outcome::Read(reading)) if reading.wal_status == WalStatus::Lost => {
+        Some(Outcome::Read(reading))
+            if reading.invalidated || reading.wal_status == Some(WalStatus::Lost) =>
+        {
             alerts.push(Alert::Lost);
         }
         Some(Outcome::Read(reading)) => {
@@ -197,8 +203,8 @@ pub fn assess(slot: &Slot, checks: &[Check], now: Timestamp) -> Assessment {
     }
 }
 
-/// The bytes the source writes in a second, over the last [`KEPT_CHECKS`] of `checks` (oldest first) up to the newest
-/// answer. None with fewer than two answers. A write position that goes back is another server (a failover, a restore):
+/// The bytes the source writes in a second, on average over the [`KEPT_FOR`] of `checks` (oldest first) up to the
+/// newest answer. None with fewer than two answers. A write position that goes back is another server (a failover, a restore):
 /// the rate starts again there.
 #[must_use]
 pub fn write_rate(checks: &[Check]) -> Option<u64> {
@@ -219,14 +225,17 @@ pub fn write_rate(checks: &[Check]) -> Option<u64> {
         .checked_div(since(from, to).as_secs())
 }
 
-/// The last [`KEPT_CHECKS`] up to the newest one with an answer, and how many without one came after it.
+/// The checks of the [`KEPT_FOR`] up to the newest one with an answer, and how many without one came after it.
 fn last(checks: &[Check]) -> (&[Check], usize) {
     let end = checks
         .iter()
         .rposition(|check| !matches!(check.outcome, Outcome::Unread))
         .map_or(0, |newest| newest + 1);
-    let kept = &checks[end.saturating_sub(KEPT_CHECKS)..end];
-    (kept, checks.len() - end)
+    let (seen, unread) = checks.split_at(end);
+    let start = seen.last().map_or(0, |newest| {
+        seen.partition_point(|check| since(check.at, newest.at) >= KEPT_FOR)
+    });
+    (&seen[start..], unread.len())
 }
 
 /// The time from `from` to `to`; zero when `to` is earlier.
@@ -259,7 +268,8 @@ fn room(reading: &Reading, write_rate: Option<u64>) -> Option<Alert> {
             || u128::from(bytes) * 100 < u128::from(bound) * percent
             || time.is_some_and(|time| time < line)
     };
-    let severity = if under(CRITICAL_PERCENT, CRITICAL_LEFT) {
+    let ending = reading.wal_status == Some(WalStatus::Unreserved);
+    let severity = if ending || under(CRITICAL_PERCENT, CRITICAL_LEFT) {
         Severity::Critical
     } else if under(WARNING_PERCENT, WARNING_LEFT) {
         Severity::Warning
@@ -322,7 +332,8 @@ mod tests {
     fn reading() -> Reading {
         Reading {
             active: true,
-            wal_status: WalStatus::Reserved,
+            wal_status: Some(WalStatus::Reserved),
+            invalidated: false,
             safe_wal_size: Some(100 << 30),
             bound: Some(100 * GIB),
             retained: 0,
@@ -391,6 +402,19 @@ mod tests {
     }
 
     #[test]
+    fn a_log_that_is_not_kept_any_more_is_critical_and_one_not_yet_kept_is_fine() {
+        let of = |wal_status| {
+            room_of(Reading {
+                wal_status,
+                ..reading()
+            })
+        };
+        assert_eq!(of(Some(WalStatus::Unreserved)), Some(Severity::Critical));
+        assert_eq!(of(Some(WalStatus::Extended)), None);
+        assert_eq!(of(None), None);
+    }
+
+    #[test]
     fn room_counts_the_time_left_at_the_present_rate() {
         // 1 GiB a minute; the bound is far, so only the time can raise the alert.
         let after = |left: i64| {
@@ -440,11 +464,21 @@ mod tests {
     fn a_gone_or_lost_slot_is_critical_at_once_and_says_nothing_else() {
         let lost = Reading {
             active: false,
-            wal_status: WalStatus::Lost,
+            wal_status: Some(WalStatus::Lost),
             safe_wal_size: None,
             ..reading()
         };
-        for outcome in [Outcome::Gone, Outcome::Read(lost)] {
+        // Invalidated for another reason than its log.
+        let invalidated = Reading {
+            wal_status: None,
+            invalidated: true,
+            ..lost
+        };
+        for outcome in [
+            Outcome::Gone,
+            Outcome::Read(lost),
+            Outcome::Read(invalidated),
+        ] {
             let found = alerts(&[read(0, reading()), check(1, outcome)]);
             assert_eq!(found, [Alert::Lost]);
             assert_eq!(found[0].severity(), Severity::Critical);
@@ -559,7 +593,23 @@ mod tests {
     }
 
     #[test]
-    fn the_write_rate_covers_the_last_ten_answers() {
+    fn extra_checks_do_not_hide_a_slot_nobody_reads() {
+        let idle = Outcome::Read(Reading {
+            active: false,
+            ..reading()
+        });
+        // Every ten seconds, for five minutes.
+        let checks: Vec<Check> = (0..=30)
+            .map(|step| Check {
+                at: Timestamp::from_second(START + step * 10).expect("a valid time"),
+                outcome: idle,
+            })
+            .collect();
+        assert_eq!(alerts(&checks), [Alert::Inactive { since: at(0) }]);
+    }
+
+    #[test]
+    fn the_write_rate_covers_the_last_ten_minutes() {
         let written = |minute: i64, written| {
             read(
                 minute,
@@ -577,7 +627,7 @@ mod tests {
             write_rate(&[written(0, 0), check(1, Outcome::Unread), written(2, 12_000)]),
             Some(100)
         );
-        // A burst before the last ten checks no longer counts.
+        // A burst before the last ten minutes no longer counts.
         let mut checks = vec![written(0, 0)];
         checks.extend((1..=10).map(|minute| written(minute, 1_000_000)));
         assert_eq!(write_rate(&checks), Some(0));
