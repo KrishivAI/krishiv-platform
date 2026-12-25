@@ -867,21 +867,31 @@ async fn a_search_says_nothing_of_what_the_caller_may_not_see() -> TestResult {
         table,
     )
     .await?;
-    w.enter().await?;
     let nothing = json!({"items": [], "more": false});
-    for q in [
-        "orders",
-        "sales",
-        "main",
-        "nothing",
-        "main.sales.",
-        "orders&page_size=1",
-    ] {
+    let hidden = ["orders", "nothing", "main.sales.", "orders&page_size=1"];
+    for q in hidden.into_iter().chain(["sales", "main", "main."]) {
         assert_eq!(
             w.ok(w.reader, &format!("search?q={q}")).await?,
             nothing,
             "{q}"
         );
+    }
+    // `USE` shows the catalog and the schema themselves, and still nothing of what lies in the schema.
+    w.enter().await?;
+    for q in hidden {
+        assert_eq!(
+            w.ok(w.reader, &format!("search?q={q}")).await?,
+            nothing,
+            "{q}"
+        );
+    }
+    for (q, name) in [
+        ("main", "main"),
+        ("sales", "main.sales"),
+        ("main.", "main.sales"),
+    ] {
+        let answer = w.ok(w.reader, &format!("search?q={q}")).await?;
+        assert_eq!(found(&answer), (vec![name], false), "{q}");
     }
     w.grant(w.reader, "READ", "table", table).await?;
     for q in ["orders", "main.sales.", "sal.ord", "orders&page_size=1"] {
