@@ -439,6 +439,11 @@ async fn keep_plan(
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "tests: a failed unwrap is the test failing"
+    )]
+
     use super::*;
 
     fn member(kind: DatasetKind, class: DatasetClass, operators_match: bool) -> Member {
