@@ -13,7 +13,7 @@
     useQueryClient,
     type InfiniteData,
   } from "@tanstack/svelte-query";
-  import { nameOf } from "#lib/access/objects.ts";
+  import { nameOf } from "#lib/access/name.ts";
   import { ago } from "#lib/ago.ts";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/requests.ts";

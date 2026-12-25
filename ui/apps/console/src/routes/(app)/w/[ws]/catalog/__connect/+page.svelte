@@ -11,20 +11,18 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
-  import { api, ApiError, body } from "#lib/api/client.ts";
+  import { api, body } from "#lib/api/client.ts";
   import {
-    catalogNameOk,
     connectionBody,
     connectionProblems,
-    connectionQuery,
     connectionsQuery,
-    schemaNames,
+    nameTaken,
     type Connection,
     type ConnectionField,
     type ConnectionForm,
   } from "#lib/catalog/external.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
-  import * as c from "#lib/i18n/gen/catalog.ts";
+  import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
@@ -37,7 +35,7 @@
   import Field from "#lib/ui/Field.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
-  const check = () => import("#lib/catalog/ConnectionCheck.svelte");
+  const registering = () => import("#lib/catalog/RegisterDatabase.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const uid = $props.id();
@@ -79,7 +77,6 @@
     user: { label: m.fieldUser, help: m.fieldUserHelp, need: m.needUser },
     secret: { label: m.fieldSecret, help: m.fieldSecretHelp, need: m.needSecret },
   };
-  const taken = (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === "conflict";
 
   const create = createMutation(() => ({
     mutationFn: async (typed: ConnectionForm) =>
@@ -99,43 +96,6 @@
     problems = connectionProblems(form);
     if (problems.length > 0) await focusFirst();
     else create.mutate({ ...form });
-  }
-
-  // Step 2.
-  const connection = createQuery(() => ({ ...connectionQuery(ws, chosen), enabled: chosen !== "", retry: false }));
-  let catalog = $state("");
-  let database = $state<string>();
-  let schemas = $state("");
-  let badCatalog = $state(false);
-  let badDatabase = $state(false);
-  const databaseShown = $derived(database ?? connection.data?.options.database ?? "");
-
-  const register = createMutation(() => ({
-    mutationFn: async () => {
-      const only = schemaNames(schemas);
-      return body(
-        await api.POST("/api/v1/w/{ws}/catalogs", {
-          params: { path: { ws } },
-          body: {
-            name: catalog.trim(),
-            kind: "foreign",
-            connection: chosen,
-            options: { database: databaseShown.trim(), ...(only.length > 0 ? { schemas: only } : {}) },
-          },
-        }),
-      );
-    },
-    onSuccess: async (made: { name: string }) => {
-      void client.invalidateQueries({ queryKey: keys.catalogs(ws) });
-      await goto(resolve("/(app)/w/[ws]/catalog/__database/[...path]", { ws, path: encodeURIComponent(made.name) }));
-    },
-  }));
-  async function second(e: SubmitEvent) {
-    e.preventDefault();
-    badCatalog = !catalogNameOk(catalog);
-    badDatabase = databaseShown.trim() === "";
-    if (badCatalog || badDatabase) await focusFirst();
-    else register.mutate();
   }
 
   /** Fields that belong together share a row where there is room. */
@@ -170,7 +130,7 @@
 {/snippet}
 
 <div class="k-page">
-  <PageHead {title} lead={intro} back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.explorerTitle() }} />
+  <PageHead {title} lead={intro} back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.title() }} />
 
   {#if chosen === ""}
     {#if list.isPending || caps.isPending}
@@ -219,7 +179,7 @@
               </div>
             {/each}
           </fieldset>
-          {#if taken(create.error)}
+          {#if nameTaken(create.error)}
             <p class="k-field-msg" role="alert">{m.nameTaken()}</p>
           {:else if create.isError}
             <ErrorState error={create.error} title={m.createFailed()} />
@@ -232,58 +192,10 @@
         </div>
       </form>
     {/if}
-  {:else if connection.isPending}
-    <Loading lines={5} />
-  {:else if connection.isError}
-    <ErrorState read error={connection.error} onRetry={() => connection.refetch()} />
   {:else}
-    <div class="stack x-form">
-      <p><strong>{connection.data.name}</strong></p>
-      {#if CONNECTION_TEST_SERVED}{#key chosen}<Lazy load={check}>
-            {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} id={chosen} />{/snippet}
-          </Lazy>{/key}{/if}
-      <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
-        <fieldset class="stack" disabled={register.isPending}>
-          <div class="k-form-row">
-            {@render field(
-              "catalog",
-              m.catalogName(),
-              m.catalogNameHelp(),
-              catalog,
-              (v) => {
-                catalog = v;
-                badCatalog = false;
-              },
-              badCatalog ? m.needCatalog() : undefined,
-            )}
-            {@render field(
-              "db",
-              m.fieldDatabase(),
-              m.fieldDatabaseHelp(),
-              databaseShown,
-              (v) => {
-                database = v;
-                badDatabase = false;
-              },
-              badDatabase ? m.needDatabase() : undefined,
-            )}
-          </div>
-          <div class="k-form-row">
-            {@render field("schemas", m.schemas(), m.schemasHelp(), schemas, (v) => (schemas = v), undefined)}
-          </div>
-        </fieldset>
-        {#if taken(register.error)}
-          <p class="k-field-msg" role="alert">{m.nameTaken()}</p>
-        {:else if register.isError}
-          <ErrorState error={register.error} title={m.registerFailed()} />
-        {/if}
-        <div class="row">
-          <button class="k-btn k-btn--primary" disabled={register.isPending}>
-            {register.isPending ? m.registering() : m.registerDatabase()}
-          </button>
-        </div>
-      </form>
-    </div>
+    <Lazy load={registering} loading={Loading}>
+      {#snippet children(RegisterDatabase)}<RegisterDatabase {ws} {chosen} {field} />{/snippet}
+    </Lazy>
   {/if}
 </div>
 

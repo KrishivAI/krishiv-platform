@@ -4,7 +4,7 @@
      what is missing and shares it too, where the caller manages it. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { nameOf } from "#lib/access/objects.ts";
+  import { nameOf } from "#lib/access/name.ts";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";

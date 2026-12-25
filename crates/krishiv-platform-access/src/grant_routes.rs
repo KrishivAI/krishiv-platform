@@ -936,16 +936,19 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 
 /// Whether an object of `kind` takes a grant of `verb` *(mine)*: the verbs that flow to it ([`Kind::takes`],
 /// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, `CREATE` on the containers (workspace,
-/// catalog, schema), and `READ` where it reads other objects and nothing of the object itself: on a tag, what carries
-/// it; on a catalog or a schema, all that lies in it, now and later. Not on the workspace, where a role says that.
+/// catalog, schema) and `CREATE <foreign catalog>` on a connection, and `READ` where it reads other objects and nothing
+/// of the object itself: on a tag, what carries it; on a catalog or a schema, all that lies in it, now and later. Not
+/// on the workspace, where a role says that.
 #[must_use]
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
-        Verb::Create(_) => matches!(
-            kind,
-            Kind::Workspace | Kind::Catalog | Kind::Schema | Kind::StorageCredential
-        ),
+        Verb::Create(created) => {
+            matches!(
+                kind,
+                Kind::Workspace | Kind::Catalog | Kind::Schema | Kind::StorageCredential
+            ) || matches!((kind, created), (Kind::Connection, Kind::ForeignCatalog))
+        }
         Verb::Read => {
             matches!(
                 kind,
@@ -982,10 +985,12 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::Project
         | Kind::Branch
         | Kind::Tag => matches!(kind, Kind::Workspace),
+        // A foreign catalog is registered on the connection it reads.
+        Kind::ForeignCatalog => matches!(kind, Kind::Connection),
         // A location is made with a right on the credential that reaches it.
         Kind::ExternalLocation => matches!(kind, Kind::StorageCredential),
-        // A right on a connection, which takes no `CREATE` yet; a workspace is in nothing.
-        Kind::ForeignCatalog | Kind::Workspace => false,
+        // A workspace is in nothing.
+        Kind::Workspace => false,
     }
 }
 
