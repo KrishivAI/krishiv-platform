@@ -3,6 +3,7 @@
 // The words of the Share dialog and of the lists of shares: a level's name and what it allows, and a kind's name.
 import { addressOf } from "#lib/catalog/address.ts";
 import { nameParts } from "#lib/catalog/objects.ts";
+import * as k from "#lib/i18n/gen/kinds.ts";
 import * as m from "#lib/i18n/gen/share.ts";
 import type { Level } from "./levels.ts";
 
@@ -27,28 +28,28 @@ export function levelText(kind: string, level: Level): string {
 
 /** The kinds the server resolves today, in the order of the lists' filter. */
 const KINDS: Record<string, () => string> = {
-  table: m.kindTable,
-  view: m.kindView,
-  materialized_view: m.kindMaterializedView,
-  metric_view: m.kindMetricView,
-  streaming_table: m.kindStreamingTable,
-  volume: m.kindVolume,
-  function: m.kindFunction,
-  schema: m.kindSchema,
-  catalog: m.kindCatalog,
-  foreign_catalog: m.kindForeignCatalog,
-  secret: m.kindSecret,
-  tag: m.kindTag,
-  workspace: m.kindWorkspace,
+  table: k.kindTable,
+  view: k.kindView,
+  materialized_view: k.kindMaterializedView,
+  metric_view: k.kindMetricView,
+  streaming_table: k.kindStreamingTable,
+  volume: k.kindVolume,
+  function: k.kindFunction,
+  schema: k.kindSchema,
+  catalog: k.kindCatalog,
+  foreign_catalog: k.kindForeignCatalog,
+  secret: k.kindSecret,
+  tag: k.kindTag,
+  workspace: k.kindWorkspace,
 };
 export const SHARED_KINDS: readonly string[] = Object.keys(KINDS);
 /** Kinds that take access requests before the lists of shares know them. */
 const REQUESTED: Record<string, () => string> = {
-  file: m.kindFile,
-  notebook: m.kindNotebook,
-  dashboard: m.kindDashboard,
-  saved_query: m.kindSavedQuery,
-  job: m.kindJob,
+  file: k.kindFile,
+  notebook: k.kindNotebook,
+  dashboard: k.kindDashboard,
+  saved_query: k.kindSavedQuery,
+  job: k.kindJob,
 };
 export const kindName = (kind: string): string => (KINDS[kind] ?? REQUESTED[kind])?.() ?? kind;
 
