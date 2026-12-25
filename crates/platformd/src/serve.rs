@@ -140,7 +140,7 @@ use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_records::rule_coverage::{
     RuleCoverageReport, mount_rule_coverage, rule_coverage_entries,
 };
-use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -150,7 +150,7 @@ use krishiv_platform_store::records::{self, partitions};
 use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_telemetry::metrics::StartQueue;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use reports::{log_diagnoses_failure, memory_of_size};
+use reports::{log_diagnoses_failure, memory_of_size, records_totals};
 use routes::identity_entries;
 use sizes::{size_cores, size_rates};
 use storage::ManagedStorage;
@@ -562,6 +562,8 @@ struct Ready {
     store: Store,
     /// The answers the public and ops listeners' frames counted.
     metrics: Arc<Metrics>,
+    /// What this process's records ingest counted.
+    records: Arc<IngestCounters>,
 }
 
 impl OpsProbe for Ready {
@@ -602,6 +604,8 @@ impl OpsProbe for Ready {
                     None
                 }
             };
+            self.metrics
+                .records_ingest(records_totals(self.records.snapshot()));
             self.metrics.render_with(queue)
         })
     }
@@ -884,10 +888,12 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::new(SuspendedSessions::new(Arc::new(sessions))) as Arc<dyn Work>
     });
 
+    let records = Arc::new(IngestCounters::default());
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
         store: store.clone(),
         metrics: Arc::clone(&metrics),
+        records: Arc::clone(&records),
     });
     let ops_table = RouteTable::new(ops_entries()).map_err(ServeError::Table)?;
     let ops_router = ops_router(
@@ -1169,7 +1175,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     };
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
-    let ingest = IngestService::new(store.clone(), Arc::default());
+    let ingest = IngestService::new(store.clone(), records);
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
     let compute_internal = match config.compute_internal {

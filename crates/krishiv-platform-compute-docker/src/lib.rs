@@ -571,7 +571,7 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         }
     }
 
-    /// What the sweep at [`DockerBackend::new`] removed and could not remove (for `krishiv doctor`).
+    /// What the sweep at [`DockerBackend::new`] removed and could not remove.
     #[must_use]
     pub fn start_sweep(&self) -> &Sweep {
         &self.start_sweep

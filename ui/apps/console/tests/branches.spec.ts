@@ -48,9 +48,22 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   await stubs.settled();
   return stubs;
 }
-const rows = (page: Page) => page.getByRole("list", { name: "Branches" }).getByRole("listitem");
+const rows = (page: Page) => page.getByRole("table", { name: "Branches" }).locator("tbody").getByRole("row");
+/** Opens "New branch" and gives back its dialog. */
+async function newBranch(page: Page) {
+  await page.getByRole("button", { name: "New branch" }).click();
+  const dialog = page.getByRole("dialog", { name: "New branch" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+/** Opens the "…" menu of a branch and gives back the menu. */
+async function menuOf(page: Page, name: string) {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  return page.getByRole("menu");
+}
 
 test("branch a table from its page, then discard the branch", async ({ page }) => {
+  test.slow(); // the form, the menu and the dialog are each measured at every size
   const state = { items: [DEV] as object[] };
   const stubs = await open(page, "/w/acme/catalog/main/sales/order?tab=branches", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -65,7 +78,10 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
   expect(new URL(read?.request.url() ?? "").searchParams.get("table")).toBe("tbl_order");
 
   state.items = [DEV, FIX];
+  const form = await newBranch(page);
+  // Typed first: the form and what is in it stay while the window changes its size.
   await page.getByLabel("Branch name").fill("fix-42");
+  await fitsEverywhere(page, form, { modal: true });
   await page.getByLabel("Days to keep it").fill("2");
   await page.getByRole("button", { name: "Create branch" }).click();
   await expect(page.getByText("Branch fix-42 is ready.")).toBeVisible();
@@ -81,7 +97,9 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
   await expect(fix).toContainText("main.sales.order");
   await expect(fix).toContainText("acme@fix-42/<catalog>");
 
-  await page.getByRole("button", { name: "Discard fix-42…" }).click();
+  const menu = await menuOf(page, "fix-42");
+  await fitsEverywhere(page, menu);
+  await menu.getByRole("menuitem", { name: "Discard" }).click();
   const dialog = page.getByRole("dialog");
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("what was written on it is lost");
@@ -90,7 +108,7 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
   await dialog.getByRole("button", { name: "Discard branch" }).click();
   await expect(page.getByText("Branch fix-42 is being discarded.")).toBeVisible();
   await expect(fix).toContainText("Discarding");
-  await expect(page.getByRole("button", { name: "Discard fix-42…" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More actions: fix-42" })).toHaveCount(0);
 });
 
 test("a workspace branch: the explorer's link, scope and the default life", async ({ page }) => {
@@ -101,6 +119,7 @@ test("a workspace branch: the explorer's link, scope and the default life", asyn
   await page.getByRole("link", { name: "Branches" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Branches");
   await expect(page.getByText("No branches yet")).toBeVisible();
+  await newBranch(page);
   await page.getByLabel("Branch name").fill("dev");
   await page.getByRole("button", { name: "Create branch" }).click();
   await expect(page.getByText("Branch dev is ready.")).toBeVisible();
@@ -120,6 +139,7 @@ test("a server without the branch routes has no Branches link in the explorer", 
 
 test("a name or a life the server would refuse is not sent", async ({ page }) => {
   const stubs = await open(page, "/w/acme/catalog/__branches", { [`GET ${B}`]: { json: { items: [] } } });
+  await newBranch(page);
   await page.getByLabel("Branch name").fill("main");
   await page.getByLabel("Days to keep it").fill("91");
   await page.getByRole("button", { name: "Create branch" }).click();
@@ -137,9 +157,10 @@ for (const [why, answer, text] of [
 ] as const)
   test(`a create says why when ${why}`, async ({ page }) => {
     await open(page, "/w/acme/catalog/__branches", { [`GET ${B}`]: { json: { items: [] } }, [`POST ${B}`]: answer });
+    const form = await newBranch(page);
     await page.getByLabel("Branch name").fill("dev");
     await page.getByRole("button", { name: "Create branch" }).click();
-    await expect(page.getByText(text)).toBeVisible();
+    await expect(form.getByText(text)).toBeVisible();
     await expect(page.getByLabel("Branch name")).toHaveValue("dev");
   });
 
@@ -150,9 +171,9 @@ test("a table's tab says that a workspace branch ends for every table, and that 
     ...lookedUp("tbl_order", "table", "main.sales.order"),
     [`GET ${B}`]: { json: { items: [DEV, { ...FIX, expires_at: days(-1) }] } },
   });
-  await expect(rows(page).filter({ hasText: "All tables" })).toContainText(/Ends Dec/);
-  await expect(rows(page).filter({ hasText: "fix-42" })).toContainText(/Ended .*It is removed soon\./);
-  await page.getByRole("button", { name: "Discard dev…" }).click();
+  await expect(rows(page).filter({ hasText: "All tables" })).toContainText(/Dec/);
+  await expect(rows(page).filter({ hasText: "fix-42" })).toContainText(/Ended .*, removed soon/);
+  await (await menuOf(page, "dev")).getByRole("menuitem", { name: "Discard" }).click();
   await expect(page.getByRole("dialog")).toContainText("It ends for every one of them.");
 });
 
@@ -163,8 +184,12 @@ test("a table that is not managed has no Branches tab", async ({ page }) => {
       json: { ...OBJECT_ORDER, details: { format: "parquet", managed: false } },
     },
   });
-  await expect(page.getByRole("tab", { name: "History" })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "Branches" })).toHaveCount(0);
+  await expect(
+    page.getByRole("navigation", { name: "Object pages" }).getByRole("link", { name: "History" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Object pages" }).getByRole("link", { name: "Branches" }),
+  ).toHaveCount(0);
 });
 
 test("a discard by someone else is refused, and the branch stays", async ({ page }) => {
@@ -172,7 +197,7 @@ test("a discard by someone else is refused, and the branch stays", async ({ page
     [`GET ${B}`]: { json: { items: [DEV] } },
     [`DELETE ${B}/brn_dev`]: refusal(403, "forbidden"),
   });
-  await page.getByRole("button", { name: "Discard dev…" }).click();
+  await (await menuOf(page, "dev")).getByRole("menuitem", { name: "Discard" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Discard branch" }).click();
   await expect(page.getByRole("alert")).toContainText("Only the person who created dev or an admin");
   await expect(rows(page)).toHaveCount(1);
