@@ -257,7 +257,7 @@ test("two credentials are as many as an agent has; deleting one makes room", asy
 test("a secret shown once stays while the other tab is read", async ({ page }) => {
   await open(page, CREDENTIALS_TAB);
   await page.getByRole("button", { name: "New credential" }).click();
-  await page.getByRole("button", { name: "Make credential" }).click();
+  await page.getByRole("button", { name: "Create credential" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
   await page.getByRole("link", { name: "Overview", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toBeHidden();
