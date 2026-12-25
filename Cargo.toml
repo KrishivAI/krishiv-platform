@@ -92,6 +92,7 @@ krishiv-platform-ext = { path = "crates/krishiv-platform-ext" }
 krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }
 krishiv-platform-backend-common = { path = "crates/krishiv-platform-backend-common" }
 krishiv-platform-catalog = { path = "crates/krishiv-platform-catalog" }
+krishiv-platform-cdc-setup = { path = "crates/krishiv-platform-cdc-setup" }
 krishiv-platform-collector = { path = "crates/krishiv-platform-collector" }
 krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }
 krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
