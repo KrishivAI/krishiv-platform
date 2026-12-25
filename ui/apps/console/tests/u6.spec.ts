@@ -318,12 +318,12 @@ const PAGES: {
       ...TABLE_HISTORY,
     },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
     longReady: "daily_device_stats",
-    controls: 24,
+    controls: 25,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
@@ -338,15 +338,15 @@ const PAGES: {
     controls: 26,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 27 },
-  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 28 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
     longReady: /daily_device_stats/,
-    controls: 44,
+    controls: 45,
   },
-  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 34 },
+  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 19, overrides: salesPage() },
   { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 36, overrides: salesPage() },
   {
@@ -374,18 +374,18 @@ const PAGES: {
     controls: 31,
     overrides: alertPages(),
   },
-  { path: "/w/acme/projects", ready: "Projects", controls: 17 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 19 },
   {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
     longReady: /sales/,
-    controls: DRIFT_SERVED ? 20 : 19,
+    controls: DRIFT_SERVED ? 21 : 20,
   },
   {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: 18,
+    controls: 20,
   },
   ...(DRIFT_SERVED
     ? [
