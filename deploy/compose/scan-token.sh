@@ -14,6 +14,7 @@
 # `write`). It prints the token's secret and nothing else on stdout; the link,
 # the password and the session never leave this process (curl reads them from stdin or files under mktemp).
 # With PASSWORD_FILE set, the password is also written there (this user only), for restore-check.sh to sign in with.
+# With SESSION_FILE set, the console session is written there (this user only) as JSON, for first-query-check.sh.
 # `--recover` is for an install that has people and nobody who can sign in, as after a restore: the link is a recover
 # link, and the person one more admin of the organization that is there.
 # Exit 1 with one line on stderr when a step fails. For a scan's own install only: never point it at a real one.
@@ -96,5 +97,10 @@ cookie=$(session_cookie "$tmp/finish.json.head")
 status=$(console token.json /api/v1/me/tokens '{"name":"release-scan","scope":"write"}') \
   || fail 'POST /api/v1/me/tokens did not answer'
 [ "$status" = 201 ] || fail "$(answered 'POST /api/v1/me/tokens' "$status" token.json)"
+if [ -n "${SESSION_FILE:-}" ]; then
+  # Through the environment, as the password above.
+  value="${cookie#krishiv_session=}" origin="$origin" jq -n '{origin: env.origin, cookie: env.value}' >"$SESSION_FILE" \
+    || fail 'cannot write SESSION_FILE'
+fi
 secret=$(jq -er '.secret' "$tmp/token.json") || fail 'POST /api/v1/me/tokens gave no secret'
 printf '%s\n' "$secret"

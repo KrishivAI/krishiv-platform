@@ -152,6 +152,7 @@ jobs:
         env:
           REQUIRE: ${{ inputs.require || false }}
           PASSWORD_FILE: ${{ runner.temp }}/scan-password
+          SESSION_FILE: ${{ runner.temp }}/scan-session.json
         run: |
           token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
           if [ -z "$token" ]; then
@@ -176,6 +177,23 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.token.outputs.token != ''
+        with:
+          package_json_file: ui/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.token.outputs.token != ''
+        with:
+          node-version-file: ui/.node-version
+      - name: the first query in the SQL editor (a real browser on the install's own console)
+        # After the step above, which installed the sample data; before the restore, which ends this session.
+        if: steps.token.outputs.token != ''
+        env:
+          SESSION_FILE: ${{ runner.temp }}/scan-session.json
+        run: |
+          (cd ui/apps/console && pnpm install --frozen-lockfile)
+          KRISHIV_SCAN_BASE="$BASE" deploy/compose/first-query-check.sh
       - name: a backup restores on the emptied install
         # deploy/compose/restore-check.sh: a real backup, the database and the authority deleted, a real restore with
         # nothing but the store, the tables' storage and the kit. The token from before it is refused after it, so the
