@@ -24,7 +24,7 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds [`ACCESS_CHECK`], [`RENEW_GRANT`], [`CLOSE_GRANT`] and `records:ingest`; the catalog is a protocol root, so the frame gives it the
+//! The table holds [`ACCESS_CHECK`], `RENEW_GRANT`, `CLOSE_GRANT` and `records:ingest`; the catalog is a protocol root, so the frame gives it the
 //! support id, the deadline and the body limit.
 
 use std::net::SocketAddr;

@@ -39,7 +39,7 @@
 //! known here that is deactivated, deleted or gone from the workspace is then `deactivated`. The token of a `program`
 //! session whose grant is known was checked at its open and is not checked again, nor named in a record: a client's
 //! token ends long before its session. What the token came from is checked instead, there and at every renewal: the
-//! person's sign-in to the client, with MCP on in the workspace ([`is_signed_in`]). Without `grant: true` the answer
+//! person's sign-in to the client, with MCP on in the workspace (`is_signed_in`). Without `grant: true` the answer
 //! is what it was before there were grants.
 //!
 //! `groups` is empty: the store has no groups of a principal yet. The role is always `user`.
