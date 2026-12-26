@@ -35,7 +35,7 @@ export const parameter = (values: { name: string | number }): string => msg("job
 export const notSet = (): string => msg("jobs-comparison", "notSet", "Not set");
 export const tasksTitle = (): string => msg("jobs-comparison", "tasksTitle", "Tasks");
 export const tasksLabel = (): string => msg("jobs-comparison", "tasksLabel", "Tasks of both runs");
-export const onlyDiffer = (): string => msg("jobs-comparison", "onlyDiffer", "Only tasks that differ");
+export const onlyDiffer = (): string => msg("jobs-comparison", "onlyDiffer", "Only what differs");
 export const colCode = (): string => msg("jobs-comparison", "colCode", "Definition");
 export const codeSame = (): string => msg("jobs-comparison", "codeSame", "Same");
 export const codeUnknown = (): string => msg("jobs-comparison", "codeUnknown", "Not known");

@@ -5,11 +5,12 @@
 # Proves that a fresh install runs a query on its own default compute (journey J6), for the release's `live` job
 # (security-scans.yml): the install is what install.sh made from the rendered bundle, with no setting by hand.
 #
-#   TOKEN=<personal token> compute-check.sh [WAIT_SECONDS]
+#   TOKEN=<personal token> compute-check.sh [--restored] [WAIT_SECONDS]
 #
 # With the token scan-token.sh printed: finds the setup's workspace, waits for its `default` compute to run, installs
 # the sample data, then runs `SELECT count(*) FROM samples.tpch.nation` on that compute and wants 25. One line per
-# step; exit 1 with one line on stderr at the first that fails. The token goes to curl from a file, never argv.
+# step; exit 1 with one line on stderr at the first that fails. `--restored`: the install was put back from a backup
+# (restore-check.sh), so its compute is stopped and is started here, and the sample data must be there already. The token goes to curl from a file, never argv.
 set -eu
 
 fail() {
@@ -17,6 +18,11 @@ fail() {
   exit 1
 }
 token=${TOKEN:?TOKEN is a personal token of the install}
+restored=
+if [ "${1:-}" = --restored ]; then
+  restored=yes
+  shift
+fi
 wait=${1:-180}
 base=${KRISHIV_SCAN_BASE:-http://127.0.0.1:8470}
 command -v jq >/dev/null 2>&1 || fail 'jq is required'
@@ -44,6 +50,13 @@ call GET /api/v1/org/workspaces
 want 200 'GET workspaces'
 ws=$(jq -er '.items[0].id' "$tmp/out") || fail "no workspace after setup: $(head -c 400 "$tmp/out")"
 
+if [ -n "$restored" ]; then
+  call GET "/api/v1/w/$ws/computes"
+  want 200 'GET computes'
+  compute=$(jq -er '[.items[] | select(.name == "default")][0].id' "$tmp/out") || fail 'the default compute was not restored'
+  call POST "/api/v1/w/$ws/computes/$compute:start"
+  want 202 'POST computes:start'
+fi
 end=$(($(date +%s) + wait))
 while :; do
   call GET "/api/v1/w/$ws/computes"
@@ -55,22 +68,24 @@ while :; do
 done
 echo 'compute-check: the default compute runs'
 
-call POST "/api/v1/w/$ws/samples:install"
-want 202 'POST samples:install'
-op=$(jq -er '.id' "$tmp/out") || fail 'samples:install named no operation'
-end=$(($(date +%s) + wait))
-while :; do
-  call GET "/api/v1/w/$ws/operations/$op"
-  want 200 'GET operation'
-  state=$(jq -r '.state' "$tmp/out")
-  case $state in
-    succeeded) break ;;
-    failed | cancelled) fail "the samples install $state: $(jq -c '.error' "$tmp/out")" ;;
-  esac
-  [ "$(date +%s)" -lt "$end" ] || fail "the samples install is still $state after $wait s"
-  sleep 2
-done
-echo 'compute-check: the sample data is installed'
+if [ -z "$restored" ]; then
+  call POST "/api/v1/w/$ws/samples:install"
+  want 202 'POST samples:install'
+  op=$(jq -er '.id' "$tmp/out") || fail 'samples:install named no operation'
+  end=$(($(date +%s) + wait))
+  while :; do
+    call GET "/api/v1/w/$ws/operations/$op"
+    want 200 'GET operation'
+    state=$(jq -r '.state' "$tmp/out")
+    case $state in
+      succeeded) break ;;
+      failed | cancelled) fail "the samples install $state: $(jq -c '.error' "$tmp/out")" ;;
+    esac
+    [ "$(date +%s)" -lt "$end" ] || fail "the samples install is still $state after $wait s"
+    sleep 2
+  done
+  echo 'compute-check: the sample data is installed'
+fi
 
 call POST "/api/v1/w/$ws/statements" \
   '{"text":"SELECT count(*) FROM samples.tpch.nation","compute":"default","wait_timeout":30}'
