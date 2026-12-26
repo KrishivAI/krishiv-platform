@@ -10,7 +10,7 @@
   import { OVERLAPS, type Overlap, type TriggerValues } from "#lib/jobs/form.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import FirePreview from "./FirePreview.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
 
   let {
     ws,
@@ -44,6 +44,10 @@
   const weekdays = $derived(Array.from({ length: 7 }, (_, d) => weekdayName(d, locale())));
   const minutes = Array.from({ length: 60 }, (_, n) => n);
   const days = Array.from({ length: 31 }, (_, n) => n + 1);
+
+  // Loaded beside the form's own code: the form of a new job would weigh too much with it, and it waits for typing
+  // to pause before it asks for anything.
+  const preview = () => import("./FirePreview.svelte");
 </script>
 
 <div class="jb-grid">
@@ -147,4 +151,8 @@
     </select>
   </div>
 </div>
-<FirePreview {ws} expression={trigger.expression} zone={trigger.timeZone} />
+<Lazy load={preview}>
+  {#snippet children(FirePreview)}
+    <FirePreview {ws} expression={trigger.expression} zone={trigger.timeZone} />
+  {/snippet}
+</Lazy>
