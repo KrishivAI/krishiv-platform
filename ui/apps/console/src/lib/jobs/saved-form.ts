@@ -18,9 +18,11 @@ export function jobForm(job: Job): JobFormValues {
     tasks: d.tasks.map((t) => ({
       key: t.key,
       known: t.key,
-      kind: t.kind === "python" ? "python" : "sql",
+      kind: t.kind === "python" || t.kind === "condition" ? t.kind : "sql",
       statements: t.statements && t.statements.length > 0 ? [...t.statements] : [""],
       file: t.file ?? "",
+      expression: t.expression ?? "",
+      ...(t.when && Object.keys(t.when).length > 0 ? { when: { ...t.when } } : {}),
       after: [...(t.after ?? [])],
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
