@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::load::LoadPlace;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
@@ -87,6 +88,18 @@ pub(super) struct Allowed {
     outside: Outside,
     /// The caller's statements may write.
     may_write: bool,
+}
+
+impl Allowed {
+    /// The same, for a table load.
+    pub(super) fn load_place(self) -> LoadPlace {
+        LoadPlace {
+            compute_id: self.id,
+            owner: self.owner,
+            outside: self.outside,
+            may_write: self.may_write,
+        }
+    }
 }
 
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided.

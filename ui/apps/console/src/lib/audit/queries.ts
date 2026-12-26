@@ -3,10 +3,13 @@
 // The audit trail's reads. Each page read of other people's records is recorded on the server, so nothing here reads
 // on its own: no interval, no read on focus, reconnect or an event, no automatic retry.
 import { api, body } from "#lib/api/client.ts";
-import { paramsOf, type AuditFilters, type AuditPage } from "./model.ts";
+import { paramsOf, type AuditEntry, type AuditFilters, type AuditPage } from "./model.ts";
 
 /** Reads one page of a trail: a workspace's, or the organization's. */
 export type ReadPage = (query: ReturnType<typeof paramsOf>, page_token: string | undefined) => Promise<AuditPage>;
+
+/** Reads one record of a trail by its id. */
+export type ReadRecord = (record: string) => Promise<AuditEntry>;
 
 const ONCE = {
   staleTime: Infinity,
@@ -29,6 +32,14 @@ export const workspacePage =
 export const orgPage: ReadPage = async (query, page_token) =>
   body(await api.GET("/api/v1/org/audit", { params: { query: { ...query, page_token } } }));
 
+export const workspaceRecord =
+  (ws: string): ReadRecord =>
+  async (record) =>
+    body(await api.GET("/api/v1/w/{ws}/audit/{record}", { params: { path: { ws, record } } }));
+
+export const orgRecord: ReadRecord = async (record) =>
+  body(await api.GET("/api/v1/org/audit/{record}", { params: { path: { record } } }));
+
 // The keys are here and not with the others in `query.ts`: no event refreshes them, so the frame need not load them.
 // They are outside the workspace's root: a reload or a rename reads everything under that root again, and each read of
 // other people's records leaves an audit record. `scope` is the workspace, or "/org" (no workspace can have that name).
@@ -40,6 +51,13 @@ export const trailQuery = (scope: string, read: ReadPage, f: AuditFilters, asOf:
   queryFn: ({ pageParam }: { pageParam: string | undefined }) => read(paramsOf(f, asOf), pageParam),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: AuditPage) => last.next_page_token || undefined,
+});
+
+/** One record that is in the address and not in the rows. */
+export const recordQuery = (scope: string, read: ReadRecord, record: string) => ({
+  ...ONCE,
+  queryKey: ["audit", scope, "record", record] as const,
+  queryFn: () => read(record),
 });
 
 /** The actions the server can record, for the suggestions; a record may name one that is not in it. */

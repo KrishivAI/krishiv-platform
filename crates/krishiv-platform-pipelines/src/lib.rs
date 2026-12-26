@@ -3,22 +3,34 @@
 //! Pipelines: their records, files, versions and rights.
 //!
 //! A pipeline is a set of SQL, Python and YAML files that the engine turns into tables. This crate keeps the files and
-//! says who may see and change them. It never runs Python and never reads the engine's state.
+//! says who may see and change them. It keeps which version is deployed too, and deploys through the traits of [`seams`]:
+//! it never runs Python itself and never reads the engine's state itself.
 
 pub mod api;
 mod checks;
+mod deploy;
 pub mod pipelines;
+mod plan;
 pub mod project;
 mod record;
 mod routes;
 pub mod seams;
+mod settle;
 pub mod storage;
+mod sweeper;
 
 use krishiv_platform_store::owned::OwnedKind;
 
 pub use checks::NOT_FOUND;
+pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
 pub use pipelines::Pipelines;
+pub use plan::{
+    CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, FLOW_UNSUPPORTED, PLAN_STALE, TARGET_EXISTS,
+    USER_CODE_REQUIRES_OWNER,
+};
 pub use routes::{entries, mount};
+pub use settle::DEPLOY_NOT_SENT;
+pub use sweeper::Swept;
 
 /// The rows whose owner this crate keeps.
 pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {

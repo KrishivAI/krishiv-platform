@@ -3,7 +3,12 @@
 //! J18 Cost control: attribution by query_tag and team, budgets and alerts checked at the end of a statement, and the
 //! compute's statement time limit and queue, and only real work keeping a compute up (CG-1). Checkpoint: Sat 01-23.
 
-use super::common::{Step, pending};
+use std::error::Error;
+
+use axum::http::{Method, StatusCode};
+use serde_json::{Value, json};
+
+use super::common::{Install, Step, pending};
 
 #[test]
 #[ignore = "CO-1"]
@@ -23,13 +28,59 @@ fn s02_a_missing_owner_is_refused() -> Step {
     )
 }
 
-#[test]
-#[ignore = "CO-1"]
-fn s03_a_budget_is_created() -> Step {
-    pending(
-        "CO-1",
-        "a team budget is created with a limit and a webhook",
-    )
+/// A team called `name` and the path of its members.
+async fn team(install: &Install, name: &str) -> Result<(String, String), Box<dyn Error>> {
+    let team = install
+        .console(
+            Method::POST,
+            "/api/v1/org/teams",
+            Some(&json!({ "name": name })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+    let id = team["id"].as_str().ok_or("a team has its id")?.to_owned();
+    let members = format!("/api/v1/org/teams/{id}/members");
+    Ok((id, members))
+}
+
+/// A budget of 100 core hours a month for `team`, as the answer to its creation.
+async fn team_budget(install: &Install, team: &str) -> Result<Value, Box<dyn Error>> {
+    install
+        .console(
+            Method::POST,
+            &format!("/api/v1/w/{}/budgets", install.ws),
+            Some(&json!({
+                "name": "analysts", "scope": { "kind": "team", "id": team },
+                "unit": "core_hours", "amount": 100,
+            })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)
+}
+
+// A budget takes no webhook yet: `destination_ids` must be empty.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s03_a_budget_is_created() -> Step {
+    let install = Install::start().await?;
+    let (team, _) = team(&install, "analysts").await?;
+    let made = team_budget(&install, &team).await?;
+    let id = made["id"].as_str().ok_or("a budget has its id")?;
+    let budget = install
+        .console(
+            Method::GET,
+            &format!("/api/v1/w/{}/budgets/{id}", install.ws),
+            None,
+            None,
+        )
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(budget["scope"]["kind"], "team", "{budget}");
+    assert_eq!(budget["scope"]["id"], team.as_str(), "{budget}");
+    assert_eq!(budget["amount"].as_f64(), Some(100.0), "{budget}");
+    assert_eq!(budget["thresholds"], json!([50, 80, 100]), "{budget}");
+    install.stop().await
 }
 
 #[test]
@@ -80,10 +131,40 @@ fn s09_the_webhook_is_signed() -> Step {
     pending("CO-1", "the budget alert's webhook payload is signed")
 }
 
-#[test]
-#[ignore = "CO-1"]
-fn s10_no_access_is_not_found() -> Step {
-    pending("CO-1", "a person outside the team cannot read its budget")
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s10_no_access_is_not_found() -> Step {
+    let install = Install::start().await?;
+    let (team, members) = team(&install, "analysts").await?;
+    let made = team_budget(&install, &team).await?;
+    let id = made["id"].as_str().ok_or("a budget has its id")?;
+    let budget = format!("/api/v1/w/{}/budgets/{id}", install.ws);
+    let (inside, inside_token) = install.operator("inside").await?;
+    let (_, outside_token) = install.operator("outside").await?;
+    install
+        .console(
+            Method::POST,
+            &members,
+            Some(&json!({ "principal": inside })),
+            None,
+        )
+        .await?
+        .expect(StatusCode::CREATED)?;
+
+    install
+        .call(&inside_token, Method::GET, &budget, None, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    for path in [budget.clone(), format!("{budget}/status")] {
+        let hidden = install
+            .call(&outside_token, Method::GET, &path, None, None)
+            .await?
+            .expect(StatusCode::NOT_FOUND)?;
+        assert!(
+            !hidden.to_string().contains("analysts"),
+            "the answer names the budget: {hidden}"
+        );
+    }
+    install.stop().await
 }
 
 #[test]

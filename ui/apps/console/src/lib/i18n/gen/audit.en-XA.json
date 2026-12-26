@@ -1,7 +1,8 @@
 {
   "title": "[Åüdît ·]",
-  "intro": "[Whö dîd whát îñ {ws}. Yöü šéé ýöür öwñ réçördš; á wörkšpáçé ádmîñ šééš évérýöñé'š. Réádîñg áñöthér péršöñ'š réçördš îš îtšélf réçördéd. ····················································]",
-  "orgIntro": "[Whö çháñgéd whát îñ thé örgáñîzátîöñ: péöplé, téámš, šîgñ-îñ, wörkšpáçéš áñd šéttîñgš. Whát háppéñš îñšîdé á wörkšpáçé îš îñ thát wörkšpáçé'š öwñ Åüdît. Réádîñg áñöthér péršöñ'š réçördš îš îtšélf réçördéd. ················································································]",
+  "helpLabel": "[Whát Åüdît šhöwš ·····]",
+  "help": "[Whö dîd whát îñ thîš wörkšpáçé. Yöü šéé ýöür öwñ réçördš; á wörkšpáçé ádmîñ šééš évérýöñé'š. Réádîñg áñöthér péršöñ'š réçördš îš îtšélf réçördéd. ························································]",
+  "orgHelp": "[Whö çháñgéd whát îñ thé örgáñîzátîöñ: péöplé, téámš, šîgñ-îñ, wörkšpáçéš áñd šéttîñgš. Whát háppéñš îñšîdé á wörkšpáçé îš îñ thát wörkšpáçé'š öwñ Åüdît. Réádîñg áñöthér péršöñ'š réçördš îš îtšélf réçördéd. ················································································]",
   "filtersLabel": "[Šéárçh thé áüdît tráîl ·······]",
   "person": "[Péršöñ ·]",
   "personAll": "[Évérýöñé Î çáñ šéé ······]",
@@ -44,14 +45,9 @@
     "other": "[{count} tîméš ····]"
   },
   "openRecord": "[Öpéñ thé réçörd {action}, {time} ···········]",
-  "shown": {
-    "one": "[{count} réçörd ····]",
-    "other": "[{count} réçördš ····]"
-  },
+  "recordMissing": "[Thîš réçörd îš ñöt héré, ör ýöü máý ñöt šéé ît. ·················]",
   "asOf": "[Réád át {time} ····]",
   "refresh": "[Réád ágáîñ ··]",
-  "showMore": "[Šhöw möré ··]",
-  "readingMore": "[Réádîñg möré réçördš ······]",
   "emptyTitle": "[Ñö réçördš ··]",
   "emptyBody": "[Ñöthîñg ýöü çáñ šéé mátçhéš thîš šéárçh îñ thîš tîmé. ····················]",
   "badSearch": "[Thé šérvér dîd ñöt áççépt thîš šéárçh ·············]",

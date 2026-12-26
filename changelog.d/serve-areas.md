@@ -1,0 +1,1 @@
+- Internal: `platformd serve` is built from one file per area; nothing about how it starts or answers changes.

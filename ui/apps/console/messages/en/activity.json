@@ -1,0 +1,23 @@
+{
+  "title": "Activity",
+  "runsTitle": "Runs",
+  "runsIntro": "Runs of the jobs in {ws} that you can see.",
+  "noneTitle": "Nothing to show here",
+  "noneBody": "You have no right to see queries, runs, alerts or health in this workspace. An administrator can give it.",
+  "runsLabel": "Runs of this workspace's jobs",
+  "runsEmptyTitle": "No runs yet",
+  "runsEmptyBody": "A run appears here when a job starts, on its schedule or by hand.",
+  "openJobs": "Open jobs",
+  "filterState": "State",
+  "filterTrigger": "Started by",
+  "any": "Any",
+  "colJob": "Job",
+  "colState": "State",
+  "colTrigger": "Trigger",
+  "colStarted": "Started",
+  "colDuration": "Duration",
+  "colRunsAs": "Runs as",
+  "colVersion": "Version",
+  "colRun": "Run",
+  "notStarted": "Not started"
+}

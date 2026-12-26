@@ -66,8 +66,12 @@ pub async fn run(owner: &PgConnectOptions) -> Result<(), ServeError> {
     }
 }
 
-/// [`run`], with the store's own error when a migration failed.
-async fn apply(owner: &PgConnectOptions) -> Result<(), ServeError> {
+/// As [`run`], for a database no backup worker reads: one that is being restored holds the backup it came from as
+/// running.
+///
+/// # Errors
+/// As [`run`].
+pub(crate) async fn apply(owner: &PgConnectOptions) -> Result<(), ServeError> {
     let release = release()?;
     let previous = previous(release).ok_or_else(|| {
         ServeError::Config(format!(

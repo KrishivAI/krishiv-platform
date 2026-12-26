@@ -12,7 +12,7 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFu
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_pipelines::seams::{SeamFuture, Storage};
+use krishiv_platform_pipelines::seams::{Engine, SeamFuture, Sources, Storage, Tables};
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
 use krishiv_platform_store::TenantTx;
@@ -178,12 +178,16 @@ impl Workspace {
     }
 }
 
+/// What a deploy asks: the engine, the sources and the tables.
+pub(crate) type Deploys = (Arc<dyn Engine>, Arc<dyn Sources>, Arc<dyn Tables>);
+
 /// How the routes are put together for one caller.
 pub(crate) struct Setup {
     pub(crate) holds: &'static [&'static str],
     pub(crate) managed: bool,
     pub(crate) most_stored: Option<i64>,
     pub(crate) keys: Option<Idempotency>,
+    pub(crate) deploys: Option<Deploys>,
 }
 
 impl Default for Setup {
@@ -193,12 +197,13 @@ impl Default for Setup {
             managed: true,
             most_stored: None,
             keys: None,
+            deploys: None,
         }
     }
 }
 
-/// The routes as `caller` meets them.
-pub(crate) fn app(db: &TestDb, caller: Caller, setup: Setup) -> Fallible<Router> {
+/// The pipelines behind the routes.
+pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     let mut pipelines = Pipelines::new(
         db.store.clone(),
         Arc::new(Holds(setup.holds)),
@@ -209,6 +214,15 @@ pub(crate) fn app(db: &TestDb, caller: Caller, setup: Setup) -> Fallible<Router>
     if let Some(bytes) = setup.most_stored {
         pipelines = pipelines.with_most_stored(bytes);
     }
+    if let Some((engine, sources, tables)) = &setup.deploys {
+        pipelines = pipelines.with_deploy(engine.clone(), sources.clone(), tables.clone());
+    }
+    pipelines
+}
+
+/// The routes as `caller` meets them.
+pub(crate) fn app(db: &TestDb, caller: Caller, setup: Setup) -> Fallible<Router> {
+    let pipelines = pipelines(db, &setup);
     let table = RouteTable::new(entries()).map_err(|problems| format!("{problems:?}"))?;
     let mut router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))

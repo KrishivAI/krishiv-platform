@@ -506,3 +506,33 @@ async fn a_broken_trigger_leaves_the_others_to_fire_and_a_disabled_one_is_not_du
     assert!(texts(&db, &off, RUNS).await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn nothing_fires_while_the_install_is_held_or_for_a_time_inside_the_hold() -> TestResult {
+    let db = TestDb::new().await?;
+    let metrics = Metrics::new();
+    let w = workspace(&db, "a").await?;
+    // Every ten minutes from 01:00 UTC; the hold lasts from 00:55 to 01:20, a fire time.
+    job(&db, &w, &[cron("*/10 * * * *", "skip")], FIRE).await?;
+    db.hold("2026-12-01T00:55:00Z".parse()?).await?;
+    let held = trigger::pass(&db.store, &metrics, "2026-12-01T01:15:00Z".parse()?).await?;
+    assert!(held.fired.is_empty() && held.failed.is_empty(), "{held:?}");
+    assert!(texts(&db, &w, RUNS).await?.is_empty());
+
+    db.release("2026-12-01T01:20:00Z".parse()?).await?;
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:25:00Z".parse()?).await?;
+    let missed = [
+        "01 01:00 skipped missed_window",
+        "01 01:10 skipped missed_window",
+        "01 01:20 skipped missed_window",
+    ];
+    assert_eq!(texts(&db, &w, RUNS).await?, missed);
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:30:00Z".parse()?).await?;
+    let runs = texts(&db, &w, RUNS).await?;
+    assert_eq!(
+        runs.get(3).map(String::as_str),
+        Some("01 01:30 queued"),
+        "{runs:?}"
+    );
+    Ok(())
+}

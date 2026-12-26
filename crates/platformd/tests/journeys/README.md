@@ -26,7 +26,7 @@ A failing step is an issue for the owner of the PR in its row.
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | A service identity gets a token the API accepts | ID-1 |
+| 1 | A service identity gets a token the API accepts | ID-1 (runs) |
 | 2 | The Python SDK lists the workspaces with that token | SD-1 |
 | 3 | A SQL job with a cron schedule is created through the SDK | JB-1 (passes through the API); SD-1 (the SDK) |
 | 4 | A manual run succeeds; history and logs are readable | JB-1 |
@@ -35,17 +35,17 @@ A failing step is an issue for the owner of the PR in its row.
 | 7 | Every run is audited as the service identity | JB-1 with ID-1 (a scheduled run is recorded as the scheduler's) |
 | 8 | A webhook receives the run event, signed | SD-1 |
 | 9 | Terraform creates the job; a second plan is empty | SD-1 |
-| 10 | A deprecated route answers with Deprecation and Sunset headers | SD-1 (AO1-8) |
+| 10 | A deprecated route answers with Deprecation and Sunset headers | the first deprecated public route; the headers are tested in `krishiv-platform-api/tests/deprecation.rs` |
 
 ## J17 Recover and branch (checkpoint Sat 01-16)
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | A dropped table is listed as dropped, with its id | CR-1 |
-| 2 | UNDROP with the id brings back data and grants | CR-1 |
-| 3 | UNDROP onto a reused name is refused naming the conflict | CR-1 |
-| 4 | PURGE removes it for good; the audit says who | CR-1 |
-| 5 | The sweeper purges after the retention | CR-1 |
+| 1 | A dropped table is listed as dropped, with its id | CR-1 (runs) |
+| 2 | UNDROP with the id brings back data and grants | needs an engine to read the rows back; step 3 checks the grants |
+| 3 | UNDROP onto a reused name is refused as a name conflict, with the `as_name` hint | CR-1 (runs) |
+| 4 | PURGE removes it for good; the audit says who | CR-1 (runs) |
+| 5 | The sweeper purges after the retention | `platformd serve` purging a managed table's folder (#309 adds it) |
 | 6 | A branch of a table is created in under 5 s; storage grows by metadata only | CR-2 |
 | 7 | A write on the branch leaves main untouched | CR-2 |
 | 8 | `krishiv dev` and `test` run on a branch the catalog shows | cli branches |
@@ -120,16 +120,16 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | an agent identity gets a token; the MCP endpoint accepts it and lists its tools | AG-1 (with ID-1) |
-| 2 | the agent reads the catalog's context (tables, columns, comments) through the context tools | AG-1 |
-| 3 | a tool call outside the agent's role is refused with the documented error | AG-1 |
-| 4 | the agent's rate limit refuses the call past it and names the limit | AG-1 |
-| 5 | the agent's budget limit stops further calls and says so | AG-1 |
-| 6 | every tool call is in the audit log with the agent as actor and the person who owns it | AG-1 |
-| 7 | revoking the agent's token stops its next call | AG-1 |
-| 8 | a statement the agent sends with its token to the statements API is attributed to it in the query history | RT-1 |
-| 9 | the console lists the agents with their limits and last call | AG-1 |
-| 10 | a person without access to an agent gets not found | AG-1 |
+| 1 | an agent identity gets a token; the MCP endpoint accepts it and lists its tools | AG-1 (with ID-1; runs) |
+| 2 | the agent reads the catalog's context (tables, columns, comments) through the context tools | AG-1 (runs; a table without data, so its columns are not checked) |
+| 3 | a tool call outside the agent's role is refused with the documented error | AG-1 (runs) |
+| 4 | the agent's rate limit refuses the call past it and names the limit | AG-1: the limit is stored but not applied yet |
+| 5 | the agent's budget limit stops further calls and says so | AG-1: the budget is stored but not applied yet |
+| 6 | every tool call is in the audit log with the agent as actor and the person who owns it | AG-1 (runs for a statement; reads of the context are not recorded yet) |
+| 7 | revoking the agent's token stops its next call | AG-1 (runs) |
+| 8 | a statement the agent sends with its token to the statements API is attributed to it in the query history | RT-1 (needs an engine) |
+| 9 | the console lists the agents with their limits and last call | AG-1 (runs; the last call is not shown yet) |
+| 10 | a person without access to an agent gets not found | AG-1 (runs) |
 
 ## J13 Notebook (Sat 01-23)
 
@@ -182,14 +182,14 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 |---|---|---|
 | 1 | a statement with a query_tag appears in query history and billing with compute-seconds | CO-1 |
 | 2 | an untagged statement is refused where the owner or team is required | CO-1 |
-| 3 | a team budget is created with a limit and a webhook | CO-1 |
+| 3 | a team budget is created with a limit and a webhook | CO-1 (runs; a budget takes no webhook yet) |
 | 4 | a statement that ends past the budget triggers the alert and the webhook | CO-1 |
 | 5 | the budget view shows spend against the limit per team | CO-1 |
 | 6 | cost per run of a job is the sum of its statements | CO-1 |
 | 7 | a budget scoped by a governed tag counts the statements on the tagged objects and alerts past its limit | CO-1 (tag scope follows ID-2) |
 | 8 | the console shows cost per team and the budgets page | PG-2 |
 | 9 | the budget alert's webhook payload is signed | CO-1 |
-| 10 | a person outside the team cannot read its budget | CO-1 |
+| 10 | a person outside the team cannot read its budget | CO-1 (runs) |
 | 11 | a statement that runs past the compute's time_limit_seconds ends with KRISHIV_QUERY_TIMEOUT, and the compute reports the limit locked | RT2-d (needs an engine 0.3+ member in the journey stack) |
 | 12 | statements past the compute's concurrency wait in its queue and start in turn; one past max_queued is refused with KRISHIV_RESOURCE_GROUP_QUEUE_FULL | RT2-d (needs an engine member in the journey stack) |
 | 13 | a compute woken by a signed-in client that only sends health calls and catalog browsing stays up for its idle timeout, its session survives that time, then it stops with IdleStop | RT2-e (needs an engine member in the journey stack) |
@@ -199,7 +199,7 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 
 | # | Step | PR that makes it pass |
 |---|---|---|
-| 1 | the health page lists each component with its state | OP-1 |
+| 1 | the health page lists each component with its state | OP-1 (runs) |
 | 2 | the log level of one tenant is raised and lowered; only its lines change | OP-1 (needs an engine call not promised for 0.2) |
 | 3 | a customer alert is created and fires when a compute stops | OP-1 |
 | 4 | the diagnostic bundle downloads and holds no secret | OP-1 (needs an engine call not promised for 0.2) |
@@ -208,7 +208,7 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 | 7 | volume of a table comes from the Delta log or snapshot summary without a scan | OP-2 |
 | 8 | a freshness rule fires its alert when a table goes stale | OP-2 |
 | 9 | local usage counters show on the system page and nothing is sent out | OP-1 |
-| 10 | a feature flag turned on for one workspace changes only that workspace | FA-1 |
+| 10 | a feature flag turned on for one workspace changes only that workspace | the product's first feature flag; the routes are tested in `tests/flag_routes.rs` |
 
 ## J-ADMIN Admin area (Sat 01-23)
 

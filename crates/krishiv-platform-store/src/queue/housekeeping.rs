@@ -49,6 +49,11 @@ pub trait Work: Send + Sync {
     /// Called once for each claim, before its first step. Work that keeps a place between its steps starts over here: a
     /// run can end without a last call of [`run`](Self::run), when its claim is lost or a commit fails.
     fn begin(&self) {}
+    /// Whether it also runs while the install is held after a restore ([`restore`](crate::restore)). Work that
+    /// deletes, expires or starts something by itself does not.
+    fn runs_while_held(&self) -> bool {
+        false
+    }
     /// One step, as of `now` (the loop's clock).
     fn run<'a>(
         &'a self,
@@ -392,10 +397,17 @@ impl Housekeeping {
     /// # Errors
     /// The database refused a claim (a failing step is in the report instead).
     pub async fn pass(&self) -> Result<PassReport, StoreError> {
-        let names: Vec<String> = self.work.keys().map(|n| (*n).to_owned()).collect();
         let mut report = PassReport::default();
         loop {
             let mut tx = self.store.cross_organization().await?;
+            // Asked for each claim. A hold starts only while no service runs, so a claimed piece needs no second look.
+            let held = crate::restore::held(&mut tx).await?;
+            let names: Vec<String> = self
+                .work
+                .iter()
+                .filter(|(_, work)| !held || work.runs_while_held())
+                .map(|(name, _)| (*name).to_owned())
+                .collect();
             let claimed =
                 super::claim(&mut tx, &names, self.holder, self.clock.now(), self.lease).await?;
             tx.commit().await?;

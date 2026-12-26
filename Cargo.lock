@@ -4349,6 +4349,7 @@ dependencies = [
  "krishiv-platform-projects",
  "krishiv-platform-records",
  "krishiv-platform-sandbox-backend",
+ "krishiv-platform-sandbox-docker",
  "krishiv-platform-sandbox-local",
  "krishiv-platform-sandboxes",
  "krishiv-platform-store",

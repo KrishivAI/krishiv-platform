@@ -14,6 +14,7 @@
 
 use std::time::{Duration, SystemTime};
 
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
@@ -310,7 +311,7 @@ pub enum CancelAnswer {
 #[error("the member's engine did not answer: {}", .0.as_str())]
 pub struct NoAnswer(pub Cause);
 
-/// A member's engine, as the statement routes call it. Every call but `submit` is bounded by its caller.
+/// A member's engine, as the statement routes call it. Every call but the submits is bounded by its caller.
 pub trait StatementEngine: Send + Sync {
     /// Whether the member gives `target`'s principal a session that may write, and never by a path
     /// ([`SessionMode::Write`]), asked without opening one. `false`: its engine does not know such sessions, or was
@@ -322,6 +323,14 @@ pub trait StatementEngine: Send + Sync {
     fn submit<'a>(
         &'a self,
         submission: &'a Submission,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>>;
+
+    /// Opens (or finds) `target`'s session, a table load's ([`SessionMode::Load`] of the plan's step), and submits
+    /// the load under `target.operation_id`. As [`Self::submit`], not bounded by its caller.
+    fn submit_load<'a>(
+        &'a self,
+        target: &'a Target,
+        plan: LoadPlan,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>>;
 
     /// Where the operation is; waits up to `wait` for it to end (zero: answer at once).
@@ -348,4 +357,18 @@ pub trait StatementEngine: Send + Sync {
 
     /// Cancels the operation.
     fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>>;
+}
+
+/// A submit in a task of its own: a caller that stops waiting must not drop the call (see `connect`'s "submit").
+pub(super) fn own_task(
+    submit: impl Future<Output = Result<Submitted, NoAnswer>> + Send + 'static,
+) -> BoxFuture<'static, Result<Submitted, NoAnswer>> {
+    let task = tokio::spawn(submit);
+    Box::pin(async move {
+        task.await.unwrap_or_else(|e| {
+            Err(NoAnswer(
+                Cause::new("submit task: ").length_of(&e.to_string()),
+            ))
+        })
+    })
 }

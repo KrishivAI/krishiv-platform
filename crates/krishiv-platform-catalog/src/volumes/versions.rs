@@ -102,6 +102,16 @@ pub enum VersionName {
     Outside(String),
 }
 
+/// The name [`VersionName::parse`] reads.
+impl std::fmt::Display for VersionName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Seq(seq) => write!(f, "s{seq}"),
+            Self::Outside(id) => write!(f, "x{id}"),
+        }
+    }
+}
+
 impl VersionName {
     /// Reads a name [`Version::name`] can be; `None` for any other text.
     #[must_use]
