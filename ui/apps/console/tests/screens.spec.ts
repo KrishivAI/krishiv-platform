@@ -14,6 +14,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import { BUSY_HOME } from "./home-stubs";
+import { WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
   APPROVALS_OVERRIDES,
@@ -37,6 +38,7 @@ import {
   VOLUME_PAGE,
 } from "./stubs";
 import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -129,7 +131,13 @@ const PAGES: Screen[] = [
     at: NOW,
   },
   { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
-  { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  {
+    name: "settings",
+    path: "/w/acme/settings",
+    ready: "Settings",
+    at: NOW,
+    reads: [WORKSPACE_MAINTENANCE_PATH],
+  },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
@@ -192,6 +200,14 @@ const PAGES: Screen[] = [
     at: NOW,
     part: ".db-plot svg",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
+  },
+  {
+    name: "catalog-table-health",
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "order",
+    at: NOW,
+    part: "table[aria-labelledby=h-reasons]",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
   },
   {
     name: "catalog-metric-view",

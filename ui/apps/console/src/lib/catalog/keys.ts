@@ -29,8 +29,9 @@ export const catalogKeys = {
   branchAll: (ws: string) => ["w", ws, "branch"] as const,
   branches: (ws: string, table?: string) => ["w", ws, "branch", "list", table ?? ""] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
-  /** Under the same root as the commits: a commit changes both. */
+  /** These two are under the same root as the commits: a commit changes them all. */
   stats: (ws: string, id: string) => ["w", ws, "table", "stats", id] as const,
+  health: (ws: string, id: string) => ["w", ws, "table", "health", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
   /**
    * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
