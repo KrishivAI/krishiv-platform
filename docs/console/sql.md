@@ -57,8 +57,9 @@ the rows already read.
 | Rows the console holds | The first 100,000 |
 | One page of rows | 10,000 rows or 16 MiB, whichever comes first |
 | How long a result is kept | One hour after its last page was read |
+| How many results are kept | Your 50 most recent on each compute |
 
-A single row larger than 16 MiB is shown alone. When a result has expired, run the statement again.
+A single row larger than 16 MiB is shown alone. When a result has expired, or newer statements have replaced it, run the statement again.
 
 **Results** holds the rows, **Plan** the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. A failed statement shows its error and, when the engine gives one, the

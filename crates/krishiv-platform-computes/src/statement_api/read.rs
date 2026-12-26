@@ -519,6 +519,10 @@ async fn page_of_row(
     }
     let (_, target) = place(api, owner, &row, row.member_id).await?;
     let target = target.ok_or_else(expired)?;
+    // Before the engine is asked: a result being read is the most recent, so a new statement releases others first.
+    statements::reading(&api.store, owner, id, api.clock.now())
+        .await
+        .map_err(store_internal)?;
     // The result's types: the first page reads them from the result's schema, later pages from the row.
     let known = token
         .as_ref()
