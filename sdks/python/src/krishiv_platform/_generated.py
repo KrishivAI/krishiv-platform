@@ -1016,7 +1016,7 @@ class Connection(TypedDict):
     name: Required[str]
     options: Required["ConnectionOptions"]
     owner: Required[str]
-    secret_ref: NotRequired[Union[str, None]]
+    secret_refs: Required[dict[str, Union[str, None]]]
     version: Required[int]
 
 
@@ -1038,6 +1038,47 @@ ConnectionOptions = TypedDict(
         "user": "NotRequired[Union[str, None]]",
     },
 )
+
+
+class Connector(TypedDict):
+    """A kind of connection."""
+
+    kind: Required[str]
+    manifest_version: Required[int]
+    modes: Required[list[str]]
+
+
+class ConnectorField(TypedDict):
+    """One option of a kind."""
+
+    choices: NotRequired[Union[list[str], None]]
+    default: NotRequired[Any]
+    fixed: Required[bool]
+    max_length: NotRequired[Union[int, None]]
+    maximum: NotRequired[Union[int, None]]
+    minimum: NotRequired[Union[int, None]]
+    moves_secrets: Required[bool]
+    name: Required[str]
+    required: Required[bool]
+    type: Required["ConnectorFieldType"]
+
+
+class ConnectorManifest(TypedDict):
+    """What a connection of one kind takes."""
+
+    checks: Required[list[str]]
+    fields: Required[list["ConnectorField"]]
+    kind: Required[str]
+    manifest_version: Required[int]
+    modes: Required[list[str]]
+    secrets: Required[list["ConnectorSecret"]]
+
+
+class ConnectorSecret(TypedDict):
+    """A place for one secret of a kind."""
+
+    name: Required[str]
+    required: Required[bool]
 
 
 class ContextItem(TypedDict):
@@ -1111,7 +1152,7 @@ class CreateConnection(TypedDict):
     kind: Required[str]
     name: Required[str]
     options: Required["ConnectionOptions"]
-    secret_ref: Required[str]
+    secret_refs: Required[dict[str, str]]
 
 
 class CreateCredential(TypedDict):
@@ -3754,7 +3795,7 @@ class UpdateConnection(TypedDict):
 
     name: NotRequired[Union[str, None]]
     options: NotRequired[Union["ConnectionOptions", None]]
-    secret_ref: NotRequired[Union[str, None]]
+    secret_refs: NotRequired[Union[dict[str, Union[str, None]], None]]
 
 
 class UpdateDashboard(TypedDict):
@@ -4045,6 +4086,8 @@ ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
 Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
 
 ConnectionId: TypeAlias = str
+
+ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean"], str]
 
 ContextDocument: TypeAlias = dict[str, Any]
 
@@ -4373,6 +4416,11 @@ __all__ = [
     "Connection",
     "ConnectionId",
     "ConnectionOptions",
+    "Connector",
+    "ConnectorField",
+    "ConnectorFieldType",
+    "ConnectorManifest",
+    "ConnectorSecret",
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
@@ -4920,6 +4968,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_compute_policy": ("GET", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "get_compute_workload": ("GET", "/api/v1/w/{ws}/computes/{compute}/workload"),
     "get_connection": ("GET", "/api/v1/w/{ws}/connections/{con}"),
+    "get_connector_manifest": ("GET", "/api/v1/w/{ws}/connectors/{kind}/manifest"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -5008,6 +5057,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_connections": ("GET", "/api/v1/w/{ws}/connections"),
+    "list_connectors": ("GET", "/api/v1/w/{ws}/connectors"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
