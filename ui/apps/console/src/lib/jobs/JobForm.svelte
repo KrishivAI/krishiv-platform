@@ -219,7 +219,7 @@
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
                   <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
-                       only a task saved as one of these (it has a file or an expression) shows the type. -->
+                       only a task saved as one of these (it has a file, an expression or a job) shows the type. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -227,9 +227,15 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "")) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "")) as k (k)}
                       <option value={k}>
-                        {k === "sql" ? em.kindSql() : k === "python" ? em.kindPython() : em.kindCondition()}
+                        {k === "sql"
+                          ? em.kindSql()
+                          : k === "python"
+                            ? em.kindPython()
+                            : k === "condition"
+                              ? em.kindCondition()
+                              : em.kindRunJob()}
                       </option>
                     {/each}
                   </select>
@@ -269,6 +275,21 @@
                   {#if invalid(sp)}
                     <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
                   {/if}
+                </div>
+              {:else if task.kind === "run_job"}
+                {@const jp = `${at}/job`}
+                <div class="k-field" class:k-field--error={invalid(jp)}>
+                  <label for="{id}-t{i}-job">{em.formRunJob()}</label>
+                  <input
+                    id="{id}-t{i}-job"
+                    class="k-input mono"
+                    spellcheck="false"
+                    bind:value={task.job}
+                    aria-invalid={invalid(jp)}
+                    aria-describedby={described(`t${i}-job`, jp, true)}
+                  />
+                  <p class="help" id="{id}-t{i}-job-h">{em.formRunJobHelp()}</p>
+                  {#if invalid(jp)}<p class="k-field-msg" id="{id}-t{i}-job-e">{problems[jp]}</p>{/if}
                 </div>
               {:else if task.kind === "condition"}
                 {@const ep = `${at}/expression`}

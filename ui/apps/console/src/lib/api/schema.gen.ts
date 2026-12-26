@@ -6865,13 +6865,19 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition";
+      kind: "sql" | "python" | "condition" | "run_job";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
       /** @description A condition task's expression. */
       expression?: string | null;
+      /** @description A run_job task's job, by id or name. */
+      job?: string | null;
+      /** @description A run_job task's parameters for the run it starts. */
+      parameters?: {
+        [key: string]: string;
+      };
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
       when?: {
         [key: string]: boolean;
@@ -7253,6 +7259,8 @@ export interface components {
       attempt: number;
       /** @description When it ended. */
       ended_at?: string | null;
+      /** @description The run that a `run_job` task started. */
+      child_run_id?: string | null;
       /** @description The error class of a failed attempt. */
       error_class?: string | null;
       /** @description `<repair_pass>.<attempt>.<task_key>`: the list's last order field (TA4.3). */

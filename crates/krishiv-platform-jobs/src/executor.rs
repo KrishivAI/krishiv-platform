@@ -89,9 +89,14 @@ pub(crate) struct Started {
     pub(crate) statements: Vec<String>,
     /// A `python` task's file.
     pub(crate) file: Option<String>,
+    /// A `run_job` task's job, by id or name.
+    pub(crate) job: Option<String>,
+    /// A `run_job` task's parameters for the run it starts.
+    pub(crate) task_parameters: BTreeMap<String, String>,
     /// The run-as principal is a service principal.
     pub(crate) service: bool,
-    /// What runs the attempt outside this copy: the id of a `python` task's sandbox.
+    /// What runs the attempt outside this copy: the id of a `python` task's sandbox, or of a `run_job`
+    /// task's run.
     pub(crate) executor_ref: Option<String>,
     pub(crate) timeout: Option<Duration>,
     /// How long the attempt runs already.
@@ -109,7 +114,7 @@ pub(crate) struct Started {
 }
 
 impl Executor<'_> {
-    async fn begin(&self, claim: &Claim) -> Result<TenantTx, StoreError> {
+    pub(crate) async fn begin(&self, claim: &Claim) -> Result<TenantTx, StoreError> {
         let holder = &claim.holder;
         self.store
             .workspace(holder.org_id, holder.workspace_id)
@@ -254,9 +259,10 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, timeout) = task.map_or_else(Default::default, |t| {
-            (t.statements, t.file, t.timeout_seconds)
-        });
+        let (statements, file, timeout, job, task_parameters) = task
+            .map_or_else(Default::default, |t| {
+                (t.statements, t.file, t.timeout_seconds, t.job, t.parameters)
+            });
         Ok(Started {
             deleted,
             job_id: row.try_get("job_id")?,
@@ -264,6 +270,8 @@ impl Executor<'_> {
             parameters: serde_json::from_value(row.try_get("parameters")?).map_err(decode)?,
             statements,
             file,
+            job,
+            task_parameters,
             service: row.try_get("service")?,
             executor_ref: row.try_get("executor_ref")?,
             timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),
@@ -358,7 +366,7 @@ impl Executor<'_> {
     }
 
     /// Locks the run, then the attempt; `None` when this claim no longer holds it.
-    async fn fence(
+    pub(crate) async fn fence(
         &self,
         tx: &mut TenantTx,
         claim: &Claim,
