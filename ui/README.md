@@ -18,7 +18,7 @@ Rules the checks hold (U5-U6):
 
 - **Policy:** `script-src 'self'` plus the hash of the fallback page's start script, `style-src 'self'`, nothing
   inline. `scripts/serve.js` stands in for platformd's serving until platformd serves the built files.
-  `patches/@sveltejs__kit@3.5.2.patch` removes the inline style of SvelteKit's route announcer; `src/app.css` hides
+  `patches/@sveltejs__kit@3.5.3.patch` removes the inline style of SvelteKit's route announcer; `src/app.css` hides
   it instead. A SvelteKit upgrade must carry the patch forward or the policy test fails.
 - **Network:** only `client.ts`, `data-plane.ts` and `part.ts` in `src/lib/api/` call `fetch` (ESLint).
   `client.ts` sends `X-Krishiv-Csrf` and turns the error object into `ApiError`. It sends an `Idempotency-Key` on the

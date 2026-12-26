@@ -97,7 +97,7 @@ jobs:
       # the workspace that the source SBOM below (`syft scan dir:.`) would catalog.
       - name: build the console (TA5.3 (a), compiled into platformd)
         env:
-          NODE_IMAGE: node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+          NODE_IMAGE: node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
         run: |
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE/ui:/ui" -w /ui/apps/console -e CI=true "$NODE_IMAGE" sh -euc '
             trap '\''chown -R "$(stat -c %u:%g /ui)" /ui'\'' EXIT
