@@ -17,7 +17,9 @@ ext-suite = []
 
 [dependencies]
 axum = { workspace = true }
+base64 = { workspace = true }
 bytes = { workspace = true }
+getrandom = { workspace = true }
 http = { workspace = true }
 http-body = { workspace = true }
 http-body-util = { workspace = true }
@@ -56,6 +58,7 @@ krishiv-platform-types = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 rustix = { workspace = true }
 rustls = { workspace = true }
 sqlx = { workspace = true }
@@ -82,7 +85,6 @@ zeroize = { workspace = true }
 aws-lc-rs = { workspace = true }
 zeroize = { workspace = true }
 axum = { workspace = true }
-base64 = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-ext-tests = { workspace = true }

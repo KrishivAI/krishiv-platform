@@ -352,3 +352,34 @@ async fn a_volume_that_is_not_there_is_absent_even_to_its_owner() -> TestResult 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_volume_under_a_foreign_catalog_takes_the_foreign_catalogs_grants() -> TestResult {
+    let w = world().await?;
+    w.exec(
+        Some(w.ws),
+        "UPDATE catalogs SET kind = 'foreign', connection_id = gen_random_uuid() WHERE id = $1",
+        &[w.catalog],
+    )
+    .await?;
+    assert_eq!(
+        w.ask(w.owner).await?,
+        [200, 200, 403],
+        "`MANAGE` gives no `WRITE` in a foreign catalog"
+    );
+    let reader = w.entrant().await?;
+    w.grant("foreign_catalog", w.catalog, "USE", reader).await?;
+    w.grant("foreign_catalog", w.catalog, "READ", reader)
+        .await?;
+    assert_eq!(w.ask(reader).await?, [200, 200, 403]);
+    w.grant("foreign_catalog", w.catalog, "WRITE", reader)
+        .await?;
+    assert_eq!(
+        w.ask(reader).await?[2],
+        403,
+        "a `WRITE` row on the foreign catalog itself"
+    );
+    w.grant("schema", w.schema, "WRITE", reader).await?;
+    assert_eq!(w.ask(reader).await?[2], 200, "a `WRITE` row inside it");
+    Ok(())
+}
