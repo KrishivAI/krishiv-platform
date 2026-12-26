@@ -15,11 +15,11 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import {
+    choices,
     createBody,
     draftOf,
     type Field as FieldName,
     kindLabel,
-    KINDS,
     problems,
     refusal,
     rotateBody,
@@ -164,7 +164,7 @@
         <span class="k-select-wrap">
           <select class="k-select" {...at} bind:value={d.kind}>
             {#if secret && draftOf(secret).kind === ""}<option value="">{useText(secret)}</option>{/if}
-            {#each KINDS as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
+            {#each choices(secret) as k (k)}<option value={k}>{kindLabel(k)}</option>{/each}
           </select>
           <Icon name="cd" small />
         </span>

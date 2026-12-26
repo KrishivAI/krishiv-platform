@@ -2,13 +2,16 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
+import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import {
+  choices,
   COMMENT_MAX,
   commentProblem,
   createBody,
   type Draft,
   draftOf,
   hostProblem,
+  KINDS,
   matching,
   notDeleted,
   problems,
@@ -73,6 +76,13 @@ describe("the form", () => {
   it("counts a comment in characters", () => {
     expect(commentProblem("😀".repeat(COMMENT_MAX))).toBeUndefined();
     expect(commentProblem("a".repeat(COMMENT_MAX + 1))).toBeTruthy();
+  });
+});
+
+describe("the kinds the form offers", () => {
+  it("hold a Git sign-in only where Git works, or for a secret that is one already", () => {
+    expect(choices()).toEqual(GIT_SERVED ? KINDS : ["generic"]);
+    expect(choices(SECRET)).toEqual(KINDS);
   });
 });
 
