@@ -1,24 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
+import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
+import { accessTab } from "#lib/access/tabs.ts";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-import {
-  addable,
-  chainText,
-  filterRows,
-  kindWord,
-  type Member,
-  objectRef,
-  objectWord,
-  parentRef,
-  type RoleBinding,
-  roleWord,
-  rows,
-  sourceWord,
-  strongest,
-  verbWord,
-  warningText,
-} from "./model";
+import { addable, kindWord, listRows, type Member, type RoleBinding, roleWord, rows, strongest } from "./model";
+import { chainText, objectRef, objectWord, parentRef, sourceWord, verbWord, warningText } from "./objects";
 
 const member = (id: string, name: string, kind = "person"): Member =>
   ({ id, name, principal: { id, kind }, added_at: "2026-11-01T09:00:00Z", email: `${id}@acme.com` }) as Member;
@@ -48,11 +35,21 @@ describe("member rows", () => {
     expect(roleWord("")).toBe("Member, no role");
   });
 
-  it("are found by name or address, in any case", () => {
-    const all = rows([member("u1", "Asha"), member("u2", "Zoe")], []);
-    expect(filterRows(all, " ASH ").map((r) => r.name)).toEqual(["Asha"]);
-    expect(filterRows(all, "u2@acme").map((r) => r.name)).toEqual(["Zoe"]);
-    expect(filterRows(all, "")).toHaveLength(2);
+  it("are split into people (service principals and agents too) and groups", () => {
+    const all = [member("u1", "Asha"), member("t1", "data", "team"), member("s1", "ci", "service_principal")];
+    expect(listRows("people", all, [], true, "").map((r) => r.name)).toEqual(["Asha", "ci"]);
+    expect(listRows("groups", all, [], true, "").map((r) => r.name)).toEqual(["data"]);
+  });
+
+  it("name who has a role and no membership only once every page is read, and by the start of the name", () => {
+    const roles = [binding("u9", "Dana", ["org_admin"]), binding("u2", "Zoe", ["viewer"])];
+    const names = (complete: boolean, search: string) =>
+      listRows("people", [member("u1", "Asha")], roles, complete, search).map((r) => r.name);
+    expect(names(false, "")).toEqual(["Asha"]);
+    expect(names(true, "")).toEqual(["Asha", "Dana", "Zoe"]);
+    // The members are the server's answer to the search: they are not filtered again.
+    expect(names(true, " DA ")).toEqual(["Asha", "Dana"]);
+    expect(names(true, "ana")).toEqual(["Asha"]);
   });
 
   it("offer for adding only who is not a member yet, in the server's order", () => {
@@ -72,6 +69,24 @@ describe("member rows", () => {
       "Agent",
       "robot",
     ]);
+  });
+});
+
+describe("the tab an address opens", () => {
+  it("is the one named, the new place of an old name, else People", () => {
+    expect([null, "people", "groups", "requests", "reach", "members", "grants", "explain", "x"].map(accessTab)).toEqual(
+      [
+        "people",
+        "people",
+        "groups",
+        ACCESS_REQUESTS_SERVED ? "requests" : "people",
+        "reach",
+        "people",
+        "reach",
+        "reach",
+        "people",
+      ],
+    );
   });
 });
 

@@ -33,9 +33,9 @@ pub const READ_ONLY: &str = "KRISHIV_STATEMENT_READ_ONLY";
 /// What a [`READ_ONLY`] refusal says.
 pub const READ_ONLY_MESSAGE: &str = "This statement ran in a session that only reads tables by name. Reading a file \
      path, writing, creating or dropping objects, SET and temporary views are refused. Writing needs the role operator \
-     or admin in the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
-     last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not last to the \
-     next statement.";
+     or admin in the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart \
+     a compute that was started before the last upgrade. Each statement runs in a session of its own, so a setting or \
+     a temporary view would not last to the next statement.";
 
 /// The class of a statement refused because its session, which may write, names every table (the engine's
 /// `KRISHIV_SESSION_MODE_NOT_ALLOWED`, whose text names the engine's header).

@@ -15,12 +15,12 @@ const NAMES: Record<Level, () => string> = {
 };
 export const levelWord = (level: Level): string => NAMES[level]();
 
-/** Kinds that hold others: "Can use" opens them, no more. */
+/** Kinds that hold others: "Can use" opens them, no more, and "Can view" reads all that lies in them. */
 const HOLDERS = ["workspace", "catalog", "foreign_catalog", "schema"];
 
 export function levelText(kind: string, level: Level): string {
   if (level === "use") return HOLDERS.includes(kind) ? m.levelUseParentBody() : m.levelUseBody();
-  if (level === "view") return m.levelViewBody();
+  if (level === "view") return HOLDERS.includes(kind) ? m.levelViewParentBody() : m.levelViewBody();
   if (level === "run") return m.levelRunBody();
   return level === "edit" ? m.levelEditBody() : m.levelManageBody();
 }

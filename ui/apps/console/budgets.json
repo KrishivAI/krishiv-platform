@@ -41,6 +41,7 @@
     "/(app)/w/[ws]/approvals": "home-or-list",
     "/(app)/w/[ws]/approvals/[proposal]": "home-or-list",
     "/(app)/w/[ws]/access": "home-or-list",
+    "/(app)/w/[ws]/access/[principal]": "home-or-list",
     "/(app)/w/[ws]/audit": "home-or-list",
     "/(app)/w/[ws]/settings": "home-or-list",
     "/(app)/w/[ws]/settings/secrets": "home-or-list",
