@@ -487,10 +487,12 @@ async function layoutProblems(page: Page): Promise<string[]> {
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) texts.push({ el, r });
     }
     // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
-    // parts.spec.ts checks that the end of the form comes clear of them.
+    // parts.spec.ts checks that a field with the focus is clear of them.
+    // At the end of the page the bar ends with its form, and lies over nothing.
     const pinned = (el: Element) => {
       const bar = el.closest(".k-formpage-actions");
-      return bar !== null && bar.getBoundingClientRect().bottom >= window.innerHeight - 1;
+      const form = bar?.closest("form");
+      return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
     };
     for (let i = 0; i < texts.length; i++) {
       for (let j = i + 1; j < texts.length; j++) {

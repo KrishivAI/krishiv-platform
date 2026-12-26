@@ -106,13 +106,26 @@ test("a form's buttons stay in the window, and the page fits every screen", asyn
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.getByRole("button", { name: "Create compute" })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("link", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
-  // The form scrolls under its buttons; at the end of the page nothing is left under them.
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  const under = async () => {
-    const cols = await page.locator(".k-formpage-cols").boundingBox();
-    const bar = await page.locator(".k-formpage-actions").boundingBox();
-    return cols && bar ? cols.y + cols.height - bar.y : Infinity;
-  };
-  await expect.poll(under).toBeLessThanOrEqual(0);
+  // The form scrolls under its buttons, but a field that takes the focus stops clear of them, also when they take two
+  // lines (a longer language, larger text).
+  const bar = page.locator(".k-formpage-actions");
+  await bar.evaluate((el) => {
+    el.style.flexDirection = "column";
+  });
+  expect((await bar.boundingBox())?.height).toBeGreaterThan(100);
+  const covered = await page.locator(".k-formpage-cols").evaluate((cols) => {
+    const buttons = document.querySelector(".k-formpage-actions");
+    const fields = [...cols.querySelectorAll<HTMLElement>("input, select, textarea, summary")];
+    const under = fields.filter((field) => {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      field.focus();
+      const top = buttons?.getBoundingClientRect().top ?? 0;
+      return document.activeElement !== field || field.getBoundingClientRect().bottom > top;
+    });
+    return { fields: fields.length, under: under.map((f) => f.id || f.outerHTML.slice(0, 80)) };
+  });
+  expect(covered.fields).toBeGreaterThan(5);
+  expect(covered.under).toEqual([]);
+  await bar.evaluate((el) => el.removeAttribute("style"));
   await fitsEverywhere(page, page.locator("form.k-formpage"));
 });
