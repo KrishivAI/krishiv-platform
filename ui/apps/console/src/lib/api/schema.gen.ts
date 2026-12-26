@@ -4350,7 +4350,7 @@ export interface components {
       /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
     };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
+    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_refs` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
     ConnectionOptions: {
       host: string;
       port?: number;
@@ -4369,8 +4369,10 @@ export interface components {
       /** @description postgres; open value. */
       kind: string;
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone. */
-      secret_ref?: string | null;
+      /** @description The name of each secret, by slot; a value never leaves the server. Null when the caller does not see the secret and when it is gone. Empty for a caller without `MANAGE`. */
+      secret_refs?: {
+        [key: string]: string | null;
+      };
       owner: string;
       created_at: string;
       version: number;
@@ -4385,7 +4387,10 @@ export interface components {
       /** @enum {string} */
       kind: "postgres";
       options: components["schemas"]["ConnectionOptions"];
-      secret_ref: string;
+      /** @description The name of a secret for each slot of the kind. */
+      secret_refs: {
+        [key: string]: string | null;
+      };
     };
     /** @description One answer of the connection test, with the fix when it is no. */
     Capability: {

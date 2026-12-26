@@ -4777,12 +4777,18 @@
             "description": "The id of the principal who owns it.",
             "type": "string"
           },
-          "secret_ref": {
-            "description": "The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does\nnot see the secret, and when the secret is gone.",
-            "type": [
-              "string",
-              "null"
-            ]
+          "secret_refs": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The full name of the secret in each slot that has one. A name is null when the caller does not see the secret\nand when the secret is gone. A caller without `MANAGE` on the connection gets an empty object.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           },
           "version": {
             "description": "Its version, for `If-Match`.",
@@ -4796,6 +4802,7 @@
           "name",
           "kind",
           "options",
+          "secret_refs",
           "owner",
           "created_at",
           "version"
@@ -4919,6 +4926,193 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "Connector": {
+        "description": "A kind of connection.",
+        "properties": {
+          "kind": {
+            "description": "The kind, as a connection names it.",
+            "type": "string"
+          },
+          "manifest_version": {
+            "description": "The version of its manifest.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "modes": {
+            "description": "The ways to load a table that the kind supports.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "manifest_version",
+          "modes"
+        ],
+        "type": "object"
+      },
+      "ConnectorField": {
+        "description": "One option of a kind.",
+        "properties": {
+          "choices": {
+            "description": "The words of a choice.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "default": {
+            "description": "What an option that is not given means; `null` when it then means nothing or the option is required."
+          },
+          "fixed": {
+            "description": "Whether the option always has its default: a request may repeat it, and may not say otherwise.",
+            "type": "boolean"
+          },
+          "max_length": {
+            "description": "The most characters of a text.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maximum": {
+            "description": "The largest number.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum": {
+            "description": "The smallest number.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "moves_secrets": {
+            "description": "Whether the secrets go somewhere else when this changes. Such a change needs `READ` on every stored secret\nthat the request does not replace.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its name in `options`.",
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether a new connection must have it.",
+            "type": "boolean"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ConnectorFieldType",
+            "description": "What it holds."
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "required",
+          "fixed",
+          "moves_secrets"
+        ],
+        "type": "object"
+      },
+      "ConnectorFieldType": {
+        "anyOf": [
+          {
+            "enum": [
+              "host",
+              "text",
+              "integer",
+              "choice",
+              "boolean"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What an option holds.",
+        "x-krishiv-open": true
+      },
+      "ConnectorManifest": {
+        "description": "What a connection of one kind takes.",
+        "properties": {
+          "checks": {
+            "description": "The checks that a test of a connection makes, in their order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fields": {
+            "description": "The options, in the order in which a form asks for them.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorField"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "description": "The kind, as a connection names it.",
+            "type": "string"
+          },
+          "manifest_version": {
+            "description": "The version of this manifest. It goes up when a client that knows the older one would send something wrong.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "modes": {
+            "description": "The ways to load a table that the kind supports: `full`, `append`, `merge` and `cdc`. Whether one table can be\nloaded so also depends on the table and on the engine.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "secrets": {
+            "description": "The secrets, by slot. A connection names a stored secret for a slot, and never a value.",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorSecret"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "manifest_version",
+          "fields",
+          "secrets",
+          "modes",
+          "checks"
+        ],
+        "type": "object"
+      },
+      "ConnectorSecret": {
+        "description": "A place for one secret of a kind.",
+        "properties": {
+          "name": {
+            "description": "Its name in `secret_refs`.",
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether a connection must have a secret here.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "required"
+        ],
         "type": "object"
       },
       "ContextDocument": {
@@ -5292,16 +5486,22 @@
             "$ref": "#/components/schemas/ConnectionOptions",
             "description": "Where it connects and how it reads."
           },
-          "secret_ref": {
-            "description": "The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs\n`READ` on it.",
-            "type": "string"
+          "secret_refs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The secret of each slot of the kind, by the slot's name: the full name of a secret (`catalog.schema.secret`),\nnever its value. The kind's manifest names the slots. The caller needs `READ` on each secret.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "required": [
           "name",
           "kind",
           "options",
-          "secret_ref"
+          "secret_refs"
         ],
         "type": "object"
       },
@@ -16901,10 +17101,19 @@
               }
             ]
           },
-          "secret_ref": {
-            "description": "The full name of another secret. The caller needs `READ` on it.",
+          "secret_refs": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The slots to change: the full name of another secret, on which the caller needs `READ`, or `null` to empty a\nslot that the kind does not require. A slot that is not named keeps its secret.",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": [
-              "string",
+              "object",
               "null"
             ]
           }
@@ -34400,7 +34609,7 @@
             }
           }
         },
-        "summary": "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on the secret with the password. Nothing connects to the database yet.",
+        "summary": "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on every secret that it names. Nothing connects to the database yet.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -34482,7 +34691,7 @@
             }
           }
         },
-        "summary": "Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secret stays.",
+        "summary": "Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secrets stay.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
@@ -34653,10 +34862,158 @@
             }
           }
         },
-        "summary": "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on the stored secret, or a new secret in the same request that the caller may read, because the password is sent there.",
+        "summary": "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connectors": {
+      "get": {
+        "operationId": "list_connectors",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Connector"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The kinds.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the kinds of connection that this release has, all on one page, in the order of their names.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connectors/{kind}/manifest": {
+      "get": {
+        "operationId": "get_connector_manifest",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorManifest"
+                }
+              }
+            },
+            "description": "The manifest.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Shows what a connection of one kind takes: its options with their limits and defaults, its secrets, and what it can do. The check of a new connection follows the same manifest.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },

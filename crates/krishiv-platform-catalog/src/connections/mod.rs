@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Connections: how a workspace reaches a database outside it. A connection holds the address and the read limits;
-//! its password is a secret of the catalog, and the row holds only that secret's id.
+//! its passwords are secrets of the catalog, and the row holds only their ids.
 //!
-//! [`routes`] are the five HTTP routes, [`check`] says what each kind of connection takes, and [`store`] has the
-//! rows. Who may do what is not decided here: [`ConnectionRights`] answers it, read in the same transaction as the
-//! rows, so a grant that is taken away meanwhile does not count.
+//! [`routes`] are the HTTP routes of the connections, [`check`] says what each kind of connection takes,
+//! [`connectors`] shows that to clients, and [`store`] has the rows. Who may do what is not decided here:
+//! [`ConnectionRights`] answers it, read in the same transaction as the rows, so a grant that is taken away meanwhile
+//! does not count.
 
 pub mod check;
+pub mod connectors;
 pub mod routes;
 pub mod store;
 

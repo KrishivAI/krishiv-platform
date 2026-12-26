@@ -71,6 +71,11 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/branches/{branch}", Class::Securable),
     ("/api/v1/w/{ws}/connections", Class::Workspace),
     ("/api/v1/w/{ws}/connections/{con}", Class::Securable),
+    ("/api/v1/w/{ws}/connectors", Class::WorkspaceFigures),
+    (
+        "/api/v1/w/{ws}/connectors/{kind}/manifest",
+        Class::WorkspaceFigures,
+    ),
     ("/api/v1/w/{ws}/storage-credentials", Class::Workspace),
     ("/api/v1/w/{ws}/storage-credentials/{scr}", Class::Securable),
     ("/api/v1/w/{ws}/external-locations", Class::Workspace),

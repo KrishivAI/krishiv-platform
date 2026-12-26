@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The five routes of the connections.
+//! The routes of the connections.
 //!
 //! A connection's password goes where its host says. So whoever sends it to another host must be allowed to read it:
-//! a change of the host, the port, the TLS mode or the replica needs `READ` on the stored secret, or a new secret
+//! a change of the host, the port, the TLS mode or the replica needs `READ` on every stored secret, or a new secret
 //! that the caller may read, on top of `MANAGE` on the connection.
 
 use std::collections::BTreeMap;
@@ -27,10 +27,12 @@ use krishiv_platform_types::{
     ApiError, ConnectionId, ErrorCode, Page, PageToken, PlatformId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::check::{self, Checked, Manifest, Options};
+use super::check::{self, Checked, Manifest, Options, SecretNames};
+use super::connectors::{GET_CONNECTOR_MANIFEST, LIST_CONNECTORS};
 use super::store::{self, ConnectionRow, READ_DEFAULT_INDEX};
 use super::{
     Connections, Need, ROUND, ROUNDS, Right, RightsView, db_failed, field, internal, store_failed,
@@ -105,10 +107,11 @@ pub struct CreateConnection {
     pub kind: String,
     /// Where it connects and how it reads.
     #[schema(value_type = ConnectionOptions)]
-    pub options: Options,
-    /// The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs
-    /// `READ` on it.
-    pub secret_ref: String,
+    pub options: Value,
+    /// The secret of each slot of the kind, by the slot's name: the full name of a secret (`catalog.schema.secret`),
+    /// never its value. The kind's manifest names the slots. The caller needs `READ` on each secret.
+    #[schema(value_type = BTreeMap<String, String>)]
+    pub secret_refs: Value,
 }
 
 /// Changes to a connection. What is not given stays.
@@ -121,10 +124,12 @@ pub struct UpdateConnection {
     /// The options to change. `null` puts an option back to its default.
     #[serde(default)]
     #[schema(value_type = Option<ConnectionOptions>)]
-    pub options: Option<Options>,
-    /// The full name of another secret. The caller needs `READ` on it.
+    pub options: Option<Value>,
+    /// The slots to change: the full name of another secret, on which the caller needs `READ`, or `null` to empty a
+    /// slot that the kind does not require. A slot that is not named keeps its secret.
     #[serde(default)]
-    pub secret_ref: Option<String>,
+    #[schema(value_type = Option<BTreeMap<String, Option<String>>>)]
+    pub secret_refs: Option<Value>,
 }
 
 /// A connection.
@@ -139,9 +144,9 @@ pub struct Connection {
     /// Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database.
     #[schema(value_type = ConnectionOptions)]
     pub options: Options,
-    /// The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does
-    /// not see the secret, and when the secret is gone.
-    pub secret_ref: Option<String>,
+    /// The full name of the secret in each slot that has one. A name is null when the caller does not see the secret
+    /// and when the secret is gone. A caller without `MANAGE` on the connection gets an empty object.
+    pub secret_refs: BTreeMap<String, Option<String>>,
     /// The id of the principal who owns it.
     pub owner: String,
     /// When it was made.
@@ -154,7 +159,7 @@ pub struct Connection {
 const LIST_PATH: &str = "/api/v1/w/{ws}/connections";
 const ONE_PATH: &str = "/api/v1/w/{ws}/connections/{con}";
 
-const WS_USER: Credential = Credential::Needs {
+pub(super) const WS_USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
@@ -191,7 +196,7 @@ pub static CREATE_CONNECTION: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "create_connection",
     summary: "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and \
-              `READ` on the secret with the password. Nothing connects to the database yet.",
+              `READ` on every secret that it names. Nothing connects to the database yet.",
     request: Some(schema::<CreateConnection>),
     answers: &[Answer::json(201, "The connection.", schema::<Connection>)],
 });
@@ -219,8 +224,8 @@ pub static UPDATE_CONNECTION: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_connection",
     summary: "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` \
-              on the stored secret, or a new secret in the same request that the caller may read, because the \
-              password is sent there.",
+              on every stored secret that the request does not replace, because the passwords are sent there. A \
+              secret that the request names needs `READ` too.",
     request: Some(schema::<UpdateConnection>),
     answers: &[Answer::json(200, "The connection.", schema::<Connection>)],
 });
@@ -237,7 +242,7 @@ pub static DELETE_CONNECTION: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "delete_connection",
     summary: "Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; \
-              `details` names the ones that the caller may see. The secret stays.",
+              `details` names the ones that the caller may see. The secrets stay.",
     request: None,
     answers: &[Answer::empty(204, "It is deleted.")],
 });
@@ -251,6 +256,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &GET_CONNECTION,
         &UPDATE_CONNECTION,
         &DELETE_CONNECTION,
+        &LIST_CONNECTORS,
+        &GET_CONNECTOR_MANIFEST,
     ]
 }
 
@@ -334,13 +341,14 @@ async fn named_secret(
     tx: &mut TenantTx,
     tenant: Tenant,
     view: &dyn RightsView,
+    slot: &str,
     text: &str,
 ) -> Result<Uuid, ApiError> {
     // One answer for a name that is no name, a secret that is not there and one that the caller does not see. It
     // does not quote the text, which can be a password in the wrong field.
     let unknown = || {
         field(
-            "secret_ref",
+            &format!("secret_refs.{slot}"),
             "It must be the full name (`catalog.schema.secret`) of a generic secret that you may read, not its value.",
         )
     };
@@ -363,6 +371,28 @@ async fn named_secret(
     }
 }
 
+/// Puts the secrets that a request names in their slots of `refs`, and empties the slots that it empties.
+async fn put_secrets(
+    tx: &mut TenantTx,
+    tenant: Tenant,
+    view: &dyn RightsView,
+    new: &Checked,
+    refs: &mut BTreeMap<String, Uuid>,
+) -> Result<(), ApiError> {
+    for (slot, name) in &new.secrets {
+        match name {
+            Some(name) => {
+                let id = named_secret(tx, tenant, view, slot, name).await?;
+                refs.insert((*slot).to_owned(), id);
+            }
+            None => {
+                refs.remove(*slot);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The rows as this caller sees them.
 async fn answered(
     tx: &mut TenantTx,
@@ -383,16 +413,20 @@ async fn answered(
     rows.into_iter()
         .map(|row| {
             let (manifest, manages) = (manifest_of(&row)?, manages(&row));
-            let secret = row.secret_refs.get(manifest.secret_slot);
-            let secret_ref = secret
+            let name_of = |id| {
+                let seen = secrets.get(id).filter(|(right, _)| *right != Right::Hidden);
+                seen.map(|(_, name)| name.clone())
+            };
+            let secret_refs = row
+                .secret_refs
+                .iter()
                 .filter(|_| manages)
-                .and_then(|id| secrets.get(id))
-                .filter(|(right, _)| *right != Right::Hidden)
-                .map(|(_, name)| name.clone());
+                .map(|(slot, id)| (slot.clone(), name_of(id)))
+                .collect();
             Ok(Connection {
                 id: ConnectionId::from_uuid(row.id),
                 options: manifest.answered(&row.options, manages),
-                secret_ref,
+                secret_refs,
                 owner: row.owner(),
                 version: version_of(&row)?,
                 name: row.name,
@@ -438,15 +472,18 @@ fn edits(
     new: &Checked,
     refs: &BTreeMap<String, Uuid>,
 ) -> Vec<(&'static str, String, String)> {
-    let options = |options: &Options| serde_json::Value::Object(options.clone()).to_string();
+    let options = |options: &Options| Value::Object(options.clone()).to_string();
     let secret = |refs: &BTreeMap<String, Uuid>| {
-        let ids: Vec<String> = refs.values().map(Uuid::to_string).collect();
-        ids.join(", ")
+        let slots: Vec<String> = refs
+            .iter()
+            .map(|(slot, id)| format!("{slot}={id}"))
+            .collect();
+        slots.join(", ")
     };
     [
         ("name", old.name.clone(), new.name.clone()),
         ("options", options(&old.options), options(&new.options)),
-        ("secret_ref", secret(&old.secret_refs), secret(refs)),
+        ("secret_refs", secret(&old.secret_refs), secret(refs)),
     ]
     .into_iter()
     .filter(|(_, before, after)| before != after)
@@ -568,15 +605,14 @@ impl Connections {
         item: CreateConnection,
         reservation: Option<&Reservation>,
     ) -> Result<Response, HttpError> {
-        let new = check::new(&item.name, &item.kind, item.options).map_err(HttpError)?;
+        let new = check::new(&item.name, &item.kind, item.options, &item.secret_refs)
+            .map_err(HttpError)?;
         let tx = self
             .begin(asked.caller, asked.workspace_id)
             .await
             .map_err(HttpError)?;
         let mut attempt = Attempt::begin(tx).await?;
-        let made = self
-            .create_in(attempt.tx(), asked, &new, &item.secret_ref, reservation)
-            .await;
+        let made = self.create_in(attempt.tx(), asked, &new, reservation).await;
         let on = changed(object(None, Some(&new.name)), &[]);
         let answer = attempt
             .end(asked.recorder, &CREATE_CONNECTION, &on, made)
@@ -589,7 +625,6 @@ impl Connections {
         tx: &mut TenantTx,
         asked: &Asked<'_>,
         new: &Checked,
-        secret_ref: &str,
         reservation: Option<&Reservation>,
     ) -> Result<StoredAnswer, HttpError> {
         let (caller, workspace_id) = (asked.caller, asked.workspace_id);
@@ -603,7 +638,8 @@ impl Connections {
                 "This needs CREATE CONNECTION on the workspace.",
             )));
         }
-        let secret = named_secret(tx, asked.tenant(), view.as_ref(), secret_ref)
+        let mut refs = BTreeMap::new();
+        put_secrets(tx, asked.tenant(), view.as_ref(), new, &mut refs)
             .await
             .map_err(HttpError)?;
         let author = Author {
@@ -611,7 +647,6 @@ impl Connections {
             workspace_id,
             principal_id: caller.principal_id,
         };
-        let refs = BTreeMap::from([(new.manifest.secret_slot.to_owned(), secret)]);
         let row = store::insert(tx, author, new, &refs)
             .await
             .map_err(|e| HttpError(write_failed(e)))?;
@@ -694,16 +729,26 @@ impl Connections {
             name_key: old.name_key.clone(),
             manifest,
             options: old.options.clone(),
+            secrets: SecretNames::new(),
         };
-        let new = check::changed(before, item.name.as_deref(), item.options).map_err(HttpError)?;
+        let new = check::changed(
+            before,
+            item.name.as_deref(),
+            item.options,
+            item.secret_refs.as_ref(),
+        )
+        .map_err(HttpError)?;
         let mut refs = old.secret_refs.clone();
-        if let Some(text) = &item.secret_ref {
-            let secret = named_secret(tx, asked.tenant(), view.as_ref(), text)
-                .await
-                .map_err(HttpError)?;
-            refs.insert(manifest.secret_slot.to_owned(), secret);
-        } else if manifest.moves_secret(&old.options, &new.options) {
-            let ids: Vec<Uuid> = refs.values().copied().collect();
+        put_secrets(tx, asked.tenant(), view.as_ref(), &new, &mut refs)
+            .await
+            .map_err(HttpError)?;
+        if manifest.moves_secret(&old.options, &new.options) {
+            // Every secret goes to the new place, so a new one in one slot does not excuse the one kept in another.
+            let ids: Vec<Uuid> = refs
+                .iter()
+                .filter(|(slot, _)| !new.secrets.contains_key(slot.as_str()))
+                .map(|(_, id)| *id)
+                .collect();
             let known = secrets(tx, asked.tenant(), view.as_ref(), &ids)
                 .await
                 .map_err(HttpError)?;
@@ -712,8 +757,8 @@ impl Connections {
                 // One answer for a secret that is gone, hidden or not readable.
                 return Err(HttpError(ApiError::new(
                     ErrorCode::PermissionDenied,
-                    "This change sends the connection's password to another place, so it needs READ on its secret. \
-                     Name a secret that you may read in `secret_ref`, or ask someone who may read this one.",
+                    "This change sends the connection's secrets to another place, so it needs READ on each of them. \
+                     Name secrets that you may read in `secret_refs`, or ask someone who may read these.",
                 )));
             }
         }
@@ -812,7 +857,7 @@ fn in_use(catalogs: &[store::ForeignCatalog], view: &dyn RightsView) -> ApiError
     .with_facts(facts)
 }
 
-/// Mounts the five routes.
+/// Mounts the routes.
 ///
 /// # Errors
 /// [`MountError`] when a route cannot be mounted.
@@ -823,7 +868,8 @@ pub fn mount_connections<S>(
 where
     S: Clone + Send + Sync + 'static,
 {
-    let [list, create, get, update, delete] = std::array::from_fn(|_| connections.clone());
+    let [list, create, get, update, delete, kinds, manifest] =
+        std::array::from_fn(|_| connections.clone());
     router
         .mount(
             &LIST_CONNECTIONS,
@@ -899,6 +945,24 @@ where
                 };
                 let id = connection_of(&id).map_err(HttpError)?;
                 delete.delete(&asked, id, &if_match).await
+            },
+        )?
+        .mount(
+            &LIST_CONNECTORS,
+            move |caller: Option<Extension<Caller>>, Path(ws): Path<String>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                let page = kinds.connectors(&caller, ws).await;
+                page.map(ApiJson).map_err(HttpError)
+            },
+        )?
+        .mount(
+            &GET_CONNECTOR_MANIFEST,
+            move |caller: Option<Extension<Caller>>, Path((ws, kind)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                let shown = manifest.connector_manifest(&caller, ws, &kind).await;
+                shown.map(ApiJson).map_err(HttpError)
             },
         )
 }

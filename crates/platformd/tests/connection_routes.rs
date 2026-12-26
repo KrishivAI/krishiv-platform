@@ -235,7 +235,8 @@ impl World {
         secret_ref: &str,
     ) -> Result<Answer, Box<dyn Error>> {
         let body = json!({
-            "name": name, "kind": "postgres", "options": postgres("db.example.com"), "secret_ref": secret_ref,
+            "name": name, "kind": "postgres", "options": postgres("db.example.com"),
+            "secret_refs": {"password": secret_ref},
         });
         self.send(who, "POST", "connections", None, Some(body))
             .await
@@ -401,7 +402,7 @@ async fn creating_needs_create_connection_and_read_on_the_secret() -> TestResult
     for answer in [&hidden, &absent] {
         assert_eq!(answer.status, 400, "{}", answer.body);
         let text = answer.body.to_string();
-        assert!(text.contains("secret_ref"), "{text}");
+        assert!(text.contains("secret_refs.password"), "{text}");
         assert!(!text.contains("main.sales"), "{text}");
     }
     assert_eq!(
@@ -412,7 +413,10 @@ async fn creating_needs_create_connection_and_read_on_the_secret() -> TestResult
     w.let_read(w.maker, w.secret).await?;
     let made = w.create(w.maker, "shop", "main.sales.pg").await?;
     assert_eq!(made.status, 201, "{}", made.body);
-    assert_eq!(made.body["secret_ref"], "main.sales.pg");
+    assert_eq!(
+        made.body["secret_refs"],
+        json!({"password": "main.sales.pg"})
+    );
     assert_eq!(made.body["options"]["port"], 5432);
     assert_eq!(made.body["options"]["tls"], "verify-full");
     assert_eq!(
@@ -447,17 +451,52 @@ async fn a_password_in_the_options_is_refused_and_not_repeated() -> TestResult {
     let mut options = postgres("db.example.com");
     options["password"] = "hunter2".into();
     let body = json!({
-        "name": "shop", "kind": "postgres", "options": options, "secret_ref": "main.sales.pg",
+        "name": "shop", "kind": "postgres", "options": options,
+        "secret_refs": {"password": "main.sales.pg"},
     });
-    let answer = w
-        .send(w.maker, "POST", "connections", None, Some(body))
-        .await?;
-    assert_eq!(answer.status, 400, "{}", answer.body);
-    assert!(
-        !answer.body.to_string().contains("hunter2"),
-        "{}",
-        answer.body
-    );
+    let mut bodies = vec![body];
+    // Nor where the names of the secrets go, in whatever form it is sent.
+    for secret_refs in [
+        json!("hunter2"),
+        json!(["hunter2"]),
+        json!({"password": "hunter2"}),
+        json!({"password": {"value": "hunter2"}}),
+        json!({"password": "main.sales.pg", "hunter2": "main.sales.pg"}),
+        json!({"password": "main.sales.pg", "token": "hunter2"}),
+    ] {
+        bodies.push(json!({
+            "name": "shop", "kind": "postgres", "options": postgres("db.example.com"),
+            "secret_refs": secret_refs,
+        }));
+    }
+    // Nor as a connection string in place of the options.
+    let strings = [
+        json!("postgres://reader:hunter2@db.example.com/shop"),
+        json!(["postgres://reader:hunter2@db.example.com/shop"]),
+    ];
+    for options in &strings {
+        bodies.push(json!({
+            "name": "shop", "kind": "postgres", "options": options,
+            "secret_refs": {"password": "main.sales.pg"},
+        }));
+    }
+    for body in bodies {
+        let answer = w
+            .send(w.maker, "POST", "connections", None, Some(body.clone()))
+            .await?;
+        assert_eq!(answer.status, 400, "{body}: {}", answer.body);
+        let text = answer.body.to_string();
+        assert!(!text.contains("hunter2"), "{text}");
+    }
+    let path = w.made().await?;
+    for options in strings {
+        let answer = w
+            .patch(w.maker, &path, json!({ "options": options }))
+            .await?;
+        assert_eq!(answer.status, 400, "{}", answer.body);
+        let text = answer.body.to_string();
+        assert!(!text.contains("hunter2"), "{text}");
+    }
     let recorded = w.count(
         "SELECT count(*) FROM audit_records r WHERE r::text LIKE '%' || $1 || '%'",
         "hunter2",
@@ -491,7 +530,7 @@ async fn each_caller_sees_what_their_grants_allow() -> TestResult {
         used.body["options"],
         json!({"host": "db.example.com", "port": 5432, "database": "shop"})
     );
-    assert_eq!(used.body["secret_ref"], Value::Null);
+    assert_eq!(used.body["secret_refs"], json!({}));
     let page = w.get(w.other, "connections").await?;
     assert_eq!(page.body["items"][0], used.body);
     let refused = w.patch(w.other, &path, json!({"name": "x"})).await?;
@@ -540,16 +579,84 @@ async fn sending_the_password_elsewhere_needs_read_on_the_secret() -> TestResult
     // With another secret that they may read it is allowed: the old password goes nowhere.
     let own = w.new_secret("own").await?;
     w.let_read(w.other, own).await?;
-    let body =
-        json!({"options": {"host": "elsewhere.example.com"}, "secret_ref": "main.sales.own"});
+    let body = json!({
+        "options": {"host": "elsewhere.example.com"},
+        "secret_refs": {"password": "main.sales.own"},
+    });
     let moved = w.patch(w.other, &path, body).await?;
     assert_eq!(moved.status, 200, "{}", moved.body);
-    assert_eq!(moved.body["secret_ref"], "main.sales.own");
+    assert_eq!(
+        moved.body["secret_refs"],
+        json!({"password": "main.sales.own"})
+    );
     // And with `READ` on the one it has.
     for body in moves {
         let moved = w.patch(w.other, &path, body.clone()).await?;
         assert_eq!(moved.status, 200, "{body}: {}", moved.body);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_move_needs_read_on_every_secret_that_stays() -> TestResult {
+    let w = world().await?;
+    let path = w.made().await?;
+    let replication = w.new_secret("replication").await?;
+    w.let_read(w.maker, replication).await?;
+    let both = json!({"secret_refs": {"replication_password": "main.sales.replication"}});
+    let set = w.patch(w.maker, &path, both).await?;
+    assert_eq!(set.status, 200, "{}", set.body);
+    assert_eq!(
+        set.body["secret_refs"],
+        json!({"password": "main.sales.pg", "replication_password": "main.sales.replication"}),
+        "a slot that the request leaves out keeps its secret"
+    );
+
+    // Another password alone does not take the replication password along.
+    w.grant(w.other, "MANAGE", "", "connection", uuid_of(&path)?)
+        .await?;
+    let own = w.new_secret("own").await?;
+    w.let_read(w.other, own).await?;
+    let moved =
+        |refs: Value| json!({"options": {"host": "elsewhere.example.com"}, "secret_refs": refs});
+    let one = moved(json!({"password": "main.sales.own"}));
+    let refused = w.patch(w.other, &path, one).await?;
+    assert_eq!(code(&refused), (403, "permission_denied"));
+    let host = "SELECT count(*) FROM connections WHERE options ->> 'host' = $1";
+    assert_eq!(w.count(host, "db.example.com").await?, 1);
+
+    // Emptied, it goes nowhere. The password cannot be left out so.
+    let none = moved(json!({"password": null, "replication_password": null}));
+    assert_eq!(w.patch(w.other, &path, none).await?.status, 400);
+    let emptied = moved(json!({"password": "main.sales.own", "replication_password": null}));
+    let answer = w.patch(w.other, &path, emptied).await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(
+        answer.body["secret_refs"],
+        json!({"password": "main.sales.own"})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_kinds_and_their_manifests_are_shown() -> TestResult {
+    let w = world().await?;
+    let kinds = w.get(w.other, "connectors").await?;
+    assert_eq!(kinds.status, 200, "{}", kinds.body);
+    let items = kinds.body["items"].as_array().ok_or("no items")?;
+    let postgres = items
+        .iter()
+        .find(|kind| kind["kind"] == "postgres")
+        .ok_or("no postgres")?;
+    let shown = w.get(w.other, "connectors/postgres/manifest").await?;
+    assert_eq!(shown.status, 200, "{}", shown.body);
+    for same in ["kind", "manifest_version", "modes"] {
+        assert_eq!(shown.body[same], postgres[same], "{same}");
+    }
+    assert_eq!(shown.body["secrets"][0]["name"], "password");
+
+    let absent = w.get(w.other, "connectors/oracle/manifest").await?;
+    assert_eq!(absent.status, 404, "{}", absent.body);
     Ok(())
 }
 

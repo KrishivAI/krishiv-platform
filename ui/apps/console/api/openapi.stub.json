@@ -24447,7 +24447,7 @@
       },
       "ConnectionOptions": {
         "type": "object",
-        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only.",
+        "description": "A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_refs` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only.",
         "required": ["host", "database"],
         "properties": {
           "host": {
@@ -24495,9 +24495,12 @@
           "options": {
             "$ref": "#/components/schemas/ConnectionOptions"
           },
-          "secret_ref": {
-            "type": ["string", "null"],
-            "description": "The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone."
+          "secret_refs": {
+            "type": "object",
+            "description": "The name of each secret, by slot; a value never leaves the server. Null when the caller does not see the secret and when it is gone. Empty for a caller without `MANAGE`.",
+            "additionalProperties": {
+              "type": ["string", "null"]
+            }
           },
           "owner": {
             "type": "string"
@@ -24528,7 +24531,7 @@
       "CreateConnection": {
         "type": "object",
         "description": "POST /connections.",
-        "required": ["name", "kind", "options", "secret_ref"],
+        "required": ["name", "kind", "options", "secret_refs"],
         "properties": {
           "name": {
             "type": "string"
@@ -24540,8 +24543,12 @@
           "options": {
             "$ref": "#/components/schemas/ConnectionOptions"
           },
-          "secret_ref": {
-            "type": "string"
+          "secret_refs": {
+            "type": "object",
+            "description": "The name of a secret for each slot of the kind.",
+            "additionalProperties": {
+              "type": ["string", "null"]
+            }
           }
         }
       },
