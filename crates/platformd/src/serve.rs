@@ -573,6 +573,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         queries,
         context,
         Arc::new(RoleCheck::new(store.clone())),
+        browse.clone(),
     ));
     let public_router = finished_api(
         router,

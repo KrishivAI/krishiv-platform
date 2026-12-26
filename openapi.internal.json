@@ -541,6 +541,87 @@
         "description": "One read, with its arguments.",
         "oneOf": [
           {
+            "description": "The catalogs the principal sees.",
+            "properties": {
+              "tool": {
+                "enum": [
+                  "list_catalogs"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The tables and views of one schema.",
+            "properties": {
+              "namespace": {
+                "description": "`schema` or `catalog.schema`; without it the default schema.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_tables"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The tables and views whose name matches.",
+            "properties": {
+              "pattern": {
+                "description": "`*` matches any text.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "search_tables"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "pattern",
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The columns of one table or view.",
+            "properties": {
+              "table": {
+                "description": "`table`, `schema.table` or `catalog.schema.table`.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "describe_table"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "table",
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
             "description": "The queries the principal may see, newest first.",
             "properties": {
               "limit": {

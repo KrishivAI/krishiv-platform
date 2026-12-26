@@ -23,12 +23,16 @@ use crate::internal::{BackendFuture, CALLERS, StatementBackends};
 use crate::statement::{StatementRequest, uint_arg};
 
 /// The tools [`READS`] answers.
-pub const READ_TOOLS: [&str; 6] = [
+pub const READ_TOOLS: [&str; 10] = [
+    "describe_table",
     "get_compute",
     "get_table_context",
+    "list_catalogs",
     "list_computes",
+    "list_tables",
     "list_verified_queries",
     "query_history",
+    "search_tables",
     "search_terms",
 ];
 
@@ -42,6 +46,24 @@ const MAX_TEXT: usize = 4096;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Read {
+    /// The catalogs the principal sees.
+    ListCatalogs {},
+    /// The tables and views of one schema.
+    ListTables {
+        /// `schema` or `catalog.schema`; without it the default schema.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
+    },
+    /// The tables and views whose name matches.
+    SearchTables {
+        /// `*` matches any text.
+        pattern: String,
+    },
+    /// The columns of one table or view.
+    DescribeTable {
+        /// `table`, `schema.table` or `catalog.schema.table`.
+        table: String,
+    },
     /// The queries the principal may see, newest first.
     QueryHistory {
         /// Only queries with this status.
@@ -112,6 +134,10 @@ impl Read {
             "list_computes" => &["limit", "page_token"],
             "get_compute" => &["compute"],
             "get_table_context" => &["table"],
+            "list_catalogs" => &[],
+            "list_tables" => &["namespace"],
+            "search_tables" => &["pattern"],
+            "describe_table" => &["sample_rows", "table"],
             "list_verified_queries" => &["limit", "page_token", "query", "table"],
             "search_terms" => &["limit", "page_token", "query"],
             _ => return Err(format!("`{tool}` is not a read tool")),
@@ -129,6 +155,28 @@ impl Read {
             return match text_arg(args, "table")? {
                 Some(table) => Ok(Self::GetTableContext { table }),
                 None => Err("`table` is required: `catalog.schema.table`".to_owned()),
+            };
+        }
+        if tool == "list_catalogs" {
+            return Ok(Self::ListCatalogs {});
+        }
+        if tool == "list_tables" {
+            return Ok(Self::ListTables {
+                namespace: text_arg(args, "namespace")?,
+            });
+        }
+        if tool == "search_tables" {
+            return match text_arg(args, "pattern")? {
+                Some(pattern) => Ok(Self::SearchTables { pattern }),
+                None => Err("`pattern` is required: a table name, `*` matches any text".to_owned()),
+            };
+        }
+        if tool == "describe_table" {
+            // No sample rows are read yet, so the number is only checked.
+            uint_arg(args, "sample_rows")?;
+            return match text_arg(args, "table")? {
+                Some(table) => Ok(Self::DescribeTable { table }),
+                None => Err("`table` is required: a table's name".to_owned()),
             };
         }
         let limit = match uint_arg(args, "limit")? {

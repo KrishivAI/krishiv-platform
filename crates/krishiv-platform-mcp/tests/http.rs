@@ -170,6 +170,9 @@ impl StatementRoute for FakeRoute {
                 "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
+            Read::ListCatalogs {} => json!({"catalogs": ["workspace"]}),
+            Read::ListTables { .. } | Read::SearchTables { .. } => json!({"rows": []}),
+            Read::DescribeTable { .. } => json!({"schema": null, "sample": null}),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -525,18 +528,25 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
     assert_eq!(
         names,
         [
+            "describe_table",
             "get_compute",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
             "run_query",
+            "search_tables",
             "search_terms",
             "server_status"
         ]
     );
-    let run_query = &tools[6];
+    let run_query = tools
+        .iter()
+        .find(|t| t["name"] == "run_query")
+        .unwrap_or_else(|| unreachable!("run_query is listed"));
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
@@ -635,12 +645,16 @@ async fn server_status_answers_rule_5() {
     assert_eq!(
         preview,
         [
+            "describe_table",
             "get_compute",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
+            "search_tables",
             "search_terms"
         ]
     );
@@ -1395,18 +1409,31 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             .filter_map(|t| t["name"].as_str())
             .collect();
         let mut expected = vec![
+            "describe_table",
             "get_compute",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
             "run_query",
+            "search_tables",
             "search_terms",
             "server_status",
         ];
         expected.retain(|n| {
-            (run_query || *n != "run_query") && (query_history || *n != "query_history")
+            // `run_query` and `describe_table` return rows; the rest of the data group is off with `off`.
+            (run_query || !["run_query", "describe_table"].contains(n))
+                && (query_history
+                    || ![
+                        "query_history",
+                        "list_catalogs",
+                        "list_tables",
+                        "search_tables",
+                    ]
+                    .contains(n))
         });
         assert_eq!(names, expected, "{setting}");
 
