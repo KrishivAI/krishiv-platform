@@ -784,6 +784,19 @@ test("a page read the server does not serve says it is not available yet, with a
   await expect(state.getByRole("link", { name: "Go to the start page" })).toBeVisible();
 });
 
+test("a page opened with no connection says so, inside the console", async ({ page, context }) => {
+  const stubs = await stubApi(page);
+  const chunks = await refuseNewChunks(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  chunks.failing = true;
+  await context.setOffline(true);
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
+  await expect(page.getByText("You are offline. Check your connection, then reload this page.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to the start page" })).toBeVisible();
+});
+
 test("a read that got no answer says to check the connection; a long wait is in minutes", async ({ page }) => {
   await stubApi(page);
   await page.route(/\/api\/v1\/org\/teams/, (route) => route.abort());

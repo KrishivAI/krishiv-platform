@@ -43,7 +43,7 @@
   const labelled = new Compartment();
 
   const theme = EditorView.theme({
-    "&": { color: "var(--syn-base)", backgroundColor: "var(--bg-subtle)", fontSize: "13.5px" },
+    "&": { color: "var(--syn-base)", backgroundColor: "var(--bg-subtle)", fontSize: "var(--editor-size)" },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "22px" },
     ".cm-content": { caretColor: "var(--text)", padding: "8px 0", minHeight: "22px" },
     ".cm-line": { padding: "0 12px" },
