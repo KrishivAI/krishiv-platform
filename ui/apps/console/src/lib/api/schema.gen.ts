@@ -7161,6 +7161,8 @@ export interface components {
       attempt: number;
       /** @description When it ended. */
       ended_at?: string | null;
+      /** @description The run that a `run_job` task started. */
+      child_run_id?: string | null;
       /** @description The error class of a failed attempt. */
       error_class?: string | null;
       /** @description `<repair_pass>.<attempt>.<task_key>`: the list's last order field (TA4.3). */

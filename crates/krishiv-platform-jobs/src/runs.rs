@@ -283,6 +283,7 @@ pub(crate) const OWN_RUNS: &str =
 
 /// The columns [`attempt_of`] reads.
 pub(crate) const ATTEMPT_COLUMNS: &str = "task_key, task_kind, repair_pass, attempt, state, query_ids, error_class, \
+     CASE task_kind WHEN 'run_job' THEN executor_ref END AS child_ref, \
      (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
      (extract(epoch FROM ended_at) * 1000000)::bigint AS ended_us";
 
@@ -294,6 +295,7 @@ pub(crate) fn attempt_of(r: &PgRow) -> Result<Attempt, ApiError> {
     let repair_pass: i32 = r.try_get("repair_pass").map_err(get)?;
     let attempt: i32 = r.try_get("attempt").map_err(get)?;
     let state: String = r.try_get("state").map_err(get)?;
+    let child: Option<String> = r.try_get("child_ref").map_err(get)?;
     Ok(Attempt {
         id: format!("{repair_pass}.{attempt}.{task_key}"),
         task_key,
@@ -304,6 +306,9 @@ pub(crate) fn attempt_of(r: &PgRow) -> Result<Attempt, ApiError> {
         attempt: number(attempt)?,
         state: attempt_state_text(&state).to_owned(),
         query_ids: r.try_get("query_ids").map_err(get)?,
+        child_run_id: child
+            .and_then(|c| c.parse().ok())
+            .map(|id| RunId::from_uuid(id).to_string()),
         error_class: r.try_get("error_class").map_err(get)?,
         started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,

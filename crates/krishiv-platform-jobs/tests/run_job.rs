@@ -8,9 +8,12 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::Caller;
-use krishiv_platform_api::access::{HoldsCheck, HoldsFuture};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_jobs::dispatch::{Claim, Dispatch, WORKSPACE_RUNNING};
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::loops::TaskRunner as _;
@@ -18,9 +21,12 @@ use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::outcome::End;
 use krishiv_platform_jobs::reaper::{Reaper, Taken};
 use krishiv_platform_jobs::run_job_task::{ChildRunRunner, MAX_DEPTH};
+use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_jobs::sql_task::Timing;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PlatformId, RunId, WorkspaceId};
 use serde_json::{Value, json};
+use tower::ServiceExt as _;
 use uuid::Uuid;
 
 #[expect(dead_code, reason = "helpers shared by the test binaries")]
@@ -53,6 +59,52 @@ impl HoldsCheck for Holds {
         let held = self.0.contains(&verb);
         Box::pin(async move { Ok(held) })
     }
+}
+
+struct Allow;
+
+impl AccessCheck for Allow {
+    fn check<'a>(
+        &'a self,
+        _: &'a Caller,
+        _: &'static str,
+        _: &'static str,
+        _: &'static RouteEntry,
+        _: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// `GET /runs/{run}/tasks`, as someone who may read every job.
+async fn tasks_of(db: &TestDb, w: Workspace, run: Uuid) -> Result<Value, Box<dyn Error>> {
+    let table = RouteTable::new(run_entries()).map_err(|p| format!("{p:?}"))?;
+    let caller = Caller {
+        org_id: w.org,
+        principal_id: Uuid::new_v4(),
+    };
+    let router = ApiRouter::new(table, Listener::Public)
+        .access(Arc::new(Allow))
+        .authenticate(Extension(caller));
+    let jobs = Jobs::new(
+        db.store.clone(),
+        Arc::new(Holds(&["read"])),
+        Arc::new(krishiv_platform_telemetry::metrics::Metrics::new()),
+    );
+    let app: Router = mount_runs(router, &jobs)?.finish((), FrameConfig::default())?;
+    let request = Request::builder()
+        .uri(format!(
+            "/api/v1/w/{}/runs/{}/tasks",
+            WorkspaceId::from_uuid(w.ws),
+            RunId::from_uuid(run)
+        ))
+        .body(Body::empty())?;
+    let response = app.oneshot(request).await?;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+    let body: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(body)
 }
 
 /// Short times, except the lease: a slow machine must not end a test's hold.
@@ -214,6 +266,11 @@ async fn the_task_succeeds_when_the_run_it_started_does() -> TestResult {
         .await?,
         [format!(r#"{child_run_as} t {{"n": "1", "day": "monday"}}"#)]
     );
+    // The attempt names the run it started.
+    let child = texts(&db, w, "SELECT id::text FROM runs WHERE job_name = 'c'").await?;
+    let child = RunId::from_uuid(child.first().ok_or("no child run")?.parse()?);
+    let tasks = tasks_of(&db, w, parent.attempt.run_id).await?;
+    assert_eq!(tasks["items"][0]["child_run_id"], json!(child.to_string()));
     Ok(())
 }
 

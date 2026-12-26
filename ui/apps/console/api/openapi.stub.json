@@ -29755,6 +29755,13 @@
             "description": "When it ended.",
             "type": ["string", "null"]
           },
+          "child_run_id": {
+            "description": "The run that a `run_job` task started.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "error_class": {
             "description": "The error class of a failed attempt.",
             "type": ["string", "null"]

@@ -225,6 +225,7 @@ pub(crate) async fn child_run(
     let run = RunId::from_uuid(run).to_string();
     let parent = RunId::from_uuid(parent).to_string();
     let details = [
+        ("actor", "run_job"),
         ("parent_run_id", parent.as_str()),
         ("run_id", run.as_str()),
         ("trigger", "manual"),
