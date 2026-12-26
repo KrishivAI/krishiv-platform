@@ -4,35 +4,59 @@
 # Merges main into the current branch without stopping on generated files: a conflict in one takes main's side, then
 # every generated file is written again from the merged code, and the merge is committed with a sign-off. A conflict
 # in a hand-written file stops the script: resolve it, `git add` it and run the script again.
-# Usage: sync-main.sh [BASE]   (default: origin/main)
+# Usage: sync-main.sh [--unattended] [BASE]   (default: origin/main)
+# --unattended is for a job that updates many branches: a merge that cannot be finished is undone, so the branch and
+# its files are as before. Exit 2: hand-written files conflict (their names on stdout). Exit 1: anything else.
+# SYNC_MAIN_PNPM: the command to run instead of `pnpm`, for a machine without Node.
 set -euo pipefail
 
 say() { printf 'sync-main: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
 
 root=$(git rev-parse --show-toplevel)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$root"
+unattended=0
+if [ "${1:-}" = --unattended ]; then
+  unattended=1
+  shift
+fi
 base=${1:-origin/main}
+pnpm=${SYNC_MAIN_PNPM:-pnpm}
+# The attributes and drivers of this script's own checkout, so that a branch from before them merges the same way.
+settings=(-c "core.attributesFile=$here/../../.gitattributes"
+  -c "merge.krishiv-generated.driver=cp %B %A"
+  -c "merge.krishiv-json.driver=python3 '$here/merge-json.py' %O %A %B")
 
 merging() { git rev-parse -q --verify MERGE_HEAD >/dev/null; }
+conflicts=0
+# Exit 2 means a conflict only, whatever code a failed generator ends with.
+undo() {
+  local code=$?
+  if ! merging; then return; fi
+  git reset -q --hard HEAD
+  if [ "$conflicts" = 1 ]; then exit 2; fi
+  exit $((code == 0 ? 0 : 1))
+}
 
+if [ "$unattended" = 1 ] && merging; then die "a merge is in progress: finish or abort it first"; fi
 if ! merging; then
   if ! git diff --quiet || ! git diff --cached --quiet; then die "commit your changes first"; fi
   remote=${base%%/*}
   if grep -q -x -F -- "$remote" <<<"$(git remote)"; then git fetch -q "$remote" "${base#*/}"; fi
   if git merge-base --is-ancestor "$base" HEAD; then say "$base is already merged"; exit 0; fi
-  git merge -q --no-ff --no-commit "$base" >/dev/null 2>&1 || merging || die "git merge $base failed"
+  # The files were clean, so going back to HEAD loses nothing.
+  if [ "$unattended" = 1 ]; then trap undo EXIT; fi
+  git "${settings[@]}" merge -q --no-ff --no-commit "$base" >/dev/null 2>&1 || merging || die "git merge $base failed"
 elif ! git merge-base --is-ancestor MERGE_HEAD "$base"; then
   die "a merge of another branch than $base is in progress: finish or abort it first"
 fi
 
 # The committed files a command writes. `.sqlx/` is handled apart: one file per query, so both sides' files are kept.
 generated() {
-  case $1 in
-    Cargo.lock | openapi.json | openapi.internal.json | .sqlx/*) return 0 ;;
-    ui/apps/console/src/lib/api/schema.gen.ts | ui/apps/console/src/lib/i18n/gen/*) return 0 ;;
-    sdks/typescript/src/schema.gen.ts) return 0 ;;
-  esac
+  local driver
+  driver=$(git "${settings[@]}" check-attr merge -- "$1")
+  if [ "${driver##*: }" = krishiv-generated ]; then return 0; fi
   [ -f generated.toml ] && grep -q -x -F -- "path = \"$1\"" generated.toml
 }
 
@@ -66,6 +90,12 @@ while IFS= read -r -d '' f; do
 done < <(git diff -z --name-only --diff-filter=U)
 
 left=$(git diff --name-only --diff-filter=U)
+if [ -n "$left" ] && [ "$unattended" = 1 ]; then
+  say "hand-written files conflict; the merge is undone"
+  printf '%s\n' "$left"
+  conflicts=1
+  exit 2
+fi
 if [ -n "$left" ]; then
   say "resolve these, 'git add' them and run this script again:"
   printf '%s\n' "$left" | sed 's/^/  /' >&2
@@ -88,14 +118,17 @@ if [ -f generated.toml ]; then
     "${argv[@]}" </dev/null
   done < <(sed -n 's/^generate = "\(.*\)"$/\1/p' generated.toml)
 fi
+# $pnpm unquoted: SYNC_MAIN_PNPM may hold arguments.
+# shellcheck disable=SC2086
 if [ "$ui" = 1 ]; then
-  command -v pnpm >/dev/null || die "the console changed on both sides and pnpm is not here: run 'pnpm gen:api' and 'pnpm gen:messages' in ui/apps/console, then 'git add' the results, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
-  (cd ui/apps/console && pnpm gen:api && pnpm gen:messages)
+  command -v "${pnpm%% *}" >/dev/null || die "the console changed on both sides and pnpm is not here: run 'pnpm install --frozen-lockfile', 'pnpm gen:api' and 'pnpm gen:messages' in ui/apps/console, then 'git add' the results, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
+  (cd ui/apps/console && $pnpm install --frozen-lockfile && $pnpm gen:api && $pnpm gen:messages)
 fi
 # After openapi.json, which it is made from.
+# shellcheck disable=SC2086
 if [ "$sdk" = 1 ]; then
-  command -v pnpm >/dev/null || die "openapi.json changed on both sides and pnpm is not here: run 'pnpm install --frozen-lockfile && pnpm gen' in sdks/typescript, then 'git add' the result, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
-  (cd sdks/typescript && pnpm install --frozen-lockfile && pnpm gen)
+  command -v "${pnpm%% *}" >/dev/null || die "openapi.json changed on both sides and pnpm is not here: run 'pnpm install --frozen-lockfile && pnpm gen' in sdks/typescript, then 'git add' the result, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
+  (cd sdks/typescript && $pnpm install --frozen-lockfile && $pnpm gen)
 fi
 
 git add -u

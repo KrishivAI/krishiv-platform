@@ -124,5 +124,75 @@ git checkout -q topic
 git merge -q --no-ff --no-commit third >/dev/null 2>&1 || true
 check "another merge in progress is refused" refused
 
+# An unattended run leaves nothing behind when it cannot finish.
+unattended() {
+  local want=$1 got=0 head
+  head=$(git rev-parse HEAD)
+  "$script" --unattended main >"$dir/out" 2>/dev/null || got=$?
+  [ "$got" = "$want" ] && [ "$(git rev-parse HEAD)" = "$head" ] && [ -z "$(git status --porcelain)" ] &&
+    ! git rev-parse -q --verify MERGE_HEAD
+}
+repo unattended
+check "unattended, generated conflicts only: merged" "$script" --unattended main
+check "a merge commit, signed off" signed_merge
+repo unattended-hand
+git checkout -q main
+echo theirs >hand.txt
+git commit -q -a -m theirs
+git checkout -q topic
+echo ours >hand.txt
+git commit -q -a -m ours
+check "unattended, a hand-written conflict: exit 2, undone" unattended 2
+check "the conflicting files are named" test "$(cat "$dir/out")" = hand.txt
+repo unattended-fail
+git rm -q routes/base
+git commit -q -m "routes left stale"
+sed 's/xtask compat")/xtask compat") exit 2;;\n  never)/' "$dir/bin/cargo" >"$dir/cargo-fails"
+mkdir "$dir/bin-fails"
+mv "$dir/cargo-fails" "$dir/bin-fails/cargo"
+chmod +x "$dir/bin-fails/cargo"
+PATH="$dir/bin-fails:$PATH" check "unattended, a generator fails with 2: exit 1, undone" unattended 1
+git merge -q --no-ff --no-commit main >/dev/null 2>&1 || true
+check "unattended, a merge in progress is refused and kept" test "$("$script" --unattended main >/dev/null 2>&1; echo $?)" = 1
+check "that merge is still there" git rev-parse -q --verify MERGE_HEAD
+
+# json NAME BASE OURS THEIRS: a stub with these three versions, on the topic branch.
+stub=ui/apps/console/api/openapi.stub.json
+json() {
+  git init -q -b main "$dir/$1"
+  cd "$dir/$1"
+  mkdir -p routes deps ui/apps/console/api ui/apps/console/src/lib/api
+  echo base >routes/base
+  echo base >deps/base
+  : >Cargo.lock
+  printf '%s\n' "$2" >$stub
+  git add -A
+  git commit -q -m base
+  git checkout -q -b topic
+  printf '%s\n' "$3" >$stub
+  git commit -q -a -m ours
+  git checkout -q main
+  printf '%s\n' "$4" >$stub
+  git commit -q -a -m theirs
+  git checkout -q topic
+}
+json json-add $'{\n  "a": ["x", "y"],\n  "z": 1\n}' $'{\n  "a": ["x", "y"],\n  "b": {"n": 1},\n  "z": 1\n}' \
+  $'{\n  "a": ["x", "y"],\n  "c": 3,\n  "z": 2\n}'
+check "both sides add a key at the same place: merged" "$script" main
+check "both keys, the values as they were written" test "$(cat $stub)" = \
+  $'{\n  "a": ["x", "y"],\n  "c": 3,\n  "b": {"n": 1},\n  "z": 2\n}'
+check "the schema is generated from it" cmp $stub ui/apps/console/src/lib/api/schema.gen.ts
+json json-nested $'{\n  "p": {\n    "a": 1,\n    "b": 2\n  }\n}' $'{\n  "p": {\n    "b": 2,\n    "c": 3\n  }\n}' \
+  $'{\n  "p": {\n    "a": 1,\n    "b": 2,\n    "d": 4\n  }\n}'
+check "a removed key and two added ones, one level down: merged" "$script" main
+check "the removed key stays removed" test "$(cat $stub)" = $'{\n  "p": {\n    "b": 2,\n    "d": 4,\n    "c": 3\n  }\n}'
+json json-both $'{\n  "a": 1\n}' $'{\n  "a": 2\n}' $'{\n  "a": 3\n}'
+check "both sides change one value: exit 2, undone" unattended 2
+json json-removed $'{\n  "a": 1,\n  "b": 1\n}' $'{\n  "b": 1\n}' $'{\n  "a": 2,\n  "b": 1\n}'
+check "one side removes what the other changes: exit 2, undone" unattended 2
+json json-true $'{\n  "a": 1\n}' $'{\n  "a": true\n}' $'{\n  "a": 1,\n  "b": 1\n}'
+check "1 and true are different values: merged" "$script" main
+check "the changed value is kept" test "$(cat $stub)" = $'{\n  "a": true,\n  "b": 1\n}'
+
 [ "$fails" -eq 0 ] || exit 1
 echo "sync-main-test: all cases pass"
