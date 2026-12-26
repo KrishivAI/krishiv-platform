@@ -575,8 +575,8 @@ impl Lab {
             auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
-        // The compute's name in the engine's events, which records ingest compares. No backend sets it yet
-        // (#316 does, as `<workspace id>/<compute id>`): until then the harness gives the form ingest takes.
+        // The compute's name in the engine's events, which records ingest compares. A backend sets it as
+        // `<workspace id>/<compute id>`; ingest also takes the bare compute id, which the harness gives.
         let mut tx = db.store.workspace(org, ws).await?;
         let compute: Uuid = sqlx::query_scalar("SELECT id FROM computes")
             .fetch_one(&mut *tx)

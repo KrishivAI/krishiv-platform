@@ -104,6 +104,11 @@ pub const RULES: &[TableRule] = &[
         "UPDATE agent_credentials SET expires_at = least(expires_at, e.restored_to) \
          FROM restore_epoch e WHERE e.released_at IS NULL",
     ]),
+    // Never before it was made, which the table refuses.
+    table("compute_report_tokens", Rule::Suspend).restore(&[
+        "UPDATE compute_report_tokens SET expires_at = greatest(created_at + interval '1 microsecond', \
+         least(expires_at, e.restored_to)) FROM restore_epoch e WHERE e.released_at IS NULL",
+    ]),
     // Its refresh tokens go with it, and the token ids it gave.
     table("oauth_consents", Rule::Suspend).restore(&[
         "DELETE FROM oauth_consents",
@@ -229,6 +234,11 @@ pub const RULES: &[TableRule] = &[
          claim_id = NULL, claim_epoch = NULL, generation = generation + 1, updated_at = e.restored_at \
          FROM restore_epoch e WHERE e.released_at IS NULL AND state NOT IN ('stopped', 'failed')",
     ]),
+    // Its member is stopped, and the grant may be for access that was removed since. Also with the tokens kept.
+    table("session_grants", Rule::End).restore(&[
+        "UPDATE session_grants SET closed_at = e.restored_at, version = version + 1 FROM restore_epoch e \
+         WHERE e.released_at IS NULL AND closed_at IS NULL",
+    ]),
     table("compute_claims", Rule::Stop).restore(&[
         "UPDATE compute_claims SET due_at = e.restored_at, lease_owner = NULL, lease_until = NULL, \
          lease_epoch = lease_epoch + 1, start_cause = NULL, start_turn = NULL, queued_cause = NULL, \
@@ -349,6 +359,7 @@ pub const RULES: &[TableRule] = &[
     table("file_versions", Rule::Check),
     table("commit_log", Rule::Check),
     table("_sqlx_migrations", Rule::Keep),
+    table("agent_activity", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),
     table("agents", Rule::Keep),
@@ -365,6 +376,9 @@ pub const RULES: &[TableRule] = &[
     table("compute_auto_decisions", Rule::Keep),
     table("compute_events", Rule::Keep),
     table("compute_policies", Rule::Keep),
+    // What was read after the backup is gone: the next report shows it as a gap.
+    table("compute_report_positions", Rule::Keep),
+    table("compute_report_state", Rule::Keep),
     table("compute_size_vcpus", Rule::Keep),
     table("compute_wakes", Rule::Keep),
     table("connections", Rule::Keep),

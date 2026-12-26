@@ -11,7 +11,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { markdown } from "#lib/notebooks/markdown.ts";
   import Markdown from "#lib/notebooks/Markdown.svelte";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";

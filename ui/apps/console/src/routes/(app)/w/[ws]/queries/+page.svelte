@@ -24,6 +24,7 @@
     parseFilters,
     showsFinished,
     showsLive,
+    REPORTERS,
     SOURCES,
     sourceWord,
     STATES,
@@ -146,6 +147,7 @@
         <select
           class="k-select"
           value={filters.person}
+          disabled={filters.reported === "compute"}
           onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
         >
           <option value="me">{m.personMe()}</option>
@@ -180,6 +182,17 @@
       >
         <option value="">{m.any()}</option>
         {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
+      </select>
+    </label>
+    <label class="k-filter">
+      <span>{m.filterReported()}</span>
+      <select
+        class="k-select"
+        value={filters.reported}
+        onchange={(e) => setFilter("reported", REPORTERS.find((r) => r === e.currentTarget.value) ?? "")}
+      >
+        <option value="">{m.any()}</option>
+        {#each REPORTERS as r (r)}<option value={r}>{r === "platform" ? m.byPlatform() : m.byCompute()}</option>{/each}
       </select>
     </label>
     <label class="k-filter">

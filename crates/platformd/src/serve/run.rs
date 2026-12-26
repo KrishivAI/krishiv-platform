@@ -21,6 +21,7 @@ use krishiv_platform_records::diagnoses::Diagnoses;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
+use krishiv_platform_records::report_expire::ReportExpire;
 use krishiv_platform_store::outbox::relay::{Pass, Relay};
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, Work, store_work_holding};
 use krishiv_platform_store::records::counters::RecordsCounters;
@@ -133,6 +134,7 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(ReportExpire::default()) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {
@@ -381,6 +383,11 @@ impl Started {
                 }
             }
         });
+        // Stops after the public listener drained, so the last calls are in its last turn.
+        let mut activity = tokio::spawn(crate::mcp_mount::deliver_activity(
+            self.activity,
+            at(staged.clone(), 2),
+        ));
         // Stops at the second stage, when the public listener has drained.
         let mut events = tokio::spawn(super::events::write(self.events, at(staged.clone(), 2)));
         // The job loops stop with the compute loop: a run's compute is asked of that one.
@@ -470,6 +477,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut activity).await {
+            log("mcp_activity_failed", &e.to_string());
         }
         if let Err(e) = (&mut manager).await {
             log("sandbox_manager_failed", &e.to_string());

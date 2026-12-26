@@ -33,7 +33,6 @@
     refusal,
     stateTone,
     stateWord,
-    workspaceRoles,
   } from "#lib/people/model.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -380,7 +379,13 @@
             <p class="muted">{m.noWorkspaces()}</p>
           {:else}
             <ul class="p-roles">
-              {#each workspaceRoles(p) as w (w)}<li>{w}</li>{/each}
+              {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
+                <li>
+                  <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
+                    {m.workspaceRole({ workspace: w.name, role: w.role })}
+                  </a>
+                </li>
+              {/each}
             </ul>
             <p class="muted">{m.workspacesNote()}</p>
           {/if}

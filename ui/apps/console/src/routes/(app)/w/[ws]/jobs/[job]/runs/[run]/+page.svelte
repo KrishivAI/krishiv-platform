@@ -1,10 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: failure
-     first (the failed task, its attempt and error class), then the run's facts (state, why it waits, version, trigger,
-     times), Cancel while it moves, Repair and Replay once it is over, and the task attempts of each repair pass with
-     each SQL task's queries linked to the Query page. Both reads repeat while the run moves. Logs and the timeline
-     come with their routes. -->
+<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: the state, the run's facts, then its tasks with what broke first and the
+     chosen task's attempts, errors and queries beside them. Cancel while it moves, Repair and Replay once it is over.
+     Both reads repeat while the run moves. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -19,17 +17,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import {
-    attemptStateView,
-    firstFailure,
-    orderedAttempts,
-    principalText,
-    runStateView,
-    runTook,
-    triggerKindText,
-    waitReasonText,
-    type Run,
-  } from "#lib/jobs/model.ts";
+  import { principalText, runStateView, runTook, triggerKindText, waitReasonText, type Run } from "#lib/jobs/model.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
@@ -38,6 +26,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import RunTasks from "#lib/jobs/RunTasks.svelte";
 
   // Only a finished run needs it.
   const rerun = () => import("#lib/jobs/Rerun.svelte");
@@ -62,10 +51,8 @@
   $effect(() => {
     if (ended) untrack(() => void tasks.refetch());
   });
-  const attempts = $derived(orderedAttempts(tasks.data ?? []));
-  const failure = $derived(firstFailure(attempts));
+  const attempts = $derived(tasks.data ?? []);
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
-  const passes = $derived([...new Set(attempts.map((a) => a.repair_pass))]);
 
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -195,29 +182,6 @@
     </div>
     {#if cancel.isError}<ErrorState error={cancel.error} title={m.cancelFailed()} />{/if}
 
-    {#if failure}
-      <section class="jb-failure" aria-labelledby="jb-failure-title">
-        <h2 id="jb-failure-title">{m.failureTitle()}</h2>
-        <p>
-          <strong>{m.failureTask({ task: failure.task_key, attempt: failure.attempt })}</strong>
-          <span class={badgeClass(attemptStateView(failure.state).tone)}>{attemptStateView(failure.state).word}</span>
-        </p>
-        {#if failure.error_class}
-          <p><code class="qy-error">{failure.error_class}</code></p>
-        {:else}
-          <p class="jb-quiet">{m.failureNoClass()}</p>
-        {/if}
-        {#if failure.query_ids.length > 0}
-          {@const q = failure.query_ids[failure.query_ids.length - 1] ?? ""}
-          <p>
-            <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q })}>
-              {m.queryLink({ n: failure.query_ids.length })}
-            </a>
-          </p>
-        {/if}
-      </section>
-    {/if}
-
     <ul class="jb-facts">
       {#if r.wait_reason && v.state === "waiting"}<li>
           {m.runWaiting({ reason: waitReasonText(r.wait_reason) })}
@@ -241,6 +205,21 @@
       {/if}
     </ul>
 
+    <section aria-labelledby="jb-attempts-title">
+      <h2 id="jb-attempts-title">{m.attemptsTitle()}</h2>
+      {#if tasks.isPending}
+        <Loading lines={3} />
+      {:else if tasks.isError}
+        <ErrorState read error={tasks.error} onRetry={() => tasks.refetch()} />
+      {:else if attempts.length === 0}
+        <p class="jb-quiet">{m.noAttempts()}</p>
+      {:else}
+        {#key r.id}
+          <RunTasks {ws} {attempts} {time} {span} />
+        {/key}
+      {/if}
+    </section>
+
     {#if Object.keys(r.parameters).length > 0}
       <section aria-labelledby="jb-params-title">
         <h2 id="jb-params-title">{m.runParamsTitle()}</h2>
@@ -252,62 +231,5 @@
         </dl>
       </section>
     {/if}
-
-    <section aria-labelledby="jb-attempts-title">
-      <h2 id="jb-attempts-title">{m.attemptsTitle()}</h2>
-      {#if tasks.isPending}
-        <Loading lines={3} />
-      {:else if tasks.isError}
-        <ErrorState read error={tasks.error} onRetry={() => tasks.refetch()} />
-      {:else if attempts.length === 0}
-        <p class="jb-quiet">{m.noAttempts()}</p>
-      {:else}
-        {#each passes as pass (pass)}
-          {#if passes.length > 1}<h3 class="jb-pass">{m.runRepairPass({ n: pass })}</h3>{/if}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.attemptsLabel()}>
-            <table class="k-grid k-grid--cards">
-              <thead>
-                <tr>
-                  <th>{m.colTask()}</th>
-                  <th>{m.colAttempt()}</th>
-                  <th>{m.colState()}</th>
-                  <th>{m.colTook()}</th>
-                  <th>{m.colQueries()}</th>
-                  <th>{m.colError()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each attempts.filter((a) => a.repair_pass === pass) as a (`${a.task_key}-${a.attempt}`)}
-                  {@const av = attemptStateView(a.state)}
-                  <tr>
-                    <td class="lead" data-label={m.colTask()}>{a.task_key}</td>
-                    <td data-label={m.colAttempt()}>{a.attempt}</td>
-                    <td data-label={m.colState()}>
-                      <span class={badgeClass(av.tone)}>{av.word}</span>
-                      {#if a.replayed}<div class="jb-quiet">{m.attemptReplayed()}</div>{/if}
-                    </td>
-                    <td data-label={m.colTook()}>{span(a.started_at, a.ended_at)}</td>
-                    <td data-label={m.colQueries()}>
-                      {#each a.query_ids as q, i (q)}
-                        <a class="jb-query" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q })}>
-                          {m.queryLink({ n: i + 1 })}
-                        </a>
-                      {:else}
-                        {m.noValue()}
-                      {/each}
-                    </td>
-                    <td class="jb-error" data-label={m.colError()}>
-                      {#if a.error_class}<code class="qy-error">{a.error_class}</code>{:else}{m.noValue()}{/if}
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        {/each}
-      {/if}
-    </section>
-    <p class="jb-quiet">{m.logsLater()}</p>
   {/if}
 </div>

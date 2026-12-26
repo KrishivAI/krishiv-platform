@@ -13,7 +13,7 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::system_health::{
-    SystemHealth, mount_system_health, system_health_entries,
+    SystemHealth, SystemPart, SystemPartFuture, mount_system_health, system_health_entries,
 };
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_testkit::TestDb;
@@ -28,6 +28,24 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn Error>>;
 
 const PATH: &str = "/api/v1/org/system/health";
+
+/// A part with a minute to answer. The storage part syncs a file to disk, which on a busy machine can take longer
+/// than the page's own limit; that limit has its own tests beside [`SystemHealth`].
+struct Patient<P>(P);
+
+impl<P: SystemPart> SystemPart for Patient<P> {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    fn limit(&self) -> Duration {
+        Duration::from_secs(60)
+    }
+
+    fn read(&self, org_id: Uuid) -> SystemPartFuture {
+        self.0.read(org_id)
+    }
+}
 
 /// An organization with an admin and a principal that is not one.
 async fn world() -> Result<(TestDb, Uuid, Uuid, Uuid), Box<dyn Error>> {
@@ -91,16 +109,19 @@ async fn an_org_admin_reads_it_and_another_principal_is_refused() -> TestResult 
     std::fs::create_dir(&folder)?;
     std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
     let health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
-        .part(Arc::new(DatabasePart::new(db.store.clone(), RELEASE)))
-        .part(Arc::new(StoragePart::new(Some(KeptRoot::at_start(
-            &folder,
-        )?))))
+        .part(Arc::new(Patient(DatabasePart::new(
+            db.store.clone(),
+            RELEASE,
+        ))))
+        .part(Arc::new(Patient(StoragePart::new(Some(
+            KeptRoot::at_start(&folder)?,
+        )))))
         .part(Arc::new(SigningKeyPart::new(None)))
         .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new([(
+        .part(Arc::new(Patient(DiskPart::new([(
             folder.clone(),
             "KRISHIV_STORAGE_ROOT",
-        )])))
+        )]))))
         .keep_for(Duration::ZERO);
 
     let as_admin = app(

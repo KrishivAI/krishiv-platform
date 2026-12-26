@@ -1161,8 +1161,10 @@ class CreateGitCopy(TypedDict):
 class CreateJob(TypedDict):
     """`POST /jobs`."""
 
+    cost_tags: NotRequired[dict[str, str]]
     definition: Required[dict[str, Any]]
     name: Required[str]
+    owner_team_id: NotRequired[Union[str, None]]
     run_as: NotRequired[Union[str, None]]
 
 
@@ -1181,6 +1183,12 @@ class CreatePipeline(TypedDict):
     name: Required[str]
 
 
+class CreateReportToken(TypedDict):
+    """The body of a create."""
+
+    expires_at: NotRequired[Union[str, None]]
+
+
 class CreateSavedQuery(TypedDict):
     document: Required["SavedQuery"]
     name: Required[str]
@@ -1193,6 +1201,13 @@ class CreateStorageCredential(TypedDict):
     cloud: Required[str]
     identity: Required["StorageIdentity"]
     name: Required[str]
+
+
+class CreatedReportToken(TypedDict):
+    """A token just made: its text is in this answer once, and never again."""
+
+    secret: Required["Secret"]
+    token: Required["ReportToken"]
 
 
 class CreatedToken(TypedDict):
@@ -1883,6 +1898,7 @@ class IssuedToken(TypedDict):
 class Job(TypedDict):
     """A job as the API answers it."""
 
+    cost_tags: Required[dict[str, str]]
     created_at: Required[str]
     current_version: Required[int]
     definition: Required[dict[str, Any]]
@@ -1890,6 +1906,7 @@ class Job(TypedDict):
     managed_by: Required[str]
     name: Required[str]
     owner: Required["JobPrincipal"]
+    owner_team: NotRequired["JobTeam"]
     paused: Required[bool]
     recent_runs: Required[list["RunBrief"]]
     run_as: Required["JobPrincipal"]
@@ -1920,6 +1937,13 @@ class JobPrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: NotRequired[str]
+
+
+class JobTeam(TypedDict):
+    """The team a job's cost belongs to."""
+
+    id: Required[str]
+    name: Required[str]
 
 
 class JobVersion(TypedDict):
@@ -2718,8 +2742,10 @@ class PatchJob(TypedDict):
     """`PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
     into the old one) and makes a new version."""
 
+    cost_tags: NotRequired[dict[str, Union[str, None]]]
     definition: NotRequired[Union[dict[str, Any], None]]
     name: NotRequired[Union[str, None]]
+    owner_team_id: NotRequired[Union[str, None]]
     run_as: NotRequired[Union[str, None]]
 
 
@@ -3059,6 +3085,7 @@ class QueryRecord(TypedDict):
     principal_name: NotRequired[Union[str, None]]
     query_id: Required[str]
     queued_ns: NotRequired[Union[int, None]]
+    reported_by: Required[str]
     result_cache_hit: NotRequired[Union[bool, None]]
     rows_read: NotRequired[Union[int, None]]
     rows_written: NotRequired[Union[int, None]]
@@ -3069,6 +3096,7 @@ class QueryRecord(TypedDict):
     started_at: NotRequired[Union[str, None]]
     state: Required[str]
     statement_class: NotRequired[Union[str, None]]
+    statement_hidden: Required[bool]
     statement_id: NotRequired[Union[str, None]]
     statement_text: NotRequired[Union[str, None]]
     submitted_at: NotRequired[Union[str, None]]
@@ -3130,6 +3158,42 @@ class RepairRun(TypedDict):
     version: NotRequired["RepairVersion"]
 
 
+class ReportToken(TypedDict):
+    """A token a compute reports with, without its text."""
+
+    created_at: Required[str]
+    expires_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    last_used_at: NotRequired[Union[str, None]]
+
+
+class ReportTokens(TypedDict):
+    """The tokens of a compute that were not revoked, the newest first, and what it reported."""
+
+    items: Required[list["ReportToken"]]
+    reports: Required["ReportsSeen"]
+
+
+class ReportedByCompute(TypedDict):
+    """What the engine of a registered compute reported of its own queries."""
+
+    cpu_ns: NotRequired[Union[int, None]]
+    id: Required[str]
+    name: Required[str]
+    queries: Required[int]
+
+
+class ReportsSeen(TypedDict):
+    """What a compute reported so far."""
+
+    gaps: Required[int]
+    last_report_at: NotRequired[Union[str, None]]
+    lost_bytes: Required[int]
+    not_taken_today: Required[int]
+    path: Required[str]
+    taken_today: Required[int]
+
+
 class ResolveGitConflict(TypedDict):
     """The settling of one conflict."""
 
@@ -3179,7 +3243,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy", "git copy", "git operation"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "git copy", "git operation"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3252,6 +3316,7 @@ class Run(TypedDict):
     `unknown`."""
 
     actor: NotRequired[Union["JobPrincipal", None]]
+    cost: NotRequired[Union[int, None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
     first_job_version: NotRequired[Union[int, None]]
@@ -3981,6 +4046,7 @@ UsageBody = TypedDict(
         "job_attribution": "Required[\"JobAttribution\"]",
         "not_metered_computes": "Required[list[\"NotMetered\"]]",
         "other_keys": "Required[list[str]]",
+        "reported_by_computes": "Required[list[\"ReportedByCompute\"]]",
         "scope": "Required[\"UsageScope\"]",
         "to": "Required[str]",
         "totals": "Required[\"Figures\"]",
@@ -4528,8 +4594,10 @@ __all__ = [
     "CreateJob",
     "CreateNotebookSession",
     "CreatePipeline",
+    "CreateReportToken",
     "CreateSavedQuery",
     "CreateStorageCredential",
+    "CreatedReportToken",
     "CreatedToken",
     "CreatedTrustRule",
     "CreatedWebhook",
@@ -4634,6 +4702,7 @@ __all__ = [
     "JobAttribution",
     "JobFire",
     "JobPrincipal",
+    "JobTeam",
     "JobVersion",
     "Kernel",
     "KernelList",
@@ -4804,6 +4873,10 @@ __all__ = [
     "RenameRequest",
     "RepairRun",
     "RepairVersion",
+    "ReportToken",
+    "ReportTokens",
+    "ReportedByCompute",
+    "ReportsSeen",
     "ResolveGitConflict",
     "ResourceBody",
     "ResourceGroup",
@@ -4985,6 +5058,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_compute_policy": ("POST", "/api/v1/w/{ws}/compute-policies"),
+    "create_compute_report_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_connection": ("POST", "/api/v1/w/{ws}/connections"),
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
@@ -5168,6 +5242,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_report_tokens": ("GET", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
@@ -5260,6 +5335,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
+    "report_compute_events": ("POST", "/api/v1/w/{ws}/computes/{compute}/events:report"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "resolve_git_conflict": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:resolve"),
@@ -5273,6 +5349,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "resume_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:resume"),
     "resume_pipeline_deploy": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
+    "revoke_compute_report_token": ("DELETE", "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),

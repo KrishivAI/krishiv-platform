@@ -150,9 +150,9 @@ impl Names {
 }
 
 /// The locked row's editable columns.
-struct Current {
+pub(super) struct Current {
     generation: i64,
-    backend: String,
+    pub(super) backend: String,
     profile: String,
     idle_timeout: Option<i32>,
     engine_setting: String,
@@ -194,7 +194,7 @@ impl Current {
 
 /// The caller's access to the named compute: its id with `MANAGE`; `404` when absent or hidden, `403` without
 /// `MANAGE`.
-async fn managed(
+pub(super) async fn managed(
     api: &ComputeApi,
     caller: &Caller,
     workspace_id: Uuid,
@@ -219,7 +219,7 @@ async fn managed(
 }
 
 /// Locks the claim row, then the live compute row; `404` when it was deleted since.
-async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError> {
+pub(super) async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError> {
     sqlx::query_scalar!(
         "SELECT 1 AS \"one!\" FROM compute_claims \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
@@ -673,6 +673,34 @@ pub(super) async fn remove_in(tx: &mut TenantTx, key: &ComputeKey) -> Result<(),
     sqlx::query!(
         "UPDATE agent_workspace_limits SET default_compute_id = NULL, version = version + 1, updated_at = now() \
          WHERE org_id = $1 AND workspace_id = $2 AND default_compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(internal)?;
+    // Its own deliveries end here: a request in flight finds its token gone.
+    sqlx::query!(
+        "DELETE FROM compute_report_tokens WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(internal)?;
+    sqlx::query!(
+        "DELETE FROM compute_report_positions WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(internal)?;
+    sqlx::query!(
+        "DELETE FROM compute_report_state WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
         key.org_id,
         key.workspace_id,
         key.compute_id,

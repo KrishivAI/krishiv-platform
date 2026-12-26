@@ -47,7 +47,7 @@ pub struct Wanted {
     pub database: String,
     /// Only look whether the backup can be restored.
     pub dry_run: bool,
-    /// Leave API tokens and OAuth consents as the backup has them.
+    /// Leave API tokens, compute report tokens and OAuth consents as the backup has them.
     pub keep_tokens: bool,
 }
 
@@ -106,15 +106,17 @@ impl fmt::Display for Report {
         if self.tokens_kept {
             writeln!(
                 f,
-                "API tokens and OAuth consents were kept: one revoked after that time works again."
+                "API tokens, compute report tokens and OAuth consents were kept: one revoked after that time \
+                 works again."
             )?;
         } else {
             writeln!(
                 f,
-                "Suspended: {} API tokens, {} agent credentials, {} OAuth consents. Make new ones; the old tokens are \
-                 listed until the hold is released.",
+                "Suspended: {} API tokens, {} agent credentials, {} compute report tokens, {} OAuth consents. Make new \
+                 ones; the old tokens are listed until the hold is released.",
                 self.changed("api_tokens"),
                 self.changed("agent_credentials"),
+                self.changed("compute_report_tokens"),
                 self.changed("oauth_consents")
             )?;
         }

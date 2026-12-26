@@ -60,6 +60,7 @@ mod sandbox_seams;
 pub mod sandbox_wall;
 mod sandboxes_mount;
 pub mod serve;
+mod session_grants;
 pub mod settings_file;
 pub mod setup;
 mod signer_keys;
@@ -130,6 +131,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::rule_coverage::rule_coverage_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
+    entries.extend(krishiv_platform_records::report_route::report_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
@@ -137,6 +139,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_git::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.push(&access_check::ACCESS_CHECK);
+    entries.extend([&session_grants::RENEW_GRANT, &session_grants::CLOSE_GRANT]);
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.

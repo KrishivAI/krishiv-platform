@@ -15,20 +15,24 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::internal::UnixPeer;
 use krishiv_platform_api::{FrameConfig, protocol_app};
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_mcp::activity::ACTIVITY;
 use krishiv_platform_mcp::internal::STATEMENTS;
 use krishiv_platform_mcp::proposals::PROPOSALS;
 use krishiv_platform_mcp::reads::READS;
+use krishiv_platform_mcp::spool::{ActivitySink, Spool};
 use krishiv_platform_mcp::{
-    ConfigError, McpConfig, McpService, ProposeRequest, ReadAnswer, ReadRequest, StatementRequest,
-    StatementRoute, StatementText, Vocabulary,
+    ActivityRequest, ActivityWritten, ConfigError, McpConfig, McpService, ProposeRequest,
+    ReadAnswer, ReadRequest, StatementRequest, StatementRoute, StatementText, Vocabulary,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::{ApiError, ErrorCode, ErrorEnvelope, SupportId};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use tower::ServiceExt as _;
 
 use crate::mcp_tokens::McpTokens;
@@ -43,6 +47,9 @@ const ROOTS: [(&str, Option<Duration>); 2] = [
 
 /// The largest answer read from the internal route. Statements are cut far below it; it bounds a fault.
 const ANSWER_LIMIT: usize = 16 * 1024 * 1024;
+
+/// How often the spooled tool calls are sent to the store.
+const DELIVERY_PAUSE: Duration = Duration::from_secs(5);
 
 /// The role's configuration for the install at `console_url`: the console, the sign-in routes and the MCP share that
 /// origin.
@@ -60,7 +67,7 @@ pub(crate) fn address(console_url: &str) -> Option<String> {
         .then(|| format!("{console_url}/w/default/mcp"))
 }
 
-/// The internal statement and read routes, called inside this process.
+/// The internal statement, read and activity routes, called inside this process.
 struct InProcess {
     programs: Router,
 }
@@ -126,6 +133,53 @@ impl StatementRoute for InProcess {
     }
 }
 
+impl ActivitySink for InProcess {
+    fn deliver(
+        &self,
+        org_id: String,
+        workspace_id: String,
+        rows: Vec<Value>,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send {
+        let body = serde_json::to_vec(&ActivityRequest {
+            org_id,
+            workspace_id,
+            rows,
+        });
+        let call = Self::call::<ActivityWritten>(self.programs.clone(), ACTIVITY.path, body);
+        async move { call.await.map(|_| ()) }
+    }
+}
+
+/// Sends the spooled tool calls to the activity route until `stop` ends, then once more. A delivery that fails keeps
+/// its rows, so the next turn or the next start sends them. With no spool it only waits for `stop`.
+pub(crate) async fn deliver_activity(
+    activity: Option<(Arc<Spool>, Router)>,
+    stop: impl Future<Output = ()> + Send,
+) {
+    let Some((spool, programs)) = activity else {
+        return stop.await;
+    };
+    let sink = InProcess { programs };
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let stopped = tokio::select! {
+            () = &mut stop => true,
+            () = tokio::time::sleep(DELIVERY_PAUSE) => false,
+        };
+        let mut now = Timestamp::now();
+        if stopped {
+            // Refusals are counted by the minute: the last turn takes the minute that has not ended.
+            now = now.checked_add(SignedDuration::from_mins(1)).unwrap_or(now);
+        }
+        if let Err(e) = spool.deliver(&sink, now).await {
+            log("mcp_activity_failed", e.message());
+        }
+        if stopped {
+            return;
+        }
+    }
+}
+
 fn failed() -> ApiError {
     ApiError::new(ErrorCode::Internal, "The call could not be run.")
 }
@@ -141,7 +195,8 @@ fn write_error(error: &ApiError, support_id: SupportId) -> Response {
 }
 
 /// The MCP's router, to merge into the public one; `None`, with a log line, when the install's address cannot carry
-/// it ([`address`]) or the tool list does not load. `programs` is the program-internal router.
+/// it ([`address`]) or the tool list does not load. `programs` is the program-internal router; without `spool`, no
+/// tool call is recorded.
 pub(crate) fn router(
     console_url: &str,
     keys: PlatformKeys,
@@ -149,6 +204,7 @@ pub(crate) fn router(
     clock: Arc<dyn Clock>,
     programs: Router,
     frame: FrameConfig,
+    spool: Option<Arc<Spool>>,
 ) -> Option<Router> {
     let config = match config(console_url) {
         Ok(config) => config,
@@ -170,6 +226,10 @@ pub(crate) fn router(
         McpTokens::new(keys, store, clock),
         InProcess { programs },
     );
+    let service = match spool {
+        Some(spool) => service.with_activity(spool),
+        None => service,
+    };
     Some(protocol_app(service.router(), &ROOTS, write_error, frame))
 }
 

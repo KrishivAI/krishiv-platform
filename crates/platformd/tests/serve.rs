@@ -79,6 +79,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
@@ -971,16 +972,17 @@ async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
 }
 
 /// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
-/// bound to the caller itself, the routes write and explain by the full decision. So a role bound to a team, and
-/// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still
-/// gets `404` on the workspace; `MANAGE` on the workspace given by a grant is refused `403` the same way. When serve
-/// decides with the full decision, these refusals become `200` and `204`.
+/// bound to the caller or its teams, the routes write and explain by the full decision. So `USE` granted to a person
+/// who is no member is stored and `access:explain` says it holds, and the person still gets `404` on the workspace,
+/// while a role bound to a team opens it for the team's members; `MANAGE` on the workspace given
+/// by a grant is refused `403` the same way. When serve decides with the full decision, these refusals become
+/// `200` and `204`.
 ///
 /// The grants of a named object are past that gap: serve asks the full decision for `USE` on the workspace there and
 /// the route decides `MANAGE` on the object itself, so who holds `MANAGE` by a grant shares, and who does not is
 /// refused by the route.
 #[tokio::test]
-async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet() -> TestResult {
+async fn a_teams_role_opens_serves_gate_and_a_grant_on_the_workspace_does_not_yet() -> TestResult {
     let db = TestDb::new().await?;
     let acme = acme(&db).await?;
     let admin = bearer(&db, acme.org, acme.admin).await?;
@@ -999,7 +1001,10 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
     let (status, _, body) = call(public, "POST", &grants, &admin, &grant).await?;
     assert_eq!(status, 200, "{body}");
 
-    for (who, person) in [("by the team", acme.meera), ("by the grant", acme.ravi)] {
+    for (who, person, gate) in [
+        ("by the team", acme.meera, 200),
+        ("by the grant", acme.ravi, 404),
+    ] {
         let id = PersonId::from_uuid(person);
         let ask = format!(r#"{{"principal":"{id}","verb":"USE","object":"workspace/{ws}"}}"#);
         let explain = format!("/api/v1/w/{ws}/access:explain");
@@ -1011,7 +1016,10 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
         let own = bearer(&db, acme.org, person).await?;
         let shared = format!("/api/v1/w/{ws}/shared?direction=with_me");
         let (status, _, body) = call(public, "GET", &shared, &own, "").await?;
-        assert_eq!(status, 404, "{who}: {body}");
+        assert_eq!(status, gate, "{who}: {body}");
+        let one = format!("/api/v1/org/workspaces/{ws}");
+        let (status, _, body) = call(public, "GET", &one, &own, "").await?;
+        assert_eq!(status, gate, "{who}: {body}");
     }
 
     // `MANAGE` on the workspace given by a grant: its holder, a member without a role, may not use it here.

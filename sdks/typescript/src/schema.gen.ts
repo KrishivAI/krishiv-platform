@@ -2206,6 +2206,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/computes/{compute}/events:report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes the query events a registered compute's engine reports, one JSON event a line, with a report token of that compute (`Authorization: Bearer`) and the headers `Krishiv-Ring`, `Krishiv-From` and `Krishiv-To`: at most 500 events and 4 MiB. */
+        post: operations["report_compute_events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tokens a registered compute reports its queries with (MANAGE), without their text, and what it reported. */
+        get: operations["list_compute_report_tokens"];
+        put?: never;
+        /** Makes a token a registered compute reports its queries with (MANAGE); its text is shown once. */
+        post: operations["create_compute_report_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revokes a report token (MANAGE): the next report made with it is refused. */
+        delete: operations["revoke_compute_report_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/computes/{compute}/sessions": {
         parameters: {
             query?: never;
@@ -7169,10 +7221,20 @@ export interface components {
         };
         /** @description `POST /jobs`. */
         CreateJob: {
+            /** @description Its cost tags. Each key is one that the organization declared. */
+            cost_tags?: {
+                [key: string]: string;
+            };
             /** @description The definition of version 1. */
             definition: Record<string, never>;
             /** @description Unique in the workspace (case-folded). */
             name: string;
+            /**
+             * @description The team its cost belongs to (`team_…`): one the caller is in, or any for an admin of the workspace. When absent
+             *     or `null`, the workspace's `owner_team.default`; with none and `owner_team.required` on, `400`
+             *     `KRISHIV_OWNER_TEAM_REQUIRED`.
+             */
+            owner_team_id?: string | null;
             /**
              * @description The principal runs execute as (`usr_…` or `sp_…`); the creator when absent. *(Mine, this release:)* only
              *     the creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is
@@ -7199,6 +7261,11 @@ export interface components {
             /** @description The name, 1 to 128 characters, which no other pipeline of the workspace has. */
             name: string;
         };
+        /** @description The body of a create. */
+        CreateReportToken: {
+            /** @description When the token stops working, an RFC 3339 time with an offset. It works until it is revoked without one. */
+            expires_at?: string | null;
+        };
         CreateSavedQuery: {
             /** @description The document of version 1. */
             document: components["schemas"]["SavedQuery"];
@@ -7218,6 +7285,13 @@ export interface components {
             identity: components["schemas"]["StorageIdentity"];
             /** @description Its name, unique in the workspace. */
             name: string;
+        };
+        /** @description A token just made: its text is in this answer once, and never again. */
+        CreatedReportToken: {
+            /** @description The text the engine sends, shown once. */
+            secret: components["schemas"]["Secret"];
+            /** @description The token. */
+            token: components["schemas"]["ReportToken"];
         };
         /** @description A token just made: the secret is in this answer once, and never again. */
         CreatedToken: {
@@ -8370,6 +8444,10 @@ export interface components {
         };
         /** @description A job as the API answers it. */
         Job: {
+            /** @description Its cost tags, by key. A key that the organization no longer declares can still be here; it does not count. */
+            cost_tags: {
+                [key: string]: string;
+            };
             /** @description When it was created (RFC 3339). */
             created_at: string;
             /**
@@ -8387,6 +8465,8 @@ export interface components {
             name: string;
             /** @description Who owns it: its creator. */
             owner: components["schemas"]["JobPrincipal"];
+            /** @description The team its cost belongs to; absent when it has none. */
+            owner_team?: components["schemas"]["JobTeam"];
             /** @description Whether its triggers are off. */
             paused: boolean;
             /** @description Its last runs, newest first, at most 10. A new run does not change the job's `version`. */
@@ -8429,6 +8509,13 @@ export interface components {
             kind: string;
             /** @description Its name today; absent when the principal has no row any more. */
             name?: string;
+        };
+        /** @description The team a job's cost belongs to. */
+        JobTeam: {
+            /** @description `team_…`. */
+            id: string;
+            /** @description Its name today. */
+            name: string;
         };
         /** @description One version in `GET /jobs/{job}/versions`, newest first. */
         JobVersion: {
@@ -9724,10 +9811,22 @@ export interface components {
          *     into the old one) and makes a new version.
          */
         PatchJob: {
+            /**
+             * @description Cost tags to set, by key; `null` takes one away, and the keys that are not sent stay. It makes no version, and
+             *     runs already made keep their tags.
+             */
+            cost_tags?: {
+                [key: string]: string | null;
+            };
             /** @description The definition of the next version, whole. */
             definition?: Record<string, never> | null;
             /** @description A new name, unique in the workspace (case-folded). */
             name?: string | null;
+            /**
+             * @description The team its cost belongs to, as at a create; `null` takes the team away, or gives the default one where
+             *     `owner_team.required` is on. It makes no version, and runs already made keep their team.
+             */
+            owner_team_id?: string | null;
             /**
              * @description The principal later runs execute as: only the caller (`usr_…` or `sp_…`), else `403`
              *     `KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no
@@ -10314,6 +10413,11 @@ export interface components {
              * @description Nanoseconds queued.
              */
             queued_ns?: number | null;
+            /**
+             * @description `platform`, or `compute` for a record that the engine of a registered compute reported. The platform did not
+             *     check such a record; its `member_id` is `registered` and no usage, cost or budget counts it.
+             */
+            reported_by: string;
             /** @description Whether the result came from the result cache. */
             result_cache_hit?: boolean | null;
             /**
@@ -10343,6 +10447,11 @@ export interface components {
             state: string;
             /** @description The statement's class (`query`, `dml`, ...). */
             statement_class?: string | null;
+            /**
+             * @description Whether a statement is there and not shown: a registered compute reported it, and the caller does not manage
+             *     that compute.
+             */
+            statement_hidden: boolean;
             /**
              * @description The console or MCP statement (`stmt_...`) that ran it, until that statement expires: its `:cancel` route
              *     stops a live query. Absent for a query the platform's statement routes did not send (a notebook's, a job's,
@@ -10446,6 +10555,69 @@ export interface components {
          * @enum {string}
          */
         RepairVersion: "current" | "original";
+        /** @description A token a compute reports with, without its text. */
+        ReportToken: {
+            /** @description When it was made (RFC 3339). */
+            created_at: string;
+            /** @description When it stops working; `null` for one that works until it is revoked. */
+            expires_at?: string | null;
+            /** @description The token's id. */
+            id: string;
+            /** @description The last report made with it, to the minute; `null` before the first. */
+            last_used_at?: string | null;
+        };
+        /** @description The tokens of a compute that were not revoked, the newest first, and what it reported. */
+        ReportTokens: {
+            /** @description The tokens; an expired one stays here until it is revoked. */
+            items: components["schemas"]["ReportToken"][];
+            /** @description What the compute reported so far. */
+            reports: components["schemas"]["ReportsSeen"];
+        };
+        /** @description What the engine of a registered compute reported of its own queries. */
+        ReportedByCompute: {
+            /**
+             * Format: int64
+             * @description Their CPU time in nanoseconds, as reported. Null when no query has one.
+             */
+            cpu_ns?: number | null;
+            /** @description The compute (`cmp_...`). */
+            id: string;
+            /** @description Its name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The queries it reported that ended in the range.
+             */
+            queries: number;
+        };
+        /** @description What a compute reported so far. */
+        ReportsSeen: {
+            /**
+             * Format: int64
+             * @description How often a report started after the end of the one before it, so events between them were lost.
+             */
+            gaps: number;
+            /** @description The last report that was taken (RFC 3339); `null` before the first. */
+            last_report_at?: string | null;
+            /**
+             * Format: int64
+             * @description The bytes lost in those gaps, as far as known.
+             */
+            lost_bytes: number;
+            /**
+             * Format: int64
+             * @description The records of this UTC day that were not taken: a line that cannot be read, or one the platform keeps for its
+             *     own computes.
+             */
+            not_taken_today: number;
+            /** @description The path of the server the engine posts its events to. */
+            path: string;
+            /**
+             * Format: int64
+             * @description The records taken in this UTC day.
+             */
+            taken_today: number;
+        };
         /** @description The settling of one conflict. */
         ResolveGitConflict: {
             /** @description The file, exactly as the conflict lists it. */
@@ -10550,7 +10722,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "pipeline" | "pipeline version" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy" | "git copy" | "git operation") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "pipeline" | "pipeline version" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "report token" | "backfill" | "tag policy" | "git copy" | "git operation") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
@@ -10653,6 +10825,15 @@ export interface components {
          */
         Run: {
             actor?: components["schemas"]["JobPrincipal"] | null;
+            /**
+             * Format: int64
+             * @description What the run's computes cost, at today's rates, in the smallest unit of the operator's currency: its job
+             *     compute's whole running time, and its queries' share of other computes. It grows until the usage hours are
+             *     final. `None` while a size that ran has no rate, while nothing is charged to the run yet, once its usage hours
+             *     are gone (35 days after it was queued), and in the answer of a change (only `GET /runs` and `GET /runs/{run}`
+             *     work it out).
+             */
+            cost?: number | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
@@ -12042,6 +12223,11 @@ export interface components {
             not_metered_computes: components["schemas"]["NotMetered"][];
             /** @description The cost tag keys with more values in a month than count by name; the rest is in the group of kind `other`. */
             other_keys: string[];
+            /**
+             * @description What registered computes reported of their queries in the range. The platform did not check it: no other figure,
+             *     total, cost or budget has it. Empty for a caller who is no admin.
+             */
+            reported_by_computes: components["schemas"]["ReportedByCompute"][];
             /** @description Whose queries are counted. */
             scope: components["schemas"]["UsageScope"];
             /**
@@ -20282,6 +20468,172 @@ export interface operations {
             };
         };
     };
+    report_compute_events: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-ndjson": string;
+            };
+        };
+        responses: {
+            /** @description The events are stored, or were before. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_compute_report_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tokens. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportTokens"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_compute_report_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReportToken"];
+            };
+        };
+        responses: {
+            /** @description The token and its text. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedReportToken"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    revoke_compute_report_token: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_compute_sessions: {
         parameters: {
             query?: {
@@ -26165,6 +26517,8 @@ export interface operations {
                 compute?: string;
                 /** @description `job_run`: run for a job run; `agent`: the principal or the actor is an agent, or sent by an agent; `sql_editor`, `notebook`, `bi_tool`: the client its record names; `other`: any other. */
                 source?: "sql_editor" | "notebook" | "job_run" | "bi_tool" | "agent" | "other";
+                /** @description `platform`: queries this platform ran; `compute`: those the engine of a registered compute reported. */
+                reported_by?: "platform" | "compute";
                 /** @description Live queries submitted, ended queries ended at or after this time. */
                 from?: string;
                 /** @description Live queries submitted, ended queries ended before this time. */
