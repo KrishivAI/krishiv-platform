@@ -2446,6 +2446,28 @@ async fn on_fake(label: &str, limit: usize) -> Result<(World, Fake), Box<dyn Err
     Ok((w, fake))
 }
 
+/// Gives the fake's results rows the console can read: its own batches are not Arrow.
+fn readable_rows(fake: &Fake) -> Result<(), Box<dyn Error>> {
+    use arrow_array::{ArrayRef, Int64Array, RecordBatch};
+    for op in fake.lock().ops.values_mut() {
+        for batch in op
+            .responses
+            .iter_mut()
+            .filter_map(|r| r.arrow_batch.as_mut())
+        {
+            let ids: ArrayRef = Arc::new(Int64Array::from_iter_values(0..batch.row_count));
+            let rows = RecordBatch::try_from_iter([("n", ids)])?;
+            let mut data = Vec::new();
+            let mut writer = arrow_ipc::writer::StreamWriter::try_new(&mut data, &rows.schema())?;
+            writer.write(&rows)?;
+            writer.finish()?;
+            drop(writer);
+            batch.data = data;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_again() -> TestResult
 {
@@ -2456,8 +2478,11 @@ async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_ag
         let (status, body) = w.run(select("SELECT 1"), Some(&format!("k{n}"))).await?;
         assert_eq!(status, StatusCode::OK, "{body}");
         let id = id_of(&body)?;
-        let body = w.state_until(&id, |b| b["state"] != "running").await?;
+        let body = w
+            .state_until(&id, |b| b["state"] != "pending" && b["state"] != "running")
+            .await?;
         assert_eq!(body["state"], "succeeded", "statement {n}: {body}");
+        readable_rows(&fake)?;
         ids.push(id);
         w.clock.advance(SignedDuration::from_secs(1));
         if n == 50 {
