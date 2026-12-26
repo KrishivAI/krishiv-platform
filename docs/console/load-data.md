@@ -71,6 +71,7 @@ Also check these:
 
 - **Decimals are rounded.** A number with more decimal places than its column's type keeps is rounded, also in rows
   past the first 1,000.
+- **A row can be very large.** The console says when at least one of the rows read is larger than 16 MiB.
 - **Some columns are left out.** Binary columns and nested ones (structs, arrays and maps) cannot be loaded. The
   console names them.
 
