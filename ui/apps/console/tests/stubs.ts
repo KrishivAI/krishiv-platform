@@ -1610,7 +1610,7 @@ export const EXTERNAL: Overrides = {
       name: "crm_pg",
       kind: "postgres",
       options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
-      secret_ref: "main.app.crm_pw",
+      secret_refs: { password: "main.app.crm_pw" },
       owner: "usr_asha",
       created_at: NOW,
       version: 1,

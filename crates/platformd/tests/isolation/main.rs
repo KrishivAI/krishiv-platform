@@ -969,7 +969,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 let uri = |ws: &str| {
                     format!(
                         "{}{}",
-                        entry.path.replace("{ws}", ws),
+                        entry.path.replace("{ws}", ws).replace("{kind}", "postgres"),
                         workspace_queries(entry.path, ws)[i]
                     )
                 };

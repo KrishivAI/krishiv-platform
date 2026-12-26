@@ -21,7 +21,7 @@ const CONNECTION = {
     "read.max_sessions": 4,
     "read.statement_timeout_seconds": 300,
   },
-  secret_ref: "main.app.crm_pw",
+  secret_refs: { password: "main.app.crm_pw" },
   owner: "usr_asha",
   created_at: NOW,
   version: 1,
@@ -105,7 +105,7 @@ test.describe("register an external Postgres and browse it", () => {
       name: "crm_pg",
       kind: "postgres",
       options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
-      secret_ref: "main.app.crm_pw",
+      secret_refs: { password: "main.app.crm_pw" },
     });
     expect(made?.request.headers()["idempotency-key"]).toBeTruthy();
 
@@ -194,7 +194,7 @@ test.describe("register an external Postgres and browse it", () => {
           json: {
             ...CONNECTION,
             options: { host: "db.example.com", port: 5432, database: "app", ...hidden },
-            secret_ref: null,
+            secret_refs: {},
           },
         },
       });

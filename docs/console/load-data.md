@@ -135,8 +135,8 @@ who manage it also see the user and the read limits.
 ### What you need
 
 - **`CREATE CONNECTION`** on the workspace. Workspace admins can grant it.
-- **A secret with the password**, with `READ` on it and `USE` on its catalog and schema. The connection holds the
-  secret's name, `catalog.schema.secret`, and never the password.
+- **A secret with the password**, with `READ` on it and `USE` on its catalog and schema. A request names the secret,
+  `catalog.schema.secret`, and never holds the password.
 - **A database user that can only read.** Krishiv does not need more.
 
 ### Options
@@ -156,13 +156,25 @@ who manage it also see the user and the read limits.
 | `read.parallel_on_primary` | `false` | Whether a table is read in parts from the primary too, and not only from a replica |
 | `read.large_scan_hint` | `managers` | Who is told to import a table in place of reading it whole: `managers` or `everyone` |
 
+`GET /api/v1/w/{ws}/connectors/postgres/manifest` answers the same options with their limits, for a program that builds
+a form. `GET /api/v1/w/{ws}/connectors` lists the kinds of connection.
+
+### Secrets
+
+| Slot | Needed | What it is |
+|---|---|---|
+| `password` | yes | The password of `user` |
+| `replication_password` | no | The password for change data capture, kept apart from the one for reads |
+
+A change that leaves a slot out keeps its secret. `replication_password` sent as `null` is emptied.
+
 Create a connection with the API. This is the body of `POST /api/v1/w/{ws}/connections`:
 
 ```json
 {
   "name": "orders",
   "kind": "postgres",
-  "secret_ref": "main.ops.orders_password",
+  "secret_refs": { "password": "main.ops.orders_password" },
   "options": {
     "host": "db.example.com",
     "database": "orders",
@@ -182,7 +194,7 @@ grants.
 |---|---|
 | See the connection with its host, port and database, and use it | `USE` on the connection |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
-| Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on the secret, because the password is then sent to the new place |
+| Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
 
 If you do not see a connection that others use, ask its owner for `USE`.
@@ -191,7 +203,7 @@ If you do not see a connection that others use, ask its owner for `USE`.
 
 `PATCH` changes only what you send. An option sent as `null` goes back to its default.
 
-Deleting a connection is final: it does not go to **Recently deleted**, and its grants go with it. The secret stays. A
+Deleting a connection is final: it does not go to **Recently deleted**, and its grants go with it. The secrets stay. A
 connection that a catalog reads through cannot be deleted; the answer names the catalogs that you may see.
 
 When a person leaves, their connections go to the person named to take over their objects.

@@ -153,7 +153,7 @@ export function connectionBody(form: ConnectionForm): Schemas["CreateConnection"
       database: form.database.trim(),
       user: form.user.trim(),
     },
-    secret_ref: form.secret.trim(),
+    secret_refs: { password: form.secret.trim() },
   };
 }
 

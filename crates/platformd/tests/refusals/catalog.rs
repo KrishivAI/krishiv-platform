@@ -42,6 +42,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_branch", [200, 200, 404, 200]),
     ("get_catalog", [404, 200, 404, 200]),
     ("get_connection", [404, 404, 404, 404]),
+    ("get_connector_manifest", [200, 200, 404, 200]),
     ("get_external_location", [404, 404, 404, 404]),
     ("get_file_upload", [404, 404, 404, 404]),
     ("get_object", [404, 404, 404, 200]),
@@ -53,6 +54,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_connections", [200, 200, 404, 200]),
+    ("list_connectors", [200, 200, 404, 200]),
     ("list_context_items", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
     ("list_external_locations", [200, 200, 404, 200]),
@@ -145,6 +147,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         )
         .await?;
     w.name("lake", StorageCredentialId::from_uuid(lake));
+    w.name("get_connector_manifest.kind", "postgres");
     w.name("cat", cat);
     w.name("sch", sch);
     w.name("id", table);
@@ -201,7 +204,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         "create_connection" => json!({
             "name": "walked", "kind": "postgres",
             "options": {"host": "db.example.com", "database": "shop", "user": "reader"},
-            "secret_ref": "main.sales.pg",
+            "secret_refs": {"password": "main.sales.pg"},
         }),
         "update_connection" | "update_storage_credential" | "update_external_location" => {
             json!({"name": "renamed"})

@@ -213,7 +213,8 @@ async fn connections(run: &mut Run<'_>) -> TestResult {
     tx.commit().await?;
     let options = json!({"host": "db.example.com", "database": "shop", "user": "reader"});
     let connection = json!({
-        "name": "shop", "kind": "postgres", "options": options, "secret_ref": "vault.keys.pg",
+        "name": "shop", "kind": "postgres", "options": options,
+        "secret_refs": {"password": "vault.keys.pg"},
     });
     let made = run
         .made("create_connection", with("", connection.clone()))
