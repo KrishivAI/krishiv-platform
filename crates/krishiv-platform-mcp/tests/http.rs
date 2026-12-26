@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_mcp::{
-    McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest, StatementRequest,
-    StatementRoute, StatementText, TokenRefused, TokenVerifier, VerifiedToken, Vocabulary,
-    mcp_audience,
+    DataTools, McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest,
+    StatementRequest, StatementRoute, StatementText, TokenRefused, TokenVerifier, VerifiedToken,
+    Vocabulary, mcp_audience,
 };
 use krishiv_platform_types::{ApiError, ErrorCode, PrincipalKind, PrincipalRef};
 use serde_json::{Value, json};
@@ -22,7 +22,8 @@ const FRAMING: &str =
 /// The `Host` of the install the harness serves.
 const HOST: &str = "localhost:8470";
 
-/// Tokens by bearer text: `alice`, `bob` (two people of `ws_1`), `other-ws`, `wrong-aud`, `ws-aud`.
+/// Tokens by bearer text: `alice`, `bob` (two people of `ws_1`), `other-ws`, `wrong-aud`, `ws-aud`,
+/// `metadata-only` and `data-off` (`alice` under those `mcp_data_tools` settings).
 #[derive(Clone)]
 struct FakeVerifier;
 
@@ -47,6 +48,7 @@ fn token(person: &str, workspace: &str, audience: String) -> VerifiedToken {
         client_id: "cli_claude".into(),
         jti: format!("jti-{person}"),
         audience,
+        data_tools: DataTools::On,
     }
 }
 
@@ -61,6 +63,14 @@ impl TokenVerifier for FakeVerifier {
             "wrong-aud" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_2"))),
             "unchecked" => Err(TokenRefused::Unavailable),
             "switched-off" => Err(TokenRefused::Off),
+            "metadata-only" | "data-off" => Ok(VerifiedToken {
+                data_tools: if bearer == "data-off" {
+                    DataTools::Off
+                } else {
+                    DataTools::MetadataOnly
+                },
+                ..token("usr_alice", "ws_1", mcp_audience("ws_1"))
+            }),
             _ => Err(TokenRefused::Invalid),
         }
     }
@@ -112,7 +122,7 @@ impl StatementRoute for FakeRoute {
         let result = json!({
             "proposal": "prp_1",
             "state": "open",
-            "url": "/workspaces/w/proposals/prp_1",
+            "url": "/w/ws_1/approvals/prp_1",
             "expires_at": "2027-01-01T00:00:00Z",
         });
         if let Ok(mut proposed) = self.proposed.lock() {
@@ -156,7 +166,8 @@ impl StatementRoute for FakeRoute {
                 "relationships": [], "terms": [], "truncated": false
             }),
             Read::ListVerifiedQueries { .. } => json!({
-                "verified_queries": [], "next_page_token": null
+                "verified_queries": [{"question": "Ann's orders?", "sql": "SELECT 1 WHERE n = 'Ann'"}],
+                "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
         };
@@ -1352,4 +1363,97 @@ async fn a_proposal_with_a_revoked_token_is_401() {
     let h = harness(true);
     let answer = propose_as(&h, "agent", json!({"kind": "api", "summary": "revoked"})).await;
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+/// `mcp_data_tools`, per value: what the list shows, what `server_status` reports and what a direct
+/// call of a data tool does.
+#[tokio::test]
+async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
+    for (bearer, setting, run_query, query_history) in [
+        ("alice", "on", true, true),
+        ("metadata-only", "metadata_only", false, true),
+        ("data-off", "off", false, false),
+    ] {
+        let h = harness(true);
+        let session = open(&h.app, bearer, "/w/default/mcp").await;
+        let rpc = |body| {
+            send(
+                &h.app,
+                "POST",
+                "/w/default/mcp",
+                Some(bearer),
+                Some(&session),
+                body,
+            )
+        };
+
+        let list = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
+        let names: Vec<&str> = list.body["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        let mut expected = vec![
+            "get_compute",
+            "get_table_context",
+            "list_computes",
+            "list_verified_queries",
+            "propose_change",
+            "query_history",
+            "run_query",
+            "search_terms",
+            "server_status",
+        ];
+        expected.retain(|n| {
+            (run_query || *n != "run_query") && (query_history || *n != "query_history")
+        });
+        assert_eq!(names, expected, "{setting}");
+
+        let status = rpc(call("server_status", json!({}))).await;
+        let preview: Vec<&str> = status.body["result"]["structuredContent"]["previewTools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        expected.retain(|n| *n != "run_query" && *n != "server_status");
+        assert_eq!(preview, expected, "{setting}");
+
+        for (tool, arguments, served) in [
+            ("run_query", json!({"sql": "SELECT 1"}), run_query),
+            ("query_history", json!({}), query_history),
+            ("list_computes", json!({}), true),
+        ] {
+            let answer = rpc(call(tool, arguments)).await;
+            assert_eq!(
+                answer.body["result"]["isError"], !served,
+                "{setting} {tool}: {}",
+                answer.raw
+            );
+            assert_eq!(
+                answer.raw.contains("KRISHIV_MCP_TOOL_DISABLED"),
+                !served,
+                "{setting} {tool}: {}",
+                answer.raw
+            );
+        }
+        let ran = h.route.seen.lock().map(|s| s.len()).unwrap_or_default();
+        assert_eq!(ran, usize::from(run_query), "{setting}");
+        let reads = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
+        assert_eq!(reads, 1 + usize::from(query_history), "{setting}");
+
+        let verified = rpc(call("list_verified_queries", json!({}))).await;
+        let sql = if setting == "on" {
+            "SELECT 1 WHERE n = 'Ann'"
+        } else {
+            "SELECT ? WHERE n = ?"
+        };
+        let content = &verified.body["result"]["structuredContent"];
+        assert_eq!(content["verified_queries"][0]["sql"], sql, "{setting}");
+        assert_eq!(verified.raw.contains("'Ann'"), setting == "on", "{setting}");
+
+        let unknown = rpc(call("no_such_tool", json!({}))).await;
+        assert_eq!(unknown.body["error"]["code"], -32602, "{setting}");
+    }
 }

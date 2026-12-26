@@ -58,7 +58,7 @@ async fn content_columns(
     let cols = sqlx::query_scalar(
         "SELECT attname::text FROM pg_attribute \
          WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attname <> ALL($2) \
-         ORDER BY attnum",
+           AND attgenerated = '' ORDER BY attnum",
     )
     .bind(table)
     .bind(RELAY_COLUMNS.to_vec())
@@ -67,9 +67,9 @@ async fn content_columns(
     Ok(cols)
 }
 
-/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id` and `event_key`
-/// (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to `$3` when it
-/// is not null (test text, not input).
+/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id`, `call_id` and
+/// `event_key` (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to
+/// `$3` when it is not null (test text, not input).
 fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<String> {
     let list = cols
         .iter()
@@ -78,7 +78,7 @@ fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<
         .join(", ");
     AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" ({list}) SELECT {list} FROM json_populate_record(NULL::\"{table}\", \
-         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, \
+         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, 'call_id', $2::text, \
          'event_key', $2::text, '{org_col}', coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
     ))
 }
@@ -244,6 +244,10 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              WHERE org_id = $1 AND workspace_id = $2",
             "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) \
              VALUES ($1, $2, now(), gen_random_uuid(), 'platform', 'job.create', 'allowed')",
+            "INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, \
+             surface, tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id) \
+             VALUES ($1, $2, now(), 'c-1', 'p-1', 'agent', 'platform_mcp', 'server_status', 'read', 'v1', '{}', \
+             'ok', 1, 's-1')",
             "INSERT INTO audit_denial_counts (org_id, workspace_id, key_hash, minute, key_level, name) \
              VALUES ($1, $2, sha256('n'::bytea), date_trunc('minute', now()), 'workspace_name', 'ws')",
             "INSERT INTO retention_settings (org_id, workspace_id, class, days, set_by) \
@@ -545,7 +549,10 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
-    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
+    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1; \
+    INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
+    SELECT {org}, {ws}, id, repeat('s', 22), decode(repeat('00', 32), 'hex'), {p} FROM compute_members \
+    WHERE org_id = {org} AND workspace_id = {ws}";
 
 /// One row of every workspace table of the jobs module: a job with a version and a trigger, and
 /// a run with an attempt, a task value and an event, owned by `{p}`.
@@ -705,6 +712,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
+    ("session_grants", "org_id", "acting_app = 'x'"),
     ("compute_intervals", "org_id", "billable = false"),
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
@@ -829,6 +837,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),
+    ("agent_activity", "org_id", "tool = 'renamed'"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),

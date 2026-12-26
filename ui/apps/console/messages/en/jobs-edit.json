@@ -1,7 +1,6 @@
 {
   "colName": "Name",
   "crumb": "Jobs",
-  "editJob": "Edit",
   "kindPython": "Python",
   "kindCondition": "Condition",
   "kindSql": "SQL",
@@ -75,6 +74,14 @@
   "formRemoveParameter": "Remove parameter {n}",
   "formAddParameter": "Add a parameter",
   "formRunAs": "Runs execute as you, the job's creator.",
+  "editRunAs": "Runs execute as {who}.",
+  "summary": "Summary",
+  "summaryTasks": "Tasks",
+  "summaryManual": "By hand only",
+  "summaryUnnamed": "No name yet",
+  "summarySchedule": "{when} ({zone})",
+  "summaryDay": "day {day}",
+  "summaryMinute": "minute {minute}",
   "formSaving": "Saving…",
   "formSave": "Save a new version",
   "formCreate": "Create job",
@@ -111,6 +118,7 @@
   "computeAuto": "Automatic",
   "computeShared": "Computes of this workspace",
   "computeSizes": "Made for each run",
+  "computePerRun": "{size}, made for each run",
   "computeUnread": "Some computes could not be read.",
   "previewNext": "Next run: {time}"
 }
