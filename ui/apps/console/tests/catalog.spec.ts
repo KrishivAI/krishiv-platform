@@ -973,6 +973,16 @@ test.describe("Catalog explorer and object pages", () => {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": refusal(404, "not_found"),
     });
     await expect(page.getByText("Not found, or not visible to you")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to Catalog" })).toHaveAttribute("href", "/w/acme/catalog");
+  });
+
+  test("a table that could not be read is not called missing", async ({ page }) => {
+    await open(page, "/w/acme/catalog/main/sales/orders");
+    await page.route(/\/api\/v1\/w\/[^/]+\/lookup/, (route) => route.abort());
+    await page.reload();
+    const state = page.getByRole("alert").filter({ hasText: "Check your connection" });
+    await expect(state.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.getByText("Not found, or not visible to you")).toHaveCount(0);
   });
 
   const lookupOf = (id: string, kind: string, full_name: string) => ({

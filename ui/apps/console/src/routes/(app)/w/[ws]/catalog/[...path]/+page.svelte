@@ -17,8 +17,6 @@
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
-  import Empty from "#lib/states/Empty.svelte";
-  import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -99,6 +97,7 @@
   const objectView = () => import("#lib/catalog/ObjectView.svelte");
   const certifyForm = () => import("#lib/catalog/CertifyForm.svelte");
   const certifiedBadge = () => import("#lib/catalog/CertifiedBadge.svelte");
+  const readError = () => import("#lib/catalog/ReadError.svelte");
   const shareActions = () => import("#lib/share/ShareActions.svelte");
 </script>
 
@@ -230,12 +229,14 @@
         {/each}
       </p>
     {/if}
-    {#if name === undefined}
-      <Empty title={m.objectNotFound()} body="" icon="db" />
-    {:else if lookup.isPending}
+    {#if name !== undefined && lookup.isPending}
       <Loading />
     {:else if lookup.isError || !found}
-      <ErrorState read error={lookup.error} title={m.objectNotFound()} onRetry={() => lookup.refetch()} />
+      <Lazy load={readError} loading={Loading}>
+        {#snippet children(ReadError)}
+          <ReadError {ws} error={lookup.error} onRetry={() => lookup.refetch()} />
+        {/snippet}
+      </Lazy>
     {:else if found.kind === "catalog" || found.kind === "schema"}
       {@const kind = found.kind}
       <Lazy load={folderView} loading={Loading}>

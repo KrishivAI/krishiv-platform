@@ -13,6 +13,7 @@
 <script lang="ts">
   import "#lib/notebooks/notebook.css";
   import { onDestroy, tick, untrack } from "svelte";
+  import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
@@ -799,7 +800,9 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" />
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" heading={1}>
+      {#snippet actions()}<a class="k-btn" href={resolve("/")}>{frame.home()}</a>{/snippet}
+    </Empty>
   {:else if openError !== undefined}
     <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read title={m.openFailed()} error={openError} onRetry={() => void open()} />
