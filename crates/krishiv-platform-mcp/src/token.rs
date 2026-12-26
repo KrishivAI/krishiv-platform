@@ -86,6 +86,8 @@ pub struct VerifiedToken {
     pub audience: String,
     /// The workspace's `mcp_data_tools`, read with the token.
     pub data_tools: DataTools,
+    /// The tool calls a minute the principal may make in this workspace, on each replica.
+    pub calls_per_minute: u64,
 }
 
 impl std::fmt::Debug for VerifiedToken {

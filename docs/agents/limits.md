@@ -4,8 +4,9 @@ description: "Limits on agents in the Krishiv Platform: queries, memory, scans, 
 
 # Limits
 
-> **Draft.** Three limits hold in this release: the caps of one `run_query` ([Tools](tools.md)), the open MCP sessions
-> of one replica, and how many `run_query` calls one person has running at once in a workspace, which is 4.
+> **Draft.** Four limits hold in this release: the caps of one `run_query` ([Tools](tools.md)), the open MCP sessions
+> of one replica, how many `run_query` calls one person has running at once in a workspace, which is 4, and tool
+> calls per minute (`tool_calls_per_minute` for an agent, `person_tool_calls_per_minute` for a person).
 > An admin can set the other numbers on this page through the API, and they are kept, but nothing holds an agent to
 > them yet. Parts marked *(design)* are not served yet.
 
@@ -35,7 +36,9 @@ Limits on queries and memory hold on each compute, not across them. Until the en
 an agent's queries run in a group of their own at normal priority.
 
 Tool calls per minute are counted on each MCP replica, so a principal whose calls reach several replicas can make up
-to that many times the limit.
+to that many times the limit. Every tool call counts, over any 60 seconds, for one principal in one workspace; a call
+refused for this limit does not count, and a restart of the replica starts the count again. A changed number holds
+from the next call.
 
 Every number has a largest value: 2,147,483,647 for a count, 9,007,199,254,740,991 for rows and bytes, and
 31,536,000 (a year) for seconds. A larger one is refused.
@@ -46,7 +49,9 @@ An agent removed from a workspace keeps nothing: admitted again, it starts with 
 
 The tool call is refused with `KRISHIV_AGENT_LIMIT_EXCEEDED`, and nothing ran. The error names the limit and its value;
 for the fifth `run_query` at once that is `calls_at_once` and 4, and the client calls again when one of the four has
-answered. *(design)* It also says when the limit resets and who can raise it. A principal's seventeenth session on one
+answered. A call over the calls per minute is `tool_calls_per_minute`, with its value and `retry_after_seconds`, the
+time until a call is free again; a workspace admin can raise the number, and the refusal is in the agent's activity.
+*(design)* For the other limits it also says when the limit resets and who can raise it. A principal's seventeenth session on one
 replica is not refused: it ends that principal's session used longest ago. A replica that holds as many sessions as it
 may answers `initialize` with `503`, and the client tries again.
 

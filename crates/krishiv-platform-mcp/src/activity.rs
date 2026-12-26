@@ -276,6 +276,7 @@ mod tests {
                 jti: "j".to_owned(),
                 audience: "a".to_owned(),
                 data_tools: crate::token::DataTools::On,
+                calls_per_minute: 60,
             },
             session: "session-id".to_owned(),
             tool: "run_query".to_owned(),

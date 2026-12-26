@@ -28,10 +28,11 @@ use crate::activity::{self, Call};
 use crate::config::McpConfig;
 use crate::errors::{
     invalid_argument, is_token_not_live, new_support_id, records_backlog, secret_in_argument,
-    tool_disabled, tool_error_as,
+    too_many_calls, tool_disabled, tool_error_as,
 };
 use crate::proposals;
 use crate::protocol::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR};
+use crate::rate::{CallRate, Caller};
 use crate::reads::{READ_TOOLS, Read, ReadRequest};
 use crate::redact;
 use crate::secret::find_secret_argument;
@@ -79,6 +80,8 @@ struct Inner<V, S> {
     next_seq: AtomicU64,
     /// Where each tool call is recorded.
     activity: Option<Arc<Spool>>,
+    /// The tool calls of the last minute.
+    rate: CallRate,
 }
 
 /// The MCP role's HTTP service.
@@ -115,6 +118,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                 sessions: Mutex::new(HashMap::new()),
                 next_seq: AtomicU64::new(0),
                 activity: None,
+                rate: CallRate::default(),
             }),
         }
     }
@@ -498,9 +502,22 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         }
         // Platform policy before anything runs: a secret in any argument is refused and never logged.
         let secret = find_secret_argument(&args);
+        // Every call that gets here counts, whatever it then answers; one refused for the count does not.
+        let caller = Caller {
+            org_id: token.org_id.clone(),
+            workspace_id: token.workspace_id.clone(),
+            principal_id: token.principal.id.clone(),
+        };
+        let over = self
+            .inner
+            .rate
+            .take(caller, token.calls_per_minute, started)
+            .err();
         let result: Result<Value, ApiError> = if let Some((argument, kind)) = &secret {
             let form = self.inner.config.connection_form_url.as_deref();
             Err(secret_in_argument(argument, *kind, form))
+        } else if let Some(wait) = over {
+            Err(too_many_calls(token.calls_per_minute, wait))
         } else if !names.contains(&name) {
             // Served here but not under this workspace's setting: say so, run nothing, and record the refusal.
             Err(tool_disabled(name, token.data_tools.as_str()))
@@ -957,6 +974,7 @@ mod tests {
             jti: "j".into(),
             audience: "krishiv:ws:w:mcp".into(),
             data_tools: DataTools::On,
+            calls_per_minute: 60,
         };
         let live = service.open_session(&token).ok_or("no session")?;
         let idle = service.open_session(&token).ok_or("no session")?;

@@ -49,6 +49,7 @@ fn token(person: &str, workspace: &str, audience: String) -> VerifiedToken {
         jti: format!("jti-{person}"),
         audience,
         data_tools: DataTools::On,
+        calls_per_minute: 60,
     }
 }
 
@@ -58,6 +59,10 @@ impl TokenVerifier for FakeVerifier {
             "alice" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_1"))),
             "agent" => Ok(token("agt_1", "ws_1", mcp_audience("ws_1"))),
             "bob" => Ok(token("usr_bob", "ws_1", mcp_audience("ws_1"))),
+            "two-a-minute" => Ok(VerifiedToken {
+                calls_per_minute: 2,
+                ..token("agt_1", "ws_1", mcp_audience("ws_1"))
+            }),
             "other-ws" => Ok(token("usr_alice", "ws_2", mcp_audience("ws_2"))),
             "ws-aud" => Ok(token("usr_alice", "ws_1", "krishiv:ws:ws_1".into())),
             "wrong-aud" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_2"))),
@@ -741,6 +746,40 @@ async fn a_secret_in_an_argument_is_refused_unechoed_and_never_run() {
     )
     .await;
     assert!(tool_text(&answer.body).contains("KRISHIV_MCP_SECRET_IN_ARGUMENT"));
+}
+
+#[tokio::test]
+async fn a_call_over_the_minute_s_limit_is_refused_and_never_run() {
+    let h = harness(true);
+    let session = open(&h.app, "two-a-minute", "/w/default/mcp").await;
+    let mut answers = Vec::new();
+    for name in ["search_terms", "run_query", "run_query"] {
+        let arguments = if name == "run_query" {
+            json!({"sql": "SELECT 1"})
+        } else {
+            json!({"query": "orders"})
+        };
+        let answer = send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("two-a-minute"),
+            Some(&session),
+            call(name, arguments),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        answers.push(answer);
+    }
+    let over = &answers[2].body;
+    assert_eq!(over["result"]["isError"], true, "{over}");
+    assert!(
+        tool_text(over).contains("KRISHIV_AGENT_LIMIT_EXCEEDED"),
+        "{over}"
+    );
+    assert!(tool_text(over).contains("Call again in"), "{over}");
+    assert_eq!(h.route.reads.lock().map(|r| r.len()).unwrap_or_default(), 1);
+    assert_eq!(h.route.seen.lock().map(|r| r.len()).unwrap_or_default(), 1);
 }
 
 #[tokio::test]
