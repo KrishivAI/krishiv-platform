@@ -32,8 +32,8 @@ for each agent on its own, not for all agents together.
 
 `scan_budget_bytes` and `scan_budget_period` are set together or not at all.
 
-People who use the platform MCP have limits too: `person_tool_calls_per_minute` and `person_max_calls_at_once`, set
-per workspace. They are kept, but not applied yet.
+People who use the platform MCP have limits too, set per workspace: `person_tool_calls_per_minute` (120 until an admin
+sets another), which is applied, and `person_max_calls_at_once`, which is kept but not applied yet.
 
 Limits on queries and memory hold on each compute, not across them. Until the engine runs agents below people,
 an agent's queries run in a group of their own at normal priority.
@@ -55,9 +55,8 @@ for the fifth `run_query` at once that is `calls_at_once` and 4, and the client 
 answered. A call over the calls per minute is `tool_calls_per_minute`, with its value and `retry_after_seconds`, the
 time until a call is free again; a workspace admin can raise the number, and the refusal is in the agent's activity.
 *(design)* For the other limits it also says when the limit resets and who can raise it. A principal's seventeenth
-session in a workspace on one replica is not refused: it ends that principal's session used longest ago. A replica that
-holds as many sessions as it
-may answers `initialize` with `503`, and the client tries again.
+session in a workspace on one replica is not refused: it ends that principal's session used longest ago. A replica
+that holds as many sessions as it may answers `initialize` with `503`, and the client tries again.
 
 ## Routes
 
