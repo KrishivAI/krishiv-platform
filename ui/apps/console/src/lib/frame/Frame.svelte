@@ -25,7 +25,6 @@
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
-  import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -54,6 +53,8 @@
   // A server that does not serve the report (404) names no capabilities: the whole menu shows, each page answering
   // for itself.
   const capsUnknown = $derived(isNotServed(caps.error));
+
+  const computePicker = () => import("#lib/computes/ComputePicker.svelte");
 
   let navOpen = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
@@ -245,7 +246,10 @@
       </button>
     {/if}
     <span class="spacer"></span>
-    {#if ws !== undefined}<ComputePicker {ws} />{/if}
+    {#if ws !== undefined}
+      <!-- Loaded after the page, like the computes it lists. Without it the page still works: no word on a failure. -->
+      {#await loadPart(computePicker) then { default: ComputePicker }}<ComputePicker {ws} />{:catch}{/await}
+    {/if}
     {#if kinds.length}
       <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" ready={readyNew} bind:this={newMenu}>
         {#snippet button()}<Icon name="plus" /><span class="t">{m.newMenu()}</span>{/snippet}

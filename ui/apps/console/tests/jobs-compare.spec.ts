@@ -41,7 +41,11 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(tasks.getByRole("row").filter({ hasText: "aggregate" })).toContainText("Did not run");
   await expect(tasks).not.toContainText("prepare");
   await expect(page.getByText("2 of 3 tasks differ.")).toBeVisible();
-  await page.getByLabel("Only tasks that differ").uncheck();
+  // What differs comes first; what is the same shows when asked.
+  await expect(runs.getByRole("row").nth(1)).toContainText("Outcome");
+  await expect(runs.getByRole("row").filter({ hasText: "Queued" })).toHaveCount(0);
+  await page.getByLabel("Only what differs").uncheck();
+  await expect(runs.getByRole("row").last()).toContainText("Queued");
   await expect(tasks.getByRole("row").filter({ hasText: "prepare" })).not.toContainText("Changed");
 
   const diff = page.getByRole("region", { name: "Change of Task extract: statements" });
