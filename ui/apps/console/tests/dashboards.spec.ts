@@ -25,6 +25,8 @@ test("the menu opens the list, and the list a dashboard", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();
   const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
   await expect(rows).toHaveText([/^Sales\s*Meera Shah/, /^Nightly load\s*You/]);
+  await page.getByLabel("About dashboards").click();
+  await expect(page.getByText("are read with your rights")).toBeVisible();
   await rows.getByRole("link", { name: "Sales" }).click();
   await expect(page).toHaveURL(SALES_PAGE);
   await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
@@ -37,13 +39,10 @@ test("the list keeps only the caller's own, and says when there are none", async
   });
   await expect(page.getByText("No dashboards yet")).toBeVisible();
   await page.goto("/w/acme/dashboards?owner=me");
-  await expect(page.getByText("None of them is yours")).toBeVisible();
+  await expect(page.getByText("No match")).toBeVisible();
   const last = stubs.sent.filter((s) => s.path === `${WS}/dashboards`).at(-1);
   expect(new URL(last?.request.url() ?? "").searchParams.get("created_by")).toBe("me");
-  await page
-    .getByRole("button", { name: "Show all" })
-    .or(page.getByRole("link", { name: "Show all" }))
-    .click();
+  await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page).toHaveURL("/w/acme/dashboards");
 });
 
@@ -63,7 +62,7 @@ test("a longer list goes on from its token", async ({ page }) => {
     ...salesPage(),
     [`GET ${WS}/dashboards`]: { json: { items: [DASHBOARDS.items[0]], next_page_token: "t2" } },
   });
-  await expect(page.getByText("1 dashboards shown")).toBeVisible();
+  await expect(page.getByText("1 row shown")).toBeVisible();
   await page.route(`**${WS}/dashboards?*page_token=t2*`, (route) => route.fulfill({ json: { items: [MINE] } }));
   await page.getByRole("button", { name: "Show more" }).click();
   await expect(page.getByRole("link", { name: "Nightly load" })).toBeVisible();
@@ -157,7 +156,7 @@ test("no such dashboard", async ({ page }) => {
       json: { error: { code: "not_found", message: "no", support_id: "s" } },
     },
   });
-  await expect(page.getByText("No such dashboard")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "No such dashboard" })).toBeVisible();
   await page.getByRole("link", { name: "All dashboards" }).click();
   await expect(page).toHaveURL("/w/acme/dashboards");
 });

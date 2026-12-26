@@ -28,7 +28,6 @@ const listCalls = (stubs: Awaited<ReturnType<typeof stubApi>>) =>
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queries");
-  await expect(page.getByText("Your queries in acme, across all computes.")).toBeVisible();
   // No Monitor: no Person filter, and every read asks for the caller's own id.
   await expect(page.getByLabel("Person")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("1");
@@ -44,7 +43,7 @@ test("my queries first: the live block on top, a failure names its error class",
   await expect(failed).toContainText("TABLE_OR_VIEW_NOT_FOUND");
   // Priya's queries are not mine.
   await expect(grid).not.toContainText("DIVIDE_BY_ZERO");
-  await expect(page.getByText("4 in the last 24 hours")).toBeVisible();
+  await expect(grid.getByRole("row")).toHaveCount(5);
   await expect(page.getByText(/^Times in UTC[+-]\d\d:\d\d$/)).toBeVisible();
 
   // The live block asks for each live state (without one the server adds ended rows of all time); the ended list
@@ -247,7 +246,7 @@ test("a query that ends on its own leaves the live block and enters the finished
 
 test("ended queries stay reachable behind pages of live ones", async ({ page }) => {
   // 260 live queries submitted in the window come first in a list without a status: five pages of 50 hold no ended
-  // row, so the first read passes over four of them and the empty list still offers "Show more".
+  // row, so the first read passes over four of them and the page reads on by itself.
   const busy = Array.from({ length: 260 }, (_, i) =>
     queryRow({
       query_id: `q_busy${i}`,
@@ -269,17 +268,10 @@ test("ended queries stay reachable behind pages of live ones", async ({ page }) 
   // The live block's running read holds its page of 200.
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("201");
   const ended = () => reads.filter((p) => p.get("page_size") === "50");
-  await expect.poll(() => ended().length).toBe(5);
-  expect(ended().map((p) => p.get("page_token"))).toEqual([null, "o50", "o100", "o150", "o200"]);
-  await expect(page.getByRole("heading", { name: "No queries yet" })).toBeVisible();
-  await page.getByRole("button", { name: "Show more" }).click();
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
   await expect(grid.getByRole("row").filter({ hasText: "device_stats" })).toBeVisible();
-  expect(
-    ended()
-      .map((p) => p.get("page_token"))
-      .at(-1),
-  ).toBe("o250");
+  expect(ended().map((p) => p.get("page_token"))).toEqual([null, "o50", "o100", "o150", "o200", "o250"]);
+  await expect(page.getByRole("heading", { name: "No queries yet" })).toHaveCount(0);
 });
 
 test("a failed read of who I am is a failed page with a retry", async ({ page }) => {
@@ -308,7 +300,6 @@ test("the Source filter finds what the agent ran", async ({ page }) => {
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
   await expect(grid.getByRole("row")).toHaveCount(2);
   await expect(grid).toContainText("Agent MCP");
-  await expect(page.getByText("1 in the last hour")).toBeVisible();
   expect(listCalls(stubs).some((p) => p.get("source") === "agent")).toBe(true);
 });
 
@@ -340,7 +331,7 @@ test("everyone in an address without Monitor reads as me", async ({ page }) => {
 
 test("no match offers to clear the filters", async ({ page }) => {
   await open(page, "/w/acme/queries?status=finished&source=notebook");
-  await expect(page.getByRole("heading", { name: "No queries match" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No match" })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries$/);
   await expect(
@@ -393,7 +384,7 @@ test.describe("the Query page", () => {
 
   test("an id the person may not see is one not-found page", async ({ page }) => {
     await open(page, "/w/acme/queries/q_nope");
-    await expect(page.getByRole("heading", { name: "No such query" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "No such query" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to Queries" })).toHaveAttribute("href", "/w/acme/queries");
   });
 });
