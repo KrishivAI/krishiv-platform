@@ -29473,7 +29473,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python"],
+            "enum": ["sql", "python", "condition"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -29486,6 +29486,17 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "expression": {
+            "type": ["string", "null"],
+            "description": "A condition task's expression."
+          },
+          "when": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "description": "The branch this task is on: condition tasks of `after`, each with the value it must have had."
           },
           "after": {
             "type": "array",

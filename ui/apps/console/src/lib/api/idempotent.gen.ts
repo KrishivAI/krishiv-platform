@@ -72,6 +72,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
   "POST /api/v1/w/{ws}/external-locations",
   "POST /api/v1/w/{ws}/grants",
+  "POST /api/v1/w/{ws}/job-definitions/check",
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:backfill",
   "POST /api/v1/w/{ws}/jobs/{job}:pause",

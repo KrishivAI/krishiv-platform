@@ -57,14 +57,25 @@
             <td class="lead">
               <span class="jb-name">{t.key}</span>
               {#if t.kind === "python" && t.file}<span class="jb-quiet">{t.file}</span>{/if}
+              {#if t.kind === "condition" && t.expression}<span class="jb-quiet mono">{t.expression}</span>{/if}
               {#if t.kind === "sql"}
                 <span class="jb-quiet">{m.statementsLine({ count: t.statements?.length ?? 0 })}</span>
               {/if}
             </td>
             <td class="state">
-              {t.kind === "sql" ? m.kindSql() : t.kind === "python" ? m.kindPython() : t.kind}
+              {t.kind === "sql"
+                ? m.kindSql()
+                : t.kind === "python"
+                  ? m.kindPython()
+                  : t.kind === "condition"
+                    ? m.kindCondition()
+                    : t.kind}
             </td>
-            <td data-label={m.colAfter()}>{t.after?.length ? t.after.join(", ") : m.noValue()}</td>
+            <td data-label={m.colAfter()}>
+              {t.after?.length
+                ? t.after.map((up) => (t.when?.[up] === undefined ? up : `${up} = ${t.when[up]}`)).join(", ")
+                : m.noValue()}
+            </td>
             <td data-label={m.colRetries()}>{t.retries ?? 0}</td>
             <td data-label={m.colTimeout()}>
               {t.timeout_seconds ? durationText(t.timeout_seconds * 1000, loc) : m.noValue()}

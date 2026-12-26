@@ -218,7 +218,8 @@
                 </div>
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
-                  <!-- The server does not run Python tasks yet: only a task saved as one (it has a file) shows the type. -->
+                  <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
+                       only a task saved as one of these (it has a file or an expression) shows the type. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -226,8 +227,10 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || task.file !== "") as k (k)}
-                      <option value={k}>{k === "sql" ? em.kindSql() : em.kindPython()}</option>
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "")) as k (k)}
+                      <option value={k}>
+                        {k === "sql" ? em.kindSql() : k === "python" ? em.kindPython() : em.kindCondition()}
+                      </option>
                     {/each}
                   </select>
                   {#if invalid(`${at}/kind`)}
@@ -266,6 +269,22 @@
                   {#if invalid(sp)}
                     <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
                   {/if}
+                </div>
+              {:else if task.kind === "condition"}
+                {@const ep = `${at}/expression`}
+                <div class="k-field" class:k-field--error={invalid(ep)}>
+                  <label for="{id}-t{i}-expression">{em.formExpression()}</label>
+                  <input
+                    id="{id}-t{i}-expression"
+                    class="k-input mono"
+                    bind:value={task.expression}
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-invalid={invalid(ep)}
+                    aria-describedby={described(`t${i}-expression`, ep, true)}
+                  />
+                  <p class="help" id="{id}-t{i}-expression-h">{em.formExpressionHelp()}</p>
+                  {#if invalid(ep)}<p class="k-field-msg" id="{id}-t{i}-expression-e">{problems[ep]}</p>{/if}
                 </div>
               {:else}
                 {@const fp = `${at}/file`}
