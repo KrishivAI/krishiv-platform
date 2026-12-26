@@ -1,15 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Query, `/w/{ws}/queries/{id}` ( section 2.7, wireframe query.html; GetQuery shape,d-ui
-     section 5.1): the outcome and the numbers that matter, one sentence naming the hottest operator with the advisor's
-     suggestion, then tabs Profile (the plan with each operator's share of CPU time: gold and a percentage), Plan and
-     Text; the side says where it ran. A gone compute shows the stored record; a record without a profile says so; a
-     failed query shows its error, with "Why can't I?" for an access denial. -->
+<!-- Query, `/w/{ws}/queries/{id}`: the outcome beside the title, the error of a failed query, the SQL, then what it took
+     in one row and the rest under Details. The box at the side links the compute and the job run it belongs to. The
+     profile and the plan are shown only when the record holds them. "Open in the SQL editor" opens the text and never
+     runs it: the record's values are masked. -->
 <script lang="ts">
   import "#lib/queries/queries.css";
+  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createQuery } from "@tanstack/svelte-query";
+  import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/model.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -17,17 +17,23 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { LIVE_POLL_MS, sourceText, startedText, stateView, type QueryState } from "#lib/queries/model.ts";
   import { heat, hottest, profileRows, shareText, titleOf } from "#lib/queries/profile.ts";
+  import { openAgain } from "#lib/queries/queries.ts";
   import { detailOf, ranOn, readRecord, type QueryRecord } from "#lib/queries/record.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
   import { keys } from "#lib/query.ts";
   import { ownPath } from "#lib/nav.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
+  import CopyLink from "#lib/share/CopyLink.svelte";
   import { planLines } from "#lib/sql/model.ts";
+  import { encodePath } from "#lib/sql/saved.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.id ?? "");
@@ -56,7 +62,6 @@
 
   const loc = $derived(locale());
   const nf = $derived(new Intl.NumberFormat(loc));
-  const cf = $derived(new Intl.NumberFormat(loc, { maximumSignificantDigits: 2 }));
   const dash = m.noValue();
   const dur = (ms: number | null | undefined) => (ms == null ? dash : durationText(ms, loc));
   const bytes = (n: number | null | undefined) => (n == null ? dash : dataBytes(n, loc));
@@ -68,178 +73,139 @@
   // The source link is the server's console path; only a path of this origin becomes a link.
   const sourceHref = $derived(q?.source_link ? ownPath(q.source_link, page.url.origin) : undefined);
 
-  const TABS = ["profile", "plan", "text"] as const;
-  type Tab = (typeof TABS)[number];
-  let tab = $state<Tab>("profile");
-  const tabEls: Partial<Record<Tab, HTMLButtonElement>> = {};
-  const tabName = (t: Tab) => (t === "profile" ? m.tabProfile() : t === "plan" ? m.tabPlan() : m.tabText());
+  // A queued or running query has no numbers yet: a fact without a value is left out.
+  const facts = $derived(
+    q
+      ? [
+          ...(q.wall_ms == null ? [] : [{ label: m.colDuration(), value: dur(q.wall_ms) }]),
+          ...(q.bytes_read == null ? [] : [{ label: m.statRead(), value: bytes(q.bytes_read), help: m.helpRead() }]),
+          ...(q.rows == null ? [] : [{ label: m.statRows(), value: num(q.rows), help: m.helpRows() }]),
+          ...(q.started_at ? [{ label: m.colStarted(), value: startedText(q.started_at, Date.now(), loc) }] : []),
+          ...(q.person ? [{ label: m.filterPerson(), value: q.person }] : []),
+        ]
+      : [],
+  );
+  const details = $derived(
+    q
+      ? [
+          { label: m.statWaited(), value: q.queued_ms },
+          { label: m.statCpu(), value: q.cpu_ms },
+        ].flatMap((d) => (d.value == null ? [] : [{ label: d.label, value: dur(d.value) }]))
+      : [],
+  );
+  const memory = $derived(
+    q
+      ? [
+          { label: m.statMemory(), value: q.peak_memory_bytes },
+          { label: m.statSpill(), value: q.spill_bytes },
+        ].flatMap((d) => (d.value == null ? [] : [{ label: d.label, value: bytes(d.value) }]))
+      : [],
+  );
 
-  function onTabKey(e: KeyboardEvent) {
-    const i = TABS.indexOf(tab);
-    const next =
-      e.key === "ArrowRight"
-        ? TABS[(i + 1) % TABS.length]
-        : e.key === "ArrowLeft"
-          ? TABS[(i + TABS.length - 1) % TABS.length]
-          : e.key === "Home"
-            ? TABS[0]
-            : e.key === "End"
-              ? TABS[TABS.length - 1]
-              : undefined;
-    if (!next) return;
-    e.preventDefault();
-    tab = next;
-    tabEls[next]?.focus();
-  }
+  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const again = createMutation(() => ({
+    mutationFn: () => openAgain(ws, { id }),
+    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
+  }));
 </script>
 
 <svelte:head>
   <title>{q ? titleOf(q) : m.detailTitle({ id })} · {ws} · {frame.productName()}</title>
 </svelte:head>
-<div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.detailCrumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{id}</span>
-  </nav>
 
-  {#if record.isPending}
-    <Loading lines={6} />
-  {:else if offer}
-    <Refused {ws} {offer} />
-  {:else if notFound}
+{#snippet state()}
+  {#if q}
+    {@const view = stateView(q.state as QueryState)}
+    <span class={badgeClass(view.tone)}>{view.word}</span>
+  {/if}
+{/snippet}
+{#snippet actions()}
+  <CopyLink />
+  {#if q?.text}
+    <button type="button" class="k-btn k-btn--primary" disabled={again.isPending} onclick={() => again.mutate()}>
+      {m.openInEditor()}
+    </button>
+  {/if}
+{/snippet}
+
+<div class="k-page">
+  {#if notFound && !offer}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" heading={1}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.backToList()}</a>
       {/snippet}
     </Empty>
-  {:else if record.isError}
-    <h1 class="sr-only">{m.title()}</h1>
-    <ErrorState read error={record.error} onRetry={() => record.refetch()} />
-  {:else if q}
-    {@const view = stateView(q.state as QueryState)}
-    <div class="k-page-head">
-      <div>
-        <h1>{titleOf(q)}</h1>
-        <p class="sub qy-head-line">
-          <span class={badgeClass(view.tone)}>{view.word}</span>
-          {#if q.person}<span>{q.person}</span>{/if}
-          {#if q.source}
-            {#if sourceHref}
-              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a checked path of this origin (ownPath) -->
-              <a href={sourceHref}>{sourceText(q.source, q.source_name)}</a>
-            {:else}
-              <span>{sourceText(q.source, q.source_name)}</span>
+  {:else if offer}
+    <Refused {ws} {offer} />
+  {:else}
+    <PageHead
+      title={q ? titleOf(q) : m.detailTitle({ id })}
+      back={{ href: resolve("/(app)/w/[ws]/queries", { ws }), label: m.detailCrumb() }}
+      badge={q ? state : undefined}
+      actions={q ? actions : undefined}
+    />
+    {#if record.isPending}
+      <Loading lines={6} />
+    {:else if !q}
+      <ErrorState read error={record.error} onRetry={() => record.refetch()} />
+    {:else}
+      <p class="qy-quiet qy-reader">{m.shareReader()}</p>
+      {#if again.isError}
+        <ErrorState title={m.runAgainFailed({ reason: reason(again.error) })} error={again.error} />
+      {/if}
+      {#if q.compute_present === false && q.compute}
+        <p class="k-note qy-note" role="note">{m.computeGone({ compute: q.compute })}</p>
+      {/if}
+
+      {#if q.error}
+        <section class="qy-error-panel" aria-labelledby="qy-error-title">
+          <h2 id="qy-error-title">{m.errorTitle()}</h2>
+          {#if q.error.message}<p>{q.error.message}</p>{/if}
+          <dl class="qy-dl">
+            <dt>{m.errorClass()}</dt>
+            <dd><code>{q.error.error_class}</code></dd>
+            {#if q.error.sqlstate}
+              <dt>{m.errorState()}</dt>
+              <dd><code>{q.error.sqlstate}</code></dd>
             {/if}
+            {#if q.error.position}
+              <dt>{m.errorWhere()}</dt>
+              <dd>
+                {q.error.position.column == null
+                  ? m.errorLine({ line: q.error.position.line })
+                  : m.errorLineColumn({ line: q.error.position.line, column: q.error.position.column })}
+              </dd>
+            {/if}
+            {#if q.error.support_id}
+              <dt>{m.errorSupport()}</dt>
+              <dd><code>{q.error.support_id}</code></dd>
+            {/if}
+          </dl>
+          {#if q.error.access_denied}
+            <details class="qy-why">
+              <summary>{m.whyCant()}</summary>
+              <p>{m.whyCantBody()}</p>
+            </details>
           {/if}
-          {#if q.started_at ?? q.submitted_at}
-            <span>{startedText(q.started_at ?? q.submitted_at ?? "", Date.now(), loc)}</span>
-          {/if}
-        </p>
-      </div>
-    </div>
+        </section>
+      {/if}
 
-    {#if q.compute_present === false && q.compute}
-      <p class="k-note qy-note" role="note">{m.computeGone({ compute: q.compute })}</p>
-    {/if}
+      {#if q.text}
+        <!-- A long query scrolls in its box, so what it took stays in sight. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <pre class="k-panel qy-sql" tabindex="0" role="region" aria-label={m.sqlLabel()}>{q.text}</pre>
+      {/if}
+      {#if facts.length > 0}<Facts items={facts} />{/if}
 
-    {#if q.error}
-      <section class="qy-error-panel" aria-labelledby="qy-error-title">
-        <h2 id="qy-error-title">{m.errorTitle()}</h2>
-        {#if q.error.message}<p>{q.error.message}</p>{/if}
-        <dl class="qy-dl">
-          <dt>{m.errorClass()}</dt>
-          <dd><code>{q.error.error_class}</code></dd>
-          {#if q.error.sqlstate}
-            <dt>{m.errorState()}</dt>
-            <dd><code>{q.error.sqlstate}</code></dd>
-          {/if}
-          {#if q.error.position}
-            <dt>{m.errorWhere()}</dt>
-            <dd>
-              {q.error.position.column == null
-                ? m.errorLine({ line: q.error.position.line })
-                : m.errorLineColumn({ line: q.error.position.line, column: q.error.position.column })}
-            </dd>
-          {/if}
-          {#if q.error.support_id}
-            <dt>{m.errorSupport()}</dt>
-            <dd><code>{q.error.support_id}</code></dd>
-          {/if}
-        </dl>
-        {#if q.error.access_denied}
-          <details class="qy-why">
-            <summary>{m.whyCant()}</summary>
-            <p>{m.whyCantBody()}</p>
-          </details>
-        {/if}
-      </section>
-    {/if}
-
-    <div class="qy-body">
-      <div class="qy-main">
-        <dl class="qy-stats" aria-label={m.statsLabel()}>
-          <div>
-            <dt>{m.statWall()}</dt>
-            <dd>{dur(q.wall_ms)}</dd>
-          </div>
-          <div>
-            <dt>{m.statCpu()}</dt>
-            <dd>{dur(q.cpu_ms)}</dd>
-          </div>
-          <div>
-            <dt>{m.statRead()}</dt>
-            <dd>{bytes(q.bytes_read)}</dd>
-          </div>
-          <div>
-            <dt>{m.statRows()}</dt>
-            <dd>{num(q.rows)}</dd>
-          </div>
-          <div>
-            <dt>{m.statMemory()}</dt>
-            <dd>{bytes(q.peak_memory_bytes)}</dd>
-          </div>
-          <div>
-            <dt>{m.statSpill()}</dt>
-            <dd>{bytes(q.spill_bytes)}</dd>
-          </div>
-          <div>
-            <dt>{m.statCost()}</dt>
-            <dd>{q.cost_credits == null ? dash : m.credits({ amount: cf.format(q.cost_credits) })}</dd>
-          </div>
-        </dl>
-
-        {#if hot}
-          <div class="qy-hot">
-            <p class="qy-hot-line">{m.hotLine({ share: shareText(hot.share, loc), operator: hot.name })}</p>
-            {#if q.advice}<p>{q.advice}</p>{/if}
-          </div>
-        {/if}
-
-        <div class="k-tabs" role="tablist" aria-label={m.tabsLabel()} tabindex="-1" onkeydown={onTabKey}>
-          {#each TABS as t (t)}
-            <button
-              bind:this={tabEls[t]}
-              id="qy-tab-{t}"
-              role="tab"
-              class="k-tab"
-              aria-selected={tab === t}
-              aria-controls="qy-panel-{t}"
-              tabindex={tab === t ? 0 : -1}
-              onclick={() => (tab = t)}
-            >
-              {tabName(t)}
-            </button>
-          {/each}
-        </div>
-
-        <div id="qy-panel-{tab}" role="tabpanel" aria-labelledby="qy-tab-{tab}" class="qy-panel">
-          {#if tab === "profile"}
-            {#if q.profile == null}
-              <p class="qy-quiet">{live(q.state) ? m.profilePending() : m.profileNone()}</p>
-            {:else if q.profile.length === 0}
-              <p class="qy-quiet">{m.profileEmpty()}</p>
-            {:else}
+      <div class="qy-body">
+        <div class="qy-main">
+          {#if hot && rows.length > 0}
+            <section aria-labelledby="qy-profile-title">
+              <h2 id="qy-profile-title">{m.tabProfile()}</h2>
+              <div class="qy-hot">
+                <p class="qy-hot-line">{m.hotLine({ share: shareText(hot.share, loc), operator: hot.name })}</p>
+                {#if q.advice}<p>{q.advice}</p>{/if}
+              </div>
               <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
               <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tabProfile()}>
                 <table class="k-grid qy-profile">
@@ -278,46 +244,71 @@
                 </table>
                 <div class="k-grid-foot"><span>{m.profileFoot()}</span></div>
               </div>
-            {/if}
-          {:else if tab === "plan"}
-            {#if q.plan_pending}
-              <p class="qy-quiet">{m.planPending()}</p>
-            {:else if plan.length === 0}
-              <p class="qy-quiet">{m.planNone()}</p>
-            {:else}
+            </section>
+          {/if}
+          {#if plan.length > 0}
+            <section aria-labelledby="qy-plan-title">
+              <h2 id="qy-plan-title">{m.tabPlan()}</h2>
               <ul class="qy-plan">
                 {#each plan as l, i (i)}
                   <li class="qy-depth-{Math.min(l.depth, 8)}">{l.name}</li>
                 {/each}
               </ul>
-            {/if}
-          {:else}
-            <pre class="qy-sql">{q.text ?? ""}</pre>
+            </section>
           {/if}
+          <section aria-labelledby="qy-details-title">
+            <h2 id="qy-details-title">{m.detailsTitle()}</h2>
+            <dl class="qy-dl">
+              {#each [...details, ...memory] as d (d.label)}
+                <dt>{d.label}</dt>
+                <dd>{d.value}</dd>
+              {/each}
+              <dt>{m.colSource()}</dt>
+              <dd>
+                {#if sourceHref}
+                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a checked path of this origin (ownPath) -->
+                  <a href={sourceHref}>{sourceText(q.source, q.source_name)}</a>
+                {:else}
+                  {sourceText(q.source, q.source_name)}
+                {/if}
+              </dd>
+              {#if q.engine_version}
+                <dt>{m.whereEngine()}</dt>
+                <dd>{q.engine_version}</dd>
+              {/if}
+              {#if q.session}
+                <dt>{m.whereSession()}</dt>
+                <dd><code>{q.session}</code></dd>
+              {/if}
+              <dt>{m.whereQuery()}</dt>
+              <dd><code>{q.id}</code></dd>
+            </dl>
+          </section>
         </div>
-      </div>
 
-      <aside class="qy-side" aria-labelledby="qy-where-title">
-        <h2 id="qy-where-title">{m.whereTitle()}</h2>
-        <dl class="qy-dl">
-          {#if q.compute}
-            <dt>{m.whereCompute()}</dt>
-            <dd>
+        <aside class="k-panel qy-side" aria-labelledby="qy-connected-title">
+          <div class="k-panel-head"><h2 id="qy-connected-title">{m.connected()}</h2></div>
+          <ul class="k-rows">
+            <li>
+              <Icon name="cpu" small />
               {#if q.compute_present === false}
-                {q.compute}
+                <span>{q.compute}</span>
               {:else}
                 <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: q.compute })}>{q.compute}</a>
               {/if}
-            </dd>
-          {/if}
-          {#if q.engine_version}<dt>{m.whereEngine()}</dt>
-            <dd>{q.engine_version}</dd>{/if}
-          {#if q.session}<dt>{m.whereSession()}</dt>
-            <dd><code>{q.session}</code></dd>{/if}
-          <dt>{m.whereQuery()}</dt>
-          <dd><code>{q.id}</code></dd>
-        </dl>
-      </aside>
-    </div>
+              <span class="meta">{m.whereCompute()}</span>
+            </li>
+            {#if q.job_id && q.job_run_id}
+              <li>
+                <Icon name="jobs" small />
+                <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: q.job_id, run: q.job_run_id })}>
+                  {m.sourceJobRun()}
+                </a>
+              </li>
+            {/if}
+          </ul>
+        </aside>
+      </div>
+    {/if}
   {/if}
 </div>

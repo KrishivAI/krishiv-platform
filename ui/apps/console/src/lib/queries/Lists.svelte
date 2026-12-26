@@ -163,7 +163,7 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards qy-list">
+        <table class="k-grid k-grid--rows qy-list">
           <thead>
             <tr>
               <th>{m.colStatus()}</th>
@@ -174,33 +174,33 @@
               <th class="num">{m.colDuration()}</th>
               <th class="num c-opt2">{m.colRows()}</th>
               <th class="num c-opt2">{m.colRead()}</th>
-              <th><span class="sr-only">{m.colActions()}</span></th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each finishedRows as q (q.key)}
               {@const view = stateView(q.state)}
               <tr>
-                <td data-label={m.colStatus()}><span class={badgeClass(view.tone)}>{view.word}</span></td>
-                <td class="lead qy-cell-text" data-label={m.colQuery()}>
+                <td class="state"><span class={badgeClass(view.tone)}>{view.word}</span></td>
+                <td class="lead qy-cell-text">
                   <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
                     {listText(q.text) || q.id}
                   </a>
                   {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
                 </td>
-                <td class="c-opt" data-label={m.colSource()}>{sourceText(q.source, q.source_name)}</td>
-                <td class="c-opt" data-label={m.colCompute()}>{q.compute}</td>
-                <td data-label={m.colStarted()}>{startedText(q.started_at ?? q.submitted_at ?? "", now, loc)}</td>
-                <td class="num" data-label={m.colDuration()}>
+                <td class="c-opt wide">{sourceText(q.source, q.source_name)}</td>
+                <td class="c-opt">{q.compute}</td>
+                <td>{startedText(q.started_at ?? q.submitted_at ?? "", now, loc)}</td>
+                <td class="num">
                   {q.wall_ms == null ? m.noValue() : durationText(q.wall_ms, loc)}
                 </td>
-                <td class="num c-opt2" data-label={m.colRows()}>
+                <td class="num c-opt2 wide">
                   {q.rows == null ? m.noValue() : nf.format(q.rows)}
                 </td>
-                <td class="num c-opt2" data-label={m.colRead()}>
+                <td class="num c-opt2 wide">
                   {q.bytes_read == null ? m.noValue() : dataBytes(q.bytes_read, loc)}
                 </td>
-                <td data-label={m.colActions()}>
+                <td class="acts">
                   {#if q.state === "cancelled" && q.mine}
                     <button
                       class="k-btn k-btn--sm"

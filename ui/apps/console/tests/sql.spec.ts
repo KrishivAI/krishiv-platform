@@ -955,8 +955,8 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
   await grid.getByRole("link", { name: text }).click();
   await expect(page).toHaveURL(/\/w\/acme\/queries\/q-77$/);
-  await expect(page.getByLabel("What the query took")).toContainText(/Data read\s*2 KiB/);
-  await expect(page.getByLabel("What the query took")).toContainText(/Rows read\s*3/);
+  await expect(page.getByRole("main")).toContainText(/Data read\s*2 KiB/);
+  await expect(page.getByRole("main")).toContainText(/Rows read\s*3/);
   // Shown from the Plan tab's read alone: any later read of the record is held unanswered.
   expect(reads).toBeGreaterThanOrEqual(1);
 });

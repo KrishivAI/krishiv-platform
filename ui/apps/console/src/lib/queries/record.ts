@@ -3,7 +3,7 @@
 // A query's record as the Query page and the SQL editor's Plan tab read it (GetQuery shape), made from the served
 // `GET …/queries/{query_id}`. The served record holds the outcome and the numbers; the plan, the profile, the
 // advisor's line and the error's message are the engine's (`GetQuery`) and no route serves them yet, so they are
-// null here and the pages say "not recorded". No messages: the SQL editor imports this module, which must not pull
+// null here and the Query page leaves them out. No messages: the SQL editor imports this module, which must not pull
 // the Queries pages' messages into its chunk.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
@@ -33,6 +33,10 @@ export type QueryDetail = {
   submitted_at: string | null;
   started_at: string | null;
   ended_at: string | null;
+  /** The job and its run that ran the query, for a query of a job. */
+  job_id: string | null;
+  job_run_id: string | null;
+  queued_ms: number | null;
   wall_ms: number | null;
   cpu_ms: number | null;
   bytes_read: number | null;
@@ -87,6 +91,9 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     submitted_at: r.submitted_at ?? null,
     started_at: r.started_at ?? null,
     ended_at: r.ended_at ?? null,
+    job_id: r.job_id ?? null,
+    job_run_id: r.job_run_id ?? null,
+    queued_ms: ms(r.queued_ns),
     wall_ms: ms(r.wall_ns),
     cpu_ms: ms(r.cpu_ns),
     bytes_read: r.bytes_scanned ?? null,

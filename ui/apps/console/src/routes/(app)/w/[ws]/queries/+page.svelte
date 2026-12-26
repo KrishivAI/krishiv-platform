@@ -141,8 +141,7 @@
     entry="activity"
     current="queries"
     title={m.title()}
-    lead={canEveryone ? m.introMonitor({ ws }) : m.introOwn({ ws })}
-    help={canEveryone ? m.rules() : undefined}
+    help={`${canEveryone ? m.rules() : m.rulesOwn()} ${m.columnsHelp()}`}
   />
 
   <FilterRow label={m.filtersLabel()} set={filtersSet}>
