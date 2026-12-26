@@ -7,7 +7,9 @@ import {
   crumbs,
   DownloadFailed,
   downloadUrl,
+  folderOf,
   levelOf,
+  volumePath,
   MAX_FILE_BYTES,
   MAX_PARTS,
   MIN_PART_BYTES,
@@ -42,6 +44,12 @@ describe("a volume's level", () => {
     expect(levelOf(pages, "raw/")).toEqual({ folders: [], files: [] });
     expect(levelOf(pages, "").files.map((f) => f.path)).toEqual(["x.csv"]);
   });
+  it("keeps the names that start as asked, in the folder the listing looks in", () => {
+    const pages = [{ files: [file("raw/order.csv"), file("raw/zone.csv")], folders: ["raw/old/", "raw/new/"] }];
+    expect(levelOf(pages, "raw/", "o")).toEqual({ folders: ["old"], files: [file("raw/order.csv")] });
+    expect(levelOf(pages, "raw/", "O")).toEqual({ folders: [], files: [] });
+    expect(["", "ord", "raw/", "raw/ord"].map(folderOf)).toEqual(["", "", "raw/", "raw/"]);
+  });
   it("turns an address prefix into a clean one and its breadcrumb", () => {
     expect(cleanPrefix(null)).toBe("");
     expect(cleanPrefix("/raw//2026/../")).toBe("raw/2026/");
@@ -49,6 +57,18 @@ describe("a volume's level", () => {
       { name: "raw", prefix: "raw/" },
       { name: "2026", prefix: "raw/2026/" },
     ]);
+  });
+});
+
+describe("the path of a file for jobs and queries", () => {
+  it("names the volume, a folder and a file", () => {
+    expect(volumePath("main.raw.landing", "")).toBe("/Volumes/main/raw/landing");
+    expect(volumePath("main.raw.landing", "in/")).toBe("/Volumes/main/raw/landing/in/");
+    expect(volumePath("main.`my.raw`.landing", "in/a.csv")).toBe("/Volumes/main/my.raw/landing/in/a.csv");
+  });
+
+  it("has none when a name holds a slash", () => {
+    expect(volumePath("main.`a/b`.landing", "x.csv")).toBeUndefined();
   });
 });
 

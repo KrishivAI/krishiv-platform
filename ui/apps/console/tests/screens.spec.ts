@@ -124,13 +124,15 @@ const PAGES: Screen[] = [
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
   { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
   { name: "access", path: "/w/acme/access", ready: "Access", at: NOW },
+  { name: "access-groups", path: "/w/acme/access?tab=groups", ready: "Access", at: NOW },
   {
-    name: "access-grants",
-    path: "/w/acme/access?tab=grants&object=table/main.ops.readings",
+    name: "access-reach-object",
+    path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
     ready: "Access",
     at: NOW,
   },
-  { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
+  { name: "access-reach", path: "/w/acme/access?tab=reach", ready: "Access", at: NOW },
+  { name: "access-person", path: "/w/acme/access/m-1?object=table/main.ops.readings", ready: "Asha Rao", at: NOW },
   {
     name: "settings",
     path: "/w/acme/settings",
@@ -244,8 +246,8 @@ const PAGES: Screen[] = [
     ? [
         {
           name: "access-requests",
-          path: "/w/acme/files/access-requests",
-          ready: "Shared",
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
           at: NOW,
           overrides: ACCESS_REQUESTS_PAGE,
         },

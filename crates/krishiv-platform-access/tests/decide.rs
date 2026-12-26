@@ -486,6 +486,81 @@ async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() 
     Ok(())
 }
 
+/// A team's membership lets everyone in the team enter the workspace and no more, and its role is theirs, member of
+/// the workspace or not, for as long as they are in it and it is active; an agent gets nothing by either, and nobody
+/// gets anything in another workspace.
+#[tokio::test]
+async fn a_teams_role_counts_for_its_people_and_never_for_an_agent() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let (team, ana, agent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES \
+         ($1, $2, 'team', 'crew', 'crew', NULL, NULL), \
+         ($1, $3, 'person', 'ana', 'ana', 'ana@example.com', 'ana@example.com'), \
+         ($1, $4, 'agent', 'bot', 'bot', NULL, NULL)",
+        &[w.org, team, ana, agent],
+    )
+    .await?;
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3), ($1, $2, $4)",
+        &[w.org, team, ana, agent],
+    )
+    .await?;
+    // The team is a member and holds no role: its people enter the workspace, as in the full decision.
+    member(db, w.org, w.ws, team).await?;
+    let (ok, forbidden, hidden) = (StatusCode::OK, StatusCode::FORBIDDEN, StatusCode::NOT_FOUND);
+    assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, ok);
+    for entry in [&RUN_COMPUTE, &WS_MANAGE] {
+        let status = w.status(entry, w.ws, person(ana)).await?;
+        assert_eq!(status, forbidden, "a member with no role: {}", entry.path);
+    }
+    assert_eq!(w.status(&WS_USE, w.other_ws, person(ana)).await?, hidden);
+    assert_eq!(w.status(&WS_USE, w.ws, person(agent)).await?, hidden);
+    for (held, run, manage) in [("viewer", ok, forbidden), ("admin", ok, ok)] {
+        role(db, w.org, w.ws, team, held).await?;
+        assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, ok, "{held}");
+        assert_eq!(w.status(&RUN_COMPUTE, w.ws, person(ana)).await?, run);
+        assert_eq!(w.status(&WS_MANAGE, w.ws, person(ana)).await?, manage);
+        assert_eq!(w.status(&WS_USE, w.other_ws, person(ana)).await?, hidden);
+        for entry in [&WS_USE, &RUN_COMPUTE, &WS_MANAGE] {
+            let status = w.status(entry, w.ws, person(agent)).await?;
+            assert_eq!(status, hidden, "an agent, {held}: {}", entry.path);
+        }
+    }
+    // A deactivated team gives nothing.
+    for (state, status) in [
+        (
+            "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2",
+            hidden,
+        ),
+        (
+            "UPDATE principals SET state = 'active' WHERE org_id = $1 AND id = $2",
+            ok,
+        ),
+    ] {
+        exec(db, w.org, None, state, &[w.org, team]).await?;
+        assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, status);
+    }
+    // Out of the team, out of the workspace.
+    exec(
+        db,
+        w.org,
+        None,
+        "DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 AND principal_id = $3",
+        &[w.org, team, ana],
+    )
+    .await?;
+    assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, hidden);
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_organization_admin_manages_without_a_data_right() -> TestResult {
     let w = world().await?;

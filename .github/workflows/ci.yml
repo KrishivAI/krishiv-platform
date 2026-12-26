@@ -779,7 +779,7 @@ jobs:
   security-review:
     needs: changes
     # A release pull request (base `release/*`, or the label `release`) that changes a path of .github/security-paths needs a passed Fable
-    # diff review of its current head (CONTRIBUTING.md "Security-sensitive paths"). Ordinary pull requests skip this job (review plan: no
+    # or Opus diff review of its current head (CONTRIBUTING.md "Security-sensitive paths"). Ordinary pull requests skip this job (review plan: no
     # per-PR security review on the platform; their chain is the pre-PR review), and before each release one deep security review covers
     # the whole release diff (RELEASING.md "Before a tag"). The checkout is the base commit; the changed paths, the review records and each
     # author's permission come from the API; the base's own xtask and paths file decide. Until the base has the check (the PR that adds it,
@@ -861,7 +861,7 @@ jobs:
           jq -c --slurpfile p "$RUNNER_TEMP/permissions.jsonl" \
             '($p | add // {}) as $m | . + {permission: ($m[.user] // "")}' \
             "$RUNNER_TEMP/records.jsonl" >"$RUNNER_TEMP/evidence.jsonl"
-      - name: Fable diff review of the head
+      - name: Diff review of the head (Fable or Opus)
         # The runner user's toolchain, set here rather than by the checkout's setup action; its own target folder.
         # `--repo`/`--base`: a pass of an earlier commit carries over to a head that is only clean merges of the
         # base away from it (xtask/src/review_carry.rs). An xtask without the carry-over ignores the two flags, so

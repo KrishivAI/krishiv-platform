@@ -179,20 +179,26 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "No such job" })).toBeVisible();
 });
 
-test("a failed run names its failing task and error first; each attempt links its queries", async ({ page }) => {
+test("a failed run opens on the failing task and its error; each attempt links its queries", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("link", { name: "run_212" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats\/runs\/run_212$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run run_212");
-  const failure = page.getByRole("region", { name: "What failed" });
-  // The last attempt of the failing task, never the task that only failed because of it.
-  await expect(failure).toContainText("Task extract, attempt 2");
-  await expect(failure).toContainText("DIVIDE_BY_ZERO");
-  await expect(failure).not.toContainText("aggregate");
-  await expect(failure.getByRole("link", { name: "Query 2" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
-  const grid = page.getByRole("region", { name: "Task attempts" });
+  // The task that broke the run is on top and open, never the task that only failed because of it.
+  const grid = page.getByRole("region", { name: "Tasks of this run" });
+  await expect(grid.getByRole("row").nth(1)).toContainText("extract");
   await expect(grid.getByRole("row").filter({ hasText: "aggregate" })).toContainText("Upstream failed");
-  await expect(grid.getByRole("row").filter({ hasText: "TABLE_OR_VIEW_NOT_FOUND" })).toContainText("1 min 0 s");
+  const task = page.getByRole("region", { name: "Task extract" });
+  const last = task.getByRole("listitem").first();
+  await expect(last).toContainText("Attempt 2");
+  await expect(last).toContainText("DIVIDE_BY_ZERO");
+  await expect(last.getByRole("link", { name: "Query 2" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
+  await expect(task.getByRole("listitem").filter({ hasText: "TABLE_OR_VIEW_NOT_FOUND" })).toContainText(
+    "Took 1 min 0 s",
+  );
+  await grid.getByRole("button", { name: "aggregate" }).click();
+  await expect(page.getByRole("region", { name: "Task aggregate" })).toContainText("Upstream failed");
+  await expect(task).toHaveCount(0);
   // An ended run has no Cancel.
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
 });
@@ -227,8 +233,8 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
     },
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_213:cancel": { json: { ...running, state: "cancelling" } },
   });
-  await expect(page.getByRole("region", { name: "What failed" })).toHaveCount(0);
-  await expect(page.getByText("Took 1 min 0 s")).toBeVisible();
+  await expect(page.locator(".jb-detail-err")).toHaveCount(0);
+  await expect(page.locator(".jb-facts")).toContainText("Took 1 min 0 s");
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cancel asked" })).toBeVisible();
   await expect(page.locator(".k-page-head")).toContainText("Cancelling");
@@ -515,7 +521,8 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
   expect(posted(stubs, "/runs/run_212:replay")).toEqual([{ from_task: "aggregate" }]);
   // The new run names the one it replays, marks the kept result, and has nothing to repair.
   await expect(page.getByRole("link", { name: "run_212" })).toHaveAttribute("href", RUN_PAGE);
-  await expect(page.getByRole("region", { name: "Task attempts" })).toContainText("Result kept from the replayed run");
+  await page.getByRole("region", { name: "Tasks of this run" }).getByRole("button", { name: "extract" }).click();
+  await expect(page.getByRole("region", { name: "Task extract" })).toContainText("Result kept from the replayed run");
   await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
   await expect(page.getByText("Replay queued")).toHaveCount(0);
 });
@@ -867,7 +874,7 @@ test.describe("across a change of the clocks", () => {
     });
     await page.goto("/w/acme/jobs/schedule");
     await stubs.settled();
-    await expect(page.getByText("Times are in America/New_York.")).toBeVisible();
+    await expect(page.getByText("Next 7 days, times in America/New_York")).toBeVisible();
     const week = page.getByRole("region", { name: "Scheduled runs by day and hour" });
     await expect(week.getByRole("columnheader").nth(1)).toContainText("Fri, Oct 30");
     await expect(week.getByRole("columnheader").nth(3)).toContainText("Clocks go back");
@@ -982,11 +989,11 @@ test("when a run ends, its attempts are read once more, every page of them", asy
     });
   });
   await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213");
-  const grid = page.getByRole("region", { name: "Task attempts" });
+  const grid = page.getByRole("region", { name: "Tasks of this run" });
   await expect(grid.getByRole("row")).toHaveCount(2);
   pages = true;
   overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
   await page.clock.runFor(10_000);
-  await expect(page.getByRole("region", { name: "What failed" })).toBeVisible();
-  await expect(grid.getByRole("row")).toHaveCount(3);
+  await expect(page.locator(".jb-detail-err")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task extract" }).getByRole("listitem")).toHaveCount(2);
 });

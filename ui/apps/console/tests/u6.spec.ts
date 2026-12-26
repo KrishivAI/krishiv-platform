@@ -120,9 +120,14 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
-  { path: "/w/acme/access", ready: "Access", controls: 34 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 30 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 23 },
+  { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 35 : 34 },
+  {
+    path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
+    ready: "Access",
+    controls: ACCESS_REQUESTS_SERVED ? 29 : 28,
+  },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 23 : 22 },
+  { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 24 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 25 : 24 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 24 }] : []),
@@ -140,7 +145,7 @@ const PAGES: {
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 25 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 21, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
@@ -195,7 +200,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 36,
     // The last change is a read of its own, answered after the page.
     part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
@@ -212,7 +217,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "landing",
     longReady: "landing",
-    controls: 33,
+    controls: 34,
     part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
@@ -220,9 +225,9 @@ const PAGES: {
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
-          path: "/w/acme/files/access-requests",
-          ready: "Shared",
-          controls: 28,
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
+          controls: 25,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]
@@ -231,7 +236,7 @@ const PAGES: {
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 30,
+    controls: 31,
     part: ".fp-files input[type=file]",
     overrides: MY_FILES_PAGE,
   },
@@ -304,13 +309,13 @@ const PAGES: {
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
-    part: ".o-panel form h2",
+    controls: 37,
+    part: ".a-ends button",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -325,7 +330,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 36,
+    controls: 37,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -354,7 +359,7 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 24,
+    controls: 25,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
@@ -363,13 +368,13 @@ const PAGES: {
     controls: 27,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 31 },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 28 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
     longReady: /daily_device_stats/,
-    controls: 49,
+    controls: 45,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 23, overrides: salesPage() },
@@ -421,7 +426,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  { path: "/w/acme/queries", ready: "Queries", controls: 28 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
@@ -697,12 +702,13 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
-      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      // A date or time field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
       for (let part = 0; part < 8 && i > 0; part++) {
         const inside = await page.evaluate(
           (at) => {
             const el = document.activeElement;
-            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+            const parts = el instanceof HTMLInputElement && ["date", "datetime-local", "time"].includes(el.type);
+            return parts && (el as HTMLElement).dataset.kbIndex === at;
           },
           String(i - 1),
         );

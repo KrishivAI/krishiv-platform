@@ -29,24 +29,14 @@ export function tabHref(
   return query === "" ? url.pathname : `${url.pathname}?${query}`;
 }
 
-/** Scrolls a row sideways, and only the row, so far that its open link (`aria-current`) is in view. */
-export function showCurrent(row: HTMLElement): void {
-  const link = row.querySelector<HTMLElement>("[aria-current]");
+/** Scrolls a row sideways, and only the row, no further than its open link (`aria-current`) needs to be in view. `from`
+ * is where the row stands; with 0 the place does not depend on the order in which names, counts and the font arrived. */
+export function showCurrent(row: HTMLElement, from = row.scrollLeft): void {
+  const link = row.querySelector("[aria-current]");
   if (!link) return;
-  const around = row.getBoundingClientRect();
   const at = link.getBoundingClientRect();
-  if (at.left < around.left) row.scrollLeft -= around.left - at.left;
-  else if (at.right > around.right) row.scrollLeft += at.right - around.right;
-}
-
-/** Scrolls a row from its start, no further than its open link needs. Unlike `showCurrent`, the place does not depend on
- * where the row stood, so not on the order in which names, counts and the font arrived. */
-function showFromStart(row: HTMLElement): void {
-  const link = row.querySelector<HTMLElement>("[aria-current]");
-  if (!link) return;
-  const start = row.getBoundingClientRect().left - row.scrollLeft;
-  const at = link.getBoundingClientRect();
-  row.scrollLeft = Math.max(0, Math.min(at.left - start, at.right - start - row.clientWidth));
+  const left = at.left - row.getBoundingClientRect().left + row.scrollLeft;
+  row.scrollLeft = Math.min(left, Math.max(from, left + at.width - row.clientWidth));
 }
 
 const TOUCHED = ["pointerdown", "wheel", "focusin"] as const;
@@ -62,7 +52,7 @@ export function followCurrent(row: HTMLElement): () => void {
   };
   for (const kind of TOUCHED) row.addEventListener(kind, touch, { once: true, passive: true });
   // An observer also reports the size it first sees, so this shows the open link at the start too.
-  const sizes = new ResizeObserver(() => (touched ? showCurrent(row) : showFromStart(row)));
+  const sizes = new ResizeObserver(() => showCurrent(row, touched ? undefined : 0));
   const watch = () => {
     sizes.disconnect();
     for (const el of [row, ...row.children]) sizes.observe(el);

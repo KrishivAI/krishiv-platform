@@ -219,6 +219,7 @@ impl Work<'_> {
             operation_id: Uuid::now_v7(),
             idempotency_key: self.id.to_string(),
             request_hash,
+            may_write: self.mode == SessionMode::Load(LoadStep::Append),
             created_at: api.clock.now(),
         };
         match statements::insert(&api.store, &self.owner, &new).await {

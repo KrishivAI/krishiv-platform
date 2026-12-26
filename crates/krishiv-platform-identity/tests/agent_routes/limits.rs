@@ -366,6 +366,18 @@ async fn an_agents_limits_are_read_by_its_owner_and_the_workspaces_admins() -> T
         .await?;
     let left = w.call(&t, "GET", &uri, None, None).await?;
     assert_eq!(left.status, StatusCode::NOT_FOUND);
+    // The admin role of a team is its people's, without a membership of their own.
+    let team = w.principal("team", "Crew").await?;
+    w.join(team, &[admin]).await?;
+    w.exec(
+        Some(ws),
+        "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+         VALUES ($1, $2, $3, 'admin', $3)",
+        &[w.org, ws, team],
+    )
+    .await?;
+    let through = w.call(&t, "GET", &uri, None, None).await?;
+    assert_eq!(through.status, StatusCode::OK, "{}", through.body);
     // The owner reads them and does not set them.
     let t = w
         .token_of(owner, TokenKind::Personal, TokenScope::Write)
