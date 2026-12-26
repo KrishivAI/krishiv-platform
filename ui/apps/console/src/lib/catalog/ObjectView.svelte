@@ -18,6 +18,7 @@
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import ReadError from "./ReadError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Facts from "#lib/ui/Facts.svelte";
@@ -181,7 +182,7 @@
 {#if object.isPending}
   <Loading />
 {:else if object.isError}
-  <ErrorState read error={object.error} title={m.objectNotFound()} onRetry={() => object.refetch()} />
+  <ReadError {ws} error={object.error} onRetry={() => object.refetch()} />
 {:else if o}
   <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
   <Tabs label={m.tabsLabel()} {tabs} current={tab} drops={["prefix"]} />

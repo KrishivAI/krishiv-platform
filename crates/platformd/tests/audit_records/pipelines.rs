@@ -9,7 +9,12 @@ use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 pub(crate) const AREA: Area = Area {
     name: "pipelines",
     operations: &OPERATIONS,
-    without_allowed: &[],
+    // No engine is joined to this installation: the module's `tests/deploy.rs` has the allowed calls.
+    without_allowed: &[
+        "deploy_pipeline",
+        "resume_pipeline_deploy",
+        "validate_pipeline",
+    ],
     without_failed: &[],
     elsewhere: &[],
 };
@@ -20,11 +25,14 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 4] = [
+const OPERATIONS: [&str; 7] = [
     "create_pipeline",
     "delete_pipeline",
+    "deploy_pipeline",
+    "resume_pipeline_deploy",
     "undelete_pipeline",
     "update_pipeline",
+    "validate_pipeline",
 ];
 
 /// Makes, changes, deletes and restores a pipeline.
@@ -43,6 +51,11 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
         stale(&id, json!({"description": "other"})),
     )
     .await?;
+    run.fails_with(409, "validate_pipeline", to(&id)).await?;
+    run.fails_with(409, "deploy_pipeline", with(&id, json!({})))
+        .await?;
+    run.fails_with(409, "resume_pipeline_deploy", to(&id))
+        .await?;
     run.fails("delete_pipeline", stale(&id, Value::Null))
         .await?;
     run.made("delete_pipeline", to(&id)).await?;

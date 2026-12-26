@@ -157,7 +157,7 @@ test("no such dashboard", async ({ page }) => {
       json: { error: { code: "not_found", message: "no", support_id: "s" } },
     },
   });
-  await expect(page.getByText("No such dashboard")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "No such dashboard" })).toBeVisible();
   await page.getByRole("link", { name: "All dashboards" }).click();
   await expect(page).toHaveURL("/w/acme/dashboards");
 });

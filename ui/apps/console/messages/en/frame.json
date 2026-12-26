@@ -4,6 +4,7 @@
   "notFoundBody": "This page does not exist, or you cannot see it.",
   "errorTitle": "Something went wrong",
   "errorBody": "This page did not load. Reload it, or go back to the start page.",
+  "errorOffline": "You are offline. Check your connection, then reload this page.",
   "errorVersion": "Version {release}",
   "home": "Go to the start page",
   "skipToContent": "Skip to content",

@@ -98,8 +98,9 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if missing}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" actions={toList} />
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" heading={1} actions={toList} />
   {:else if !object.data || !d}
+    <h1 class="sr-only">{m.title()}</h1>
     <ErrorState error={object.error} onRetry={() => object.refetch()} />
   {:else}
     <div class="k-page-head">
