@@ -3636,7 +3636,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Reads a volume's file for a preview, or loads it into a table. */
+    /** Previews a CSV, JSON or Parquet file of a volume, creates a managed table from it, or appends it to a table. */
     post: operations["load_table"];
     delete?: never;
     options?: never;
@@ -3651,7 +3651,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A page of a preview's rows, for the person who asked for it. */
+    /** One page of the rows of the caller's own table-load preview, read from its compute and never kept. */
     get: operations["get_table_load_preview"];
     put?: never;
     post?: never;
@@ -6602,24 +6602,43 @@ export interface components {
       /** @description Proposed: the run's metered cost in credits once finished (UI8), cloud only; absent in the open edition. */
       credits?: number;
     };
+    /** @description One result column. */
     ResultColumn: {
+      /** @description The name. */
       name: string;
-      /** @description The Spark SQL type name (bigint, decimal(10,2), string, ...). */
+      /** @description Whether it may hold NULL. */
+      nullable: boolean;
+      /** @description The Spark SQL type name. */
       type: string;
-      nullable?: boolean;
     };
+    /** @description The page limits of an answer (the console's, stated in it). */
+    ResultLimits: {
+      /**
+       * Format: int64
+       * @description Bytes a page holds at most.
+       */
+      bytes: number;
+      /**
+       * Format: int32
+       * @description Rows a page holds at most.
+       */
+      rows: number;
+    };
+    /** @description One JSON page of a result. Its `Debug` leaves the rows out. */
     ResultPage: {
+      /** @description The columns. */
       columns: components["schemas"]["ResultColumn"][];
-      /** @description Values in column order: null, boolean, number, or a string (64-bit integers, decimals, dates, times, binary as base64, nested values as JSON text). */
-      rows: unknown[][];
+      /** @description The limits of this answer. */
+      limits: components["schemas"]["ResultLimits"];
+      /** @description The next page's token; absent after the last page. */
       next_page_token?: string;
-      /** @description This page is one row larger than 16 MiB. */
+      /** @description This page is one row over the page's byte limit. */
       oversized_row?: boolean;
-      /** @description The page limits of this answer ("the console's limit stated in the answer"). */
-      limits?: {
-        rows?: number;
-        bytes?: number;
-      };
+      /**
+       * @description The rows, values in column order. A cell is any JSON value: `null`, a boolean, a number, a string (a
+       *     64-bit integer, a decimal, a date, a time or a timestamp), or JSON text of a nested value.
+       */
+      rows: unknown[][];
     };
     TicketRequest: {
       /** @enum {string} */
@@ -9058,50 +9077,91 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
-    /** @description How the file is read. */
-    TableLoadFormat:
+    /**
+     * @description A CSV file's encoding.
+     * @enum {string}
+     */
+    LoadEncoding: "utf8" | "latin1" | "utf16";
+    /** @description How a file is read. A variant has braces so that an unknown option is refused. */
+    LoadFormat:
       | {
-          /** @enum {string} */
-          type: "csv";
+          /** @description The text's encoding. */
+          encoding?: components["schemas"]["LoadEncoding"];
+          /** @description Whether the first line holds the columns' names. */
           header?: boolean;
+          /** @description Whether a quoted value may hold a line break. */
+          multi_line?: boolean;
+          /** @description The one character between two values. */
           separator?: string;
           /** @enum {string} */
-          encoding?: "utf8" | "latin1" | "utf16";
-          multi_line?: boolean;
+          type: "csv";
         }
       | {
+          /** @description Whether the file is one document and not one object a line. */
+          multi_line?: boolean;
           /** @enum {string} */
           type: "json";
-          multi_line?: boolean;
         }
       | {
           /** @enum {string} */
           type: "parquet";
         };
-    TableLoadColumn: {
+    /** @description One column to load. */
+    LoadColumn: {
+      /** @description What a value that does not fit the type does. */
+      misfit?: components["schemas"]["LoadMisfit"];
+      /** @description The column's name, in the file and in the table. */
       name: string;
-      /** @description string, bigint, int, double, boolean, date, timestamp or decimal(p,s). */
+      /** @description `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` or `decimal(precision, scale)`. */
       type: string;
-      /** @enum {string} */
-      misfit?: "fail" | "empty";
     };
+    /**
+     * @description What a value that does not fit its column's type does.
+     * @enum {string}
+     */
+    LoadMisfit: "fail" | "empty";
+    /**
+     * @description What a load does with the rows.
+     * @enum {string}
+     */
+    LoadMode: "preview" | "create" | "append";
+    /** @description One version of one file of a volume. */
+    LoadSourceFile: {
+      /** @description The file's path in the volume. */
+      path: string;
+      /**
+       * @description The version to load, as the volume's version list names it. A load of a file that has a newer version is
+       *     refused with `KRISHIV_FILE_CHANGED`.
+       */
+      version: string;
+      /** @description The volume's id (`vol_...`). */
+      volume: string;
+    };
+    /** @description The table a load writes, by name. */
+    LoadTarget: {
+      /** @description The catalog. */
+      catalog: string;
+      /** @description The schema. */
+      schema: string;
+      /** @description The table. */
+      table: string;
+    };
+    /** @description What to load, and where to. */
     TableLoadRequest: {
-      /** @description The compute's name. */
+      /**
+       * @description The columns to load, matched to the file and to the table by name; required by `create` and `append`, refused
+       *     for `preview`.
+       */
+      columns?: components["schemas"]["LoadColumn"][] | null;
+      /** @description The compute that reads the file, by name. The caller needs `RUN` on it. */
       compute: string;
-      source: {
-        volume: string;
-        path: string;
-        version: string;
-      };
-      format: components["schemas"]["TableLoadFormat"];
-      /** @enum {string} */
-      mode: "preview" | "create" | "append";
-      target?: {
-        catalog: string;
-        schema: string;
-        table: string;
-      };
-      columns?: components["schemas"]["TableLoadColumn"][];
+      /** @description How to read the file. */
+      format: components["schemas"]["LoadFormat"];
+      /** @description What to do with its rows. */
+      mode: components["schemas"]["LoadMode"];
+      /** @description The file. */
+      source: components["schemas"]["LoadSourceFile"];
+      target?: components["schemas"]["LoadTarget"] | null;
     };
     GitCopyList: {
       copies: components["schemas"]["GitCopy"][];
@@ -20901,10 +20961,14 @@ export interface operations {
   load_table: {
     parameters: {
       query?: never;
-      header: {
-        "Idempotency-Key": string;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
       };
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
       };
       cookie?: never;
@@ -20915,22 +20979,35 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OK */
+      /** @description The load's operation. */
       202: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["Operation"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description The schema already has a table of that name. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -20938,33 +21015,40 @@ export interface operations {
   get_table_load_preview: {
     parameters: {
       query?: {
+        /** @description The previous page's `next_page_token`; none for the first page. */
         page_token?: string;
       };
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         operation: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description The page. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["ResultPage"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
