@@ -1,0 +1,1 @@
+- Changed: a new passkey registration now asks for an ES384 key before an ES256 one (webauthn-rs 0.6.3); passkeys already registered keep working.
