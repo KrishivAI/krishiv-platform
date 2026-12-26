@@ -5,7 +5,7 @@
 // unknown id; no access.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import { NOW, stubApi, WORKSPACE, WORKSPACES, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PAGE = `/org/workspaces/${WORKSPACE.id}`;
@@ -135,7 +135,12 @@ test("a rename made stale by someone else's change says so; the next save sends 
   const key = `PATCH ${API}`;
   const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, PAGE, overrides);
-  overrides[`GET ${API}`] = { json: { ...WORKSPACE, name: "acme-us", version: 7 } };
+  // Renamed elsewhere: the page and the list, where the client finds a name's id, both answer the new name.
+  const renamed = { ...WORKSPACE, name: "acme-us", version: 7 };
+  overrides[`GET ${API}`] = { json: renamed };
+  overrides["GET /api/v1/org/workspaces"] = {
+    json: { ...WORKSPACES, items: WORKSPACES.items.map((w) => (w.id === renamed.id ? renamed : w)) },
+  };
   await rename(page, "acme-eu");
   await expect(page.getByRole("alert")).toContainText("Someone else changed acme-us");
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("acme-eu");
