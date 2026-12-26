@@ -33,7 +33,7 @@ merging() { git rev-parse -q --verify MERGE_HEAD >/dev/null; }
 conflicts=0
 # Untracked files from before the generators ran; `created` prints those there are since. pnpm's store is no result.
 before=$(git rev-parse --absolute-git-dir)/sync-main-untracked
-rm -f "$before"
+rm -f "$before" "$before.new"
 untracked() { git ls-files -z -o --exclude-standard -- . ':(exclude,glob)**/.pnpm-store/**' | LC_ALL=C sort -z; }
 created() { if [ -f "$before" ]; then untracked | LC_ALL=C comm -z -13 "$before" -; fi; }
 # Exit 2 means a conflict only, whatever code a failed generator ends with.
@@ -41,7 +41,8 @@ undo() {
   local code=$?
   if ! merging; then return; fi
   # Before the reset: the branch's own .gitignore may not know files that the merged one ignores.
-  created | xargs -0 -r rm -f --
+  # `-r`: git lists a repository that a generator created as one directory. What cannot be removed is named and stays.
+  created | xargs -0 -r rm -rf -- || say "some files that a generator created are still there"
   git reset -q --hard HEAD
   if [ "$conflicts" = 1 ]; then exit 2; fi
   exit $((code == 0 ? 0 : 1))
@@ -110,7 +111,9 @@ if [ -n "$left" ]; then
   exit 1
 fi
 
-untracked >"$before"
+# Moved into place when complete: `undo` would take files missing from a partial list for new ones.
+untracked >"$before.new"
+mv "$before.new" "$before"
 # Written again even without a conflict: two changes can merge as text and still not be what the code generates.
 say "Cargo.lock"
 cargo metadata --format-version 1 >/dev/null

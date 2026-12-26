@@ -21,6 +21,8 @@ case "$*" in
     else cat routes/* | cmp -s - openapi.json; fi ;;
   "xtask compat") cat routes/* | wc -l >compat.json
     if [ -n "${NEW_FILE:-}" ]; then echo new >"$NEW_FILE"; mkdir -p .pnpm-store; echo store >.pnpm-store/f; fi
+    if [ -n "${NEW_REPO:-}" ]; then git init -q "$NEW_REPO"; echo new >"$NEW_REPO/f"; fi
+    if [ -n "${NEW_LOCKED:-}" ]; then mkdir "$NEW_LOCKED"; echo new >"$NEW_LOCKED/f"; chmod a-w "$NEW_LOCKED"; fi
     exit "${COMPAT_EXIT:-0}" ;;
 esac
 STUB
@@ -166,6 +168,13 @@ check "a file that was there and pnpm's store are not" test "$(git status --porc
 repo unattended-new-fails
 echo .pnpm-store >.git/info/exclude
 NEW_FILE=new.json COMPAT_EXIT=3 check "a generator creates a file and fails: exit 1, undone" unattended 1
+repo unattended-new-repo
+NEW_REPO=nest COMPAT_EXIT=3 check "a generator creates a repository and fails: exit 1, undone" unattended 1
+repo unattended-locked
+check "a created file that cannot be removed: exit 1" test \
+  "$(NEW_LOCKED=ro COMPAT_EXIT=3 "$script" --unattended main >/dev/null 2>&1; echo $?)" = 1
+check "the merge is undone all the same" test -z "$(git rev-parse -q --verify MERGE_HEAD)$(git status --porcelain -uno)"
+chmod -R u+w .
 repo unattended-dirty
 echo changed >hand.txt
 check "unattended, changed files are refused" test "$("$script" --unattended main >/dev/null 2>&1; echo $?)" = 1
