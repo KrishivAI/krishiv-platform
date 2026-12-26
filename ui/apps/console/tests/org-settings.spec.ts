@@ -94,7 +94,9 @@ const puts = (stubs: Awaited<ReturnType<typeof open>>) => stubs.sent.filter((s) 
 test("product analytics are off until an admin turns them on; only what changed is sent", async ({ page }) => {
   const stubs = await open(page);
   await expect(events(page)).not.toBeChecked();
-  await expect(analytics(page)).toContainText("Records calls and flag changes. Nothing leaves this installation.");
+  await expect(analytics(page)).toContainText(
+    "Records calls and flag changes. The open-source edition keeps them in this installation's storage.",
+  );
   await expect(save(page)).toHaveCount(0);
   await events(page).check();
   await save(page).click();

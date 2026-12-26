@@ -27,8 +27,8 @@ export const forbiddenTitle = (): string => msg("orgsettings", "forbiddenTitle",
 export const forbiddenBody = (): string => msg("orgsettings", "forbiddenBody", "Ask an organization admin to change them.");
 export const analytics = (): string => msg("orgsettings", "analytics", "Product analytics");
 export const analyticsHelp = (): string => msg("orgsettings", "analyticsHelp", "Recorded: the calls this installation answers, how long they take, and changes to feature flags, with a code in place of who did it. Never names, email addresses, SQL text or data.");
-export const analyticsWhere = (): string => msg("orgsettings", "analyticsWhere", "Events are kept only if the installation has a storage folder set. Anyone who administers that storage can read them. A change takes effect within half a minute.");
-export const analyticsRule = (): string => msg("orgsettings", "analyticsRule", "Records calls and flag changes. Nothing leaves this installation.");
+export const analyticsWhere = (): string => msg("orgsettings", "analyticsWhere", "Events are kept only if the installation has a storage root set, in a folder or a bucket. Anyone who administers that storage can read them. A change takes effect within half a minute.");
+export const analyticsRule = (): string => msg("orgsettings", "analyticsRule", "Records calls and flag changes. The open-source edition keeps them in this installation's storage.");
 export const analyticsEvents = (): string => msg("orgsettings", "analyticsEvents", "Record events");
 export const analyticsOff = (): string => msg("orgsettings", "analyticsOff", "Off");
 export const analyticsOn = (): string => msg("orgsettings", "analyticsOn", "On");
