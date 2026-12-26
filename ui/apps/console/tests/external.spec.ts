@@ -244,6 +244,22 @@ test.describe("register an external Postgres and browse it", () => {
     await expect(field(page, "Catalog name")).toHaveValue("main");
   });
 
+  test("registering without a usable name or a database says so and sends nothing", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connect?connection=con_crm", {
+      ...ONE,
+      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
+    });
+    await field(page, "Catalog name").fill("__crm");
+    await field(page, "Database").fill(" ");
+    await page.getByRole("button", { name: "Register the database" }).click();
+    await expect(page.getByText("Enter a catalog name that does not start with two underscores.")).toBeVisible();
+    await expect(page.getByText("Enter the database's name.")).toBeVisible();
+    await expect(field(page, "Catalog name")).toBeFocused();
+    await field(page, "Catalog name").fill("crm");
+    await expect(page.getByText("Enter a catalog name that does not start with two underscores.")).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/catalogs"))).toEqual([]);
+  });
+
   test("the catalog's first page lists the connections with where they lead", async ({ page }) => {
     await open(page, "/w/acme/catalog", { ...ONE, ...CREATOR });
     const list = page.getByRole("table", { name: "Connections" });

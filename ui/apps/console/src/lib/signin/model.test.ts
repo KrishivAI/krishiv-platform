@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { idleChoices, idleWord, isHttps, losesAdmins, methodWord, parse, textOf } from "./model.ts";
+import { idleChoices, idleWord, isHttps, losesAdmins, methodWord, outcomeWord, parse, textOf } from "./model.ts";
 
 describe("sign-in settings", () => {
   it("reads a number inside its range, and nothing else", () => {
@@ -26,6 +26,19 @@ describe("sign-in settings", () => {
     expect(isHttps("https://acme.okta.com")).toBe(true);
     expect(isHttps("http://acme.okta.com")).toBe(false);
     expect(isHttps("acme.okta.com")).toBe(false);
+  });
+  it("says every outcome of a provider's test in words, and one it does not know as written", () => {
+    // The words of `word`, `probe_discovery`, `probe_keys` and the default `probe` in krishiv-platform-identity.
+    const words =
+      "not_checked bad_address unresolved address_refused unreachable tls_failed http_failed timeout too_large error_status not_json issuer_mismatch incomplete refused not_a_key_set no_usable_key";
+    for (const w of words.split(" ")) {
+      expect(outcomeWord(w)).not.toContain("_");
+      expect(outcomeWord(w)).not.toContain(`(${w})`);
+    }
+    expect(outcomeWord("ok")).toBe("passed");
+    expect(outcomeWord("issuer_mismatch")).toContain("add the provider again");
+    expect(outcomeWord("new_word")).toBe("did not pass (new_word).");
+    expect(outcomeWord("constructor")).toBe("did not pass (constructor).");
   });
   it("knows the refusal that keeps an admin's way in", () => {
     const error = (status: number, code: string) => new ApiError(status, { code, message: "", support_id: "s" });
