@@ -395,9 +395,14 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         }));
     }
     if entry.version_field.is_some() && changes_one(entry.method, entry.path) {
+        let without = if entry.version_required {
+            "Without it the change is refused (`400`)."
+        } else {
+            "Without it the last write wins."
+        };
         parameters.push(json!({
-            "name": "If-Match", "in": "header", "required": false,
-            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "name": "If-Match", "in": "header", "required": entry.version_required,
+            "description": format!("The `ETag` the change is based on; a stale one is `412`. {without}"),
             "schema": {"type": "string", "pattern": IF_MATCH_PATTERN},
         }));
     }
@@ -539,6 +544,7 @@ fn id_pattern(name: &str) -> Option<&'static str> {
     match name {
         "dashboard" => Some("^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "pipeline" => Some("^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "saved_query" => Some("^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         _ => None,
     }

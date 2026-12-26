@@ -56,7 +56,8 @@
   }));
   const found = $derived(debounced === "" ? [] : (search.data ?? []));
   const choices = $derived([...picked.filter((p) => !found.some((f) => f.id === p.id)), ...found]);
-  const caps = createQuery(() => capabilitiesQuery(ws));
+  // No second try of a failed read from here: the page below may wait for the same report (AreaHead.svelte).
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
 
   const levels = $derived(levelsOf(kind));
   const agents = $derived(picked.some((p) => p.kind === "agent"));

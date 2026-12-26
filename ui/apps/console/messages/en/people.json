@@ -89,10 +89,6 @@
   "addWorkspace": "Workspace",
   "addWorkspaceNone": "No workspace",
   "addRole": "Role there",
-  "roleMember": "Member, no role",
-  "roleViewer": "Viewer",
-  "roleOperator": "Operator",
-  "roleAdmin": "Admin",
   "joinFailed": {
     "one": "{count} person was added but did not join everything chosen:",
     "other": "{count} people were added but did not join everything chosen:"

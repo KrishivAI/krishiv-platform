@@ -81,6 +81,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         samples_dir: None,
         mcp_spool_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),

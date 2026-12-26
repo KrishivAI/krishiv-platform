@@ -171,6 +171,7 @@ use parts::{
 
 use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
+use crate::backup::{routes as backup_routes, targets::BackupSettings};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{STORAGE_ROOT, StorageRoot};
@@ -299,7 +300,7 @@ const APP_CONNECTIONS: u32 = 16;
 /// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
 const XORG_CONNECTIONS: u32 = 8;
 /// How long a call waits for a pool's connection.
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
 /// hang the start without a message).
 pub const START_STEP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -377,6 +378,8 @@ pub struct ServeConfig {
     pub mcp_spool_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
+    /// `[backup]` of the settings file: where backups may go.
+    pub backup: BackupSettings,
     /// `[limits]` of the settings file: the request points.
     pub limits: RequestLimits,
     /// `[jobs]` of the same file.
@@ -407,6 +410,7 @@ impl fmt::Debug for ServeConfig {
             .field("samples_dir", &self.samples_dir)
             .field("mcp_spool_dir", &self.mcp_spool_dir)
             .field("admission", &self.admission)
+            .field("backup", &self.backup)
             .field("limits", &self.limits)
             .field("jobs", &self.jobs)
             .finish_non_exhaustive()
@@ -498,6 +502,7 @@ impl ServeConfig {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             admission: settings.admission,
+            backup: settings.backup,
             limits: settings.limits,
             jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
@@ -635,7 +640,9 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: the open edition's binary is the one that mounts it.
     entries.extend(system_health_entries());
+    entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
     entries
 }
@@ -999,6 +1006,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         }
     };
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
+    let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
+    let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
         commits,
         bundle,

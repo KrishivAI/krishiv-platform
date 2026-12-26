@@ -23,7 +23,6 @@
     type ObjectGrants,
     grantsQuery,
     membersQuery,
-    nameOf,
     objectRef,
     objectWord,
     parentRef,
@@ -32,6 +31,7 @@
     verbWord,
     warningText,
   } from "./model.ts";
+  import { nameOf } from "./name.ts";
 
   let {
     ws,
@@ -53,7 +53,8 @@
   const members = createQuery(() => membersQuery(ws));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
-  let typed = $state(untrack(() => object));
+  // What is typed, until another object is shown.
+  let typed = $derived(object);
   let objectError = $state("");
   let objectInput: HTMLInputElement | undefined = $state();
   let filter = $state("");
