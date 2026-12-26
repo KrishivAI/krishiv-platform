@@ -28,7 +28,7 @@ describe("the connection form", () => {
       name: "crm_pg",
       kind: "postgres",
       options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
-      secret_ref: "main.app.crm_pw",
+      secret_refs: { password: "main.app.crm_pw" },
     });
   });
 
