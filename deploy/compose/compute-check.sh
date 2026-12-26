@@ -8,9 +8,10 @@
 #   TOKEN=<personal token> compute-check.sh [--restored] [WAIT_SECONDS]
 #
 # With the token scan-token.sh printed: finds the setup's workspace, waits for its `default` compute to run, installs
-# the sample data, then runs `SELECT count(*) FROM samples.tpch.nation` on that compute and wants 25, and
-# `SELECT * FROM samples.tpch.customer LIMIT 10` and wants 10 rows. One line per step; exit 1 with one line on stderr at the first that fails. `--restored`: the install was put back from a backup
-# (restore-check.sh), so its compute is stopped and is started here, and the sample data must be there already. The token goes to curl from a file, never argv.
+# the sample data, then runs `SELECT count(*) FROM samples.tpch.nation` on that compute and wants 25, and `SELECT *
+# FROM samples.tpch.customer LIMIT 10` and wants 10 rows. One line per step; exit 1 with one line on stderr at the
+# first that fails. `--restored`: the install was put back from a backup (restore-check.sh), so its compute is stopped
+# and is started here, and the sample data must be there already. The token goes to curl from a file, never argv.
 set -eu
 
 fail() {

@@ -12,7 +12,6 @@
 # only.
 set -eu
 session=${SESSION_FILE:?SESSION_FILE is the file scan-token.sh wrote}
-base=${KRISHIV_SCAN_BASE:-http://127.0.0.1:8470}
 console=$(cd "$(dirname "$0")/../../ui/apps/console" && pwd)
 ui=$(cd "$console/../.." && pwd)
 [ -f "$session" ] || { echo "first-query-check: no file $session" >&2; exit 1; }
@@ -21,9 +20,10 @@ image=$(sed -n 's/^IMAGE="\(.*\)"$/\1/p' "$console/scripts/e2e-container.sh")
 [ -n "$image" ] || { echo 'first-query-check: no image in e2e-container.sh' >&2; exit 1; }
 # Rootless Docker: uid 0 in the container is this user (e2e-container.sh).
 user="$(id -u):$(id -g)"
-case $(docker info --format '{{.SecurityOptions}}') in *rootless*) user=0:0 ;; esac
+security=$(docker info --format '{{.SecurityOptions}}') || { echo 'first-query-check: docker does not answer' >&2; exit 1; }
+case $security in *rootless*) user=0:0 ;; esac
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --shm-size=1g --user "$user" \
-  -e HOME=/tmp -e CI=1 -e KRISHIV_LIVE_URL="$base" -e KRISHIV_LIVE_SESSION=/session.json -e KRISHIV_LIVE_OUTPUT=/tmp/results \
+  -e HOME=/tmp -e CI=1 -e KRISHIV_LIVE_SESSION=/session.json -e KRISHIV_LIVE_OUTPUT=/tmp/results \
   -v "$session:/session.json:ro" -v "$ui:$ui:ro" -w "$console" \
   "$image" node_modules/.bin/playwright test --config playwright.live.config.ts
 echo 'first-query-check: the SQL editor reads samples.tpch.customer'

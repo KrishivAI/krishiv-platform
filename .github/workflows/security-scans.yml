@@ -270,7 +270,7 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password"
+          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password" "$RUNNER_TEMP/scan-session.json"
       - name: registry logout
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/docker"

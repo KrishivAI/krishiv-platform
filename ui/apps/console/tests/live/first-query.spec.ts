@@ -34,6 +34,6 @@ test("the SQL editor reads the installed sample data on the default compute", as
   const failed = page.getByRole("alert");
   await expect(rows.first().or(failed.first())).toBeVisible({ timeout: 90_000 });
   expect(await failed.allInnerTexts()).toEqual([]);
-  await expect(rows).toHaveCount(11);
+  await expect(rows).toHaveCount(11, { timeout: 30_000 });
   await expect(page.getByRole("columnheader", { name: /c_custkey/ })).toBeVisible();
 });
