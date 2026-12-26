@@ -13,6 +13,7 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, ErrorLine, FrameConfig, Listener, RouteTable, VERSION};
+use krishiv_platform_mcp::activity::{ACTIVITY, write_activity};
 use krishiv_platform_mcp::errors::{SECRET_IN_ARGUMENT, STATEMENT_NOT_ALLOWED, TOKEN_NOT_LIVE};
 use krishiv_platform_mcp::internal::{
     BackendFuture, ComputeRef, DEFAULT_MAX_ROWS, McpTokenRows, STATEMENTS, StatementAudit,
@@ -20,7 +21,9 @@ use krishiv_platform_mcp::internal::{
     StatementRows, no_compute, run_statement,
 };
 use krishiv_platform_mcp::reads::{McpReads, READS, Read, ReadAnswer, ReadRequest, run_read};
-use krishiv_platform_mcp::{StatementRequest, StatementText};
+use krishiv_platform_mcp::{
+    ActivityRequest, ActivityWritten, McpActivity, StatementRequest, StatementText,
+};
 use krishiv_platform_types::{ApiError, ErrorCode, PrincipalKind, PrincipalRef};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -723,6 +726,81 @@ async fn a_bad_read_is_refused_before_the_token_check() -> TestResult {
         let (status, answer) = call_at(reads_router(&fake, mcp(), true)?, READS_PATH, &bad).await?;
         assert!(status.is_client_error(), "{bad}: {status} {answer}");
         assert_ne!(status, StatusCode::NOT_FOUND, "{bad}");
+    }
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    Ok(())
+}
+
+impl McpActivity for Fake {
+    fn write<'a>(&'a self, request: &'a ActivityRequest) -> BackendFuture<'a, ActivityWritten> {
+        self.note(&format!(
+            "activity {} {} {}",
+            request.org_id,
+            request.workspace_id,
+            request.rows.len()
+        ));
+        let written = request.rows.len() as u64;
+        Box::pin(async move { Ok(ActivityWritten { written }) })
+    }
+}
+
+/// The activity route, with its backend or as a process without one mounts it.
+fn activity_router(
+    fake: &Arc<Fake>,
+    caller: AsProgram,
+    backend: bool,
+) -> Result<Router, Box<dyn Error>> {
+    let table = RouteTable::new(vec![&VERSION, &ACTIVITY]).map_err(|p| format!("{p:?}"))?;
+    let mut backends = StatementBackends::new(
+        Arc::clone(fake) as Arc<dyn McpTokenRows>,
+        Arc::clone(fake) as Arc<dyn StatementComputes>,
+        Arc::clone(fake) as Arc<dyn StatementAudit>,
+    );
+    if backend {
+        backends = backends.with_activity(Arc::clone(fake) as Arc<dyn McpActivity>);
+    }
+    Ok(
+        ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(caller))?
+            .mount(&ACTIVITY, write_activity)?
+            .finish(backends, FrameConfig::default())?,
+    )
+}
+
+const ACTIVITY_PATH: &str = "/internal/v1/mcp/activity";
+
+fn activity_body() -> Value {
+    json!({"org_id": "org_1", "workspace_id": "ws_1", "rows": [{"n": 1}, {"n": 2}]})
+}
+
+#[tokio::test]
+async fn the_platformd_role_writes_activity_rows() -> TestResult {
+    let fake = Arc::new(Fake::ok());
+    let router = activity_router(&fake, mcp(), true)?;
+    let (status, answer) = call_at(router, ACTIVITY_PATH, &activity_body()).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer, json!({"written": 2}));
+    // The calls are over: no token is looked up, so a revoked one still has its calls written.
+    assert_eq!(fake.calls(), ["activity org_1 ws_1 2"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn activity_rows_are_refused_without_a_backend_from_another_program_or_without_an_owner()
+-> TestResult {
+    let fake = Arc::new(Fake::ok());
+    let router = activity_router(&fake, mcp(), false)?;
+    let (status, _) = call_at(router, ACTIVITY_PATH, &activity_body()).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let other = AsProgram(Program::Dataplane, "router");
+    let router = activity_router(&fake, other, true)?;
+    let (status, _) = call_at(router, ACTIVITY_PATH, &activity_body()).await?;
+    assert_ne!(status, StatusCode::OK);
+    for field in ["org_id", "workspace_id"] {
+        let mut bad = activity_body();
+        bad[field] = json!("");
+        let router = activity_router(&fake, mcp(), true)?;
+        let (status, answer) = call_at(router, ACTIVITY_PATH, &bad).await?;
+        assert!(status.is_client_error(), "{bad}: {status} {answer}");
     }
     assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     Ok(())
