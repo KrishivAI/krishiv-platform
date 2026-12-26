@@ -74,7 +74,7 @@
       "name": "describe_table",
       "group": "data",
       "class": "read",
-      "returns_data": "sample",
+      "returns_data": "sample_rows",
       "server": "both",
       "since": "0.2",
       "stability": "preview",
@@ -94,7 +94,8 @@
           "sample_rows": {
             "type": "integer",
             "description": "Sample rows to show (0 to 20, default 5).",
-            "x-since": "0.2"
+            "x-since": "0.2",
+            "minimum": 0
           }
         },
         "required": [
@@ -157,7 +158,10 @@
                 "type": "boolean"
               },
               "hash": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "elapsed_ms": {
                 "type": "integer"
@@ -219,7 +223,8 @@
                       "null"
                     ]
                   }
-                }
+                },
+                "x-untrusted": true
               },
               "status": {
                 "type": "string"
@@ -234,7 +239,10 @@
                 "type": "boolean"
               },
               "hash": {
-                "type": "string"
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "elapsed_ms": {
                 "type": "integer"
@@ -347,7 +355,10 @@
             "type": "boolean"
           },
           "hash": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "elapsed_ms": {
             "type": "integer"
@@ -440,7 +451,8 @@
                   "null"
                 ]
               }
-            }
+            },
+            "x-untrusted": true
           },
           "status": {
             "type": "string"
@@ -455,7 +467,10 @@
             "type": "boolean"
           },
           "hash": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "elapsed_ms": {
             "type": "integer"
@@ -648,58 +663,7 @@
       "result": {
         "type": "object",
         "properties": {
-          "query_id": {
-            "type": "string"
-          },
-          "columns": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "type": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "type"
-              ]
-            }
-          },
-          "rows": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            }
-          },
-          "status": {
-            "type": "string"
-          },
-          "rows_shown": {
-            "type": "integer"
-          },
-          "rows_total": {
-            "type": "integer"
-          },
-          "total_exact": {
-            "type": "boolean"
-          },
-          "hash": {
-            "type": "string"
-          },
-          "elapsed_ms": {
-            "type": "integer"
-          },
-          "tables": {
+          "catalogs": {
             "type": "array",
             "items": {
               "type": "string"
@@ -707,16 +671,7 @@
           }
         },
         "required": [
-          "query_id",
-          "columns",
-          "rows",
-          "status",
-          "rows_shown",
-          "rows_total",
-          "total_exact",
-          "hash",
-          "elapsed_ms",
-          "tables"
+          "catalogs"
         ]
       }
     },
@@ -1030,7 +985,10 @@
             "type": "boolean"
           },
           "hash": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "elapsed_ms": {
             "type": "integer"
@@ -1132,7 +1090,10 @@
             "type": "boolean"
           },
           "hash": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "elapsed_ms": {
             "type": "integer"
