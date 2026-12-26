@@ -79,6 +79,13 @@ async fn second_step(
     }
     let support = support.map(|Extension(s)| s.to_string());
     let support = support.as_deref();
+    // Six digits are an authenticator app's code; anything else is a recovery code.
+    let typed = body.code.expose().trim();
+    let method = if totp::is_code(typed) {
+        "totp"
+    } else {
+        "recovery_code"
+    };
     let Some(org_id) = api
         .store()
         .install_identity()
@@ -86,18 +93,18 @@ async fn second_step(
         .map_err(|e| store_failure(&e))?
         .map(|identity| identity.org_id)
     else {
-        return Err(not_set_up(&api, &from, support).await);
+        return Err(not_set_up(&api, method, &from, support).await);
     };
     let mut tx = open(&api, org_id).await?;
     if !set_up(&mut tx, org_id).await? {
         drop(tx);
-        return Err(not_set_up(&api, &from, support).await);
+        return Err(not_set_up(&api, method, &from, support).await);
     }
     let Some(step) = cookie(&headers, STEP_COOKIE) else {
-        return step_ended(tx, &api, &from, support).await;
+        return step_ended(tx, &api, method, &from, support).await;
     };
     let Some(principal_id) = sign_in::find(&mut tx, step).await.map_err(database)? else {
-        return step_ended(tx, &api, &from, support).await;
+        return step_ended(tx, &api, method, &from, support).await;
     };
     let person = PersonId::from_uuid(principal_id).to_string();
     if let Err(refused) = api.limits().address(auth::TOTP.path, &person) {
@@ -107,7 +114,7 @@ async fn second_step(
         .await
         .map_err(database)?
     {
-        let record = failed_record("password_sign_in_off", &from, support);
+        let record = failed_record("password_sign_in_off", method, &from, support);
         denied(tx, &record, &from, api.denial_minute()).await?;
         return Err(HttpError(
             ApiError::new(
@@ -119,13 +126,6 @@ async fn second_step(
     }
     // A code of a kind the organization does not allow counts as a wrong one.
     let allowed = ways_in::allowed(&mut tx, org_id).await.map_err(database)?;
-    // Six digits are an authenticator app's code; anything else is a recovery code.
-    let typed = body.code.expose().trim();
-    let method = if totp::is_code(typed) {
-        "totp"
-    } else {
-        "recovery_code"
-    };
     let used = if totp::is_code(typed) && allowed.totp {
         let stored = totp::stored(&mut tx, org_id, principal_id)
             .await
@@ -151,7 +151,7 @@ async fn second_step(
                     .map_err(database)?
                     .is_none()
                 {
-                    return step_ended(tx, &api, &from, support).await;
+                    return step_ended(tx, &api, method, &from, support).await;
                 }
                 match totp::matching_step(&seed, typed, api.now()) {
                     Some(at) => totp::accept(&mut tx, org_id, credential_id, at)
@@ -170,10 +170,7 @@ async fn second_step(
     };
     if !used {
         let live = sign_in::fail(&mut tx, step).await.map_err(database)?;
-        let mut record = failed_record("wrong_code", &from, support);
-        if method == "totp" {
-            record.details = &[("method", "totp"), ("state", "failed")];
-        }
+        let record = failed_record("wrong_code", method, &from, support);
         denied(tx, &record, &from, api.denial_minute()).await?;
         return if live { Err(failed_sign_in()) } else { over() };
     }
@@ -185,7 +182,7 @@ async fn second_step(
         // The step ended under us: dropping the transaction keeps the code unused.
         drop(tx);
         let tx = open(&api, org_id).await?;
-        return step_ended(tx, &api, &from, support).await;
+        return step_ended(tx, &api, method, &from, support).await;
     }
     let address = from.address.map(|a| a.to_string());
     let origin = Origin {
@@ -231,10 +228,11 @@ async fn second_step(
 async fn step_ended(
     tx: TenantTx,
     api: &AuthApi,
+    method: &str,
     from: &Caller,
     support: Option<&str>,
 ) -> Result<Response, HttpError> {
-    let record = failed_record("step_ended", from, support);
+    let record = failed_record("step_ended", method, from, support);
     denied(tx, &record, from, api.denial_minute()).await?;
     over()
 }
@@ -249,6 +247,7 @@ fn over() -> Result<Response, HttpError> {
 /// A refused attempt's record: no principal (section 5.1 rule 3).
 fn failed_record<'a>(
     reason: &'a str,
+    method: &str,
     from: &'a Caller,
     support: Option<&'a str>,
 ) -> AuditRecord<'a> {
@@ -261,7 +260,11 @@ fn failed_record<'a>(
             reason_class: Some(reason),
         },
     );
-    record.details = &[("method", "recovery_code"), ("state", "failed")];
+    record.details = if method == "totp" {
+        &[("method", "totp"), ("state", "failed")]
+    } else {
+        &[("method", "recovery_code"), ("state", "failed")]
+    };
     record.client_ip = from.address;
     record.user_agent = from.user_agent.as_deref();
     record.support_id = support;
@@ -303,8 +306,13 @@ async fn denied(
 }
 
 /// An attempt with no organization yet: recorded in `install_audit_records` before the `401`.
-async fn not_set_up(api: &AuthApi, from: &Caller, support: Option<&str>) -> HttpError {
-    let record = failed_record("not_set_up", from, support);
+async fn not_set_up(
+    api: &AuthApi,
+    method: &str,
+    from: &Caller,
+    support: Option<&str>,
+) -> HttpError {
+    let record = failed_record("not_set_up", method, from, support);
     match api
         .store()
         .record_install_sign_in(&record, from.address, &recovery_key())

@@ -4,7 +4,7 @@
 //!
 //! No call to the root is made while a database connection is held: a key service that hangs must not drain the
 //! pool. A write therefore takes its [`ActiveKey`] first ([`Secrets::ensure_active`]) and proves inside its own
-//! transaction that the key is still the active one, by counting under it ([`count_in`]).
+//! transaction that the key is still the active one, by counting under it (`count_in`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};

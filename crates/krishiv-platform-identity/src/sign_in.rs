@@ -438,8 +438,8 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Uuid>, s
 
 /// Counts a wrong second step against the step; the [`MAX_TRIES`]th ends it. Answers whether the step is still
 /// live. The caller commits the transaction although it answers a refusal: a dropped transaction drops the count,
-/// and the step would never end. The tries are per step, and a new password sign-in opens a new step, so a
-/// one-time-code route needs its own limit per person as well (`/auth/totp`, when it is built).
+/// and the step would never end. The tries are per step, and a new password sign-in opens a new step, so the
+/// one-time-code route (`/auth/totp`) also limits per person.
 ///
 /// # Errors
 /// A database refusal.

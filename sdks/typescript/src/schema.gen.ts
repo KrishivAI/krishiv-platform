@@ -8028,6 +8028,8 @@ export interface components {
             expires_at: string;
             /** @description The inviter's name. */
             inviter: string;
+            /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+            keeps_password?: boolean;
             /** @description What `:accept` will take. */
             methods: components["schemas"]["SignInMethods"];
             /** @description The organization's name. */

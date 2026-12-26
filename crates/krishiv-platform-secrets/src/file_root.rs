@@ -369,7 +369,7 @@ mod tests {
     /// A root over two new files, and the second one's reference.
     fn two_roots() -> Result<(FileRoot, RootKeyRef), RootFileError> {
         let dir = tempfile::tempdir().map_err(|source| RootFileError::Io {
-            path: std::env::temp_dir(),
+            path: PathBuf::new(),
             source,
         })?;
         let (a, b) = (dir.path().join("a"), dir.path().join("b"));
