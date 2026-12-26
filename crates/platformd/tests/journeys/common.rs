@@ -327,6 +327,7 @@ impl Install {
             forwarded: None,
             console_url: origin.to_owned(),
             programs_socket: None,
+            mcp_spool_dir: None,
             compute_internal: None,
             programs_tls,
             sandboxes: None,

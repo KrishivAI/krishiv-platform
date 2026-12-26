@@ -19,7 +19,8 @@
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
-//! first stage; a copy it was in the middle of is finished by the next run.
+//! first stage; a copy it was in the middle of is finished by the next run. The MCP's spooled tool calls are
+//! sent once more after the listeners drained.
 //!
 //! **Outbox relay** ([`Relay`](krishiv_platform_store::outbox::relay::Relay)): every process runs one, and the one holding the lease gives the rows of the outbox
 //! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
@@ -101,6 +102,7 @@ use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_mcp::internal::MCP_ROLE;
 use krishiv_platform_mcp::reads::McpReads;
+use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
@@ -167,9 +169,9 @@ pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, INSTALL_ROOT_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS,
     LISTEN_NOT_IP, LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES,
-    LISTEN_PUBLIC, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS, PUBLIC_FORWARDED_HEADER,
-    PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR, ServeConfig, XORG_URL_FILE,
-    check_compute_internal, database_url,
+    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS,
+    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR,
+    ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
@@ -248,6 +250,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The MCP's spooled tool calls and the router their delivery goes through.
+    activity: Option<(Arc<Spool>, Router)>,
     /// Deletes the files of purged tables and volumes; `None` without a store for either.
     purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
@@ -592,7 +596,22 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         mcp_reads,
         Arc::clone(&metrics),
         Arc::new(peers),
+        true,
     )?;
+    let spool = match &config.mcp_spool_dir {
+        Some(dir) => {
+            Some(Arc::new(Spool::open(dir, DEFAULT_SHARE).map_err(|e| {
+                ServeError::Config(format!("{MCP_SPOOL_DIR}: {e}"))
+            })?))
+        }
+        None => {
+            log(
+                "mcp",
+                &format!("tool calls are not recorded ({MCP_SPOOL_DIR} unset)"),
+            );
+            None
+        }
+    };
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
@@ -600,6 +619,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         clock,
         program_routes.clone(),
         frame,
+        spool.clone(),
     ) {
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
@@ -613,6 +633,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             tls_reads,
             tls_metrics,
             Arc::new(CertPrograms::new(authority.install_id())),
+            false,
         )?),
         (Some(_), None) => {
             return Err(ServeError::Config(format!(
@@ -670,7 +691,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, program_routes, path.clone()))
+            Some((listener, program_routes.clone(), path.clone()))
         }
         None => None,
     };
@@ -697,6 +718,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
+        activity: spool.map(|spool| (spool, program_routes)),
         storage_folder: config
             .storage_root
             .as_ref()
