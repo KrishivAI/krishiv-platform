@@ -95,12 +95,14 @@ The [API overview](../reference/api/index.md) has the error shape.
 
 ## Test your tool against a throwaway install
 
-The repository's `deploy/compose/` has two scripts that exercise these routes; they need `curl`, `jq` and `python3`.
+The repository's `deploy/compose/` has two scripts that exercise these routes; they need `curl`, `jq` and `python3`,
+and the first also Docker Compose on the install's host.
 **Never point the first at a real install:** it claims a new install's setup link and makes an admin.
 
 1. Install with [Compose](../reference/install.md).
 2. `JOB_TOKEN_FILE=job-token deploy/compose/scan-token.sh <install folder>` makes a service principal, a small SQL
-   job `job-check`, and a `run` token in `job-token` (the workspace id in `job-token.workspace`).
+   job `job-check`, and a `run` token in `job-token` (the workspace id in `job-token.workspace`). Add the Compose project name after
+   the folder if it is not `krishiv`. The script also prints the admin's `write` token; keep it out of shared logs.
 3. `TOKEN="$(cat job-token)" WORKSPACE="$(cat job-token.workspace)" deploy/compose/job-check.sh` starts a run, sends
    the request again, follows the run and cancels it. With an engine older than 0.4.0, add `EXPECT=failed`.
 

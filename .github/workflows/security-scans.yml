@@ -187,6 +187,8 @@ jobs:
           [ -n "$version" ] || { echo "::error::engine-version.toml names no version"; exit 1; }
           expect=failed
           [ "$(printf '%s\n' 0.4.0 "$version" | sort -V | head -n 1)" != 0.4.0 ] || expect=succeeded
+          [ -s "$RUNNER_TEMP/job-token" ] || { echo "::error::scan-token.sh made no job token"; exit 1; }
+          echo "::add-mask::$(cat "$RUNNER_TEMP/job-token")"
           TOKEN="$(cat "$RUNNER_TEMP/job-token")" WORKSPACE="$(cat "$RUNNER_TEMP/job-token.workspace")" \
             EXPECT="$expect" KRISHIV_SCAN_BASE="$BASE" deploy/compose/job-check.sh
       - name: a backup restores on the emptied install
@@ -265,7 +267,8 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password"
+          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password" \
+            "$RUNNER_TEMP/job-token" "$RUNNER_TEMP/job-token.workspace"
       - name: registry logout
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/docker"

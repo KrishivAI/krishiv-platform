@@ -66,6 +66,13 @@ echo "job-check: started run $run, once"
 follow "$run"
 [ "$state" = "$expect" ] || fail "run $run ended $state, not $expect: $(head -c 600 "$tmp/out")"
 echo "job-check: the run ended $state"
+# A run expected to fail must fail for that reason and no other.
+if [ "$expect" = failed ]; then
+  call 200 GET "/api/v1/w/$ws/runs/$run/tasks"
+  jq -e 'any(.items[]; .error_class == "KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY")' "$tmp/out" >/dev/null \
+    || fail "run $run failed, but not because the engine cannot run SQL tasks: $(head -c 600 "$tmp/out")"
+  echo 'job-check: it failed because the engine cannot run SQL tasks'
+fi
 
 call 200 POST "/api/v1/w/$ws/runs/$run:cancel"
 call 200 GET "/api/v1/w/$ws/runs/$run"

@@ -18,7 +18,7 @@
 # the service principal `job-check`, a member of the setup's workspace with the role `admin`; one SQL job
 # `job-check` (`SELECT 1` on the default compute); and a service token with scope `run`, limited to that workspace,
 # whose secret is written to that file (this user only), and the workspace's id to that name plus `.workspace`.
-# job-check.sh runs the job with them.
+# job-check.sh runs the job with them. If that part fails, the token is still printed and those files are not left.
 # `--recover` is for an install that has people and nobody who can sign in, as after a restore: the link is a recover
 # link, and the person one more admin of the organization that is there.
 # Exit 1 with one line on stderr when a step fails. For a scan's own install only: never point it at a real one.
@@ -112,7 +112,8 @@ made() {
   status=$(console "$@") || fail "$what did not answer"
   [ "$status" = "$expected" ] || fail "$(answered "$what" "$status" "$1")"
 }
-if [ -n "${JOB_TOKEN_FILE:-}" ]; then
+# job_setup: a subshell, so a `fail` in it ends the job's setup only and the admin token is still printed.
+job_setup() (
   printf 'Authorization: Bearer %s\n' "$secret" >"$tmp/bearer.head"
   status=$(curl -sS -o "$tmp/ws.json" -w '%{http_code}' -H "@$tmp/bearer.head" "$base/api/v1/org/workspaces") \
     || fail 'GET workspaces did not answer'
@@ -128,5 +129,11 @@ if [ -n "${JOB_TOKEN_FILE:-}" ]; then
     "$(ws="$ws" jq -n '{name: "job-check", scope: "run", workspaces: [env.ws]}')"
   jq -er '.secret' "$tmp/sp-token.json" >"$JOB_TOKEN_FILE" || fail 'the service token has no secret'
   printf '%s\n' "$ws" >"$JOB_TOKEN_FILE.workspace"
+)
+if [ -n "${JOB_TOKEN_FILE:-}" ]; then
+  job_setup || {
+    rm -f -- "$JOB_TOKEN_FILE" "$JOB_TOKEN_FILE.workspace"
+    printf 'scan-token: the job-check setup failed; job-check.sh has no token\n' >&2
+  }
 fi
 printf '%s\n' "$secret"
