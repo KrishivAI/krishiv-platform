@@ -100,6 +100,10 @@
   flex-direction: column;
   height: 220px;
 }
+/* The chart's place while its code or its days load, so the table does not jump. */
+.us-days:not(:has(.us-day)) {
+  min-height: 292px;
+}
 .us-day-table {
   max-height: 260px;
   overflow: auto;

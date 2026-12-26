@@ -5,12 +5,13 @@
      its budget. A workspace without a budget has a line that leads to one. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { createQueries, createQuery } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { amountText, budgetsQuery, budgetStatusQuery, standing } from "#lib/usage/budgets.ts";
+  import { usageKeys } from "#lib/usage/keys.ts";
 
   let { ws }: { ws: string } = $props();
 
@@ -18,16 +19,32 @@
   const CHECKED = 50;
   const WARNINGS = 3;
 
+  const client = useQueryClient();
   const budgets = createQuery(() => budgetsQuery(ws));
   const whole = $derived(budgets.data?.find((b) => b.scope.kind === "workspace"));
   const checked = $derived(
     [...(whole ? [whole] : []), ...(budgets.data ?? []).filter((b) => b !== whole)].slice(0, CHECKED),
   );
-  const states = createQueries(() => ({ queries: checked.map((b) => budgetStatusQuery(ws, b.id)) }));
-  const known = $derived(checked.flatMap((b, i) => (states[i]?.data ? [{ b, s: states[i].data }] : [])));
-  const failed = $derived(states.filter((s) => s.isError));
+  // One query that sends them all: `createQueries` would add its code to every page of the console. A status that fails
+  // leaves the others, and "Retry" sends all again.
+  const ids = $derived(checked.map((b) => b.id));
+  const states = createQuery(() => {
+    const [space, of] = [ws, ids];
+    return {
+      queryKey: usageKeys.budgetStatuses(space, of),
+      enabled: of.length > 0,
+      queryFn: () => Promise.allSettled(of.map((id) => client.fetchQuery(budgetStatusQuery(space, id)))),
+    };
+  });
+  const known = $derived(
+    checked.flatMap((b, i) => {
+      const s = states.data?.[i];
+      return s?.status === "fulfilled" ? [{ b, s: s.value }] : [];
+    }),
+  );
+  const failed = $derived(states.data?.find((s) => s.status === "rejected"));
   const month = $derived(known.find((k) => k.b === whole)?.s);
-  const monthFailed = $derived(whole !== undefined && states[0]?.isError);
+  const monthFailed = $derived(whole !== undefined && states.data?.[0]?.status === "rejected");
 
   const nf = $derived(new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }));
   // The server's days are UTC days.
@@ -89,8 +106,8 @@
   {:else if !whole}
     <p class="us-line">{m.noBudget()} <a {href}>{m.openBudgets()}</a></p>
   {/if}
-  {#if failed[0]}
-    <ErrorState read error={failed[0].error} onRetry={() => Promise.all(failed.map((s) => s.refetch()))} />
+  {#if failed}
+    <ErrorState read error={failed.reason} onRetry={() => states.refetch()} />
   {/if}
   {#if budgets.data.length > CHECKED}
     <p class="us-line">{m.budgetsChecked({ count: CHECKED })}</p>

@@ -21,13 +21,12 @@
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
-  import DayChart from "#lib/usage/DayChart.svelte";
-  import MonthBudget from "#lib/usage/MonthBudget.svelte";
   import {
     daysOf,
     figureOf,
@@ -56,9 +55,12 @@
     type UsageBody,
     type View,
   } from "#lib/usage/model.ts";
-  import { csvName, csvOf, driverGroup, driverOf, highest, shareOf, weeksOf } from "#lib/usage/trend.ts";
+  import { csvName, csvOf, highest, shareOf } from "#lib/usage/trend.ts";
 
   const PAGE = 50;
+  // With these two in its own code the page would weigh too much. They load beside it, together with its reads.
+  const loadOverview = () => import("#lib/usage/Overview.svelte");
+  const loadChart = () => import("#lib/usage/DayChart.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const view = $derived(parseView(shownUrl().searchParams));
@@ -98,22 +100,6 @@
   });
   // The chart's figures. Grouped by day this is the same read, and it is sent once.
   const perDay = createQuery(() => read({ period: view.period, by: "day" }));
-  // What grew most: the last seven whole days against the seven before, whatever period the page shows. It is an extra,
-  // so a failure here says nothing.
-  const weeks = weeksOf(Date.now());
-  const driverBy = $derived(driverGroup(view.by));
-  const week = (range: { from: string; to: string }) => ({
-    queryKey: keys.usage(ws, { by: driverBy, ...range }),
-    queryFn: async () =>
-      body(
-        await api.GET("/api/v1/w/{ws}/usage", { params: { path: { ws }, query: { group_by: driverBy, ...range } } }),
-      ),
-  });
-  const lastWeek = createQuery(() => week(weeks.last));
-  const weekBefore = createQuery(() => week(weeks.before));
-  const driver = $derived(
-    lastWeek.data && weekBefore.data ? driverOf(lastWeek.data, weekBefore.data, driverBy, loc) : undefined,
-  );
   const caps = createQuery(() => capabilitiesQuery(ws));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   // The tags to group by. Without them the page still works, so a failure here says nothing.
@@ -238,7 +224,7 @@
   {:else}
     <span class={r.known ? undefined : "muted"}>{r.name}</span>
   {/if}
-  {#if r.note}<br /><span class="muted">{r.note}</span>{/if}
+  {#if r.note}<div class="muted">{r.note}</div>{/if}
 {/snippet}
 
 {#snippet share(r: Row)}
@@ -286,23 +272,9 @@
       </details>
     </div>
   </div>
-  <MonthBudget {ws} />
-  {#if driver}
-    {@const to = hrefOf(driver.row, driverBy)}
-    {@const rise = measureText(driver.rise, driver.measure, loc)}
-    <div class="k-callout us-driver">
-      <Icon name="info" />
-      <p>
-        {driver.measure === "cost"
-          ? m.driverCost({ name: driver.row.name, rise })
-          : m.driverCore({ name: driver.row.name, rise })}
-      </p>
-      {#if to}
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in `hrefOf` -->
-        <div class="acts"><a class="k-btn" href={to}>{m.driverOpen({ name: driver.row.name })}</a></div>
-      {/if}
-    </div>
-  {/if}
+  <Lazy load={loadOverview} loading={Loading}>
+    {#snippet children(Overview)}<Overview {ws} by={view.by} {hrefOf} />{/snippet}
+  </Lazy>
   <div class="us-filters">
     <label class="us-filter">
       <span>{m.period()}</span>
@@ -403,15 +375,21 @@
           {/if}
         </ul>
       {/if}
-      {#if perDay.data}
-        <DayChart days={daysOf(perDay.data, measure)} {measure} />
-      {:else if perDay.isError}
-        <div class="us-day" role="group" aria-label={m.chartError()}>
-          <ErrorState read error={perDay.error} onRetry={() => perDay.refetch()} />
-        </div>
-      {:else}
-        <div class="us-day us-day-plot"><Loading lines={3} /></div>
-      {/if}
+      <div class="us-days">
+        <Lazy load={loadChart} loading={Loading}>
+          {#snippet children(DayChart)}
+            {#if perDay.data}
+              <DayChart days={daysOf(perDay.data, measure)} {measure} />
+            {:else if perDay.isError}
+              <div class="us-day" role="group" aria-label={m.chartError()}>
+                <ErrorState read error={perDay.error} onRetry={() => perDay.refetch()} />
+              </div>
+            {:else}
+              <Loading lines={3} />
+            {/if}
+          {/snippet}
+        </Lazy>
+      </div>
       <div class="us-table" data-at={measures.indexOf(measure) + 2}>
         <LazyTable
           label={m.tableLabel({ group: groupWord(view.by) })}

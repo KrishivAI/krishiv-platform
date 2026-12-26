@@ -292,6 +292,20 @@ test("a month whose cost is not whole is not shown as a figure", async ({ page }
   await expect(page.locator(".us-month dd")).toHaveText(["Not known", "Not known", /^12,000\b/]);
 });
 
+test("one budget whose month cannot be read says so, and the others still show", async ({ page }) => {
+  const other = BUDGETS.items.find((b) => b.id !== "bud_all")!;
+  const stubs = await stubApi(page, {
+    [`GET ${API}/budgets/${other.id}/status`]: {
+      status: 400,
+      json: { error: { code: "invalid_argument", message: "No status now." } },
+    },
+  });
+  await page.goto("/w/acme/usage");
+  await stubs.idle();
+  await expect(page.getByRole("alert")).toContainText("No status now.");
+  await expect(page.locator(".us-month dd")).toHaveText([/\d/, /\d/, /^12,000\b/]);
+});
+
 test("budgets that cannot be read say so, and the usage below still shows", async ({ page }) => {
   await stubApi(page, {
     [`GET ${API}/budgets`]: { status: 400, json: { error: { code: "invalid_argument", message: "No budgets now." } } },

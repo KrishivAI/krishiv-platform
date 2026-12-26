@@ -259,6 +259,10 @@ test("on a phone each record is a short row, and nothing scrolls sideways", asyn
   await expect(rows(page).nth(1)).toBeVisible();
   const box = (await rows(page).nth(1).boundingBox())!;
   expect(box.height).toBeLessThanOrEqual(80);
+  // The row names the person as text; the opened record has the link.
+  const denied = rows(page).filter({ hasText: "table.read" });
+  await expect(denied).toContainText("Priya Shah");
+  await expect(denied.getByRole("link", { name: "Priya Shah" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
