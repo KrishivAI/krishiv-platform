@@ -3,7 +3,8 @@
 # The pull request policy: attribution, commit identities, changelog fragment, migration rules and the script cases. A
 # workflow of its own, so that an edited title or body, or a label, runs these again without restarting the whole gate.
 # The ruleset names `gates-ready` of ci.yml alone; its job `pr-policy-result` waits for the job `pr-policy` here, so keep
-# that name. No merge queue run: the queue repeats the migration rules in ci.yml (`migrations-queue`).
+# that name. No merge queue run: there ci.yml repeats the migration rules (`migrations-queue`) and reads this job's newest
+# verdict on every pull request of the group (`pr-policy-result`).
 name: pr-policy
 on:
   pull_request:
@@ -54,6 +55,8 @@ jobs:
         run: .github/scripts/private-terms-test.sh
       - name: PR base check cases
         run: .github/scripts/pr-base-test.sh
+      - name: policy result cases
+        run: .github/scripts/pr-policy-result-test.sh
       - name: sync-main cases
         run: .github/scripts/sync-main-test.sh
       - name: public tree check cases

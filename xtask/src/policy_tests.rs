@@ -1027,14 +1027,17 @@ fn a_push_an_edit_or_a_label_does_not_start_the_gate() {
 /// The ruleset names `gates-ready` alone, so the gate itself must need the policy workflow's job, under its name there.
 #[test]
 fn gates_ready_needs_the_pull_request_policy() {
-    assert!(job_of(PR_POLICY, "pr-policy").contains("check-ai-attribution.sh"));
+    let policy = job_of(PR_POLICY, "pr-policy");
+    // The script's own cases (which verdicts pass, the queue's pull requests, the label `release`) run there.
+    for script in ["check-ai-attribution.sh", "pr-policy-result-test.sh"] {
+        assert!(policy.contains(script), "{script}");
+    }
     let result = job_of(CI, "pr-policy-result");
     for line in [
-        "if: github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'",
+        "if: github.event_name == 'merge_group' || github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'",
         "HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
-        "check-runs?check_name=pr-policy&",
-        r#"select(.app.slug == "github-actions")"#,
-        "success) exit 0 ;;",
+        "GROUP_SHA: ${{ github.event.merge_group.head_sha }}",
+        r#"run: .github/scripts/pr-policy-result.sh "$EVENT""#,
     ] {
         assert!(result.contains(line), "{line}");
     }
@@ -1061,7 +1064,8 @@ fn the_queue_and_nightly_need_the_heavy_jobs() {
         .map(|(branch, _)| branch)
         .unwrap_or_default();
     let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
-    let base_relative = r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue""#;
+    let base_relative =
+        r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result""#;
     let expected = format!("{jobs}\n            {base_relative}");
     assert!(queue.trim_end().ends_with(&expected), "{queue}");
     // The queue's migration rules run against the queue's base, and the gate waits for them.
@@ -1075,6 +1079,21 @@ fn the_queue_and_nightly_need_the_heavy_jobs() {
     ] {
         assert!(job.contains(line), "{line}");
     }
+}
+
+/// The Playwright run leaves pull requests (owner, 2026-12-26), except into `release/*`, which has no merge queue; the
+/// queue and nightly need it.
+#[test]
+fn the_console_e2e_runs_in_the_queue_and_not_on_a_pull_request() {
+    let switch = "      e2e: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}\n";
+    assert!(CI.contains(switch));
+    assert!(job_of(CI, "ui").contains("      e2e: ${{ needs.changes.outputs.e2e == 'true' }}\n"));
+    let ui = include_str!("../../.github/workflows/ui.yml");
+    assert!(job_of(ui, "e2e").contains("    if: inputs.e2e\n"));
+    let gates = job_of(CI, "gates-ready");
+    assert!(gates.contains("for out in rust ui heavy e2e workflows text; do"));
+    let needed = r#"if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.e2e')" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then"#;
+    assert!(gates.contains(needed));
 }
 
 #[test]

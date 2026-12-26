@@ -75,7 +75,9 @@ export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
 CI on a pull request leaves out the slow database and compute test binaries, among them the store's slowest three
 tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,
 step `tests`); they run after the merge and nightly. It also skips the console's Playwright run (policy, page gates,
-screenshots): when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.
+screenshots), which runs in the merge queue, nightly, and on a ready pull request into `release/*`. A failure there takes
+your pull request out of the queue, so when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before
+you mark it ready.
 That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in
 the pull request ([`ui/README.md`](ui/README.md), "Screen sizes").
 When you change `crates/krishiv-platform-store` (migrations, policies) or add or change
@@ -169,6 +171,9 @@ yourself.
   private terms, PR policy, and the UI's lints, types and unit tests when `ui/` changed) and its `gates-ready` stays red.
   The whole gate, the benchmarks, the kind smoke test and the gVisor sandbox tests run when you mark it ready for
   review and on every push after that. A workflow you add for pull requests follows the same rule.
+- Editing the title or body, or changing a label, runs only the `pr-policy` workflow again. When it was red and is now
+  green, re-run the failed jobs of the last `ci` run (`gh run rerun <run id> --failed`), so that `gates-ready` reads the new
+  result. The merge queue reads it once more: a pull request whose `pr-policy` is red at that point does not merge.
 - Tests come with the change, and docs are updated in the same pull request.
 - A new migration (`crates/krishiv-platform-store/migrations/`) has a version later than the newest on `main`, a version no
   other migration has, and starts with `SET lock_timeout = '5s';` (a `-- no-transaction` file for `CREATE INDEX
@@ -231,7 +236,9 @@ and `gates-ready` does not ask for it; their review is the normal one. The list 
   ([RELEASING.md "Before a tag"](RELEASING.md#before-a-tag-owner)).
 - **Release pull requests:** a pull request into a `release/*` branch, or one with the label `release`, that adds,
   edits, deletes or moves any of them passes `gates-ready` only when the newest review record (Fable or
-  Opus) of its **current head** on the PR is a pass, as below. The label takes effect without a new push.
+  Opus) of its **current head** on the PR is a pass, as below. A label or base branch
+  changed on a ready pull request does not start that check by itself: convert the pull request to draft and back to
+  ready. The merge queue refuses a pull request that has the label `release` without a passed `security-review`.
 
 - **The record:** a PR comment or review, by someone with **write, maintain or admin permission** on the
   repository (read for each author from the API at every run), with these two lines, the commit written as the

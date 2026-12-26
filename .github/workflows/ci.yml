@@ -16,8 +16,9 @@
 # list of who adds which is in the pull request that added them. The slowest three tenant-isolation test binaries do not run on a pull request (the `tests` step).
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
-# request (base `release/*` or the label `release`). rust-docs and the ui e2e run on a ready (not draft) pull request, in the merge queue
-# and nightly, and gates-ready requires them there (so a ready PR is the last gate).
+# request (base `release/*` or the label `release`). rust-docs runs on a ready (not draft) pull request, in the merge queue
+# and nightly. The ui e2e (Playwright) runs in the merge queue and nightly only, and on a ready pull request into `release/*`, which has no
+# queue (owner, 2026-12-26). gates-ready requires each of them where it runs.
 # Celesto CI trial (a prepaid credit): the 11 light jobs (changes, machete, text-lint, workflow-lint,
 # semgrep, secrets, osv, pr-policy, openapi, generated, gates-ready) of a trusted run (a pull request from a branch
 # of this repository, a push, the merge queue) go to a Celesto microVM (`celesto-memory`, 2 vCPU, 8 GB; xtask
@@ -78,10 +79,14 @@ jobs:
       # (xtask/src/policy.rs `is_text`). Both `true` outside a pull request.
       workflows: ${{ steps.filter.outputs.workflows }}
       text: ${{ steps.filter.outputs.text }}
-      # rust-docs and the ui e2e run: on a ready pull request (opened, synchronize, ready_for_review and the other
-      # types, while not a draft), in the merge queue and nightly. A draft keeps
-      # the fast set. The same value as `heavy`, kept apart so the e2e switch stays one place.
+      # rust-docs and the console's builds and budgets run: on a ready pull request (opened, synchronize,
+      # ready_for_review and the other types, while not a draft), in the merge queue and nightly. A draft keeps
+      # the fast set.
       full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+      # The ui e2e (Playwright) runs: in the merge queue and nightly, not on a pull request, where it took the most
+      # runner time of all jobs on every push. A ready pull request into `release/*` still runs it: only `main` has a
+      # merge queue.
+      e2e: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
       # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
       # every crate that depends on them, space-separated; empty is the whole workspace.
       packages: ${{ steps.filter.outputs.packages }}
@@ -675,16 +680,19 @@ jobs:
           for l in $locks; do args+=(--lockfile "$l"); done
           "$osv" scan source "${args[@]}"
 
-  # The verdict of pr-policy.yml on this head. It is a workflow of its own so that an edit or a label does not restart this
-  # one, and the ruleset names `gates-ready` alone, so this job brings the result here. It reads the newest `pr-policy`
-  # check run that GitHub Actions made on the head: a cancelled one is replaced by a newer run, so it waits on. After a red
-  # `pr-policy` turned green (an edited title, say), re-run the failed jobs of this workflow. A draft skips it.
+  # The verdict of pr-policy.yml. It is a workflow of its own so that an edit or a label does not restart this one, and the
+  # ruleset names `gates-ready` alone, so this job brings the result here: on a ready pull request for its head, and in
+  # the merge queue again for every pull request of the group as it is then, with `security-review` for one that has the label
+  # `release` (an edit or a label after this workflow turned green reaches only pr-policy.yml). An edit in the last minutes,
+  # after the queue's read, is not seen. After a red `pr-policy` turned green, re-run the failed jobs (CONTRIBUTING.md).
   pr-policy-result:
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'
+    if: github.event_name == 'merge_group' || github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     permissions:
       checks: read
+      contents: read
+      pull-requests: read
     # Longer than pr-policy's own limit of 30.
     timeout-minutes: 40
     steps:
@@ -692,24 +700,19 @@ jobs:
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
-      - name: pr-policy passed on this head
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: pr-policy passed
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -u
-          while :; do
-            # A failed request counts as no answer yet; the job's time limit ends the wait.
-            state=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?check_name=pr-policy&filter=all&per_page=100" --jq \
-              '[.check_runs[] | select(.app.slug == "github-actions")] | max_by(.id) | .conclusion // .status // "none"') || state=unknown
-            echo "pr-policy: $state"
-            case "$state" in
-              success) exit 0 ;;
-              cancelled | queued | in_progress | waiting | pending | requested | none | unknown) sleep 15 ;;
-              *) echo "::error::pr-policy did not pass ($state): fix it, then re-run this job"; exit 1 ;;
-            esac
-          done
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+          GROUP_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: .github/scripts/pr-policy-result.sh "$EVENT"
 
   # `pr-policy` judged the pull request against the base of that run. The queue merges onto a later one, so the
   # migration rules run again against it: otherwise a migration older than one that landed meanwhile reaches `main`.
@@ -834,13 +837,14 @@ jobs:
 
   ui:
     # The console gate (ui.yml), called here so gates-ready reads it: on a pull request when its paths changed
-    # (`ui` from `changes`), with the Playwright run on a ready pull request, in the merge queue
-    # and nightly (`full`; not on a draft); ui.yml's output `e2e` is that run's result.
+    # (`ui` from `changes`), with the builds and budgets when it is not a draft (`full`), and the Playwright run in the
+    # merge queue and nightly (`e2e`); ui.yml's output `e2e` is that run's result.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     uses: ./.github/workflows/ui.yml
     with:
       full: ${{ needs.changes.outputs.full == 'true' }}
+      e2e: ${{ needs.changes.outputs.e2e == 'true' }}
     permissions:
       contents: read
 
@@ -862,16 +866,17 @@ jobs:
         # A draft fails here after the fast checks are read: it is never merge-ready. A ready pull request needs the
         # heavy set: `heavy=true` from `changes`, and the essential checks below passed. `changes` must pass and name
         # both outputs: a job skipped because it failed, or because a filter that printed nothing left its output
-        # empty, is not a filtered job. The PR-only jobs (secrets, pr-policy-result, security-review) are skipped
-        # in the merge queue: they judged each PR's own head before it could enter the queue. That does not
-        # hold for a check against the base, so `migrations-queue` repeats the migration rules in the queue. The full
-        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead. rust-docs (with `rust=true`) and the ui
-        # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue and
-        # nightly.
+        # empty, is not a filtered job. The PR-only jobs (secrets, security-review) are skipped in the merge queue: they
+        # judged each PR's own head before it could enter the queue. That does not hold for a check against the base, so
+        # `migrations-queue` repeats the migration rules in the queue, nor for a title, body or label edited since, so
+        # `pr-policy-result` reads each PR's verdict again there. The full
+        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead. rust-docs (with `rust=true`)
+        # must pass wherever `full` is true (a ready pull request, the queue and nightly), and the ui e2e (when `ui`
+        # ran) wherever `e2e` is true (the queue, nightly and a ready pull request into `release/*`).
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           [ "$(echo "$NEEDS" | jq -r '.changes.result')" = success ] || { echo "::error::changes did not pass"; exit 1; }
-          for out in rust ui heavy workflows text; do
+          for out in rust ui heavy e2e workflows text; do
             case "$(echo "$NEEDS" | jq -r --arg o "$out" '.changes.outputs[$o] // empty')" in
               true | false) ;;
               *) echo "::error::changes passed without a $out= output"; exit 1 ;;
@@ -898,7 +903,7 @@ jobs:
           else
             # The jobs a pull request leaves to the queue must run there.
             jobs="rust openapi generated semgrep private-terms osv machete"
-            [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue"
+            [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result"
           fi
           full=$(echo "$NEEDS" | jq -r '.changes.outputs.full')
           if [ "$full" = true ]; then
@@ -912,6 +917,6 @@ jobs:
             [ "$(echo "$NEEDS" | jq -r --arg j "$job" '.[$j].result')" = success ] || { echo "::error::$job did not run"; exit 1; }
           done
           # The ui e2e is a job of the called ui.yml: its result is ui.yml's output `e2e`.
-          if [ "$full" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then
+          if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.e2e')" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then
             [ "$(echo "$NEEDS" | jq -r '.ui.outputs.e2e')" = success ] || { echo "::error::the ui e2e did not run"; exit 1; }
           fi
