@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 
@@ -84,6 +85,13 @@ pub struct TaskDefinition {
     /// A `python` task's file in the workspace (a volume or a Git folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// A `condition` task's expression ([`crate::condition`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
+    /// condition was the given value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, bool>,
     /// The keys of the tasks that end before this one starts.
     #[serde(default)]
     pub after: Vec<String>,
@@ -268,25 +276,23 @@ impl JobDefinition {
                     "`run_if` needs the tasks it reads in `after`",
                 ));
             }
-            let (wants, refuses) = match task.kind {
-                TaskKind::Sql => (task.statements.is_empty(), task.file.is_some()),
-                TaskKind::Python => (task.file.is_none(), !task.statements.is_empty()),
+            let needed = match task.kind {
+                TaskKind::Sql => "statements",
+                TaskKind::Python => "file",
+                TaskKind::Condition => "expression",
             };
-            let (needed, extra) = match task.kind {
-                TaskKind::Sql => ("statements", "file"),
-                TaskKind::Python => ("file", "statements"),
-            };
-            if wants {
-                problems.push(Problem::at(
-                    format!("/tasks/{i}/{needed}"),
-                    format!("a {} task needs `{needed}`", task.kind.as_str()),
-                ));
-            }
-            if refuses {
-                problems.push(Problem::at(
-                    format!("/tasks/{i}/{extra}"),
-                    format!("a {} task has no `{extra}`", task.kind.as_str()),
-                ));
+            for (field, given) in [
+                ("statements", !task.statements.is_empty()),
+                ("file", task.file.is_some()),
+                ("expression", task.expression.is_some()),
+            ] {
+                if given != (field == needed) {
+                    let verb = if given { "has no" } else { "needs" };
+                    problems.push(Problem::at(
+                        format!("/tasks/{i}/{field}"),
+                        format!("a {} task {verb} `{field}`", task.kind.as_str()),
+                    ));
+                }
             }
         }
         for (i, task) in self.tasks.iter().enumerate() {
@@ -306,6 +312,9 @@ impl JobDefinition {
                     });
                 }
             }
+        }
+        for (i, task) in self.tasks.iter().enumerate() {
+            self.check_branches(i, task, &mut problems);
         }
         for (i, trigger) in self.triggers.iter().enumerate() {
             match trigger {
@@ -461,6 +470,67 @@ impl JobDefinition {
         }
         Some(at)
     }
+
+    /// The problems of a task's `when`, and of a `condition` task's own fields.
+    fn check_branches(&self, i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
+        for up in task.when.keys() {
+            let condition = self
+                .tasks
+                .iter()
+                .any(|t| t.key == *up && t.kind == TaskKind::Condition);
+            if !condition || !task.after.contains(up) {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/when/{up}"),
+                    "`when` names a `condition` task of `after`",
+                ));
+            }
+        }
+        if task.kind != TaskKind::Condition {
+            return;
+        }
+        // A root condition would have to be decided by the transaction that inserts the run.
+        if task.after.is_empty() {
+            problems.push(Problem::at(
+                format!("/tasks/{i}/after"),
+                "a condition task follows at least one task",
+            ));
+        }
+        if task.retries > 0 {
+            problems.push(Problem::at(
+                format!("/tasks/{i}/retries"),
+                "a condition task has no retries",
+            ));
+        }
+        if task.timeout_seconds.is_some() {
+            problems.push(Problem::at(
+                format!("/tasks/{i}/timeout_seconds"),
+                "a condition task has no timeout",
+            ));
+        }
+        let Some(text) = &task.expression else { return };
+        let pointer = format!("/tasks/{i}/expression");
+        let expression = match Expression::parse(text) {
+            Ok(expression) => expression,
+            Err(e) => {
+                problems.push(Problem::at(pointer, e.to_string()));
+                return;
+            }
+        };
+        for reference in expression.references() {
+            let wrong = match reference {
+                Reference::Parameter(name) if !self.parameters.contains_key(name.as_str()) => {
+                    format!("`params.{name}` is not a parameter of the job")
+                }
+                Reference::State(up) | Reference::Value { task: up, .. }
+                    if !task.after.iter().any(|a| a == up.as_str()) =>
+                {
+                    format!("`tasks.{up}` is not in `after`")
+                }
+                _ => continue,
+            };
+            problems.push(Problem::at(pointer.clone(), wrong));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -473,6 +543,8 @@ mod tests {
             kind: TaskKind::Sql,
             statements: vec![String::from("SELECT 1")],
             file: None,
+            expression: None,
+            when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,
             retries: 0,
@@ -515,6 +587,50 @@ mod tests {
         let problems = job(vec![alert]).check();
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].pointer, "/tasks/0/run_if");
+    }
+
+    #[test]
+    fn a_condition_and_when_are_checked_where_they_are_wrong() {
+        let condition = |expression: &str| {
+            let mut task = sql("gate", &["load"]);
+            task.kind = TaskKind::Condition;
+            task.statements.clear();
+            task.expression = Some(String::from(expression));
+            task
+        };
+        let branch = |on: &str, after: &[&str]| {
+            let mut task = sql("alert", after);
+            task.when = BTreeMap::from([(String::from(on), true)]);
+            task
+        };
+        let pointers = |tasks: Vec<TaskDefinition>| -> Vec<String> {
+            job(tasks).check().into_iter().map(|p| p.pointer).collect()
+        };
+        let good = condition("tasks.load.state == 'succeeded'");
+        let load = sql("load", &[]);
+        assert!(pointers(vec![load.clone(), good.clone(), branch("gate", &["gate"])]).is_empty());
+        // `when` names a condition task of `after`.
+        assert_eq!(
+            pointers(vec![load.clone(), good.clone(), branch("gate", &["load"])]),
+            ["/tasks/2/when/gate"]
+        );
+        assert_eq!(
+            pointers(vec![load.clone(), branch("load", &["load"])]),
+            ["/tasks/1/when/load"]
+        );
+        for expression in ["1 +", "params.nope == 'x'", "tasks.other.state == 'failed'"] {
+            assert_eq!(
+                pointers(vec![load.clone(), condition(expression)]),
+                ["/tasks/1/expression"],
+                "{expression}"
+            );
+        }
+        let mut retried = good.clone();
+        retried.retries = 1;
+        assert_eq!(pointers(vec![load.clone(), retried]), ["/tasks/1/retries"]);
+        let mut rootless = condition("true");
+        rootless.after.clear();
+        assert_eq!(pointers(vec![rootless]), ["/tasks/0/after"]);
     }
 
     #[test]
@@ -615,8 +731,8 @@ mod tests {
                 "/tasks/1/statements",
                 "/tasks/1/file",
                 "/tasks/2/kind",
-                "/tasks/2/file",
                 "/tasks/2/statements",
+                "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );
