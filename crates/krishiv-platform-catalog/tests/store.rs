@@ -170,6 +170,24 @@ async fn the_fold_version_2_migration_recomputes_stored_keys() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn the_fold_version_2_migration_stops_at_a_sigma_it_cannot_recompute() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let mut admin = db.connect_admin().await?;
+    // Fold version 1 ended the first word at the sigma before U+0558; version 2 does not.
+    let id = catalog(&mut admin, &w, "sales", "managed", None, None, None).await?;
+    sqlx::query("UPDATE catalogs SET name_key = $2 WHERE id = $1")
+        .bind(id)
+        .bind("\u{3b1}\u{3c2}\u{558}\u{3b2}")
+        .execute(&mut admin)
+        .await?;
+    let refused = sqlx::raw_sql(FOLD_VERSION_2).execute(&mut admin).await;
+    let message = refused.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(message.contains("rename or remove it"), "{message}");
+    Ok(())
+}
+
 /// Inserts a catalog row; answers its id.
 async fn catalog(
     conn: &mut PgConnection,
