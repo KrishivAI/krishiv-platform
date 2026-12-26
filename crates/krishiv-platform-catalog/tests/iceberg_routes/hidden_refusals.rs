@@ -71,6 +71,15 @@ fn recorded() -> Vec<(Method, &'static str, Option<Value>)> {
             "/namespaces/n/tables/t/metrics",
             scan_report(),
         ),
+        (
+            Method::POST,
+            "/transactions/commit",
+            Some(json!({"table-changes": [{
+                "identifier": {"namespace": ["n"], "name": "t"},
+                "requirements": [],
+                "updates": [{"action": "set-properties", "updates": {"k": "v"}}]
+            }]})),
+        ),
     ]
 }
 

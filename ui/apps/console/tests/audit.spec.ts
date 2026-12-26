@@ -3,7 +3,7 @@
 // The workspace's Audit page. A read of other people's records is itself recorded, so most tests here count the
 // reads: one when the page opens, one for each press, and none from anything else.
 import { expect, test, type Page } from "@playwright/test";
-import { AUDIT_FIRST, PRIYA } from "./stubs-audit";
+import { AUDIT_FIRST, AUDIT_SECOND, PRIYA } from "./stubs-audit";
 import { AUDIT_OVERRIDES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -123,9 +123,9 @@ test("a search reads once, its address shows the same search, and Back returns t
 
 test("Show more asks for the next page of the same search", async ({ page }) => {
   const { stubs, reads } = await open(page);
-  await expect(page.getByText("6 records", { exact: true })).toBeVisible();
+  await expect(page.getByText("6 rows shown", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Show more" }).click();
-  await expect(page.getByText("7 records", { exact: true })).toBeVisible();
+  await expect(rows(page)).toHaveCount(AUDIT_FIRST.length + AUDIT_SECOND.length + 1);
   await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   await stubs.idle();
   expect(reads()).toHaveLength(2);
@@ -136,7 +136,7 @@ test("Show more asks for the next page of the same search", async ({ page }) => 
 test("one record: its facts, how it was decided, and its object's history", async ({ page }) => {
   const { stubs, reads } = await open(page);
   await table(page)
-    .getByRole("button", { name: /^Open the record table\.read/ })
+    .getByRole("link", { name: /^Open the record table\.read/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "table.read" });
   await fitsEverywhere(page, dialog, { modal: true });
@@ -159,7 +159,7 @@ test("one record: its facts, how it was decided, and its object's history", asyn
 test("a changed secret says only that it changed, and what the server withholds is left out", async ({ page }) => {
   await open(page);
   await table(page)
-    .getByRole("button", { name: /^Open the record secret\.update/ })
+    .getByRole("link", { name: /^Open the record secret\.update/ })
     .click();
   const dialog = page.getByRole("dialog", { name: "secret.update" });
   await expect(dialog.getByText("Changed (secret, not recorded)")).toHaveCount(2);
@@ -167,6 +167,80 @@ test("a changed secret says only that it changed, and what the server withholds 
   await expect(dialog.getByText("Address", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+});
+
+test("the open record is in the address: Back closes it, a reload opens it again, and neither adds a read", async ({
+  page,
+}) => {
+  const { stubs, reads } = await open(page, "?time=7d");
+  const link = table(page).getByRole("link", { name: /^Open the record secret\.update/ });
+  const dialog = page.getByRole("dialog", { name: "secret.update" });
+  await link.click();
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(`/w/acme/audit?time=7d&record=${AUDIT_FIRST[2]!.id}`);
+  await page.goBack();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL("/w/acme/audit?time=7d");
+  await page.goForward();
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL("/w/acme/audit?time=7d");
+  await expect(link).toBeFocused();
+  await stubs.idle();
+  expect(reads()).toHaveLength(1);
+
+  await link.click();
+  await page.reload();
+  await expect(dialog).toBeVisible();
+  await stubs.idle();
+  expect(reads(), "the reload reads the list, and the row holds the record").toHaveLength(2);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL("/w/acme/audit?time=7d");
+});
+
+test("a record from a link that is not in the rows is read once", async ({ page }) => {
+  const id = AUDIT_SECOND[0]!.id;
+  const { stubs, reads } = await open(page, `?record=${id}`);
+  const one = () => stubs.sent.filter((s) => s.path === `${WS}/audit/${id}`).length;
+  const dialog = page.getByRole("dialog", { name: "workspace.update" });
+  await expect(dialog).toContainText("acme-dev");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL("/w/acme/audit");
+  await stubs.idle();
+  expect([one(), reads().length]).toEqual([1, 1]);
+});
+
+test("a record that is not there leaves the list as it is and says so", async ({ page }) => {
+  const gone = "aud_01jf0a0000000000000000000z";
+  await open(page, `?record=${gone}`, {
+    [`GET ${WS}/audit/${gone}`]: {
+      status: 404,
+      json: { error: { code: "not_found", message: "no record", support_id: "stub-1" } },
+    },
+  });
+  await expect(page.getByText("This record is not here, or you may not see it.")).toBeVisible();
+  await expect(rows(page)).toHaveCount(AUDIT_FIRST.length + 1);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("what the page is about is said on a press", async ({ page }) => {
+  await open(page);
+  const help = page.getByText("Reading another person's records is itself recorded.");
+  await expect(help).toBeHidden();
+  await page.getByLabel("What Audit shows").click();
+  await expect(help).toBeVisible();
+});
+
+test("on a phone each record is a short row, and nothing scrolls sideways", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await open(page);
+  await expect(rows(page).nth(1)).toBeVisible();
+  const box = (await rows(page).nth(1).boundingBox())!;
+  expect(box.height).toBeLessThanOrEqual(80);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
 
 test("dates are checked before the server is asked", async ({ page }) => {
@@ -234,7 +308,7 @@ for (const theme of ["light", "dark"] as const)
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     await open(page);
     await table(page)
-      .getByRole("button", { name: /^Open the record grant\.create/ })
+      .getByRole("link", { name: /^Open the record grant\.create/ })
       .click();
     const dialog = page.getByRole("dialog");
     for (const [width, height] of SIZES) {

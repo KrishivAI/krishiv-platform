@@ -7,7 +7,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { installationPage, orgPage } from "#lib/audit/queries.ts";
+  import { installationPage, installationRecord, orgPage, orgRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as trails from "#lib/i18n/gen/audit-trails.ts";
@@ -15,6 +15,7 @@
   import { peopleQuery } from "#lib/people/state.ts";
   import { servicePrincipalsQuery } from "#lib/serviceprincipals/model.ts";
   import { meQuery } from "#lib/session.ts";
+  import Icon from "#lib/ui/Icon.svelte";
 
   const TRAILS = ["organization", "installation"] as const;
   type TrailName = (typeof TRAILS)[number];
@@ -23,15 +24,10 @@
   );
   const label = (t: TrailName) => (t === "installation" ? trails.trailInstallation() : trails.trailOrganization());
 
-  /** Goes to a trail with a search of its own: the two hold different records. */
-  function open(t: TrailName, search = "") {
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- built and read here, never kept
-    const q = new URLSearchParams(search);
-    if (t === "installation") q.set("trail", t);
-    const s = q.toString();
+  /** Goes to a trail, without the other's search: the two hold different records. */
+  const open = (t: TrailName) =>
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    return goto(resolve("/(app)/org/audit") + (s && `?${s}`), { reset: false });
-  }
+    goto(resolve("/(app)/org/audit") + (t === "installation" ? "?trail=installation" : ""), { reset: false });
 
   async function onTabKey(e: KeyboardEvent) {
     const other = trail === "installation" ? "organization" : "installation";
@@ -67,9 +63,12 @@
 
 <div class="k-page">
   <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{trail === "installation" ? trails.installationIntro() : m.orgIntro()}</p>
+    <h1>{m.title()}</h1>
+    <div class="actions">
+      <details class="k-help">
+        <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
+        <p>{trail === "installation" ? trails.installationIntro() : m.orgHelp()}</p>
+      </details>
     </div>
   </div>
   <div class="k-tabs" role="tablist" aria-label={trails.trailsLabel()}>
@@ -93,10 +92,11 @@
       <Trail
         scope={trail === "installation" ? "/install" : "/org"}
         read={trail === "installation" ? installationPage : orgPage}
-        search={page.url.search}
+        readOne={trail === "installation" ? installationRecord : orgRecord}
+        path={resolve("/(app)/org/audit")}
+        keep={trail === "installation" ? "trail=installation" : ""}
         people={trail === "installation" ? undefined : people}
         me={self}
-        onnavigate={(search) => void open(trail, search)}
       />
     {/key}
   </div>

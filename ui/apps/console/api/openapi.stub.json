@@ -35146,6 +35146,265 @@
         "description": "The state of an access request.",
         "x-krishiv-open": true
       },
+      "HealthGrade": {
+        "description": "The grade of a [`TableHealth`].",
+        "enum": ["A", "B", "C", "D", "F"],
+        "type": "string"
+      },
+      "HealthCheckKind": {
+        "description": "What a [`HealthCheck`] looks at.",
+        "enum": ["small_files", "many_files", "delete_files", "snapshots", "manifests", "orphan_files"],
+        "type": "string"
+      },
+      "HealthLevel": {
+        "description": "The level of a [`HealthCheck`].",
+        "enum": ["ok", "warning", "critical", "unknown"],
+        "type": "string"
+      },
+      "HealthUnknown": {
+        "description": "Why a [`HealthCheck`] is `unknown`.",
+        "enum": ["not_recorded", "inconsistent", "unreadable", "not_measured"],
+        "type": "string"
+      },
+      "HealthCheck": {
+        "description": "One check of a [`TableHealth`].",
+        "properties": {
+          "check": {
+            "$ref": "#/components/schemas/HealthCheckKind",
+            "description": "What is checked."
+          },
+          "level": {
+            "$ref": "#/components/schemas/HealthLevel",
+            "description": "How it is."
+          },
+          "cause": {
+            "description": "Why it is `unknown`; `null` for any other level.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HealthUnknown"
+              }
+            ]
+          }
+        },
+        "required": ["check", "level"],
+        "type": "object"
+      },
+      "Maintenance": {
+        "description": "`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.",
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The version of this level's own settings, for `If-Match`; 0 when it never set any."
+          },
+          "can_change": {
+            "type": "boolean",
+            "description": "Whether the caller may change them."
+          },
+          "applies": {
+            "type": "boolean",
+            "description": "Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a workspace."
+          },
+          "snapshot_expiry": {
+            "$ref": "#/components/schemas/MaintenanceExpiry"
+          },
+          "orphans": {
+            "$ref": "#/components/schemas/MaintenanceOrphans"
+          }
+        },
+        "required": ["version", "can_change", "applies", "snapshot_expiry", "orphans"]
+      },
+      "MaintenanceExpiry": {
+        "description": "How long a table's old snapshots stay.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "$ref": "#/components/schemas/MaintenanceFlag"
+          },
+          "keep_days": {
+            "$ref": "#/components/schemas/MaintenanceNumber"
+          },
+          "keep_last": {
+            "$ref": "#/components/schemas/MaintenanceNumber"
+          }
+        },
+        "required": ["enabled", "keep_days", "keep_last"]
+      },
+      "MaintenanceOrphans": {
+        "description": "What happens to files no snapshot refers to.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "$ref": "#/components/schemas/MaintenanceFlag"
+          },
+          "older_than_days": {
+            "$ref": "#/components/schemas/MaintenanceNumber"
+          }
+        },
+        "required": ["enabled", "older_than_days"]
+      },
+      "MaintenanceFlag": {
+        "description": "A maintenance setting that is on or off.",
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "boolean",
+            "description": "The value that applies."
+          },
+          "source": {
+            "$ref": "#/components/schemas/MaintenanceSource"
+          },
+          "inherited": {
+            "type": "boolean",
+            "description": "The value that applies when this level sets none."
+          }
+        },
+        "required": ["value", "source", "inherited"]
+      },
+      "MaintenanceNumber": {
+        "description": "A maintenance setting that is a number.",
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value that applies."
+          },
+          "source": {
+            "$ref": "#/components/schemas/MaintenanceSource"
+          },
+          "inherited": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The value that applies when this level sets none."
+          },
+          "floor": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The lowest value it takes."
+          },
+          "ceiling": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The highest value it takes."
+          }
+        },
+        "required": ["value", "source", "inherited", "floor", "ceiling"]
+      },
+      "MaintenanceSource": {
+        "description": "Where a maintenance setting that applies is set.",
+        "type": "string",
+        "enum": ["default", "workspace", "table"]
+      },
+      "MaintenanceUpdate": {
+        "description": "`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or `null`, is inherited. Takes `If-Match`.",
+        "type": "object",
+        "properties": {
+          "snapshot_expiry": {
+            "$ref": "#/components/schemas/MaintenanceExpiryUpdate"
+          },
+          "orphans": {
+            "$ref": "#/components/schemas/MaintenanceOrphansUpdate"
+          }
+        }
+      },
+      "MaintenanceExpiryUpdate": {
+        "description": "`snapshot_expiry` of a `MaintenanceUpdate`.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": ["boolean", "null"]
+          },
+          "keep_days": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          },
+          "keep_last": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          }
+        }
+      },
+      "MaintenanceOrphansUpdate": {
+        "description": "`orphans` of a `MaintenanceUpdate`.",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": ["boolean", "null"]
+          },
+          "older_than_days": {
+            "type": ["integer", "null"],
+            "format": "int64"
+          }
+        }
+      },
+      "TableHealth": {
+        "description": "`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read.",
+        "properties": {
+          "score": {
+            "description": "100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is\n`unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best\nthe table can have.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "grade": {
+            "description": "The score's grade; `null` without a score.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/HealthGrade"
+              }
+            ]
+          },
+          "snapshot_id": {
+            "description": "The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and\nwhen it is not known.",
+            "type": ["string", "null"]
+          },
+          "committed_at": {
+            "description": "When the commit that moved the head there was made; `null` when it is not known.",
+            "type": ["string", "null"]
+          },
+          "data_files": {
+            "description": "Data files.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "delete_files": {
+            "description": "Delete files.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "total_bytes": {
+            "description": "Bytes of the data files and delete files.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "snapshots": {
+            "description": "Snapshots the table keeps.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "manifests": {
+            "description": "Manifests of the head's snapshot.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "checks": {
+            "description": "Every check, always all of them and in the same order.",
+            "items": {
+              "$ref": "#/components/schemas/HealthCheck"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["checks"],
+        "type": "object"
+      },
       "CredentialRename": {
         "additionalProperties": false,
         "description": "`POST /api/v1/me/credentials/{credential}:rename`.",
@@ -35428,265 +35687,6 @@
           }
         },
         "required": ["total", "items"],
-        "type": "object"
-      },
-      "HealthGrade": {
-        "description": "The grade of a [`TableHealth`].",
-        "enum": ["A", "B", "C", "D", "F"],
-        "type": "string"
-      },
-      "HealthCheckKind": {
-        "description": "What a [`HealthCheck`] looks at.",
-        "enum": ["small_files", "many_files", "delete_files", "snapshots", "manifests", "orphan_files"],
-        "type": "string"
-      },
-      "HealthLevel": {
-        "description": "The level of a [`HealthCheck`].",
-        "enum": ["ok", "warning", "critical", "unknown"],
-        "type": "string"
-      },
-      "HealthUnknown": {
-        "description": "Why a [`HealthCheck`] is `unknown`.",
-        "enum": ["not_recorded", "inconsistent", "unreadable", "not_measured"],
-        "type": "string"
-      },
-      "HealthCheck": {
-        "description": "One check of a [`TableHealth`].",
-        "properties": {
-          "check": {
-            "$ref": "#/components/schemas/HealthCheckKind",
-            "description": "What is checked."
-          },
-          "level": {
-            "$ref": "#/components/schemas/HealthLevel",
-            "description": "How it is."
-          },
-          "cause": {
-            "description": "Why it is `unknown`; `null` for any other level.",
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/HealthUnknown"
-              }
-            ]
-          }
-        },
-        "required": ["check", "level"],
-        "type": "object"
-      },
-      "Maintenance": {
-        "description": "`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.",
-        "type": "object",
-        "properties": {
-          "version": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The version of this level's own settings, for `If-Match`; 0 when it never set any."
-          },
-          "can_change": {
-            "type": "boolean",
-            "description": "Whether the caller may change them."
-          },
-          "applies": {
-            "type": "boolean",
-            "description": "Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a workspace."
-          },
-          "snapshot_expiry": {
-            "$ref": "#/components/schemas/MaintenanceExpiry"
-          },
-          "orphans": {
-            "$ref": "#/components/schemas/MaintenanceOrphans"
-          }
-        },
-        "required": ["version", "can_change", "applies", "snapshot_expiry", "orphans"]
-      },
-      "MaintenanceExpiry": {
-        "description": "How long a table's old snapshots stay.",
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "$ref": "#/components/schemas/MaintenanceFlag"
-          },
-          "keep_days": {
-            "$ref": "#/components/schemas/MaintenanceNumber"
-          },
-          "keep_last": {
-            "$ref": "#/components/schemas/MaintenanceNumber"
-          }
-        },
-        "required": ["enabled", "keep_days", "keep_last"]
-      },
-      "MaintenanceOrphans": {
-        "description": "What happens to files no snapshot refers to.",
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "$ref": "#/components/schemas/MaintenanceFlag"
-          },
-          "older_than_days": {
-            "$ref": "#/components/schemas/MaintenanceNumber"
-          }
-        },
-        "required": ["enabled", "older_than_days"]
-      },
-      "MaintenanceFlag": {
-        "description": "A maintenance setting that is on or off.",
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "boolean",
-            "description": "The value that applies."
-          },
-          "source": {
-            "$ref": "#/components/schemas/MaintenanceSource"
-          },
-          "inherited": {
-            "type": "boolean",
-            "description": "The value that applies when this level sets none."
-          }
-        },
-        "required": ["value", "source", "inherited"]
-      },
-      "MaintenanceNumber": {
-        "description": "A maintenance setting that is a number.",
-        "type": "object",
-        "properties": {
-          "value": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The value that applies."
-          },
-          "source": {
-            "$ref": "#/components/schemas/MaintenanceSource"
-          },
-          "inherited": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The value that applies when this level sets none."
-          },
-          "floor": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The lowest value it takes."
-          },
-          "ceiling": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The highest value it takes."
-          }
-        },
-        "required": ["value", "source", "inherited", "floor", "ceiling"]
-      },
-      "MaintenanceSource": {
-        "description": "Where a maintenance setting that applies is set.",
-        "type": "string",
-        "enum": ["default", "workspace", "table"]
-      },
-      "MaintenanceUpdate": {
-        "description": "`PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or `null`, is inherited. Takes `If-Match`.",
-        "type": "object",
-        "properties": {
-          "snapshot_expiry": {
-            "$ref": "#/components/schemas/MaintenanceExpiryUpdate"
-          },
-          "orphans": {
-            "$ref": "#/components/schemas/MaintenanceOrphansUpdate"
-          }
-        }
-      },
-      "MaintenanceExpiryUpdate": {
-        "description": "`snapshot_expiry` of a `MaintenanceUpdate`.",
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": ["boolean", "null"]
-          },
-          "keep_days": {
-            "type": ["integer", "null"],
-            "format": "int64"
-          },
-          "keep_last": {
-            "type": ["integer", "null"],
-            "format": "int64"
-          }
-        }
-      },
-      "MaintenanceOrphansUpdate": {
-        "description": "`orphans` of a `MaintenanceUpdate`.",
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": ["boolean", "null"]
-          },
-          "older_than_days": {
-            "type": ["integer", "null"],
-            "format": "int64"
-          }
-        }
-      },
-      "TableHealth": {
-        "description": "`GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read.",
-        "properties": {
-          "score": {
-            "description": "100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is\n`unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best\nthe table can have.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "grade": {
-            "description": "The score's grade; `null` without a score.",
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/HealthGrade"
-              }
-            ]
-          },
-          "snapshot_id": {
-            "description": "The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and\nwhen it is not known.",
-            "type": ["string", "null"]
-          },
-          "committed_at": {
-            "description": "When the commit that moved the head there was made; `null` when it is not known.",
-            "type": ["string", "null"]
-          },
-          "data_files": {
-            "description": "Data files.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "delete_files": {
-            "description": "Delete files.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "total_bytes": {
-            "description": "Bytes of the data files and delete files.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "snapshots": {
-            "description": "Snapshots the table keeps.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "manifests": {
-            "description": "Manifests of the head's snapshot.",
-            "format": "int64",
-            "type": ["integer", "null"]
-          },
-          "checks": {
-            "description": "Every check, always all of them and in the same order.",
-            "items": {
-              "$ref": "#/components/schemas/HealthCheck"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["checks"],
         "type": "object"
       }
     }

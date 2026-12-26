@@ -9571,161 +9571,6 @@ export interface components {
     };
     /** @description The state of an access request. */
     AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
-    /** @description `POST /api/v1/me/credentials/{credential}:rename`. */
-    CredentialRename: {
-      /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
-      name: string;
-    };
-    /** @description Something that needs an admin's attention. */
-    Attention: {
-      /**
-       * Format: int64
-       * @description How many it concerns; absent when it is not a count.
-       */
-      count?: number;
-      /** @description What it is. */
-      kind: components["schemas"]["AttentionKind"];
-    };
-    /** @description What needs attention (a closed list; adding one is an API change). */
-    AttentionKind:
-      ("system" | "single_administrator" | "needs_reset" | "invitations_expired" | "invitations_expiring") | string;
-    /** @description The edition of an install. */
-    Edition: ("open" | "enterprise" | "cloud") | string;
-    /**
-     * @description `GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is
-     *     absent, never empty.
-     */
-    Overview: {
-      /** @description Who holds the organization admin role, by name. */
-      administrators: components["schemas"]["OverviewAdministrators"];
-      /** @description What needs an admin's attention, the most urgent first; at most five. */
-      attention: components["schemas"]["Attention"][];
-      /** @description The organization and the install. */
-      organization: components["schemas"]["OverviewOrganization"];
-      /** @description The people, teams, service principals and tokens, counted. */
-      people: components["schemas"]["OverviewPeople"];
-      /** @description How people sign in. */
-      sign_in: components["schemas"]["OverviewSignIn"];
-      /** @description The install's health; absent where the install does not report it. */
-      system?: components["schemas"]["OverviewSystem"];
-      /** @description The workspaces, by name. */
-      workspaces: components["schemas"]["OverviewWorkspaces"];
-    };
-    /** @description The overview's administrators. */
-    OverviewAdministrators: {
-      /** @description The first twenty. */
-      items: components["schemas"]["PrincipalRef"][];
-      /**
-       * Format: int64
-       * @description How many active principals hold the organization admin role.
-       */
-      total: number;
-    };
-    /** @description The overview's organization. */
-    OverviewOrganization: {
-      /**
-       * Format: date-time
-       * @description When the organization was made (RFC 3339).
-       */
-      created_at: string;
-      /** @description The install's edition. */
-      edition: components["schemas"]["Edition"];
-      /** @description The organization's name. */
-      name: string;
-      /** @description The platform's version. */
-      version: string;
-    };
-    /** @description The overview's counts of people and of what acts for them. */
-    OverviewPeople: {
-      /**
-       * Format: int64
-       * @description People who sign in.
-       */
-      active: number;
-      /**
-       * Format: int64
-       * @description API tokens that still work, people's and service principals': not expired, nor a CLI token unused too long.
-       */
-      active_tokens: number;
-      /**
-       * Format: int64
-       * @description People who sign in no more.
-       */
-      deactivated: number;
-      /**
-       * Format: int64
-       * @description Those of `invited` whose invitation has ended: they need a new one.
-       */
-      invitations_expired: number;
-      /**
-       * Format: int64
-       * @description Those of `invited` whose invitation ends within two days.
-       */
-      invitations_expiring: number;
-      /**
-       * Format: int64
-       * @description People added who have not accepted their invitation.
-       */
-      invited: number;
-      /**
-       * Format: int64
-       * @description Active people with no credential the sign-in method accepts (the people list's `needs_reset`).
-       */
-      needs_reset: number;
-      /**
-       * Format: int64
-       * @description Active service principals.
-       */
-      service_principals: number;
-      /**
-       * Format: int64
-       * @description Teams.
-       */
-      teams: number;
-    };
-    /** @description An OIDC provider as the overview names it. */
-    OverviewProvider: {
-      /** @description Whether people may sign in with it. */
-      enabled: boolean;
-      /** @description Its name. */
-      name: string;
-    };
-    /** @description The overview's sign-in section. */
-    OverviewSignIn: {
-      /** @description The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`. */
-      methods: string;
-      /** @description The first of the OIDC providers, by name. */
-      oidc_providers: components["schemas"]["OverviewProvider"][];
-      /**
-       * Format: int64
-       * @description How many OIDC providers there are.
-       */
-      oidc_providers_total: number;
-    };
-    /** @description The overview's system section; `GET /api/v1/org/system/health` has the parts. */
-    OverviewSystem: {
-      /** @description The install's state. */
-      state: components["schemas"]["HealthState"];
-    };
-    /** @description A workspace as the overview names it. */
-    OverviewWorkspace: {
-      /** @description Its id. */
-      id: components["schemas"]["WorkspaceId"];
-      /** @description Its name. */
-      name: string;
-      /** @description Its state; one that is deleted is not listed. */
-      state: components["schemas"]["WorkspaceState"];
-    };
-    /** @description The overview's workspaces. */
-    OverviewWorkspaces: {
-      /** @description The first twenty. */
-      items: components["schemas"]["OverviewWorkspace"][];
-      /**
-       * Format: int64
-       * @description How many there are.
-       */
-      total: number;
-    };
     /**
      * @description The grade of a [`TableHealth`].
      * @enum {string}
@@ -9881,6 +9726,161 @@ export interface components {
       manifests?: number | null;
       /** @description Every check, always all of them and in the same order. */
       checks: components["schemas"]["HealthCheck"][];
+    };
+    /** @description `POST /api/v1/me/credentials/{credential}:rename`. */
+    CredentialRename: {
+      /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
+      name: string;
+    };
+    /** @description Something that needs an admin's attention. */
+    Attention: {
+      /**
+       * Format: int64
+       * @description How many it concerns; absent when it is not a count.
+       */
+      count?: number;
+      /** @description What it is. */
+      kind: components["schemas"]["AttentionKind"];
+    };
+    /** @description What needs attention (a closed list; adding one is an API change). */
+    AttentionKind:
+      ("system" | "single_administrator" | "needs_reset" | "invitations_expired" | "invitations_expiring") | string;
+    /** @description The edition of an install. */
+    Edition: ("open" | "enterprise" | "cloud") | string;
+    /**
+     * @description `GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is
+     *     absent, never empty.
+     */
+    Overview: {
+      /** @description Who holds the organization admin role, by name. */
+      administrators: components["schemas"]["OverviewAdministrators"];
+      /** @description What needs an admin's attention, the most urgent first; at most five. */
+      attention: components["schemas"]["Attention"][];
+      /** @description The organization and the install. */
+      organization: components["schemas"]["OverviewOrganization"];
+      /** @description The people, teams, service principals and tokens, counted. */
+      people: components["schemas"]["OverviewPeople"];
+      /** @description How people sign in. */
+      sign_in: components["schemas"]["OverviewSignIn"];
+      /** @description The install's health; absent where the install does not report it. */
+      system?: components["schemas"]["OverviewSystem"];
+      /** @description The workspaces, by name. */
+      workspaces: components["schemas"]["OverviewWorkspaces"];
+    };
+    /** @description The overview's administrators. */
+    OverviewAdministrators: {
+      /** @description The first twenty. */
+      items: components["schemas"]["PrincipalRef"][];
+      /**
+       * Format: int64
+       * @description How many active principals hold the organization admin role.
+       */
+      total: number;
+    };
+    /** @description The overview's organization. */
+    OverviewOrganization: {
+      /**
+       * Format: date-time
+       * @description When the organization was made (RFC 3339).
+       */
+      created_at: string;
+      /** @description The install's edition. */
+      edition: components["schemas"]["Edition"];
+      /** @description The organization's name. */
+      name: string;
+      /** @description The platform's version. */
+      version: string;
+    };
+    /** @description The overview's counts of people and of what acts for them. */
+    OverviewPeople: {
+      /**
+       * Format: int64
+       * @description People who sign in.
+       */
+      active: number;
+      /**
+       * Format: int64
+       * @description API tokens that still work, people's and service principals': not expired, nor a CLI token unused too long.
+       */
+      active_tokens: number;
+      /**
+       * Format: int64
+       * @description People who sign in no more.
+       */
+      deactivated: number;
+      /**
+       * Format: int64
+       * @description Those of `invited` whose invitation has ended: they need a new one.
+       */
+      invitations_expired: number;
+      /**
+       * Format: int64
+       * @description Those of `invited` whose invitation ends within two days.
+       */
+      invitations_expiring: number;
+      /**
+       * Format: int64
+       * @description People added who have not accepted their invitation.
+       */
+      invited: number;
+      /**
+       * Format: int64
+       * @description Active people with no credential the sign-in method accepts (the people list's `needs_reset`).
+       */
+      needs_reset: number;
+      /**
+       * Format: int64
+       * @description Active service principals.
+       */
+      service_principals: number;
+      /**
+       * Format: int64
+       * @description Teams.
+       */
+      teams: number;
+    };
+    /** @description An OIDC provider as the overview names it. */
+    OverviewProvider: {
+      /** @description Whether people may sign in with it. */
+      enabled: boolean;
+      /** @description Its name. */
+      name: string;
+    };
+    /** @description The overview's sign-in section. */
+    OverviewSignIn: {
+      /** @description The method in force: `password_and_second_step`, `passkey_only` or `oidc_only`. */
+      methods: string;
+      /** @description The first of the OIDC providers, by name. */
+      oidc_providers: components["schemas"]["OverviewProvider"][];
+      /**
+       * Format: int64
+       * @description How many OIDC providers there are.
+       */
+      oidc_providers_total: number;
+    };
+    /** @description The overview's system section; `GET /api/v1/org/system/health` has the parts. */
+    OverviewSystem: {
+      /** @description The install's state. */
+      state: components["schemas"]["HealthState"];
+    };
+    /** @description A workspace as the overview names it. */
+    OverviewWorkspace: {
+      /** @description Its id. */
+      id: components["schemas"]["WorkspaceId"];
+      /** @description Its name. */
+      name: string;
+      /** @description Its state; one that is deleted is not listed. */
+      state: components["schemas"]["WorkspaceState"];
+    };
+    /** @description The overview's workspaces. */
+    OverviewWorkspaces: {
+      /** @description The first twenty. */
+      items: components["schemas"]["OverviewWorkspace"][];
+      /**
+       * Format: int64
+       * @description How many there are.
+       */
+      total: number;
     };
   };
   responses: never;
