@@ -5,5 +5,8 @@
   "roleMember": "Member, no role",
   "roleViewer": "Viewer",
   "roleOperator": "Operator",
-  "roleAdmin": "Admin"
+  "roleAdmin": "Admin",
+  "signInNever": "Never",
+  "signInToday": "Today",
+  "signInYesterday": "Yesterday"
 }

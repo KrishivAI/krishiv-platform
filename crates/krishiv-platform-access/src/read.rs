@@ -227,6 +227,7 @@ struct Row {
     org_admin: bool,
     live: bool,
     member: bool,
+    own_member: bool,
     role_words: Vec<String>,
     role_holders: Vec<Uuid>,
     types: Vec<String>,
@@ -324,13 +325,13 @@ pub async fn lock_permissions(tx: &mut TenantTx, workspace: Uuid) -> Result<(), 
 }
 
 /// Takes share locks in `tx` on what a decision reads about `principal` outside the workspace's permission row: its
-/// `principals` row and its `team_members` rows. Every writer of those (the organization role routes, which raise
-/// `principals.event_seq`; a state change; a team member's removal) takes a conflicting row lock, so none commits
-/// between a decision read after this lock and the end of `tx`, and one that committed before it is seen by that
-/// read. A route that decides then writes calls this with [`lock_permissions`], before [`decide_many_in`]. A team
-/// member added meanwhile is not held off: it only adds a right, so the decision at worst denies what a later one
-/// allows. The share lock also holds off the caller's own sign-in (`last_sign_in_at`) and profile `PATCH` for the
-/// length of the deciding transaction: a short wait, never a refusal.
+/// `principals` row, those of its teams, and its `team_members` rows. Every writer of those (the organization role
+/// routes, which raise `principals.event_seq`; a state change, a team's too; a team member's removal) takes a
+/// conflicting row lock, so none commits between a decision read after this lock and the end of `tx`, and one that
+/// committed before it is seen by that read. A route that decides then writes calls this with [`lock_permissions`],
+/// before [`decide_many_in`]. A team member added meanwhile is not held off: it only adds a right, so the decision at
+/// worst denies what a later one allows. The share lock also holds off the caller's own sign-in (`last_sign_in_at`)
+/// and profile `PATCH` for the length of the deciding transaction: a short wait, never a refusal.
 ///
 /// # Errors
 /// The database refused the read.
@@ -340,6 +341,15 @@ pub async fn lock_principal(tx: &mut TenantTx, principal: Uuid) -> Result<(), St
         .execute(&mut **tx)
         .await
         .map_err(StoreError::Database)?;
+    // The teams before the memberships, as a team's delete takes them.
+    sqlx::query(
+        "SELECT 1 FROM principals WHERE id IN (SELECT team_id FROM team_members WHERE principal_id = $1) \
+         ORDER BY id FOR SHARE",
+    )
+    .bind(principal)
+    .execute(&mut **tx)
+    .await
+    .map_err(StoreError::Database)?;
     sqlx::query("SELECT 1 FROM team_members WHERE principal_id = $1 FOR SHARE")
         .bind(principal)
         .execute(&mut **tx)
@@ -416,8 +426,9 @@ async fn read_rows(
     let row: Row = sqlx::query_as(concat!(
         "WITH holders AS ( \
            SELECT $1::uuid AS id \
-           UNION ALL SELECT team_id FROM team_members WHERE principal_id = $1 \
+           UNION ALL SELECT team_id FROM active_teams_of($1) \
          ), \
+         memberships AS (SELECT member_id FROM workspace_memberships_of($2, $1)), \
          roles AS ( \
            SELECT role, principal_id FROM role_bindings \
            WHERE workspace_id = $2 AND principal_id IN (SELECT id FROM holders) \
@@ -439,12 +450,13 @@ async fn read_rows(
          SELECT \
            (SELECT state FROM principals WHERE id = $1) AS state, \
            (SELECT kind FROM principals WHERE id = $1) AS kind, \
-           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM team_members WHERE principal_id = $1), '{}') \
+           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM active_teams_of($1)), '{}') \
              AS teams, \
            EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin') \
              AS org_admin, \
            EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL) AS live, \
-           EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1) AS member, \
+           EXISTS (SELECT 1 FROM memberships) AS member, \
+           EXISTS (SELECT 1 FROM memberships WHERE member_id = $1) AS own_member, \
            coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}') AS role_words, \
            coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}') AS role_holders, \
            coalesce((SELECT array_agg(object_type ORDER BY id, assignment) FROM rows), '{}') AS types, \
@@ -474,6 +486,7 @@ async fn read_rows(
         org_admin,
         live,
         member,
+        own_member,
         role_words,
         role_holders,
         types,
@@ -541,6 +554,7 @@ async fn read_rows(
             teams,
             org_admin,
             member,
+            own_member,
             roles,
             agent,
             person,

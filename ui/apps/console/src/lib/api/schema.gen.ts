@@ -1846,57 +1846,6 @@ export interface paths {
     patch: operations["patch_object"];
     trace?: never;
   };
-  "/api/v1/w/{ws}/objects/{id}:rename": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken. */
-    post: operations["rename_object"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/lineage/graph": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** What a node reads from and what reads it, as far as the caller may see. */
-    get: operations["getLineageGraph"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/lineage/impact": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
-    get: operations["getLineageImpact"];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/api/v1/w/{ws}/notebook-sessions": {
     parameters: {
       query?: never;
@@ -4164,6 +4113,41 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/certifications": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the certifications of the objects the caller sees. */
+    get: operations["list_certifications"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{type}/{id}/certification": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Certifies or deprecates an object; a person only, with `WRITE` on the tag `krishiv.certification` and `SELECT` on the object. */
+    put: operations["set_certification"];
+    post?: never;
+    /** Removes an object's certification; the same rights as setting it. */
+    delete: operations["remove_certification"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/tables/{id}/health": {
     parameters: {
       query?: never;
@@ -4210,6 +4194,57 @@ export interface paths {
     get: operations["get_workspace_maintenance"];
     /** Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace. */
     put: operations["set_workspace_maintenance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{id}:rename": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken. */
+    post: operations["rename_object"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/graph": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What a node reads from and what reads it, as far as the caller may see. */
+    get: operations["getLineageGraph"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/impact": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
+    get: operations["getLineageImpact"];
+    put?: never;
     post?: never;
     delete?: never;
     options?: never;
@@ -9571,6 +9606,44 @@ export interface components {
     };
     /** @description The state of an access request. */
     AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
+    /** @description One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees. */
+    CertificationPage: {
+      /** @description The certifications, by when they were set. */
+      items: components["schemas"]["Certification"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description The certification of one object. */
+    Certification: {
+      /**
+       * Format: date-time
+       * @description When it was set.
+       */
+      certified_at: string;
+      /** @description Who set it. */
+      certified_by: components["schemas"]["PrincipalRef"];
+      /**
+       * Format: date-time
+       * @description When the object first changed after that (its schema, owner or view definition); absent while it has not.
+       */
+      changed_since?: string;
+      /** @description The object's id, the list's second order key. */
+      id: string;
+      /** @description The object's full name, as the reader may see it. */
+      name?: string;
+      /** @description Why, in the words of whoever set it. */
+      note: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description The object to use instead, `<kind>/<id>`; absent when none was named, or when the reader may not see it. */
+      replacement?: string;
+      /** @description Certified or deprecated. */
+      status: components["schemas"]["CertificationStatus"];
+    };
+    /** @description Whether an object is certified or deprecated. */
+    CertificationStatus: ("certified" | "deprecated") | string;
     /**
      * @description The grade of a [`TableHealth`].
      * @enum {string}
@@ -9731,6 +9804,21 @@ export interface components {
     CredentialRename: {
       /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
       name: string;
+    };
+    /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/certification`. */
+    CertificationBody: {
+      /** @description Why (1 to 2,000 characters). */
+      note: string;
+      /**
+       * @description The object to use instead, `<kind>/<id>`: a table, view, materialized view or streaming table that the caller
+       *     sees.
+       */
+      replacement?: string;
+      /**
+       * @description Certified or deprecated.
+       * @enum {string}
+       */
+      status: "certified" | "deprecated";
     };
     /** @description What was dropped. */
     DropAnswer: {
@@ -15438,117 +15526,6 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ObjectItem"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  rename_object: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-        id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["RenameRequest"];
-      };
-    };
-    responses: {
-      /** @description The object after the rename. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ObjectItem"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  getLineageGraph: {
-    parameters: {
-      query: {
-        /** @description The node's key, such as `table:<id>` or `volume:<id>`. */
-        node: string;
-        direction?: "up" | "down" | "both";
-        /** @description Steps from the node; 3 when left out. */
-        depth?: string;
-        /** @description Whether the platform's own copies are part of the answer; not when left out. */
-        copies?: "true" | "false";
-      };
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["LineageGraphAnswer"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  getLineageImpact: {
-    parameters: {
-      query: {
-        node: string;
-        change: "drop" | "rename" | "drop_column";
-        /** @description The column of drop_column. */
-        column?: string;
-      };
-      header?: never;
-      path: {
-        ws: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["LineageImpactAnswer"];
         };
       };
       /** @description The error object (TA4.6). */
@@ -22623,6 +22600,139 @@ export interface operations {
       };
     };
   };
+  list_certifications: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order certified_at, id. */
+        page_token?: string;
+        /** @description Only `certified` or only `deprecated` objects. */
+        status?: string;
+        /** @description `true`: only objects that changed after they were certified; `false`: only those that did not. */
+        changed?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of certifications. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CertificationPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  set_certification: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CertificationBody"];
+      };
+    };
+    responses: {
+      /** @description The certification. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Certification"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  remove_certification: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_table_health: {
     parameters: {
       query?: never;
@@ -22790,6 +22900,117 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rename_object: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RenameRequest"];
+      };
+    };
+    responses: {
+      /** @description The object after the rename. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageGraph: {
+    parameters: {
+      query: {
+        /** @description The node's key, such as `table:<id>` or `volume:<id>`. */
+        node: string;
+        direction?: "up" | "down" | "both";
+        /** @description Steps from the node; 3 when left out. */
+        depth?: string;
+        /** @description Whether the platform's own copies are part of the answer; not when left out. */
+        copies?: "true" | "false";
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageGraphAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageImpact: {
+    parameters: {
+      query: {
+        node: string;
+        change: "drop" | "rename" | "drop_column";
+        /** @description The column of drop_column. */
+        column?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageImpactAnswer"];
         };
       };
       /** @description The error object (TA4.6). */

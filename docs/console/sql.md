@@ -43,6 +43,10 @@ A statement sent to a stopped compute starts it and waits. While it waits, the r
 | The compute failed and is restarting | The platform is starting it again. The statement waits |
 | The compute failed | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |
 
+> **Draft.** If a statement fails with `REQUIRES_SINGLE_PART_NAMESPACE` for a catalog that you can see, the catalog was
+> probably made after the compute started. [Stop and start the compute](computes-and-cost.md#start-stop-and-delete), or
+> ask someone with `MANAGE` on the compute.
+
 ## Read the result
 
 Rows show while the statement still runs, and more are read as you scroll. **Cancel** stops the statement and keeps

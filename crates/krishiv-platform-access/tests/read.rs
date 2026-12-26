@@ -164,6 +164,7 @@ async fn reads_the_principal_its_teams_and_their_rows_in_this_workspace_only() -
     assert_eq!(read.subject.teams, vec![w.team]);
     assert_eq!(read.subject.roles, vec![(Role::Viewer, w.team)]);
     assert!(!read.subject.member);
+    assert!(!read.subject.own_member);
     assert!(!read.subject.org_admin);
     assert!(read.live);
     assert_eq!(read.rows.len(), 2, "{:?}", read.rows);
@@ -181,6 +182,42 @@ async fn reads_the_principal_its_teams_and_their_rows_in_this_workspace_only() -
     let writes = decide_many(&w.db.store, w.org, w.ws, w.me, Verb::Write, &paths).await?;
     assert_eq!(writes[0].outcome, Outcome::Denied);
     assert_eq!(writes[1].outcome, Outcome::Hidden);
+    Ok(())
+}
+
+/// A team's membership is its people's, apart from their own, and a deactivated team gives nothing: no membership, no
+/// role and no grant row.
+#[tokio::test]
+async fn a_member_team_makes_its_people_members_while_it_is_active() -> TestResult {
+    let w = world().await?;
+    let table = Uuid::new_v4();
+    grant(&w, w.ws, READ_TABLE, table, w.team).await?;
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        &[w.org, w.ws, w.team],
+    )
+    .await?;
+    let read = read_workspace(&w.db.store, w.org, w.ws, w.me).await?;
+    assert!(read.subject.member);
+    assert!(!read.subject.own_member);
+    assert_eq!(read.rows.len(), 1, "{:?}", read.rows);
+
+    exec(
+        &w.db,
+        w.org,
+        None,
+        "UPDATE principals SET state = 'deactivated', version = version + 1 WHERE id = $1",
+        &[w.team],
+    )
+    .await?;
+    let read = read_workspace(&w.db.store, w.org, w.ws, w.me).await?;
+    assert!(!read.subject.member);
+    assert!(read.subject.teams.is_empty());
+    assert!(read.subject.roles.is_empty());
+    assert!(read.rows.is_empty(), "{:?}", read.rows);
     Ok(())
 }
 
@@ -435,8 +472,8 @@ async fn a_state_change_that_raises_only_the_row_version_is_not_served_from_the_
 }
 
 /// A writer of what a decision reads about the caller outside the workspace row waits for a transaction that
-/// holds [`lock_principal`]: the organization role routes' `event_seq` raise, a state change, and a team member's
-/// removal.
+/// holds [`lock_principal`]: the organization role routes' `event_seq` raise, a state change, its own or a team's of
+/// it, and a team member's removal.
 #[tokio::test]
 async fn the_callers_principal_and_team_rows_are_held_until_the_deciding_transaction_ends()
 -> TestResult {
@@ -444,6 +481,8 @@ async fn the_callers_principal_and_team_rows_are_held_until_the_deciding_transac
     for sql in [
         "UPDATE principals SET event_seq = event_seq + 1 WHERE id = $1",
         "UPDATE principals SET state = 'deactivated', version = version + 1 WHERE id = $1",
+        "UPDATE principals SET state = 'deactivated', version = version + 1 \
+         WHERE id IN (SELECT team_id FROM team_members WHERE principal_id = $1)",
         "DELETE FROM team_members WHERE principal_id = $1",
     ] {
         let mut deciding = w.db.store.workspace(w.org, w.ws).await?;

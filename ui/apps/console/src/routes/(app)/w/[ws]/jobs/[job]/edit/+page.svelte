@@ -109,7 +109,7 @@
     <div>
       <h1>{missing ? em.notFoundTitle() : title}</h1>
       {#if base && !isManaged(base)}
-        <p class="sub">{em.editSub({ next: base.current_version + 1, current: base.current_version })}</p>
+        <p class="sub">{em.editSub({ next: base.current_version + 1 })}</p>
       {/if}
     </div>
   </div>
