@@ -19,6 +19,9 @@ use super::ServeError;
 use crate::mcp_proposals::StoreProposals;
 use crate::mcp_statements;
 
+/// The program-internal socket's mode: `platformd`'s user and group only.
+pub(super) const PROGRAMS_SOCKET_MODE: u32 = 0o660;
+
 /// The program-internal router: the MCP statement, read, proposal and activity routes over the store, their callers proven by `auth`:
 /// on the socket by their peer's user id, of which only this process's own is a program (`Platformd`, role
 /// `platform-mcp`); on the TLS listener by their client certificate.

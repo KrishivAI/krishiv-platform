@@ -209,7 +209,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
-    ("crates/platformd/src/serve.rs", ".cross_organization()"),
+    (
+        "crates/platformd/src/serve/probe.rs",
+        ".cross_organization()",
+    ),
     // `platformd serve` reads or makes the install-wide actor key of product events once, at start: one secret
     // that belongs to no organization, read in a transaction of the cross-organization role; no tenant row.
     (
@@ -499,7 +502,7 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     ("crates/platformd/src/backup/worker.rs", "::connect("),
     // `platformd serve`'s composition root parses the four database URL files into the `StoreConfig` it hands the
     // store (API1-5); it opens no connection and holds no pool.
-    ("crates/platformd/src/serve.rs", "PgConnectOptions"),
+    ("crates/platformd/src/serve/config.rs", "PgConnectOptions"),
     // The binary's composition root parses the database URL file into the `StoreConfig` it hands the store
     // (`platformd init`, ID1-1); it opens no connection and holds no pool.
     ("crates/platformd/src/config.rs", "PgConnectOptions"),
