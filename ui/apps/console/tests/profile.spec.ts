@@ -38,13 +38,9 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
   const signIn = page.getByRole("region", { name: "Sign-in" });
   await expect(signIn.getByRole("definition")).toHaveText([
     /^Set Sep 1, 2026\s*Change password$/,
-    ...(AUTHENTICATOR_APP_SERVED
-      ? [/^On, added Sep 1, 2026\s*Remove$/]
-      : []),
+    ...(AUTHENTICATOR_APP_SERVED ? [/^On, added Sep 1, 2026\s*Remove$/] : []),
     ...(RECOVERY_CODES_SERVED
-      ? [
-          /^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/,
-        ]
+      ? [/^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/]
       : []),
   ]);
   const passkeys = page.getByRole("region", { name: "Your passkeys" }).getByRole("row");
