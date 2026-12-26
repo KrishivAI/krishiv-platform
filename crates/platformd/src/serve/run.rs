@@ -14,6 +14,7 @@ use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::EngineReattach;
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
@@ -171,6 +172,8 @@ impl Started {
                 krishiv_platform_records::hours::KEPT,
                 Arc::new(|held| log("workspace_purge_held", held)),
             )) as _])
+            .chain([Arc::new(ChangesRemoval) as _])
+            .chain(wake_route::wakes_work())
             .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -437,6 +440,10 @@ impl Started {
         let _ = stage.send(1);
         // The drain waits for every open answer, and a followed log stays open for up to an hour.
         self.run_logs.stop();
+        // As is the router's table stream.
+        if let Some(relay) = &self.router_relay {
+            relay.close();
+        }
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,

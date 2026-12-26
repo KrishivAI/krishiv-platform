@@ -948,6 +948,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         programs_socket: Some(socket.to_owned()),
         compute_internal: None,
         programs_tls: None,
+        router: None,
         sandboxes: None,
         authority_dir: None,
         computes: None,

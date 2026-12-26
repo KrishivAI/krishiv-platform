@@ -32,7 +32,7 @@ use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::router_table::{CHANNEL, parse};
 
@@ -44,6 +44,10 @@ const BATCH: i64 = 500;
 
 /// Chunks waiting for a slow router; past it the stream's task waits (and holds nothing else).
 pub const QUEUED: usize = 4;
+
+/// Streams open at once in one process. Two router copies hold one each; the rest is room for reconnects. Each
+/// stream reads the database on every change, so more of them would take the pool from other work.
+pub const MAX_STREAMS: usize = 16;
 
 /// How long `router_changes` keeps a change. A live stream is seconds behind at most.
 pub const KEPT: SignedDuration = SignedDuration::from_hours(1);
@@ -73,6 +77,20 @@ pub static ROUTER_TABLE: RouteEntry = RouteEntry::internal(
     )],
 });
 
+/// Whether `domain` is lower-case letters, digits, hyphens and inner dots, without a leading or trailing dot.
+#[must_use]
+pub fn is_domain(domain: &str) -> bool {
+    let label = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    domain.len() <= 253 && domain.split('.').all(label)
+}
+
 /// What the route's handler reads: one per process.
 #[derive(Debug)]
 pub struct Relay {
@@ -81,6 +99,7 @@ pub struct Relay {
     suffix: String,
     changed: watch::Sender<()>,
     closing: watch::Sender<bool>,
+    streams: Arc<Semaphore>,
     _wakes: Wakes,
 }
 
@@ -90,15 +109,7 @@ impl Relay {
     /// # Errors
     /// A domain that is not lower-case letters, digits, hyphens and inner dots.
     pub async fn start(store: Store, domain: &str) -> Result<Self, StoreError> {
-        let label = |l: &str| {
-            !l.is_empty()
-                && l.len() <= 63
-                && !l.starts_with('-')
-                && !l.ends_with('-')
-                && l.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        };
-        if domain.len() > 253 || !domain.split('.').all(label) {
+        if !is_domain(domain) {
             return Err(StoreError::Refused(format!(
                 "router table: {domain:?} is not a lower-case domain"
             )));
@@ -119,6 +130,7 @@ impl Relay {
             suffix: format!(".{domain}"),
             changed,
             closing: watch::Sender::new(false),
+            streams: Arc::new(Semaphore::new(MAX_STREAMS)),
             _wakes: wakes,
         })
     }
@@ -134,6 +146,13 @@ impl Relay {
 pub async fn router_table(State(relay): State<Arc<Relay>>) -> Response {
     // Before the snapshot is read: a change after it is seen.
     let changed = relay.changed.subscribe();
+    let Ok(permit) = Arc::clone(&relay.streams).try_acquire_owned() else {
+        return HttpError(ApiError::new(
+            ErrorCode::Unavailable,
+            "Too many router table streams are open. Try again in a minute.",
+        ))
+        .into_response();
+    };
     let first = match snapshot(&relay.store).await {
         Ok(s) => s,
         Err(e) => {
@@ -148,7 +167,7 @@ pub async fn router_table(State(relay): State<Arc<Relay>>) -> Response {
         }
     };
     let (lines, body) = mpsc::channel(QUEUED);
-    tokio::spawn(follow(relay, first, changed, lines));
+    tokio::spawn(follow(relay, first, changed, lines, permit));
     (
         [(header::CONTENT_TYPE, "application/x-ndjson")],
         Body::new(Lines(body)),
@@ -229,6 +248,7 @@ async fn follow(
     first: Snapshot,
     mut changed: watch::Receiver<()>,
     lines: mpsc::Sender<Bytes>,
+    _permit: OwnedSemaphorePermit,
 ) {
     let mut closing = relay.closing.subscribe();
     let mut version = first.version;

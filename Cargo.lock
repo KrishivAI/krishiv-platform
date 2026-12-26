@@ -4357,6 +4357,7 @@ dependencies = [
  "krishiv-platform-tenancy",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "krishiv-router",
  "krishiv-sandbox-protocol",
  "rustix",
  "rustls",

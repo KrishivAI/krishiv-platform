@@ -15,6 +15,8 @@ use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_outbound::Egress;
 use sqlx::postgres::PgConnectOptions;
 
+use krishiv_platform_computes::router_stream::is_domain;
+
 use super::ServeError;
 use super::listeners::{check_plain_listener, forwarded, listen_loopback, published_on_loopback};
 use crate::backup::targets::BackupSettings;
@@ -70,6 +72,13 @@ pub const CONSOLE_DIR: &str = "KRISHIV_CONSOLE_DIR";
 /// The program-internal Unix socket's path; optional (unset or empty: no program-internal listener). Its directory
 /// must give others no access ([`bind_unix`](krishiv_platform_api::serve::bind_unix)).
 pub const LISTEN_PROGRAMS: &str = "KRISHIV_LISTEN_PROGRAMS";
+/// The install's router domain (`computes.md`, `router.md`), lower case without a leading dot; optional. Set, the
+/// program-internal listeners serve `krishiv-router`'s table stream and wake call; unset or empty, they do not.
+pub const ROUTER_DOMAIN: &str = "KRISHIV_ROUTER_DOMAIN";
+/// The user id `krishiv-router` runs as on the program-internal socket, which proves it there as the router;
+/// optional, and only with [`ROUTER_DOMAIN`] and [`LISTEN_PROGRAMS`]. The socket's group must let it connect. A
+/// router that reaches `platformd` over TLS needs no user id.
+pub const PROGRAMS_ROUTER_UID: &str = "KRISHIV_PROGRAMS_ROUTER_UID";
 
 /// The compute-internal listener's address ([`crate::compute_internal`]); unset or empty: no such listener. A
 /// loopback address only ([`check_compute_internal`]): the listener is plain HTTP until it presents TA4.20's
@@ -115,6 +124,15 @@ pub const PUBLIC_FORWARDED_HEADER: &str = "KRISHIV_PUBLIC_FORWARDED_HEADER";
 /// TCP peer is in none of them is refused (`400`).
 pub const PUBLIC_TRUSTED_NETWORKS: &str = "KRISHIV_PUBLIC_TRUSTED_NETWORKS";
 
+/// `serve`'s settings for `krishiv-router`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouterSettings {
+    /// The install's router domain ([`ROUTER_DOMAIN`]).
+    pub domain: String,
+    /// The router's user id on the program-internal socket ([`PROGRAMS_ROUTER_UID`]).
+    pub socket_uid: Option<u32>,
+}
+
 /// What `serve` needs: the four roles' connections, the two addresses and the object store.
 ///
 /// The rule for the public and ops listeners is checked by [`ServeConfig::from_vars`], which `platformd serve` goes
@@ -149,6 +167,8 @@ pub struct ServeConfig {
     pub compute_internal: Option<SocketAddr>,
     /// The program TLS listener ([`LISTEN_PROGRAMS_TLS`]); `None`: no such listener.
     pub programs_tls: Option<ProgramsTlsConfig>,
+    /// The router's routes ([`ROUTER_DOMAIN`]); `None`: not served.
+    pub router: Option<RouterSettings>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
@@ -189,6 +209,7 @@ impl fmt::Debug for ServeConfig {
             .field("programs_socket", &self.programs_socket)
             .field("compute_internal", &self.compute_internal)
             .field("programs_tls", &self.programs_tls)
+            .field("router", &self.router)
             .field("authority_dir", &self.authority_dir)
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
@@ -275,6 +296,7 @@ impl ServeConfig {
                 .map(PathBuf::from),
             compute_internal,
             programs_tls,
+            router: router_settings(&var)?,
             authority_dir,
             sandboxes,
             computes,
@@ -337,4 +359,35 @@ pub fn database_url(
     // The parse error may quote the URL, password included: only the variable is named.
     PgConnectOptions::from_str(text.trim())
         .map_err(|_| ServeError::Config(format!("{name}: {path} does not hold a postgres URL")))
+}
+
+/// [`ServeConfig::router`] from the environment.
+fn router_settings(
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<RouterSettings>, ServeError> {
+    let set = |name| var(name).filter(|v| !v.is_empty());
+    let socket_uid = set(PROGRAMS_ROUTER_UID)
+        .map(|v| {
+            v.parse::<u32>()
+                .map_err(|_| ServeError::Config(format!("{PROGRAMS_ROUTER_UID} is not a user id")))
+        })
+        .transpose()?;
+    // The same user id would prove every one of `platformd`'s own socket calls to be the router's.
+    if socket_uid == Some(rustix::process::geteuid().as_raw()) {
+        return Err(ServeError::Config(format!(
+            "{PROGRAMS_ROUTER_UID} is platformd's own user id; the router needs its own"
+        )));
+    }
+    let domain = set(ROUTER_DOMAIN);
+    if domain.as_deref().is_some_and(|d| !is_domain(d)) {
+        return Err(ServeError::Config(format!(
+            "{ROUTER_DOMAIN} is not a lower-case domain"
+        )));
+    }
+    if socket_uid.is_some() && (domain.is_none() || set(LISTEN_PROGRAMS).is_none()) {
+        return Err(ServeError::Config(format!(
+            "{PROGRAMS_ROUTER_UID} is set but {ROUTER_DOMAIN} and {LISTEN_PROGRAMS} are not both set"
+        )));
+    }
+    Ok(domain.map(|domain| RouterSettings { domain, socket_uid }))
 }

@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, RouteTable};
 use krishiv_platform_computes::router_stream::{
-    ChangesRemoval, ROUTER_TABLE, Relay, router_table as handler,
+    ChangesRemoval, MAX_STREAMS, ROUTER_TABLE, Relay, router_table as handler,
 };
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
@@ -337,5 +337,35 @@ async fn changes_past_their_hour_are_removed_one_workspace_a_step() -> TestResul
     assert_eq!(run(later).await?, Step::More);
     assert_eq!(run(later).await?, Step::Done);
     assert_eq!(count().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stream_past_the_cap_is_refused_until_one_ends() -> TestResult {
+    let db = TestDb::new().await?;
+    let relay = Arc::new(Relay::start(db.store.clone(), "krishiv.test").await?);
+    let mut open = Vec::new();
+    for _ in 0..MAX_STREAMS {
+        open.push(Stream::open(app(&relay, Program::Router)?).await?);
+    }
+    let request = || Request::get("/internal/v1/router-table").body(Body::empty());
+    let refused = app(&relay, Program::Router)?.oneshot(request()?).await?;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    open.pop();
+    // The dropped stream's task gives its place back when it next runs.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let answer = app(&relay, Program::Router)?.oneshot(request()?).await?;
+        if answer.status() == StatusCode::OK {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{}",
+            answer.status()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     Ok(())
 }

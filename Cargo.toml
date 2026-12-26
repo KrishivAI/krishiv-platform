@@ -128,6 +128,7 @@ krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
 krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
 krishiv-platform-testkit = { path = "crates/krishiv-platform-testkit" }
+krishiv-router = { path = "crates/krishiv-router" }
 krishiv-platform-types = { path = "crates/krishiv-platform-types" }
 krishiv-sandbox-protocol = { path = "crates/krishiv-sandbox-protocol" }
 krishiv-sandboxd = { path = "crates/krishiv-sandboxd" }

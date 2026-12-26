@@ -123,6 +123,7 @@ fn config(
             names: ListenerNames::parse(PROGRAMS_NAME)?,
             root_file: Some(base.join("root.pem")),
         }),
+        router: None,
         sandboxes: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),

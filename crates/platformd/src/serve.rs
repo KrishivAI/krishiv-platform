@@ -32,10 +32,12 @@
 //! ([`krishiv_platform_api::forwarded`]), with [`PUBLIC_TRUSTED_NETWORKS`] required beside it (the networks the
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
-//! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
-//! (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute loop and the volumes' copy
-//! worker hold up to 5 of the cross-organization 8), and one housekeeping connection (the records partitions, at
-//! start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
+//! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position
+//! connections (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute
+//! loop and the volumes' copy worker and, with a router domain, the router table hold up to 6 of
+//! the cross-organization 8), and one housekeeping connection (the records partitions, at start
+//! and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the
+//! replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
@@ -93,7 +95,9 @@ use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
+use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::statement_api::StatementEngine;
+use krishiv_platform_computes::wake_route::WakeApi;
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -167,9 +171,9 @@ pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, INSTALL_ROOT_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS,
     LISTEN_NOT_IP, LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES,
-    LISTEN_PUBLIC, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS, PUBLIC_FORWARDED_HEADER,
-    PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR, ServeConfig, XORG_URL_FILE,
-    check_compute_internal, database_url,
+    LISTEN_PUBLIC, POSITION_URL_FILE, PROGRAMS_ROUTER_UID, PUBLIC_BIND_NEEDS_TLS,
+    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, ROUTER_DOMAIN,
+    RouterSettings, SAMPLES_DIR, ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
@@ -177,7 +181,7 @@ use jobs::job_loops;
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::{Ready, read_compat, read_fold_version};
-use programs::{PROGRAMS_SOCKET_MODE, programs_router};
+use programs::{PROGRAMS_SOCKET_MODE, RouterRoutes, programs_router};
 pub use routes::{public_entries, public_entries_with};
 pub use sign_in::oidc_client;
 
@@ -265,6 +269,8 @@ pub struct Started {
     pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
+    /// The router table's streams, which end when the copy stops.
+    router_relay: Option<Arc<RouterRelay>>,
 }
 
 impl fmt::Debug for Started {
@@ -580,25 +586,45 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let keys = PlatformKeys::new();
     let install_id = install_id(&store).await?;
     let own_uid = rustix::process::geteuid().as_raw();
-    let peers = PeerPrograms::new(
-        install_id,
-        [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
-    );
+    let platformd_peer = (own_uid, (Program::Platformd, MCP_ROLE.to_owned()));
+    // Boxed: its future would otherwise add to this one's stack frame.
+    let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     let tls_reads: Arc<dyn McpReads> = mcp_reads.clone();
     let tls_metrics = Arc::clone(&metrics);
+    let socket_reads: Arc<dyn McpReads> = mcp_reads.clone();
+    // The public listener's MCP calls, made in process as `platformd`.
     let program_routes = programs_router(
         &store,
         Arc::clone(&engine),
         mcp_reads,
         Arc::clone(&metrics),
-        Arc::new(peers),
+        Arc::new(PeerPrograms::new(
+            install_id,
+            [platformd_peer.clone()].into(),
+        )),
+        None,
+    )?;
+    let mut socket_peers = vec![platformd_peer];
+    if let Some(uid) = config.router.as_ref().and_then(|r| r.socket_uid) {
+        socket_peers.push((uid, (Program::Router, "default".to_owned())));
+    }
+    let socket_routes = programs_router(
+        &store,
+        Arc::clone(&engine),
+        socket_reads,
+        Arc::clone(&metrics),
+        Arc::new(PeerPrograms::new(
+            install_id,
+            socket_peers.into_iter().collect(),
+        )),
+        router_routes.as_ref(),
     )?;
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
         store.clone(),
         clock,
-        program_routes.clone(),
+        program_routes,
         frame,
     ) {
         Some(mcp) => public_router.merge(mcp),
@@ -613,6 +639,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             tls_reads,
             tls_metrics,
             Arc::new(CertPrograms::new(authority.install_id())),
+            router_routes.as_ref(),
         )?),
         (Some(_), None) => {
             return Err(ServeError::Config(format!(
@@ -670,7 +697,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, program_routes, path.clone()))
+            Some((listener, socket_routes, path.clone()))
         }
         None => None,
     };
@@ -710,6 +737,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         view_lineage,
         pipelines,
         run_logs,
+        router_relay: router_routes.map(|r| r.relay),
     })
 }
 
@@ -717,6 +745,42 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
 /// every statement is refused at the token check. Read once: a `serve` started before `init` keeps the nil id until a
 /// restart. No check of the program socket's routes reads it (the object of both is `CheckedByHandler`); read it per
 /// request once a route there does.
+/// The router's routes, when the router is configured: they are mounted on the program listeners.
+async fn start_router(
+    config: &ServeConfig,
+    store: &Store,
+    metrics: &Arc<Metrics>,
+) -> Result<Option<RouterRoutes>, ServeError> {
+    if config
+        .router
+        .as_ref()
+        .is_some_and(|r| r.socket_uid.is_none())
+        && config.programs_tls.is_none()
+    {
+        log(
+            "router",
+            &format!(
+                "no router can reach its routes: no {PROGRAMS_ROUTER_UID} and no TLS listener"
+            ),
+        );
+    }
+    let Some(router) = &config.router else {
+        return Ok(None);
+    };
+    let relay = RouterRelay::start(store.clone(), &router.domain)
+        .await
+        .map_err(ServeError::Store)?;
+    Ok(Some(RouterRoutes {
+        relay: Arc::new(relay),
+        wake: WakeApi::new(
+            store.clone(),
+            Arc::new(RoleComputes::new(store.clone())),
+            config.admission,
+            Arc::clone(metrics),
+        ),
+    }))
+}
+
 async fn install_id(store: &Store) -> Result<Uuid, ServeError> {
     Ok(step("the install identity read", store.install_identity())
         .await?
