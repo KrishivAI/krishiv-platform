@@ -4,7 +4,6 @@
 // `platformd` until either HQ branch exists. The run asks for no wait (`wait_timeout: 0`), so Cancel has an id
 // at once; the state is then read every 2 s until the statement ends.
 import { api, body } from "#lib/api/client.ts";
-import { detailOf, readRecord, type QueryRecord } from "#lib/queries/record.ts";
 import { keys } from "#lib/query.ts";
 import type { ResultPage, Statement } from "./model.ts";
 import { isTerminal } from "./statement.ts";
@@ -63,18 +62,5 @@ export const resultQuery = (ws: string, id: string, enabled: boolean) => ({
   gcTime: 5 * 60_000,
   refetchOnWindowFocus: false,
   refetchOnReconnect: false,
-  retry: false,
-});
-
-/**
- * A query's record (GetQuery shape): the SQL editor's Plan tab reads it when the tab opens. The cache holds the
- * served record itself, as the Query page reads it under the same key; this read only views it.
- */
-export const queryRecordQuery = (ws: string, id: string | undefined, enabled: boolean) => ({
-  queryKey: keys.query(ws, id ?? ""),
-  queryFn: () => readRecord(ws, id ?? ""),
-  select: (r: QueryRecord) => detailOf(r),
-  enabled: enabled && id !== undefined,
-  refetchOnWindowFocus: false,
   retry: false,
 });

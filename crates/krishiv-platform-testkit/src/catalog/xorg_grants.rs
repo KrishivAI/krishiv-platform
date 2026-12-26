@@ -148,7 +148,33 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "org_audit_denial_counts",
         privilege: "DELETE",
         why: "the denial sweep's delete of a past minute's counters (audit section 5.4)",
-    }, // The computes' reconcile loop (CM-T4, `computes.md` section 6.1): it writes one compute at a time under
+    },
+    XorgGrant {
+        table: "compute_report_positions",
+        privilege: "INSERT",
+        why: "a compute's delivery: a new event ring (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_positions",
+        privilege: "UPDATE",
+        why: "a compute's delivery: the ring's position moves with its records (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_state",
+        privilege: "INSERT",
+        why: "a compute's first delivery: the counters of its limits (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_state",
+        privilege: "UPDATE",
+        why: "a compute's delivery: the counters of its limits (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_tokens",
+        privilege: "UPDATE (last_used_at)",
+        why: "a compute's delivery marks its token's use (CO-1)",
+    },
+    // The computes' reconcile loop (CM-T4, `computes.md` section 6.1): it writes one compute at a time under
     // that compute's settings.
     XorgGrant {
         table: "compute_claims",

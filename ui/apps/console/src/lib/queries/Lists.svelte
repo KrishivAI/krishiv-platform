@@ -10,22 +10,20 @@
   import { badgeClass } from "#lib/computes/model.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
+  import * as lm from "#lib/i18n/gen/queries-list.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
   import {
-    firstLine,
-    listText,
     showsFinished,
     showsLive,
-    sourceText,
-    startedText,
     stateView,
-    zoneText,
     type Filters,
     type Notice,
     type QuerySummary,
   } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
+  import { firstLine, listText, sourceText, zoneText } from "#lib/queries/words.ts";
   import { cancelQuery } from "#lib/queries/queries.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -77,7 +75,7 @@
     return Number.isFinite(since) ? durationText(Math.max(0, now - since), loc) : m.noValue();
   };
   const metaLine = (q: QuerySummary) =>
-    m.liveMeta({ person: q.person, source: sourceText(q.source, q.source_name), compute: q.compute });
+    lm.liveMeta({ person: q.person, source: sourceText(q.source, q.source_name), compute: q.compute });
 
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -86,13 +84,13 @@
     mutationFn: (q: QuerySummary) => cancelQuery(ws, q.cancel_by ?? ""),
     onMutate: () => onfailed(undefined),
     onSuccess: (stopped: boolean) => {
-      if (!stopped) onfailed({ title: m.cancelFinished() });
+      if (!stopped) onfailed({ title: lm.cancelFinished() });
     },
     onError: (error: unknown) =>
       onfailed(
         error instanceof ApiError && error.status === 409
-          ? { title: m.cancelFinished() }
-          : { title: m.cancelFailed({ reason: reason(error) }), error },
+          ? { title: lm.cancelFinished() }
+          : { title: lm.cancelFailed({ reason: reason(error) }), error },
       ),
     onSettled: () => client.invalidateQueries({ queryKey: keys.queryAll(ws) }),
   }));
@@ -106,31 +104,31 @@
     },
     onMutate: () => onfailed(undefined),
     onSuccess: (file: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file })),
-    onError: (error: unknown) => onfailed({ title: m.runAgainFailed({ reason: reason(error) }), error }),
+    onError: (error: unknown) => onfailed({ title: lm.runAgainFailed({ reason: reason(error) }), error }),
   }));
 
   const columns: TableColumn<QuerySummary>[] = $derived([
-    { id: "status", name: m.colStatus(), kind: "state", show: "always", cell: statusCell },
-    { id: "query", name: m.colQuery(), kind: "lead", show: "always", cell: queryCell },
-    { id: "source", name: m.colSource(), wide: true, text: (q) => sourceText(q.source, q.source_name) },
-    { id: "compute", name: m.colCompute(), wide: true, text: (q) => q.compute },
-    { id: "started", name: m.colStarted(), text: (q) => startedText(q.started_at ?? q.submitted_at ?? "", now, loc) },
+    { id: "status", name: lm.colStatus(), kind: "state", show: "always", cell: statusCell },
+    { id: "query", name: lm.colQuery(), kind: "lead", show: "always", cell: queryCell },
+    { id: "source", name: lm.colSource(), wide: true, text: (q) => sourceText(q.source, q.source_name) },
+    { id: "compute", name: lm.colCompute(), wide: true, text: (q) => q.compute },
+    { id: "started", name: lm.colStarted(), text: (q) => startedText(q.started_at ?? q.submitted_at ?? "", now, loc) },
     {
       id: "duration",
-      name: m.colDuration(),
+      name: lm.colDuration(),
       kind: "num",
       text: (q) => (q.wall_ms == null ? undefined : durationText(q.wall_ms, loc)),
     },
     {
       id: "rows",
-      name: m.colRows(),
+      name: lm.colRows(),
       kind: "num",
       wide: true,
       text: (q) => (q.rows == null ? undefined : nf.format(q.rows)),
     },
     {
       id: "read",
-      name: m.colRead(),
+      name: lm.colRead(),
       kind: "num",
       wide: true,
       text: (q) => (q.bytes_read == null ? undefined : dataBytes(q.bytes_read, loc)),
@@ -150,18 +148,19 @@
   <a class="k-row-link qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
     {listText(q.text) || q.id}
   </a>
+  {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
   {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
 {/snippet}
 
 {#snippet rowActs(q: QuerySummary)}
-  {#if q.state === "cancelled" && q.mine}
+  {#if q.state === "cancelled" && q.mine && !q.text_hidden}
     <button
       class="k-btn k-btn--sm"
-      aria-label={m.runAgainName({ query: firstLine(q.text) })}
+      aria-label={lm.runAgainName({ query: firstLine(q.text) })}
       disabled={again.isPending}
       onclick={() => again.mutate(q)}
     >
-      {m.runAgain()}
+      {lm.runAgain()}
     </button>
   {/if}
 {/snippet}
@@ -169,7 +168,7 @@
 {#if showsLive(filters)}
   <section class="qy-live" aria-labelledby="qy-live-title">
     <h2 id="qy-live-title">
-      {m.liveTitle()}
+      {lm.liveTitle()}
       {#if live.isSuccess}<span class="k-badge">{nf.format(liveRows.length)}</span>{/if}
     </h2>
     {#if live.isError}
@@ -177,7 +176,7 @@
     {:else if !live.isSuccess}
       <Loading lines={2} />
     {:else if liveRows.length === 0}
-      <p class="qy-quiet">{m.liveEmpty()}</p>
+      <p class="qy-quiet">{lm.liveEmpty()}</p>
     {:else}
       <ul class="qy-live-list">
         {#each liveRows as q (q.key)}
@@ -189,20 +188,21 @@
                 {listText(q.text) || q.id}
               </a>
               <span class="qy-meta">{metaLine(q)}</span>
+              {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
               {#if q.state === "running"}
-                <span class="qy-meta">{m.elapsedLine({ elapsed: elapsed(q) })}</span>
+                <span class="qy-meta">{lm.elapsedLine({ elapsed: elapsed(q) })}</span>
               {:else}
-                <span class="qy-meta">{m.queuedLine()}</span>
+                <span class="qy-meta">{lm.queuedLine()}</span>
               {/if}
             </div>
             {#if q.cancel_by}
               <button
                 class="k-btn k-btn--sm"
-                aria-label={m.cancelName({ query: firstLine(q.text) || q.id })}
+                aria-label={lm.cancelName({ query: firstLine(q.text) || q.id })}
                 disabled={cancel.isPending}
                 onclick={() => cancel.mutate(q)}
               >
-                {m.cancel()}
+                {lm.cancel()}
               </button>
             {/if}
           </li>
@@ -214,9 +214,9 @@
 
 {#if showsFinished(filters)}
   <section class="qy-finished" aria-labelledby="qy-finished-title">
-    <h2 id="qy-finished-title">{m.finishedTitle()}</h2>
+    <h2 id="qy-finished-title">{lm.finishedTitle()}</h2>
     <DataTable
-      label={m.listLabel()}
+      label={lm.listLabel()}
       id="activity-queries"
       key={(q: QuerySummary) => q.key}
       {columns}
@@ -232,9 +232,9 @@
       clearFilters={filtered ? clearFilters : undefined}
     >
       {#snippet empty()}
-        <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="hist" />
+        <Empty title={lm.emptyTitle()} body={lm.emptyBody()} icon="hist" />
       {/snippet}
     </DataTable>
-    {#if finishedRows?.length}<p class="qy-zone">{m.zoneLine({ zone: zoneText(now) })}</p>{/if}
+    {#if finishedRows?.length}<p class="qy-zone">{lm.zoneLine({ zone: zoneText(now) })}</p>{/if}
   </section>
 {/if}

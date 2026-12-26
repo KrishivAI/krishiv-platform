@@ -104,6 +104,11 @@ pub const RULES: &[TableRule] = &[
         "UPDATE agent_credentials SET expires_at = least(expires_at, e.restored_to) \
          FROM restore_epoch e WHERE e.released_at IS NULL",
     ]),
+    // Never before it was made, which the table refuses.
+    table("compute_report_tokens", Rule::Suspend).restore(&[
+        "UPDATE compute_report_tokens SET expires_at = greatest(created_at + interval '1 microsecond', \
+         least(expires_at, e.restored_to)) FROM restore_epoch e WHERE e.released_at IS NULL",
+    ]),
     // Its refresh tokens go with it, and the token ids it gave.
     table("oauth_consents", Rule::Suspend).restore(&[
         "DELETE FROM oauth_consents",
@@ -191,6 +196,14 @@ pub const RULES: &[TableRule] = &[
         "UPDATE sample_installs SET state = 'failed', error_class = 'KRISHIV_RESTORED', finished_at = \
          e.restored_to, updated_at = e.restored_at FROM restore_epoch e WHERE e.released_at IS NULL \
          AND state = 'installing'",
+    ]),
+    // A running one may have written files before the backup: they wait to be put back.
+    table("git_operations", Rule::End).restore(&[
+        "UPDATE git_operations SET state = 'failed', put_back_pending = state = 'running', error = \
+         jsonb_build_object('code', 'KRISHIV_RESTORED', 'message', 'The install was restored from a \
+         backup taken while this operation was open.'), ended_at = greatest(started_at, \
+         e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL AND state IN ('queued', \
+         'running')",
     ]),
     table("file_write_handles", Rule::End).restore(&[
         "UPDATE file_write_handles SET state = 'void', ended_at = e.restored_to, version = version + \
@@ -363,6 +376,9 @@ pub const RULES: &[TableRule] = &[
     table("compute_auto_decisions", Rule::Keep),
     table("compute_events", Rule::Keep),
     table("compute_policies", Rule::Keep),
+    // What was read after the backup is gone: the next report shows it as a gap.
+    table("compute_report_positions", Rule::Keep),
+    table("compute_report_state", Rule::Keep),
     table("compute_size_vcpus", Rule::Keep),
     table("compute_wakes", Rule::Keep),
     table("connections", Rule::Keep),
@@ -376,6 +392,9 @@ pub const RULES: &[TableRule] = &[
     table("flag_rules", Rule::Keep),
     table("flags", Rule::Keep),
     table("functions", Rule::Keep),
+    table("git_conflicts", Rule::Keep),
+    table("git_copies", Rule::Keep),
+    table("git_operation_paths", Rule::Keep),
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),

@@ -361,10 +361,16 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A token a registered compute reports its queries with. The prefix is ours.
+    ReportTokenId => "crt", "report token";
     /// A backfill of a job.
     BackfillId => "bf", "backfill";
     /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
     TagPolicyId => "tgp", "tag policy";
+    /// A person's copy of a Git repository.
+    GitCopyId => "gcp", "git copy";
+    /// One operation on a Git copy.
+    GitOperationId => "gop", "git operation";
 }
 
 #[cfg(test)]

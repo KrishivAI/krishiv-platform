@@ -19,18 +19,31 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 2] = ["get_project_deployment_bundle", "plan_project_deployment"];
+const OPERATIONS: [&str; 4] = [
+    "cancel_project_deployment",
+    "create_project_deployment",
+    "get_project_deployment_bundle",
+    "plan_project_deployment",
+];
 
 /// No allowed call here, and why.
-const WITHOUT_ALLOWED: [&str; 2] = [
-    // Needs a deployment, which no route makes yet; the projects crate's `route/reads.rs` holds its record.
+const WITHOUT_ALLOWED: [&str; 4] = [
+    // Needs a deployment that is applying; the projects crate's `route/deploy.rs` holds its record.
+    "cancel_project_deployment",
+    // Needs a stored plan, so an uploaded tar; the projects crate's `route/deploy.rs` holds its record.
+    "create_project_deployment",
+    // Needs a deployment, so an uploaded tar; the projects crate's `route/reads.rs` holds its record.
     "get_project_deployment_bundle",
     // Needs an uploaded tar, which these calls do not send; the projects crate's `route/plan.rs` holds its records.
     "plan_project_deployment",
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 2] = [
+const WITHOUT_FAILED: [&str; 4] = [
+    // Its record is of the cancel it takes, and a cancel that is refused takes none.
+    "cancel_project_deployment",
+    // Its record is of the deployment it accepts, and a refused one accepts none.
+    "create_project_deployment",
     // A read that fails answered nothing and leaves no record.
     "get_project_deployment_bundle",
     // Its records are of the rows it makes, and a plan that fails makes none.

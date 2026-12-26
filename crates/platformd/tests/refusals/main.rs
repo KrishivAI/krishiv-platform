@@ -18,6 +18,7 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
@@ -87,6 +88,7 @@ const AREAS: &[Area] = &[
     computes::AREA,
     cost::AREA,
     dashboards::AREA,
+    git::AREA,
     identity::AREA,
     jobs::AREA,
     notebooks::AREA,
@@ -410,6 +412,7 @@ impl World {
         organization::fill(self, boss).await?;
         agents::fill(self, boss).await?;
         sandboxes::fill(self).await?;
+        git::fill(self).await?;
         identity::fill(self, token).await?;
         Ok(())
     }
@@ -513,7 +516,10 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     }
     for (id, nothing_for) in AREAS.iter().flat_map(|area| area.empty) {
         for (caller, (status, body)) in answers[id].iter().enumerate() {
-            let nothing = body["items"].as_array().is_some_and(Vec::is_empty);
+            // A list answers its entries as `items`; the Git copies, which are never paged, as `copies`.
+            let nothing = ["items", "copies"]
+                .iter()
+                .any(|key| body[*key].as_array().is_some_and(Vec::is_empty));
             let expects_nothing = nothing_for.contains(&caller);
             if *status == 200 && nothing != expects_nothing && (expects_nothing || caller == 3) {
                 wrong.push(format!("{id}: caller {caller} reads {body}"));

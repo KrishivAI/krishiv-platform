@@ -15,8 +15,8 @@
 -- test `no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection`.
 --
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
--- select-only `owner_read` on the seven tables the partition drops read, AU-T8, and on `computes` for
--- `org_running_vcpus()`; on `query_history` the owner's
+-- select-only `owner_read` on the seven tables the partition drops read, AU-T8, on `computes` for
+-- `org_running_vcpus()` and on `compute_report_tokens` for `compute_report_token_find()`; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
 -- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, on `usage_late_records` its
 -- `owner_insert` for the trigger on `query_history` and on `query_diagnoses_due` its `owner_insert` for both
@@ -66,6 +66,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
         -- `brs_<w>` a branch with no table yet (the own insert's).
         -- The pipelines module: `pl_<w>` a pipeline, `plv_<w>` its version.
+        -- The Git copies' rows: `gc_<w>` a copy and `go_<w>` its operation, done, so the own insert's can be live.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'), ('vwl', '99'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
@@ -73,7 +74,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
                            ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a'),
-                           ('pl', '1b'), ('plv', '1c')) AS k (p, n),
+                           ('pl', '1b'), ('plv', '1c'), ('gc', '1e'), ('go', '1f')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -272,6 +273,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'gen_random_uuid(), gen_random_uuid()) RETURNING id) '
          'INSERT INTO compute_claims (org_id, workspace_id, compute_id) SELECT {org}, {ws}, id FROM c',
          'due_at = now()', false, NULL, false, NULL),
+        -- The registered computes' reports: each row names the compute of `wa`. Its state row is there already.
+        ('compute_report_tokens', 'org_id', 'workspace',
+         'INSERT INTO compute_report_tokens (org_id, workspace_id, compute_id, id, token_hash, created_by) VALUES '
+         '({org}, {ws}, ''00000000-0000-4000-8000-0000000009a1'', gen_random_uuid(), '
+         'decode(repeat(''ab'', 32), ''hex''), gen_random_uuid())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('compute_report_positions', 'org_id', 'workspace',
+         'INSERT INTO compute_report_positions (org_id, workspace_id, compute_id, ring, segment, byte_offset) VALUES '
+         '({org}, {ws}, ''00000000-0000-4000-8000-0000000009a1'', ''probe'', 0, 0)',
+         'gaps = 1', false, NULL, false, NULL),
+        ('compute_report_state', 'org_id', 'workspace',
+         'INSERT INTO compute_report_state (org_id, workspace_id, compute_id, day, hour_started_at) VALUES '
+         '({org}, {ws}, ''00000000-0000-4000-8000-0000000009a1'', current_date, now()) '
+         'ON CONFLICT (org_id, workspace_id, compute_id) DO UPDATE SET rows_today = 2',
+         'rows_today = 1', false, NULL, false, NULL),
         -- The pipelines module: a pipeline and its first version are made together.
         ('pipelines', 'org_id', 'workspace',
          'WITH n AS (SELECT gen_random_uuid() AS p, gen_random_uuid() AS v), v AS (INSERT INTO '
@@ -675,6 +691,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, gen_random_uuid(), ''o'', gen_random_uuid(), '
          '''00000000-0000-4000-8000-0000000000c1'')',
          'object = ''renamed''', false, NULL, false, NULL),
+        ('git_copies', 'org_id', 'workspace',
+         'INSERT INTO git_copies (org_id, workspace_id, id, person_id, repo_url, branch, folder, secret_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         '''https://git.example/r'', ''main'', ''own'', gen_random_uuid())',
+         'ahead = 1', false, NULL, false, NULL),
+        ('git_operations', 'org_id', 'workspace',
+         'INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ea1'', ''status'')',
+         'sandbox_id = gen_random_uuid()', false, NULL, false, NULL),
+        ('git_operation_paths', 'org_id', 'workspace',
+         'INSERT INTO git_operation_paths (org_id, workspace_id, operation_id, path) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001fa1'', ''own.py'')',
+         'file_id = gen_random_uuid()', false, NULL, false, NULL),
+        ('git_conflicts', 'org_id', 'workspace',
+         'INSERT INTO git_conflicts (org_id, workspace_id, copy_id, n, path, mine_size, mine_hash) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001ea1'', 2, ''own.py'', 1, sha256(''a''))',
+         'state = ''mine''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -1001,6 +1034,17 @@ BEGIN
                                         reason)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
            450, 'idle_unused'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- A report token, a read position and the report state of each compute.
+    INSERT INTO compute_report_tokens (org_id, workspace_id, compute_id, id, token_hash, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('cm_' || w), gen_random_uuid(), sha256(w::bytea),
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO compute_report_positions (org_id, workspace_id, compute_id, ring, segment, byte_offset)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('cm_' || w), 'main', 0, 0
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO compute_report_state (org_id, workspace_id, compute_id, day, hour_started_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('cm_' || w), current_date, now()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The pipelines module: per workspace a pipeline with its version, a file, a dataset's source and its folder's claim.
     INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id,
@@ -1333,6 +1377,19 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'o', gen_random_uuid(), tap_tests.id('p' || o)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_copies (org_id, workspace_id, id, person_id, repo_url, branch, folder, secret_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('gc_' || w), tap_tests.id('p' || o), 'https://git.example/r',
+           'main', 'r', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind, state, ended_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('go_' || w), tap_tests.id('gc_' || w), 'clone', 'done', now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_operation_paths (org_id, workspace_id, operation_id, path)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('go_' || w), 'a.py'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_conflicts (org_id, workspace_id, copy_id, n, path, mine_size, mine_hash)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('gc_' || w), 1, 'a.py', 1, sha256('a')
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
@@ -1501,7 +1558,8 @@ DECLARE
     own_write text;
     -- The tables the migration owner reads for the partition drop (AU-T8; the testkit's `OWNER_READ`): one more
     -- policy, the owner's select-only `owner_read`.
-    owner_read constant boolean := tbl = ANY (ARRAY['computes', 'legal_holds', 'org_audit_exports',
+    owner_read constant boolean := tbl = ANY (ARRAY['compute_report_tokens', 'computes', 'legal_holds',
+                                                    'org_audit_exports',
                                                     'org_retention_settings', 'organizations',
                                                     'retention_settings', 'system_exports', 'vended_keys']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;

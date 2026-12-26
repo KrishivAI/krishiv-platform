@@ -168,7 +168,14 @@ const NAME: &[AuditField] = &[AuditField {
 /// The change of a quota.
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
-const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+const JOB: &[AuditField] = &[
+    plain("name"),
+    plain("run_as"),
+    plain("owner_team_id"),
+    plain("cost_tags"),
+];
+/// What the costs of a new job are charged to.
+const NEW_JOB: &[AuditField] = &[plain("owner_team_id"), plain("cost_tags")];
 /// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
 const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
@@ -447,6 +454,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action(
+        "compute.report_token_create",
+        &["create_compute_report_token"],
+    ),
+    action(
+        "compute.report_token_revoke",
+        &["revoke_compute_report_token"],
+    ),
     starting("compute.resize", &["resize_compute"], "compute.resize"),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
@@ -531,11 +546,20 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
     changing("flag_rule.set", &["set_flag_rule"], FLAG),
+    action("git.abort_merge", &["abort_git_merge"]),
+    action("git.checkout", &["checkout_git_branch"]),
+    action("git.clone", &["create_git_copy"]),
+    action("git.commit", &["commit_git_copy"]),
+    action("git.delete", &["delete_git_copy"]),
+    action("git.discard", &["discard_git_changes"]),
+    action("git.pull", &["pull_git_copy"]),
+    action("git.push", &["push_git_copy"]),
+    action("git.resolve", &["resolve_git_conflict"]),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
     action("job.backfill", &["backfill_job"]),
-    action("job.create", &["create_job"]),
+    changing("job.create", &["create_job"], NEW_JOB),
     action("job.delete", &["delete_job"]),
     action("job.pause", &["pause_job"]),
     action("job.resume", &["resume_job"]),
@@ -599,6 +623,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
+    // Written by the apply loop, which no request starts.
+    action("project_deployment.apply_resource", &[]),
+    action("project_deployment.cancel", &["cancel_project_deployment"]),
+    action("project_deployment.create", &["create_project_deployment"]),
     AuditAction {
         audited_read: true,
         ..action(
@@ -606,6 +634,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_deployment.end", &[]),
+    // Written beside the record of an upload, a plan or a deploy that took the files, so no operation makes it.
+    action("project_deployment.lose_files", &[]),
     action("project_target.create", &["plan_project_deployment"]),
     action("project_target_name.create", &[]),
     action("proposal.accept", &["accept_proposal"]),

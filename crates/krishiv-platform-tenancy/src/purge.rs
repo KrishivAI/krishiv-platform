@@ -49,7 +49,7 @@ macro_rules! tables {
 /// The tables that locate no file, each before the tables it refers to. A pipeline takes its versions and its claim
 /// on its folder with it, so it goes before them. A managed folder lies under the workspace's own prefix, where a
 /// folder purge finds it without these rows; a folder the project file named elsewhere is the customer's and stays.
-const ROWS: [(&str, &str); 84] = tables![
+const ROWS: [(&str, &str); 91] = tables![
     "notebook_presence",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
@@ -62,10 +62,18 @@ const ROWS: [(&str, &str); 84] = tables![
     "session_grants" whole,
     "compute_members",
     "compute_policies",
+    "compute_report_positions",
+    "compute_report_state",
+    "compute_report_tokens" whole,
     "compute_wakes",
     "agent_workspace_limits",
     "workspace_agent_settings",
     "computes",
+    // A Git copy's records before the copy they hang on.
+    "git_conflicts",
+    "git_operation_paths",
+    "git_operations" whole,
+    "git_copies",
     "alert_evaluations" whole,
     "alert_states" whole,
     "alert_events" whole,

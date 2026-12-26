@@ -29,8 +29,8 @@ async fn a_ticket_says_who_may_do_what_for_a_minute() -> TestResult {
         .with(|around| around.minted.pop())
         .ok_or("nothing was minted")?;
     assert_eq!(
-        (claims.org, claims.workspace, claims.file, claims.person),
-        (w.org, w.ws, w.file, w.ann)
+        (claims.org, claims.workspace, claims.subject, claims.person),
+        (w.org, w.ws, TicketSubject::File(w.file), w.ann)
     );
     assert_eq!((claims.kernel, claims.generation), (Some(kernel), None));
     assert_eq!(claims.expires_at - claims.issued_at, 60);
@@ -144,5 +144,55 @@ async fn a_lapsed_row_taken_again_by_the_same_person_is_a_new_generation() -> Te
     let (status, again) = w.ticket(w.ann, "edit").await?;
     assert_eq!(status, StatusCode::OK, "{again}");
     assert!(generation(&again) > generation(&first));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ticket_for_a_git_copy_reads_the_callers_own_merge() -> TestResult {
+    let w = world().await?;
+    let (merging, quiet) = (Uuid::new_v4(), Uuid::new_v4());
+    w.fakes.with(|around| {
+        around.copies.insert(merging, (w.ann, true));
+        around.copies.insert(quiet, (w.ann, false));
+    });
+    let body = |copy: Uuid, right: &str| json!({ "git_copy_id": GitCopyId::from_uuid(copy).to_string(), "right": right });
+    let (status, answer) = w
+        .call(
+            w.ann,
+            "POST",
+            "notebook-tickets",
+            Some(body(merging, "read")),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let claims = w
+        .fakes
+        .with(|around| around.minted.pop())
+        .ok_or("nothing was minted")?;
+    assert_eq!(claims.subject, TicketSubject::GitCopy(merging));
+    assert_eq!((claims.person, claims.org), (w.ann, w.org));
+    assert_eq!((claims.kernel, claims.generation), (None, None));
+
+    let both = json!({
+        "file_id": w.file_id(),
+        "git_copy_id": GitCopyId::from_uuid(merging).to_string(),
+        "right": "read",
+    });
+    for (person, body, expected) in [
+        (w.bob, body(merging, "read"), StatusCode::NOT_FOUND),
+        (w.ann, body(Uuid::new_v4(), "read"), StatusCode::NOT_FOUND),
+        (w.ann, body(quiet, "read"), StatusCode::CONFLICT),
+        (w.ann, body(merging, "run"), StatusCode::BAD_REQUEST),
+        (w.ann, body(merging, "edit"), StatusCode::BAD_REQUEST),
+        (w.ann, both, StatusCode::BAD_REQUEST),
+        (w.ann, json!({ "right": "read" }), StatusCode::BAD_REQUEST),
+    ] {
+        let shown = body.to_string();
+        let (status, answer) = w
+            .call(person, "POST", "notebook-tickets", Some(body))
+            .await?;
+        assert_eq!(status, expected, "{shown}: {answer}");
+    }
+    assert!(w.fakes.with(|around| around.minted.is_empty()));
     Ok(())
 }

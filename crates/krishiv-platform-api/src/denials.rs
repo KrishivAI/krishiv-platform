@@ -36,7 +36,7 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
-    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
+    ErrorCode, ExternalLocationId, GitCopyId, HiddenObject, JobId, KernelId, NotebookSessionId,
     OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId, ProjectDeploymentId,
     ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
     StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
@@ -52,6 +52,8 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// those parameters. A route of a workspace means a notebook session by `session`, and a route of the caller their own
 /// sign-in. A group for each area of the platform, so that a new parameter changes the lines of its area only.
 pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
+    // Git.
+    &[("copy", "git_copy")],
     // Access.
     &[
         ("principal", "principal"),
@@ -400,6 +402,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "con" => id::<ConnectionId>(text),
+        "copy" => id::<GitCopyId>(text),
         "scr" => id::<StorageCredentialId>(text),
         "xlc" => id::<ExternalLocationId>(text),
         "credential" => id::<CredentialId>(text),

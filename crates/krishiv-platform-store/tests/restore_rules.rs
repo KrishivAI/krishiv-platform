@@ -245,6 +245,17 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
                 ("bill_reason", "'normal'"),
             ],
         ),
+        (
+            "git_operations",
+            &[
+                ("id", "$id"),
+                ("copy_id", "$id"),
+                ("kind", "'pull'"),
+                ("state", "'running'"),
+                ("lease_until", later),
+                ("started_at", old),
+            ],
+        ),
     ];
     for (table, values) in seeds {
         let row: Vec<_> = ws.iter().chain(values.iter()).copied().collect();
@@ -260,10 +271,11 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
     assert_eq!(
         text(&mut admin, "SELECT concat_ws(' ', r.state, r.ended_at = e.restored_to, a.state, a.error_class, \
              o.state, o.error ->> 'code', s.state, s.error_class, c.desired_state, m.state, \
-             i.stopped_at = e.restored_to, b.state, b.ended_at = e.restored_to) \
+             i.stopped_at = e.restored_to, b.state, b.ended_at = e.restored_to, g.state, g.error ->> 'code', g.put_back_pending, \
+             g.ended_at = e.restored_to) \
              FROM restore_epoch e, runs r, task_attempts a, operations o, console_statements s, computes c, \
-             compute_members m, compute_intervals i, backfills b").await?,
-        "cancelled t cancelled KRISHIV_RESTORED failed conflict failed KRISHIV_RESTORED stopped stopped t stopped t"
+             compute_members m, compute_intervals i, backfills b, git_operations g").await?,
+        "cancelled t cancelled KRISHIV_RESTORED failed conflict failed KRISHIV_RESTORED stopped stopped t stopped t failed KRISHIV_RESTORED t t"
     );
     assert_eq!(unforced(&mut admin).await?, Vec::<String>::new());
     Ok(())
@@ -453,6 +465,21 @@ async fn tokens_and_consents_end_unless_the_restore_keeps_them() -> TestResult {
             ],
         )
         .await?;
+        // A compute's report token, which has no end of its own.
+        seed(
+            &mut admin,
+            "compute_report_tokens",
+            &[
+                ("org_id", "$id"),
+                ("workspace_id", "$id"),
+                ("compute_id", "$id"),
+                ("id", "$id"),
+                ("token_hash", secret),
+                ("created_by", "$id"),
+                ("created_at", "now() - interval '2 hours'"),
+            ],
+        )
+        .await?;
         // An MCP token with no consent row, so no consent's deletion takes it along.
         seed(
             &mut admin,
@@ -484,11 +511,12 @@ async fn tokens_and_consents_end_unless_the_restore_keeps_them() -> TestResult {
         // The rows stay, so the summary can name what to make again; every reader refuses an ended one.
         let live: (i64, i64) = sqlx::query_as(
             "SELECT count(*), count(*) FILTER (WHERE expires_at IS NULL OR expires_at > now()) FROM \
-             (SELECT expires_at FROM api_tokens UNION ALL SELECT expires_at FROM agent_credentials) t",
+             (SELECT expires_at FROM api_tokens UNION ALL SELECT expires_at FROM agent_credentials \
+             UNION ALL SELECT expires_at FROM compute_report_tokens) t",
         )
         .fetch_one(&mut admin)
         .await?;
-        assert_eq!(live, (3, if keep_tokens { 3 } else { 0 }));
+        assert_eq!(live, (4, if keep_tokens { 4 } else { 0 }));
         let mcp: i64 = sqlx::query_scalar("SELECT count(*) FROM mcp_token_ids")
             .fetch_one(&mut admin)
             .await?;

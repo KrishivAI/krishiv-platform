@@ -889,3 +889,63 @@ test("a tab whose code does not load says so without reloading the page, and off
   await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("heading", { name: "Resource groups" })).toBeVisible();
 });
+
+test.describe("the reports of a registered compute", () => {
+  const AT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m";
+  const registered = { ...COMPUTES.items[0], backend: "registered", wake: null };
+  const TOKEN = { id: "crt_1", created_at: "2026-11-20T08:00:00Z", expires_at: null, last_used_at: null };
+  const NEW = { ...TOKEN, id: "crt_2", created_at: NOW };
+  const reports = {
+    path: `${AT}/events:report`,
+    last_report_at: null,
+    taken_today: 0,
+    not_taken_today: 0,
+    gaps: 0,
+    lost_bytes: 0,
+  };
+
+  test("a new token's secret is shown once, and a token is revoked after a question", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/computes/etl-m?tab=settings", {
+      [`GET ${AT}`]: { json: registered },
+      [`GET ${AT}/report-tokens`]: [
+        { json: { items: [TOKEN], reports } },
+        { json: { items: [NEW, TOKEN], reports } },
+        { json: { items: [NEW], reports } },
+      ],
+      [`POST ${AT}/report-tokens`]: { status: 201, json: { token: NEW, secret: "krpt_test_only" } },
+      [`DELETE ${AT}/report-tokens/crt_1`]: { status: 204 },
+    });
+    const panel = page.getByRole("region", { name: "Reports from this compute" });
+    await expect(panel).toContainText(`${AT}/events:report`);
+    await expect(panel).toContainText("None yet");
+    const rows = panel.getByRole("region", { name: "Report tokens" }).getByRole("row");
+    await expect(rows).toHaveCount(2);
+
+    await panel.getByRole("button", { name: "New report token" }).click();
+    await expect(panel.getByLabel("The new report token")).toHaveValue("krpt_test_only");
+    await expect(panel.getByLabel("The new report token")).toBeFocused();
+    await expect(rows).toHaveCount(3);
+    await fitsEverywhere(page, panel);
+    await panel.getByRole("button", { name: "Done" }).click();
+    await expect(panel.getByLabel("The new report token")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "New report token" })).toBeFocused();
+
+    await panel.getByRole("button", { name: /^Revoke the token created .*(Nov 20|20 Nov)/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Revoke this report token?" });
+    await fitsEverywhere(page, dialog, { modal: true });
+    expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(0);
+    await dialog.getByRole("button", { name: "Revoke" }).click();
+    await expect(panel.getByText("The token was revoked.")).toBeVisible();
+    await expect(rows).toHaveCount(2);
+    expect(stubs.sent.filter((s) => s.method === "DELETE").map((s) => s.path)).toEqual([`${AT}/report-tokens/crt_1`]);
+  });
+
+  test("a compute the platform runs, or one the person cannot manage, has no reports panel", async ({ page }) => {
+    for (const compute of [COMPUTES.items[0], { ...registered, privileges: ["USE"] }]) {
+      const stubs = await open(page, "/w/acme/computes/etl-m?tab=settings", { [`GET ${AT}`]: { json: compute } });
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Reports from this compute" })).toHaveCount(0);
+      expect(stubs.sent.some((s) => s.path.endsWith("/report-tokens"))).toBe(false);
+    }
+  });
+});

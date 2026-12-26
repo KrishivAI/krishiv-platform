@@ -227,7 +227,7 @@ const USAGE: &str = concat!(
                 coalesce(q.cpu_ns, 0) AS cpu_ns, coalesce(q.bytes_scanned, 0) AS bytes_scanned, NULL AS size, \
                 NULL::integer AS cores, 0::bigint AS running_us, 0::bigint AS costs_us, 0::bigint AS by_wall_us \
          FROM query_history q LEFT JOIN charged c USING (compute_id, session_id, query_id) \
-         WHERE q.ended_at >= timestamptz 'epoch' + $1 * interval '1 microsecond' \
+         WHERE q.reported_by = 'platform' AND q.ended_at >= timestamptz 'epoch' + $1 * interval '1 microsecond' \
            AND q.ended_at < timestamptz 'epoch' + $2 * interval '1 microsecond' \
            AND ($3::text[] IS NULL OR q.principal_id = ANY ($3) OR q.actor_id = ANY ($3)) \
          UNION ALL \
@@ -421,6 +421,51 @@ pub async fn usage(
     })
 }
 
+/// What the runs `$1` (uuids) with the public ids `$2` were charged, by run and size. A job compute is its run's whole:
+/// idle and unattributed time too. On any other compute a run has the time of its queries.
+///
+/// A late correction is a pair on whichever compute it lands, the query's time and as much less unattributed time, so on
+/// a job compute it adds nothing to the whole. The query's row counts for its run unless the query ran on the run's own
+/// compute (`corrects_compute_id`), whose hours hold the time already. A correction that does not name that compute was
+/// written before the column was, and is left out: a cost is never counted twice.
+const RUN_SIZES: &str = "\
+    WITH r AS (SELECT * FROM unnest($1::uuid[], $2::text[]) AS r (run, public)) \
+    SELECT x.run, x.compute_size, sum(x.quantity_us)::bigint AS us FROM ( \
+        SELECT r.run, u.compute_size, u.quantity_us FROM r \
+            JOIN computes c ON c.job_run_id = r.run \
+            JOIN usage_hours u ON u.compute_id = c.id::text \
+            WHERE u.billable \
+        UNION ALL \
+        SELECT r.run, u.compute_size, u.quantity_us FROM r \
+            JOIN usage_hours u ON u.job_run_id = r.public \
+            WHERE u.billable \
+              AND (u.attribution <> 'late_correction' OR u.corrects_compute_id IS NOT NULL) \
+              AND NOT EXISTS (SELECT 1 FROM computes c WHERE c.job_run_id = r.run \
+                  AND c.id::text = coalesce(u.corrects_compute_id, u.compute_id))) x \
+    GROUP BY x.run, x.compute_size HAVING sum(x.quantity_us) <> 0";
+
+/// The billable running time of each of the job runs `runs` (its uuid and its public id), in microseconds by compute
+/// size. A run that nothing was charged to is absent.
+///
+/// # Errors
+/// A database refusal.
+pub async fn run_sizes(
+    tx: &mut TenantTx,
+    runs: &[(Uuid, String)],
+) -> Result<BTreeMap<Uuid, BTreeMap<String, i64>>, StoreError> {
+    let (ids, public): (Vec<Uuid>, Vec<String>) = runs.iter().cloned().unzip();
+    let rows: Vec<(Uuid, String, i64)> = sqlx::query_as(RUN_SIZES)
+        .bind(ids)
+        .bind(public)
+        .fetch_all(&mut **tx)
+        .await?;
+    let mut sizes: BTreeMap<Uuid, BTreeMap<String, i64>> = BTreeMap::new();
+    for (run, size, us) in rows {
+        sizes.entry(run).or_default().insert(size, us);
+    }
+    Ok(sizes)
+}
+
 /// The computes the workspace registered and does not run, by name: id and name. Nobody measures their running time.
 ///
 /// # Errors
@@ -431,4 +476,51 @@ pub async fn not_metered(tx: &mut TenantTx) -> Result<Vec<(Uuid, String)>, Store
     )
     .fetch_all(&mut **tx)
     .await?)
+}
+
+/// What the engine of one registered compute reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reported {
+    /// The compute.
+    pub id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// The queries it reported.
+    pub queries: i64,
+    /// Their CPU time in nanoseconds; `None` when none of them has one.
+    pub cpu_ns: Option<i64>,
+}
+
+/// What the registered computes reported of the queries that ended from `from` until before `to`, by name. The platform
+/// did not check it, so no figure of [`usage`] has it.
+///
+/// # Errors
+/// A database refusal (a sum past `i64` included).
+pub async fn reported(
+    tx: &mut TenantTx,
+    from: Timestamp,
+    to: Timestamp,
+) -> Result<Vec<Reported>, StoreError> {
+    let rows: Vec<(Uuid, String, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT c.id, c.name, q.queries, q.cpu_ns \
+         FROM (SELECT compute_id, count(*) AS queries, sum(cpu_ns)::bigint AS cpu_ns FROM query_history \
+               WHERE reported_by = 'compute' AND ended_at >= timestamptz 'epoch' + $1 * interval '1 microsecond' \
+                 AND ended_at < timestamptz 'epoch' + $2 * interval '1 microsecond' \
+               GROUP BY compute_id) q \
+         JOIN computes c ON c.id::text = q.compute_id \
+         ORDER BY c.name_key, c.id",
+    )
+    .bind(from.as_microsecond())
+    .bind(to.as_microsecond())
+    .fetch_all(&mut **tx)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, queries, cpu_ns)| Reported {
+            id,
+            name,
+            queries,
+            cpu_ns,
+        })
+        .collect())
 }

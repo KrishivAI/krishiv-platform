@@ -354,7 +354,10 @@ pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox", "oauth_consents"];
 /// security applies to it): each has, besides the helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a
 /// policy for the owner but `install_audit_records`'s insert and those of [`OWNER_POLICIES`].
 pub const OWNER_READ: &[&str] = &[
-    // `org_running_vcpus()` sums the organization's running computes across its workspaces.
+    // `compute_report_token_find()` looks a delivery's token up by its hash, before there is an organization.
+    "compute_report_tokens",
+    // `org_running_vcpus()` sums the organization's running computes across its workspaces, and
+    // `compute_report_token_find()` reads whether a token's compute is a live registered one.
     "computes",
     "legal_holds",
     "org_audit_exports",
@@ -572,6 +575,8 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "seq",
             "submitted_seen",
             "state_seq",
+            "reported_by",
+            "claimed_tags",
         ],
         why: "the ingest loop's upsert and the statement housekeeping's platform end of a statement's query, every \
               column but updated_at and a running query's samples (AU-T2, J6-D)",
@@ -604,6 +609,8 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "state_seq",
             "progress",
             "progress_partial",
+            "reported_by",
+            "claimed_tags",
         ],
         why: "the upsert's update, the late Submitted's and Started's fills, the member of a row that has none and a running \
               query's samples; never the key (audit section 4, AU-T2, CO-1)",
@@ -705,6 +712,19 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "dk",
         ],
     ),
+    // Whether a delivery's token is still live, under the lock of its batch; never the hash (CO-1).
+    (
+        "compute_report_tokens",
+        &[
+            "org_id",
+            "workspace_id",
+            "compute_id",
+            "id",
+            "last_used_at",
+            "expires_at",
+            "revoked_at",
+        ],
+    ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",
@@ -742,6 +762,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             // The samples there are: a worker's older one is not written over its newer one (CO-1).
             "progress",
             "progress_partial",
+            // The count of a compute's own live rows, and the sweep of those that never ended (CO-1).
+            "reported_by",
+            "updated_at",
         ],
     ),
     // The split's job finds the hours that are not final; housekeeping deletes by the hour (CO-1).
@@ -835,6 +858,17 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     (
         "notebook_kernels",
         &["org_id", "workspace_id", "session_id", "state", "since"],
+    ),
+    (
+        "git_operations",
+        &[
+            "org_id",
+            "workspace_id",
+            "state",
+            "started_at",
+            "ended_at",
+            "put_back_pending",
+        ],
     ),
     (
         "passkey_ceremonies",
@@ -950,6 +984,13 @@ pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
         columns: &["id"],
         predicate: None,
     },
+    // A compute's delivery names no organization: its token's hash finds it.
+    CrossOrgUnique {
+        table: "compute_report_tokens",
+        index: "compute_report_tokens_hash",
+        columns: &["token_hash"],
+        predicate: None,
+    },
 ];
 
 /// The foreign keys from a tenant table to an install-wide one.
@@ -983,6 +1024,7 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
     ("org_running_vcpus(uuid)", APP),
+    ("compute_report_token_find(bytea)", APP),
     (
         "signing_key_put(text,text,bytea,text,timestamp with time zone,timestamp with time zone)",
         XORG,

@@ -46,6 +46,7 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_jobs::task_log::LogStore;
+use krishiv_platform_projects::apply::Apply;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
 use krishiv_platform_store::Store;
@@ -54,6 +55,7 @@ use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
 use super::routes::{frame_routes, identity_routes};
+use super::sizes::size_rates;
 use super::storage::StorageHealth;
 use super::{
     AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
@@ -181,6 +183,7 @@ pub(super) fn job_routes(
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
     )
+    .rates(size_rates())
     .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
@@ -191,6 +194,16 @@ pub(super) fn job_routes(
         Limits::default(),
     );
     Ok((mount_projects(router, &projects)?, run_logs))
+}
+
+/// The loop that applies the project deployments, with the kinds of object the modules bring: none yet.
+pub(super) fn project_apply(store: &Store) -> Apply {
+    Apply::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        [],
+        Arc::new(|deployment, error| log("project_apply", &format!("{deployment}: {error:?}"))),
+    )
 }
 
 /// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.

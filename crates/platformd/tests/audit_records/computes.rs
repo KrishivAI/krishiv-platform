@@ -26,18 +26,20 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 16] = [
+const OPERATIONS: [&str; 18] = [
     "cancel_operation",
     "cancel_statement",
     "close_compute_session",
     "create_compute",
     "create_compute_policy",
+    "create_compute_report_token",
     "create_compute_token",
     "create_statement_token",
     "delete_compute",
     "delete_compute_policy",
     "resize_compute",
     "restart_compute",
+    "revoke_compute_report_token",
     "run_statement",
     "start_compute",
     "stop_compute",
@@ -117,6 +119,17 @@ async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     register(run.w).await?;
     // A registered server's statements are its own, so no statement token: `409 KRISHIV_STATEMENTS_UNAVAILABLE`.
     run.fails_with(409, "create_statement_token", to(&text(&theirs, "id")?))
+        .await?;
+    let token = run
+        .made("create_compute_report_token", with("theirs", json!({})))
+        .await?;
+    let id = text(&token["token"], "id")?;
+    run.made("revoke_compute_report_token", to(&format!("theirs/{id}")))
+        .await?;
+    // The platform reads its own computes' records itself, so they have no such token.
+    run.fails_with(409, "revoke_compute_report_token", to(&format!("etl/{id}")))
+        .await?;
+    run.fails_with(409, "create_compute_report_token", with("etl", json!({})))
         .await?;
     run.fails("start_compute", to("theirs")).await?;
     run.fails("stop_compute", to("theirs")).await?;
