@@ -309,13 +309,13 @@ pub static ACCESS_CHECK_REFUSED: MetricDef = MetricDef {
     name: "krishiv_platform_access_check_refused_total",
     kind: MetricKind::Counter,
     labels: &[Label::Reason],
-    help: "Sessions a compute asked about (`access:check`) and was told not to open. `reason` is `no_run` (the \
-           principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
-           `actor_mismatch`, each also an audit record, or `unknown_subject` or `program_not_allowed`, which leave none, \
-           or `deactivated` (the principal is deactivated, deleted or gone from the workspace), recorded only when the \
-           `RUN` check found it. \
-           The compute is \
-           not a label: its own log names the session. A check answered with an error is not counted here.",
+    help: "Sessions a compute asked about (`access:check`), and grant renewals, that were refused. `reason` is \
+           `no_run` (the principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
+           `actor_mismatch`, each also an audit record, or `unknown_subject`, \
+           `program_not_allowed` or `unknown_grant` (the renewal names no live grant of this session), which leave \
+           none, or `deactivated` (the principal is deactivated, deleted or gone from the workspace), recorded only \
+           when the `RUN` check found it. The compute is not a label: its own log names the session. A check or \
+           renewal answered with an error is not counted here.",
 };
 
 /// Auto's steps that failed.
@@ -479,6 +479,18 @@ pub static COMPUTE_ORPHANS: MetricDef = MetricDef {
            `compute_orphan_failed` lines say why. Absent until the first sweep.",
 };
 
+/// What the orphan sweep could not do.
+pub static COMPUTE_ORPHAN_FAILURES: MetricDef = MetricDef {
+    name: "krishiv_platform_compute_orphan_failures_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Step],
+    help: "Steps of the orphan sweep that failed or took over 2 minutes. `step` is `look` (the backend's list or \
+           the members' rows: nothing was removed, and the orphans' gauge keeps its last value), `remove` (one \
+           member's removal) or `record` (the removal is done, its event and freed user are not written). Each is \
+           tried again by the next sweep; the log's `compute_sweep_failed` and `compute_orphan_failed` lines say \
+           why.",
+};
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -516,6 +528,7 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &STATEMENT_EXCHANGES_LIMITED,
     &COMPUTE_GROUP_ERRORS,
     &COMPUTE_ORPHANS,
+    &COMPUTE_ORPHAN_FAILURES,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -627,6 +640,8 @@ pub struct Metrics {
     group_errors: Mutex<BTreeMap<(&'static str, &'static str), u64>>,
     /// `None` until a sweep ended.
     orphans: Mutex<Option<u64>>,
+    /// By step.
+    orphan_failures: Mutex<BTreeMap<&'static str, u64>>,
     /// By reason.
     access_refused: Mutex<BTreeMap<&'static str, u64>>,
 }
@@ -792,6 +807,16 @@ impl Metrics {
     /// Sets how many orphans the last sweep left.
     pub fn compute_orphans(&self, left: u64) {
         *self.orphans.lock().unwrap_or_else(PoisonError::into_inner) = Some(left);
+    }
+
+    /// Counts a step of the orphan sweep that failed: `look`, `remove` or `record`.
+    pub fn compute_orphan_failed(&self, step: &'static str) {
+        *self
+            .orphan_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(step)
+            .or_default() += 1;
     }
 
     fn jobs(&self) -> MutexGuard<'_, JobSeries> {
@@ -987,6 +1012,19 @@ impl Metrics {
             let def = &COMPUTE_ORPHANS;
             header(&mut out, def);
             line(&mut out, def.name, "", &n.to_string());
+        }
+        let orphan_failures = self
+            .orphan_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if !orphan_failures.is_empty() {
+            let def = &COMPUTE_ORPHAN_FAILURES;
+            header(&mut out, def);
+            for (step, count) in &orphan_failures {
+                let labels = label_text(def.labels, &[step]);
+                line(&mut out, def.name, &labels, &count.to_string());
+            }
         }
         out
     }
@@ -1545,6 +1583,23 @@ mod tests {
         for want in [
             "# TYPE krishiv_platform_compute_orphan_objects gauge",
             "krishiv_platform_compute_orphan_objects 0",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_orphan_sweeps_failures_render_by_step() {
+        let metrics = Metrics::new();
+        assert!(!metrics.render().contains(COMPUTE_ORPHAN_FAILURES.name));
+        metrics.compute_orphan_failed("remove");
+        metrics.compute_orphan_failed("look");
+        metrics.compute_orphan_failed("remove");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_compute_orphan_failures_total counter",
+            "krishiv_platform_compute_orphan_failures_total{step=\"look\"} 1",
+            "krishiv_platform_compute_orphan_failures_total{step=\"remove\"} 2",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

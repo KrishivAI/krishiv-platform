@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Webhooks, `/w/{ws}/settings/webhooks`, for the workspace's admins: the addresses this workspace's events are sent
      to, a form to make or change one, Pause, Resume and Delete, and the attempts to send to each. A new webhook's
-     signing secret is shown once, above everything, until Done. One form or delivery list is open at a time. -->
+     signing secret is shown once, above everything, until Done. A form is a dialog; one delivery list is open at a time. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -21,6 +21,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
   import Deliveries from "#lib/webhooks/Deliveries.svelte";
   import { type CreatedWebhook, notDone, stateOf, type Webhook, type WebhookChange } from "#lib/webhooks/model.ts";
   import { changeWebhook, deleteWebhook, webhooksKey, webhooksQuery } from "#lib/webhooks/queries.ts";
@@ -47,8 +49,9 @@
   let opener: HTMLElement | undefined;
   let newButton: HTMLButtonElement | undefined = $state();
 
-  function show(e: MouseEvent, next: Open) {
-    opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  // From a menu, which has given the focus back to its button: that is where the focus returns.
+  function show(next: Open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     said = refused = "";
     open = next;
   }
@@ -138,24 +141,23 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{m.title()}</h1>
-        <p class="sub">{m.intro()}</p>
-      </div>
-      <div class="actions">
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings", { ws })}>{m.backToSettings()}</a>
+    <PageHead
+      title={m.title()}
+      help={m.help()}
+      back={{ href: resolve("/(app)/w/[ws]/settings", { ws }), label: m.backToSettings() }}
+    >
+      {#snippet actions()}
         <button
           class="k-btn k-btn--primary"
           type="button"
           bind:this={newButton}
-          onclick={(e) => show(e, { form: "create" })}
+          onclick={() => show({ form: "create" })}
         >
           <Icon name="plus" />
           {m.newWebhook()}
         </button>
-      </div>
-    </div>
+      {/snippet}
+    </PageHead>
 
     {#each made as s (s.id)}<SigningSecret name={s.name} secret={s.secret} ondone={() => done(s.id)} />{/each}
     <div role="status">
@@ -198,49 +200,104 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards wh-table">
+        <table class="k-grid k-grid--rows wh-table">
           <thead>
             <tr>
               <th>{m.colName()}</th>
-              <th>{m.colEvents()}</th>
+              <th class="wide">{m.colEvents()}</th>
               <th>{m.colState()}</th>
-              <th>{m.colActions()}</th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each webhooks as w (w.id)}
               {@const state = stateOf(w)}
               <tr>
-                <td class="lead" data-label={m.colName()}>{w.name}<span class="wh-type mono">{w.url}</span></td>
-                <td data-label={m.colEvents()}>
+                <td class="lead">{w.name}<span class="wh-type mono">{w.url}</span></td>
+                <td class="wide">
                   <div>
                     {#each w.events as type (type)}<span class="wh-type mono">{type}</span>{/each}
                   </div>
                 </td>
-                <td data-label={m.colState()}>
+                <td class="state">
                   <div>
                     <span class="k-badge {state.badge}">{state.text}</span>
                     {#if state.why}<span class="wh-why">{state.why}</span>{/if}
                   </div>
                 </td>
-                <td data-label={m.colActions()}>
-                  <div class="wh-acts">
-                    {@render act(m.deliveries(), w, (e) => show(e, { form: "deliveries", webhook: w }))}
-                    {@render act(m.edit(), w, (e) => show(e, { form: "edit", webhook: w }))}
-                    {#if w.state === "active"}
-                      {@render act(m.pause(), w, () => set(w, { state: "paused" }, m.paused({ name: w.name })))}
-                    {:else if w.state_reason === "owner_gone"}
-                      {#if me.data}
-                        {@const owner = me.data.id}
-                        {@render act(m.takeOver(), w, () =>
-                          set(w, { owner, state: "active" }, m.takenOver({ name: w.name })),
-                        )}
+                <td class="acts">
+                  <MoreMenu name={w.name}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "deliveries", webhook: w });
+                        }}
+                      >
+                        {m.deliveries()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "edit", webhook: w });
+                        }}
+                      >
+                        {m.edit()}
+                      </button>
+                      {#if w.state === "active"}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            set(w, { state: "paused" }, m.paused({ name: w.name }));
+                          }}
+                        >
+                          {m.pause()}
+                        </button>
+                      {:else if w.state_reason === "owner_gone"}
+                        {#if me.data}
+                          {@const owner = me.data.id}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onclick={() => {
+                              close();
+                              set(w, { owner, state: "active" }, m.takenOver({ name: w.name }));
+                            }}
+                          >
+                            {m.takeOver()}
+                          </button>
+                        {/if}
+                      {:else}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            set(w, { state: "active" }, m.resumed({ name: w.name }));
+                          }}
+                        >
+                          {m.resume()}
+                        </button>
                       {/if}
-                    {:else}
-                      {@render act(m.resume(), w, () => set(w, { state: "active" }, m.resumed({ name: w.name })))}
-                    {/if}
-                    {@render act(m.remove(), w, () => ask(w))}
-                  </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          ask(w);
+                        }}
+                      >
+                        {m.remove()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </td>
               </tr>
             {/each}
@@ -251,12 +308,6 @@
     {/if}
   {/if}
 </div>
-
-{#snippet act(text: string, w: Webhook, onclick: (e: MouseEvent) => void)}
-  <button class="k-btn k-btn--sm" type="button" aria-label={m.actionOn({ action: text, name: w.name })} {onclick}>
-    {text}
-  </button>
-{/snippet}
 
 <Confirm
   bind:open={asking}

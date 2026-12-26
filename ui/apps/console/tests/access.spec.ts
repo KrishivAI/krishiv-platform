@@ -644,7 +644,7 @@ test("anyone whose capability report has no access entry reads not found, and no
 test("people added to acme from People show here when the page is next open, without waiting for it to go stale", async ({
   page,
 }) => {
-  // Add people sends the workspace's id; this page caches by the name its links use: both are dropped.
+  // Invite sends the workspace's id; this page caches by the name its links use: both are dropped.
   const overrides: Overrides = {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": { status: 201, json: {} },
     "PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/usr_anaexamplecom": { json: { roles: ["viewer"] } },
@@ -657,10 +657,14 @@ test("people added to acme from People show here when the page is next open, wit
   await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Admin" }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com");
-  await page.locator("form").getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
-  await page.getByRole("button", { name: "Add 1 person" }).click();
+  await page.getByText("More options").click();
+  await page
+    .getByRole("dialog", { name: "Invite people" })
+    .getByLabel("Workspace", { exact: true })
+    .selectOption({ label: "acme" });
+  await page.getByRole("button", { name: "Invite 1 person" }).click();
   await expect(page.getByLabel("Invitation link for ana")).toBeVisible();
   const ana = { id: "usr_anaexamplecom", name: "ana", email: "ana@example.com" };
   const row = { ...ana, principal: { id: ana.id, kind: "person", name: ana.name }, added_at: NOW };

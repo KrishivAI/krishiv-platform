@@ -21,6 +21,10 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/settle.rs`: what became of an open deploy, from the engine's live version.
 - `src/sweeper.rs`: ends the deploys whose process is gone.
 - `src/seams.rs`: what the crate asks of other modules: storage, the engine, sources and tables.
+- `src/rewrite/`: the definition of a pipeline's copy, from the registered graph. `mod.rs`: the commands and what each
+  dataset reads; `plan.rs`: one flow's plan; `text.rs`: SQL text and the trait of its parser; `names.rs`: what a name
+  means; `shape.rs`: the plan's messages field by field, where a field that is not listed is refused; `wire.rs`:
+  protobuf bytes. `tests.rs` has a small parser of its own: it tests the change, not how Spark's SQL is parsed.
 - `src/checks.rs`: small checks of requests, and errors.
 - `src/record.rs`: who did what, for the audit trail.
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
