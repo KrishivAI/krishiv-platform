@@ -549,7 +549,7 @@
             <tr>
               <th>{m.colClient()}</th>
               <th>{m.colAddress()}</th>
-              <th class="p-opened">{m.colOpened()}</th>
+              <th class="p-opened wide">{m.colOpened()}</th>
               <th>{m.colLastSeen()}</th>
               <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
