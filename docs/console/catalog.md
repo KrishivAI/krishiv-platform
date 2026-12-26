@@ -29,17 +29,50 @@ An object opens on these tabs. Each kind of object has only the tabs that apply 
 | Tab | For | What it shows |
 |---|---|---|
 | Files | volumes | The files and folders, see [Files in a volume](#files-in-a-volume) |
-| Definition | metric views | The measures and dimensions, and what they are computed from, see [Metric views](#metric-views) |
-| Columns | tables, views, metric views | Name, type, whether nulls are allowed, and the comment. "masked for you" marks a column whose values you do not see as stored |
-| Sample | tables, views | A few rows. The sample runs on a compute you may use; if that compute is stopped, sampling starts it, and it is billed while it runs |
-| Details | every object | What is recorded about the object |
+| Overview | every object | The main facts, who certified it, its comment, and what it is connected to, see [Overview](#overview) |
+| Definition | metric views, views, functions | What the object is made of, see [Metric views](#metric-views) and [Views and functions](#views-and-functions) |
+| Columns | tables, views, metric views | Name, type, whether nulls are allowed, and the comment. "masked for you" marks a column whose values you do not see as stored. With 12 columns or more, **Find a column** searches names, types and comments |
+| Sample data | tables, views | A few rows. The sample runs on a compute you may use; if that compute is stopped, sampling starts it, and it is billed while it runs |
 | History | tables | Each commit, newest first: what was done, by whom, and the snapshot |
 | Health | tables | A grade for the state of the table's files, and the reasons for it, see [Table health](#table-health) |
 | Branches | managed Iceberg tables | The branches of this table, see [Branches](#branches) |
-| Grants | every object | Who has access, see [Give access](#give-access) |
+| Permissions | every object | Who has access, see [Give access](#give-access) |
+| Details | every object | What is recorded about the object |
 
 You can edit an object's comment if you own the object or have `MANAGE` on it. If someone else changed the object
 while you were typing, the console says "Changed since you opened it" and does not overwrite their change.
+
+### Overview
+
+An object opens on **Overview**; a volume opens on **Files**. It shows:
+
+- **Rows** and **Size** of a table, as its last commit recorded them. If one is not known, the page says "Unknown" and
+  why.
+- **Updated**: the later of the last change to the object and the last commit.
+- **Owner**, and under **You can** whether you can read the data or only see that the object exists.
+- The comment, and a few sample rows once you ask for them.
+- **Connected**: the schema, what a metric view reads from, the last change and who has access.
+
+### Certified and deprecated
+
+A table, view, materialized view or streaming table can carry a mark that tells people whether to rely on it. The mark
+is shown beside the name, and **Overview** says who set it, when and why.
+
+| Mark | Meaning |
+|---|---|
+| Certified | People can rely on it |
+| Certified, then changed | The columns, the owner or the view's definition changed after it was certified. New data does not count as a change |
+| Deprecated | People should stop using it. The page can name what to use instead |
+
+To set or remove the mark, open the object's menu and choose **Certify or deprecate**. Give a reason of up to 2,000
+characters; everyone who can see the object can read it. The menu has this entry only if you may certify, which takes:
+
+- `READ` on the object, and
+- `WRITE` on the tag `krishiv.certification`, which Krishiv makes in every workspace. `MANAGE` on the workspace covers
+  it. To let someone else certify, grant them `WRITE` on the tag with the
+  [grants API](../reference/identity/access.md#verbs-and-grants); the console has no page for that grant.
+
+Only people can certify. Agents and service principals are refused.
 
 ### Metric views
 
@@ -50,10 +83,27 @@ A metric view defines measures, such as revenue, and the dimensions to group the
 - **Source**: the table, view or query the measures are computed from, with a link to each object you may see.
 - **Filter**: the condition on the source's rows, if the metric view has one.
 - **Definition as YAML**: the text the metric view was created from.
-- **Where used**: not tracked yet.
 
 You need `READ` on the metric view to see its definition. Without it, the tab shows only how many dimensions and
 measures there are. To query the metric view, you also need access to read its source.
+
+### Views and functions
+
+The **Definition** tab of a view shows its SQL, once for each SQL dialect it was saved in. You need `READ` on the view
+to see it. The definition of a materialized view is not shown yet.
+
+The **Definition** tab of a function shows its inputs, what it returns and its language if you have `RUN` on it. Its
+code needs `MANAGE`.
+
+**Runs with** says whose access is used for what the view or function reads:
+
+- **The owner's access**: people who use it need no access to what it reads.
+- **The caller's access**: people who use it also need access to what it reads.
+
+### Connections
+
+The page of a connection shows its port, when it was created and the name of the secret that holds the password. The
+password itself is never shown.
 
 ### Go back to an earlier snapshot
 
@@ -121,7 +171,7 @@ To let someone read a table, they need two things:
 1. `USE` on the table's catalog and schema, so that they can get to it. `USE` on the catalog covers its schemas.
 2. `READ` on the table. `READ` on the schema or the catalog covers every table in it.
 
-You can grant on an object if you have `MANAGE` on it. Use its **Grants** tab. A grant can have an end, after which
+You can grant on an object if you have `MANAGE` on it. Use its **Permissions** tab. A grant can have an end, after which
 it gives nothing.
 
 > **Draft.** The `platformd` binary does not serve grants on catalogs, schemas, tables and volumes yet, only on the
@@ -216,6 +266,14 @@ moving an object to another schema also needs `CREATE` for its kind there.
 A volume holds files next to your tables. **Files** lists the volumes you may read; a volume's page in the catalog
 shows the same files. Reading needs `READ` on the volume, and changing files needs `WRITE`. An install without storage
 for volumes has no files to show.
+
+### Find a file and copy its path
+
+A folder with 10 entries or more has a filter, **Name starts with**. Upper and lower case count as different letters.
+
+**Copy path** copies the path of a file, a folder or the volume in the form a job or query uses:
+`/Volumes/<catalog>/<schema>/<volume>/<path>`. If the name of the catalog, schema or volume contains a `/`, there is no
+such path.
 
 ### Upload and download
 

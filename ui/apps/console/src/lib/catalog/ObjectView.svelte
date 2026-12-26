@@ -9,6 +9,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { readsQuery } from "#lib/access/manages.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
@@ -16,7 +17,6 @@
   import * as t from "#lib/i18n/gen/tablestats.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import ReadError from "./ReadError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -26,8 +26,11 @@
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import { addressOf } from "./address.ts";
-  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
-  import { metricDefinition, withoutDefinition } from "./metricview.ts";
+  import { CERTIFIABLE } from "./certification.ts";
+  import { queryable } from "./kindnames.ts";
+  import { branchable, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { isDefined } from "./definition.ts";
+  import { metricDefinition } from "./metricview.ts";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
 
@@ -58,7 +61,7 @@
   const shown = $derived<Record<Tab, boolean>>({
     files: kind === "volume",
     overview: true,
-    definition: isMetricView,
+    definition: isMetricView || isDefined(kind),
     columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
     sample: SAMPLED.includes(kind),
     history: isTable,
@@ -111,12 +114,18 @@
   const updated = $derived(
     o && last && Date.parse(last.committed_at) > Date.parse(o.updated_at) ? last.committed_at : (o?.updated_at ?? ""),
   );
+  // What the person may do with the data; nothing is claimed while the answer is out or when it fails.
+  const reads = createQuery(() => ({
+    ...readsQuery(ws, o && queryable(o.kind) ? `${o.kind}/${o.id}` : ""),
+    retry: false,
+  }));
   const facts = $derived(
     o
       ? [
           ...measured,
           { label: m.factUpdated(), value: updatedAgo },
           { label: m.factOwner(), value: ownerText(owner, o.owner) },
+          ...(reads.isSuccess ? [{ label: m.factYouCan(), value: reads.data ? m.canRead() : m.canSee() }] : []),
         ]
       : [],
   );
@@ -160,17 +169,17 @@
     commentError = undefined;
   }
 
-  const details = $derived(
-    detailRows((isMetricView ? withoutDefinition(o?.details) : o?.details) ?? {}, (n) => dataBytes(n, locale())),
-  );
-
   // Loaded when first shown.
   const filesView = () => import("./FilesView.svelte");
   const sampleView = () => import("./SampleView.svelte");
   const metricView = () => import("./MetricView.svelte");
+  const definitionView = () => import("./DefinitionView.svelte");
+  const columnsView = () => import("./ColumnsView.svelte");
+  const detailsView = () => import("./DetailsView.svelte");
   const historyView = () => import("./HistoryView.svelte");
   const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
+  const certificationNote = () => import("./CertificationNote.svelte");
   const grantsView = () => import("./GrantsView.svelte");
 </script>
 
@@ -191,6 +200,12 @@
     {#if tab === "overview"}
       <div class="o-cols">
         <div class="o-main">
+          {#if CERTIFIABLE.includes(o.kind)}
+            {@const object = `${o.kind}/${o.id}`}
+            <Lazy load={certificationNote}>
+              {#snippet children(CertificationNote)}<CertificationNote {ws} {object} {dateText} />{/snippet}
+            </Lazy>
+          {/if}
           <section class="k-panel" aria-labelledby="o-about">
             <div class="k-panel-head">
               <h2 id="o-about">{m.about()}</h2>
@@ -288,6 +303,12 @@
           <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} versioned={keepsVersions(o.details)} />
         {/snippet}
       </Lazy>
+    {:else if tab === "definition" && !isMetricView}
+      <Lazy load={definitionView} loading={Loading}>
+        {#snippet children(DefinitionView)}
+          <DefinitionView {kind} details={o.details} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "definition"}
       <Lazy load={metricView} loading={Loading}>
         {#snippet children(MetricView)}
@@ -295,40 +316,17 @@
         {/snippet}
       </Lazy>
     {:else if tab === "columns"}
-      {#if (o.columns ?? []).length === 0}
-        <Empty title={m.columnsNone()} body="" icon="db" />
-      {:else}
-        <div class="k-grid-wrap">
-          <table class="k-grid k-grid--cards">
-            <thead>
-              <tr><th>{m.colName()}</th><th>{m.colType()}</th><th>{m.colNulls()}</th><th>{m.colComment()}</th></tr>
-            </thead>
-            <tbody>
-              {#each o.columns ?? [] as c (c.name)}
-                <tr>
-                  <td class="lead">
-                    {c.name}{#if c.masked}<span class="k-badge k-badge--warn o-masked">{m.maskedForYou()}</span>{/if}
-                  </td>
-                  <td data-label={m.colType()}><code>{c.type}</code></td>
-                  <td data-label={m.colNulls()}>{c.nullable === false ? m.nullsNo() : m.nullsYes()}</td>
-                  <td data-label={m.colComment()}>{c.comment ?? ""}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
+      <Lazy load={columnsView} loading={Loading}>
+        {#snippet children(ColumnsView)}
+          {#key o.id}<ColumnsView columns={o.columns ?? []} />{/key}
+        {/snippet}
+      </Lazy>
     {:else if tab === "details"}
-      <section class="k-panel">
-        <dl class="k-panel-body o-details">
-          {#each details as d (d.key)}<dt>{d.key}</dt>
-            <dd>{d.value}</dd>{/each}
-          <dt>{m.factCreated()}</dt>
-          <dd>{dateText(o.created_at)}</dd>
-          <dt>{m.factUpdated()}</dt>
-          <dd>{dateText(o.updated_at)}</dd>
-        </dl>
-      </section>
+      <Lazy load={detailsView} loading={Loading}>
+        {#snippet children(DetailsView)}
+          <DetailsView object={o} {dateText} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "history"}
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
@@ -406,21 +404,5 @@
   .o-actions {
     display: flex;
     gap: var(--space-2);
-  }
-  .o-masked {
-    margin-left: var(--space-2);
-  }
-  .o-details {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-2) var(--space-4);
-    margin: 0;
-  }
-  .o-details dt {
-    color: var(--muted);
-  }
-  .o-details dd {
-    margin: 0;
-    overflow-wrap: anywhere;
   }
 </style>
