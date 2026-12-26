@@ -75,6 +75,6 @@ krishiv approvals reject <id>
 | `POST /api/v1/w/{ws}/proposals/{p}:withdraw` | The agent takes its proposal back. |
 
 Each step is an audit record: `mcp_proposal.file` when the agent files it, then `proposal.accept`, `proposal.apply`,
-`proposal.reject`, `proposal.withdraw` or `proposal.expire`. Where tool calls are recorded, the call that filed it is a row for
+`proposal.reject`, `proposal.withdraw` or `proposal.expire`. Where tool calls are recorded, the call that filed it is a row of
 [`system.ai.agent_activity`](../reference/system/agent-activity.md) with its `proposal_id`; the table cannot be queried
 yet.

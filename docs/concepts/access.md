@@ -20,8 +20,8 @@ Access belongs to a **principal**:
 | Team | People and service principals who share access | Never by itself: its members have what it holds |
 | Agent | A program that works for a person or a team, its owner | With a credential of its own |
 
-> **Draft.** An administrator can make an agent and its credential, but an agent cannot sign in yet. An MCP client
-> works as the person who signed in to it.
+An agent signs in to the [platform MCP](../agents/connect-an-agent.md) with its credential. A person's MCP client
+works as the person who signed in to it.
 
 ## Grants
 

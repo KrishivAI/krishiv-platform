@@ -62,7 +62,7 @@ These are refused when the grant is made, with `KRISHIV_AGENT_GRANT_NOT_ALLOWED`
 
 - `MANAGE` or `WRITE` on anything;
 - `READ` of a secret's value (using a secret through a connection stays allowed);
-- a workspace role, such as operator or admin.
+- a workspace role; the `viewer` role it has from being admitted is the only one.
 
 If the store ever holds one, it gives the agent nothing. A team does not take an agent as a member. Deletes (`DROP`,
 `TRUNCATE`, `DELETE`, purge, early snapshot expiry) are out of reach because they need `WRITE` or `MANAGE`.
@@ -70,7 +70,7 @@ If the store ever holds one, it gives the agent nothing. A team does not take an
 An agent's grants can have an end ([a grant with an end](../reference/identity/access.md#a-grant-with-an-end)), so
 a right for one task goes away on its own.
 
-Until the engine tells agents apart from other principals, an agent holds no `WRITE` grant at all. It changes
+An agent changes
 things by filing a [proposal](approvals.md) that a person approves or, later, by starting a job run it may run
 ([Tools](tools.md)).
 
