@@ -115,11 +115,11 @@ const PAGES: {
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 21,
+    controls: 24,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 34 : 33 },
   {
     path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
@@ -508,11 +508,19 @@ async function layoutProblems(page: Page): Promise<string[]> {
         out.push(`clipped text: ${el.tagName} "${el.textContent?.slice(0, 40)}"`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) texts.push({ el, r });
     }
+    // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
+    // parts.spec.ts checks that a field with the focus is clear of them.
+    // At the end of the page the bar ends with its form, and lies over nothing.
+    const pinned = (el: Element) => {
+      const bar = el.closest(".k-formpage-actions");
+      const form = bar?.closest("form");
+      return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
+    };
     for (let i = 0; i < texts.length; i++) {
       for (let j = i + 1; j < texts.length; j++) {
         const a = texts[i];
         const b = texts[j];
-        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el) || pinned(a.el) !== pinned(b.el)) continue;
         const overlap =
           a.r.left < b.r.right - 0.5 &&
           b.r.left < a.r.right - 0.5 &&
