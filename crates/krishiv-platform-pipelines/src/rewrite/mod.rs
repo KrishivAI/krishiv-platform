@@ -16,9 +16,6 @@ mod shape;
 mod text;
 mod wire;
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -803,3 +800,6 @@ fn required<'a>(fields: &[Field<'a>], number: u32) -> Result<&'a str, Refusal> {
         .ok_or_else(|| Refusal::new("a command of the definition is not complete"))?
         .text()
 }
+
+#[cfg(test)]
+mod tests;
