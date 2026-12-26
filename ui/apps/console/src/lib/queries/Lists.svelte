@@ -198,7 +198,7 @@
   <section class="qy-live" aria-labelledby="qy-live-title">
     <h2 id="qy-live-title" tabindex="-1" bind:this={liveHead}>
       {m.liveTitle()}
-      {#if live.isSuccess}<span class="k-badge">{nf.format(liveRows.length)}</span>{/if}
+      {#if live.isSuccess}<span class="k-badge">{nf.format(liveList.shown.length)}</span>{/if}
     </h2>
     {#if live.isError}
       <ErrorState read error={live.error} onRetry={() => live.refetch()} />

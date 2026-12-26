@@ -274,6 +274,29 @@ test("a query that ends above the ones shown waits behind a button and moves no 
   await expect(grid.getByRole("row")).toHaveCount(6);
 });
 
+test("a query that starts above the live ones waits too, and the heading counts the rows shown", async ({ page }) => {
+  await open(page, "/w/acme/queries");
+  const live = page.getByRole("region", { name: "Running and queued" });
+  const count = live.getByRole("heading", { level: 2 }).locator(".k-badge");
+  await expect(live.getByRole("listitem")).toHaveCount(1);
+  await expect(count).toHaveText("1");
+  const wait = QUERIES.find((r) => r.query_id === "q_wait1");
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const list = queryList(params);
+    const later = { id: "q_wait2", query_id: "q_wait2", submitted_at: "2026-11-28T17:40:50Z" };
+    const above = wait && params.get("status") === "queued" ? [{ ...wait, ...later }] : [];
+    await route.fulfill({ json: { items: [...above, ...list.items] } });
+  });
+  const more = live.getByRole("button", { name: "1 new query" });
+  await expect(more).toBeVisible({ timeout: 15_000 });
+  await expect(live.getByRole("listitem")).toHaveCount(1);
+  await expect(count).toHaveText("1");
+  await more.click();
+  await expect(live.getByRole("listitem")).toHaveCount(2);
+  await expect(count).toHaveText("2");
+});
+
 test("ended queries stay reachable behind pages of live ones", async ({ page }) => {
   // 260 live queries submitted in the window come first in a list without a status: five pages of 50 hold no ended
   // row, so the first read passes over four of them and the page reads on by itself.
