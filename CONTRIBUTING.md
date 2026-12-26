@@ -73,7 +73,7 @@ export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
 ```
 
 CI on a pull request runs clippy (over every target) and the unit tests only (`--lib --bins`); the integration tests,
-the tenant-isolation and row-security ones among them, run in the merge queue, after the merge and nightly
+the tenant-isolation and row-security ones among them, run in the merge queue and nightly
 (`.github/workflows/ci.yml`, job `rust`). A release pull request also runs the integration tests, without the slow
 database and compute binaries. CI also skips the console's Playwright run (policy, page gates,
 screenshots): when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.

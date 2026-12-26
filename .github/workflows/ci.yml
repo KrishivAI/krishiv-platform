@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The PR gate. A push to main runs the test suite (`rust`) and the light checks (changes, text-lint, workflow-lint, private-terms,
-# public-scrub and gates-ready): the merge queue ran the whole gate on that same commit, and nightly runs it on main once a day. So
-# `gates-ready` of a push says nothing about the other checks of that commit; `cargo xtask release-check` counts the queue's run only.
+# The PR gate. A push to main runs the light checks only (changes, text-lint, workflow-lint, private-terms, public-scrub and gates-ready): the
+# merge queue ran the whole gate on that same commit, and nightly runs it on main once a day. So `gates-ready` of a push says nothing about the
+# tests, and `cargo xtask release-check` counts the queue's run only.
 # Every run uses GitHub-hosted runners (the self-hosted vps2 runner was shut down on 2026-12-15). Before that, a push and a
 # nightly or dispatched run used vps2 and a pull request and the merge queue used
 # GitHub-hosted runners (`workflow-lint` refuses an unguarded vps2 job here): vps2 does one job at a time, and the queue drops an entry whose
@@ -82,8 +82,8 @@ jobs:
       workflows: ${{ steps.filter.outputs.workflows }}
       text: ${{ steps.filter.outputs.text }}
       # rust-docs and the ui e2e run: on a ready pull request (opened, synchronize, ready_for_review and the other
-      # types, while not a draft), in the merge queue and nightly. A draft and a push to main leave
-      # them out. The same value as `heavy`, kept apart so the e2e switch stays one place.
+      # types, while not a draft), in the merge queue and nightly. A draft and a push to main keep
+      # the fast set. The same value as `heavy`, kept apart so the e2e switch stays one place.
       full: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
       # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
       # every crate that depends on them, space-separated; empty is the whole workspace.
@@ -93,7 +93,7 @@ jobs:
       # `generated`, `semgrep` and the out-of-scope crates' tests to the queue only once main has a queue. Unset
       # (also the safe side) is the full gate on every pull request, as before the split.
       split: ${{ github.event_name == 'pull_request' && vars.PR_QUEUE_SPLIT == 'on' }}
-      # The heavy set runs: `false` only on a draft pull request and on a push to main (which still runs the tests of `rust`).
+      # The heavy set runs: `false` only on a draft pull request and on a push to main (above).
       heavy: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,7 +107,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
-        # A push to main takes `rust` and the light jobs: no `ui` (the note at the top).
+        # A push to main takes the light jobs only: no `rust`, no `ui` (the note at the top).
         # A merge-queue run takes every job, as in the engine: a group's `base_sha` is the entry
         # before it in the queue, not main, so a path filter there would skip `rust` for a group whose last PR is
         # docs-only while the PRs under it changed Rust (review of cd8de3b). `pipefail`: a refused or failed `cargo
@@ -121,7 +121,7 @@ jobs:
             base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
             .github/scripts/xtask.sh changes --base "$base" | tee -a "$GITHUB_OUTPUT"
           elif [ "$EVENT" = push ]; then
-            printf 'rust=true\nui=false\nworkflows=true\ntext=true\npackages=\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'rust=false\nui=false\nworkflows=true\ntext=true\npackages=\n' | tee -a "$GITHUB_OUTPUT"
           else
             ui=true
             if [ "$EVENT" = merge_group ]; then
@@ -146,7 +146,7 @@ jobs:
       # step below fails a stale `.sqlx/`.
       SQLX_OFFLINE: "true"
       # The services, the tests and the sqlx check run: everywhere but on a draft pull request.
-      RUN_TESTS: ${{ needs.changes.outputs.heavy == 'true' || github.event_name == 'push' }}
+      RUN_TESTS: ${{ needs.changes.outputs.heavy == 'true' }}
       # A pull request builds and runs the unit tests only (the tests in a crate's `src/`); the merge queue, which
       # every change to `main` goes through, and nightly run everything. A release pull request (base `release/*`,
       # or the label `release`) has no queue behind it, so it keeps the integration tests.
@@ -916,7 +916,7 @@ jobs:
         # to main and in the merge queue: they judged each PR's own head before it could enter the queue. That does not
         # hold for a check against the base, so `migrations-queue` repeats the migration rules in the queue. The full
         # forms of `rust`, `private-terms` and `osv` must pass in the queue instead; a push to main
-        # needs `rust` (the tests) and the light jobs. rust-docs (with `rust=true`) and the ui
+        # needs the light jobs alone. rust-docs (with `rust=true`) and the ui
         # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue and
         # nightly.
         run: |
@@ -948,7 +948,7 @@ jobs:
             [ "$RELEASE_PR" = true ] && jobs="$jobs security-review"
           elif [ "$EVENT" = push ]; then
             # The queue ran the rest on this commit. public-scrub, text-lint and workflow-lint are asked for elsewhere here.
-            jobs="rust private-terms"
+            jobs="private-terms"
           else
             # The jobs a pull request leaves to the queue must run there.
             jobs="rust openapi generated semgrep private-terms osv machete"
