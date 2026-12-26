@@ -41,7 +41,6 @@ export const start = (): string => msg("computes", "start", "Start");
 export const stop = (): string => msg("computes", "stop", "Stop");
 export const startName = (values: { name: string | number }): string => msg("computes", "startName", "Start {name}", values);
 export const stopName = (values: { name: string | number }): string => msg("computes", "stopName", "Stop {name}", values);
-export const edit = (): string => msg("computes", "edit", "Edit");
 export const deleteAction = (): string => msg("computes", "deleteAction", "Delete");
 export const connect = (): string => msg("computes", "connect", "Connect");
 export const startFailed = (values: { name: string | number; reason: string | number }): string => msg("computes", "startFailed", "{name} did not start. {reason}", values);

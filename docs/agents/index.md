@@ -79,8 +79,8 @@ suspend it, with a reason if they like. The platform ends its tokens at once, an
 credentials, its grants and its workspaces. Resuming it gives it back what it had, except the tokens: it signs in
 again. Until an old token would have expired, at most 15 minutes after it was issued, a compute accepts it again once
 the agent is resumed. So if its credentials or tokens may have been stolen, do not resume it: delete it, or
-transfer it, which revokes its credentials. A call a suspended agent makes is refused with `KRISHIV_AGENT_SUSPENDED`, and its open sessions end within 30
-seconds, with the statements they run.
+transfer it, which revokes its credentials. A call a suspended agent makes is refused with `401`, and its open
+sessions end within 30 seconds, with the statements they run.
 
 What an organization admin suspended, only an organization admin resumes. An admin can take over an owner's suspension
 by suspending the agent again.

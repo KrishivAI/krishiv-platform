@@ -5,7 +5,8 @@
      is written only on a change, so opening a saved schedule never rewrites it. Render it keyed by its trigger. -->
 <script lang="ts">
   import { untrack } from "svelte";
-  import { atTime, expressionOf, pickOf, REPEATS, repeatAs, timeOf, type Pick, type Repeat } from "#lib/jobs/cron.ts";
+  import { atTime, expressionOf, pickOf, REPEATS, repeatAs, timeOf, type Pick } from "#lib/jobs/cron.ts";
+  import { REPEAT_LABELS, weekdayName } from "#lib/jobs/schedule-text.ts";
   import { OVERLAPS, type Overlap, type TriggerValues } from "#lib/jobs/form.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -35,24 +36,12 @@
     onchange({ expression: expressionOf(next) });
   }
 
-  const REPEAT_LABELS: Record<Repeat, () => string> = {
-    hourly: em.repeatHourly,
-    daily: em.repeatDaily,
-    weekdays: em.repeatWeekdays,
-    weekly: em.repeatWeekly,
-    monthly: em.repeatMonthly,
-    cron: em.repeatCron,
-  };
   const OVERLAP_LABELS: Record<Overlap, () => string> = {
     skip: em.formOverlapSkip,
     queue: em.formOverlapQueue,
     replace: em.formOverlapReplace,
   };
-  // 1 January 2023 was a Sunday, cron's day 0.
-  const weekdays = $derived.by(() => {
-    const name = new Intl.DateTimeFormat(locale(), { weekday: "long", timeZone: "UTC" });
-    return Array.from({ length: 7 }, (_, d) => name.format(new Date(Date.UTC(2023, 0, 1 + d))));
-  });
+  const weekdays = $derived(Array.from({ length: 7 }, (_, d) => weekdayName(d, locale())));
   const minutes = Array.from({ length: 60 }, (_, n) => n);
   const days = Array.from({ length: 31 }, (_, n) => n + 1);
 </script>
