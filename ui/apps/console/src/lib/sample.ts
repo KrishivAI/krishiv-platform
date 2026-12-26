@@ -4,11 +4,15 @@
 import { api, ApiError, body } from "./api/client";
 import type { components } from "./api/schema.gen";
 import { frameKeys as keys } from "./frame-query";
+import type { Capabilities } from "./session";
 
 /** A first query on the sample data, for the SQL editor. */
 export const SAMPLE_QUERY =
   "SELECT l_returnflag, l_linestatus, count(*) AS line_items, round(sum(l_extendedprice), 2) AS revenue\n" +
   "FROM samples.tpch.lineitem\nGROUP BY 1, 2\nORDER BY 1, 2";
+
+/** Whether the caller may load the sample data, which makes a catalog. Only a report that says no hides the button. */
+export const sampleRefused = (caps: Capabilities | undefined): boolean => caps?.refused.includes("catalog") ?? false;
 
 export type Operation = components["schemas"]["Operation"];
 

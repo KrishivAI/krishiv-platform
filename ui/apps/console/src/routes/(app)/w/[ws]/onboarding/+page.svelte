@@ -32,9 +32,9 @@
     shellSafe,
     type StepName,
   } from "#lib/onboarding.ts";
-  import { SAMPLE_QUERY } from "#lib/sample.ts";
+  import { SAMPLE_QUERY, sampleRefused } from "#lib/sample.ts";
   import SampleData from "#lib/SampleData.svelte";
-  import { capabilitiesQuery, sampleRefused } from "#lib/session.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
