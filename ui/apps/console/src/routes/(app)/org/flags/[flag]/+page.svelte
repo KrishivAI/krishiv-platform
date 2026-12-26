@@ -9,7 +9,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import type EndField from "#lib/access/EndField.svelte";
   import { ended, endText } from "#lib/access/ends.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
@@ -41,7 +41,10 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const key = $derived(page.params.flag ?? "");
   const one = createQuery(() => flagQuery(key));
@@ -49,6 +52,7 @@
   const workspaces = createQuery(workspacesQuery);
   const client = useQueryClient();
   const id = $props.id();
+  const back = { href: resolve("/(app)/org/flags"), label: m.title() };
   $effect(() => getLive()?.watch(FLAG_EVENTS));
 
   const f = $derived(one.data);
@@ -66,7 +70,6 @@
   let description = $state("");
   let place = $state("");
   let descriptionError = $state("");
-  let first: HTMLElement | undefined = $state();
   let endField: EndField | undefined = $state();
   let done = $state("");
   let stale = $state(false);
@@ -157,7 +160,7 @@
     }
   }
 
-  async function open(next: Form) {
+  function open(next: Form) {
     if (!f) return;
     base = f;
     form = next;
@@ -173,8 +176,6 @@
       chosen = next.rule?.value ?? valuesOf(f)[0] ?? null;
       place = next.rule?.scope_id ?? places[0]?.id ?? "";
     }
-    await tick();
-    first?.focus();
   }
 
   /** Where a value can still be set: a place that has one is changed in its own row. An open form keeps the places it
@@ -188,8 +189,7 @@
   });
   const placesError = $derived(workspaces.error ?? organization.error);
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     const from = base;
     if (!from || !form) return;
     if (form.kind === "edit") {
@@ -227,11 +227,19 @@
   // The flag as it was when the question was asked: a change made while it is open is refused, not written over.
   let asked = $state<Flag | undefined>();
   const confirm = () => import("#lib/computes/Confirm.svelte");
-  const endPart = () => import("#lib/access/EndField.svelte");
+  const forms = async () => {
+    const [ui, end] = await Promise.all([import("#lib/ui/forms.ts"), import("#lib/access/EndField.svelte")]);
+    return { default: { ...ui.default, EndField: end.default } };
+  };
 
   function act(flag: Flag | undefined, change: Change, said: string) {
     archiving = removing = clearing = false;
     if (flag) write.mutate({ flag, change, said });
+  }
+
+  /** Closing a form's dialog leaves the form; what was typed goes with it. */
+  function shown(kind: Form["kind"], on: boolean) {
+    if (!on && form?.kind === kind) form = undefined;
   }
 
   // Another flag's page (same route, no remount): nothing of the one left carries over.
@@ -246,94 +254,94 @@
   });
 </script>
 
-{#snippet valueField(flag: Flag, inherit: boolean)}
-  <div class="k-field">
-    <label for="{id}-v">{inherit ? m.defaultValue() : m.value()}</label>
-    <span class="k-select-wrap">
-      <select
-        id="{id}-v"
-        class="k-select"
-        bind:value={chosen}
-        aria-describedby={inherit ? `${id}-v-h` : undefined}
-        {@attach (el) => {
-          if (inherit || (form?.kind === "rule" && form.rule)) first = el;
-        }}
-      >
-        {#if inherit}<option value={null}>{m.asShipped({ value: shipped })}</option>{/if}
-        {#each valuesOf(flag) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-      </select>
-      <Icon name="cd" />
-    </span>
-    {#if inherit}<p class="help" id="{id}-v-h">{m.defaultHelp()}</p>{/if}
-  </div>
+{#snippet problem(flag: Flag)}
+  {#if stale}
+    <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.stale({ flag: flag.key })}</div>
+  {:else if write.isError}
+    <ErrorState error={write.error} title={m.failed({ flag: flag.key, reason: reason(write.error) })} />
+  {/if}
 {/snippet}
 
 <svelte:head>
   <title>{f?.key ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
-    <a href={resolve("/(app)/org/flags")}>{m.title()}</a><span>{f?.key ?? ""}</span>
-  </nav>
   {#if status === 404}
-    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="code">
+    <PageHead title={m.notFoundTitle()} {back} />
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="code" heading={2}>
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/flags")}>{m.backToList()}</a>{/snippet}
     </Empty>
   {:else if status === 403}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <PageHead title={m.title()} {back} />
+    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" heading={2} />
   {:else if one.isError && !f}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <PageHead title={m.title()} {back} />
     <ErrorState read error={one.error} onRetry={() => one.refetch()} />
   {:else if !f}
+    <PageHead title={m.title()} {back} />
     <Loading lines={5} />
   {:else}
     {@const state = stateOf(f)}
-    <div class="obj-head">
-      <span class="ic" aria-hidden="true"><Icon name="code" /></span>
-      <div>
-        <h1>{f.key}</h1>
-        <div class="meta">
-          <span class="k-badge {state === 'active' ? 'k-badge--ok' : 'k-badge--nodot'}">{stateWord(state)}</span>
-        </div>
-      </div>
-      <div class="actions">
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
-        <a class="k-btn" href={resolve("/(app)/org/audit") + searchOf(objectHistory("flag", f.key))}>{m.history()}</a>
-        {#if state === "undeclared"}
-          <button
-            class="k-btn"
-            disabled={write.isPending}
-            onclick={() => {
-              asked = f;
-              removing = true;
-            }}
-          >
-            {m.remove()}
-          </button>
-        {:else if state === "archived"}
-          <button
-            class="k-btn"
-            disabled={write.isPending}
-            onclick={() => act(f, { kind: "update", update: { state: "active" } }, m.restored({ flag: f.key }))}
-          >
-            {m.restore()}
-          </button>
-        {:else}
-          <button
-            class="k-btn"
-            disabled={write.isPending}
-            onclick={() => {
-              asked = f;
-              archiving = true;
-            }}
-          >
-            {m.archive()}
+    <PageHead title={f.key} {back}>
+      {#snippet badge()}
+        <span class="k-badge {state === 'active' ? 'k-badge--ok' : 'k-badge--nodot'}">{stateWord(state)}</span>
+      {/snippet}
+      {#snippet actions()}
+        {#if state !== "undeclared" && places.length > 0}
+          <button class="k-btn k-btn--primary" disabled={write.isPending} onclick={() => open({ kind: "rule" })}>
+            <Icon name="plus" />{m.setValue()}
           </button>
         {/if}
-      </div>
-    </div>
+        <MoreMenu name={f.key}>
+          {#snippet items(close)}
+            {@const item = (run: () => void) => () => {
+              close();
+              run();
+            }}
+            {@const past = resolve("/(app)/org/audit") + searchOf(objectHistory("flag", f.key))}
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
+            <a role="menuitem" href={past} onclick={close}>{m.history()}</a>
+            {#if state === "undeclared"}
+              <button
+                type="button"
+                role="menuitem"
+                class="danger"
+                disabled={write.isPending}
+                onclick={item(() => {
+                  asked = f;
+                  removing = true;
+                })}
+              >
+                {m.remove()}
+              </button>
+            {:else if state === "archived"}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={write.isPending}
+                onclick={item(() =>
+                  act(f, { kind: "update", update: { state: "active" } }, m.restored({ flag: f.key })),
+                )}
+              >
+                {m.restore()}
+              </button>
+            {:else}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={write.isPending}
+                onclick={item(() => {
+                  asked = f;
+                  archiving = true;
+                })}
+              >
+                {m.archive()}
+              </button>
+            {/if}
+          {/snippet}
+        </MoreMenu>
+      {/snippet}
+    </PageHead>
 
     {#if one.isError}<ErrorState error={one.error} onRetry={() => one.refetch()} />{/if}
     {#if state !== "active"}
@@ -344,104 +352,54 @@
     {#if done}
       <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
     {/if}
-    {#if stale}
-      <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.stale({ flag: f.key })}</div>
-    {:else if write.isError}
-      <ErrorState error={write.error} title={m.failed({ flag: f.key, reason: reason(write.error) })} />
-    {/if}
+    {#if !form}{@render problem(f)}{/if}
 
     <section class="k-panel p-section" aria-labelledby="{id}-a">
       <div class="k-panel-head">
         <h2 id="{id}-a">{m.about()}</h2>
-        {#if state !== "undeclared" && form?.kind !== "edit"}
+        {#if state !== "undeclared"}
           <button class="k-btn k-btn--sm" disabled={write.isPending} onclick={() => open({ kind: "edit" })}>
             {m.edit()}
           </button>
         {/if}
       </div>
-      {#if form?.kind === "edit"}
-        <form class="k-panel-body p-form stack" onsubmit={submit} aria-labelledby="{id}-a" novalidate>
-          {@render valueField(f, true)}
-          <div class="k-field" class:k-field--error={descriptionError}>
-            <label for="{id}-d">{m.description()}</label>
-            <textarea
-              id="{id}-d"
-              class="k-input"
-              rows="3"
-              bind:value={description}
-              aria-invalid={descriptionError ? "true" : undefined}
-              aria-describedby={descriptionError ? `${id}-d-e ${id}-d-h` : `${id}-d-h`}></textarea>
-            <p class="help" id="{id}-d-h">{m.descriptionHelp()}</p>
-            {#if descriptionError}<p class="k-field-msg" id="{id}-d-e">{descriptionError}</p>{/if}
-          </div>
-          {@render buttons()}
-        </form>
-      {:else}
-        <div class="k-panel-body">
-          <dl class="kv">
-            <dt>{m.description()}</dt>
-            <dd>{f.description ?? m.noDescription()}</dd>
-            {#if state !== "undeclared"}
-              <dt>{m.defaultValue()}</dt>
-              <dd>{f.default == null ? m.asShipped({ value: shipped }) : valueWord(f.default)}</dd>
-              {#if f.default != null}
-                <dt>{m.shippedDefault()}</dt>
-                <dd>{shipped}</dd>
-              {/if}
-              <dt>{m.console()}</dt>
-              <dd>{f.client_visible ? m.consoleYes() : m.consoleNo()}</dd>
+      <div class="k-panel-body">
+        <dl class="kv">
+          <dt>{m.description()}</dt>
+          <dd>{f.description ?? m.noDescription()}</dd>
+          {#if state !== "undeclared"}
+            <dt>{m.defaultValue()}</dt>
+            <dd>{f.default == null ? m.asShipped({ value: shipped }) : valueWord(f.default)}</dd>
+            {#if f.default != null}
+              <dt>{m.shippedDefault()}</dt>
+              <dd>{shipped}</dd>
             {/if}
-          </dl>
-        </div>
-      {/if}
+            <dt>{m.console()}</dt>
+            <dd>{f.client_visible ? m.consoleYes() : m.consoleNo()}</dd>
+          {/if}
+        </dl>
+      </div>
     </section>
 
     <section class="k-panel p-section" aria-labelledby="{id}-r">
       <div class="k-panel-head">
         <h2 id="{id}-r">{m.rules()}</h2>
-        {#if state !== "undeclared" && form?.kind !== "rule" && places.length > 0}
-          <button class="k-btn k-btn--sm" disabled={write.isPending} onclick={() => open({ kind: "rule" })}>
-            <Icon name="plus" />{m.setValue()}
-          </button>
-        {/if}
+        <HelpTip topic={m.rules()} help={m.rulesHelp()} />
       </div>
-      <div class="k-panel-body stack">
-        <p class="help">{m.rulesHelp()}</p>
-        {#if placesError}
-          <ErrorState
-            error={placesError}
-            title={m.placesFailed({ reason: reason(placesError) })}
-            onRetry={() => Promise.all([workspaces.refetch(), organization.refetch()])}
-          />
-        {/if}
-        {#if form?.kind === "rule"}
-          {@const rule = form.rule}
-          <form class="p-form stack" onsubmit={submit} aria-labelledby="{id}-s" novalidate>
-            <h3 id="{id}-s">{rule ? m.changeTitle({ place: placeOf(rule, names) }) : m.setTitle()}</h3>
-            {#if !rule}
-              <div class="k-field">
-                <label for="{id}-p">{m.place()}</label>
-                <span class="k-select-wrap">
-                  <select id="{id}-p" class="k-select" bind:value={place} bind:this={first}>
-                    {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-                  </select>
-                  <Icon name="cd" />
-                </span>
-              </div>
-            {/if}
-            {@render valueField(f, false)}
-            <Lazy load={endPart}>
-              {#snippet children(End)}
-                {#key opened}<End bind:this={endField} initial={rule?.expires_at ?? undefined} help={m.endHelp} />{/key}
-              {/snippet}
-            </Lazy>
-            {@render buttons()}
-          </form>
-        {/if}
-        {#if f.rules.length === 0}
-          <p>{m.rulesEmpty()}</p>
-        {/if}
-      </div>
+      {#if placesError || f.rules.length === 0}
+        <div class="k-panel-body stack">
+          {#if placesError}
+            <ErrorState
+              error={placesError}
+              title={m.placesFailed({ reason: reason(placesError) })}
+              onRetry={() => Promise.all([workspaces.refetch(), organization.refetch()])}
+            />
+          {/if}
+          {#if f.rules.length === 0}
+            <p>{m.rulesEmpty()}</p>
+          {/if}
+        </div>
+      {/if}
       {#if f.rules.length > 0}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div
@@ -472,28 +430,35 @@
                   </td>
                   {#if state !== "undeclared"}
                     <td data-label={m.colActions()}>
-                      <span class="p-actions">
-                        <button
-                          class="k-btn k-btn--sm"
-                          disabled={write.isPending}
-                          aria-label={m.changeName({ place: where })}
-                          onclick={() => open({ kind: "rule", rule: r })}
-                        >
-                          {m.change()}
-                        </button>
-                        <button
-                          class="k-btn k-btn--sm"
-                          disabled={write.isPending}
-                          aria-label={m.clearName({ place: where })}
-                          onclick={() => {
-                            asked = f;
-                            cleared = r;
-                            clearing = true;
-                          }}
-                        >
-                          {m.clear()}
-                        </button>
-                      </span>
+                      <MoreMenu name={where}>
+                        {#snippet items(close)}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={write.isPending}
+                            onclick={() => {
+                              close();
+                              open({ kind: "rule", rule: r });
+                            }}
+                          >
+                            {m.change()}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            class="danger"
+                            disabled={write.isPending}
+                            onclick={() => {
+                              close();
+                              asked = f;
+                              cleared = r;
+                              clearing = true;
+                            }}
+                          >
+                            {m.clear()}
+                          </button>
+                        {/snippet}
+                      </MoreMenu>
                     </td>
                   {/if}
                 </tr>
@@ -503,6 +468,65 @@
         </div>
       {/if}
     </section>
+
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={() => form?.kind === "edit", (on) => shown("edit", on)}
+            title={m.edit()}
+            action={m.save()}
+            busy={write.isPending}
+            onsubmit={submit}
+          >
+            {#snippet notice()}{@render problem(f)}{/snippet}
+            <ui.Field label={m.defaultValue()} help={m.defaultHelp()}>
+              {#snippet control(at)}
+                <select class="k-select" {...at} bind:value={chosen}>
+                  <option value={null}>{m.asShipped({ value: shipped })}</option>
+                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                </select>
+              {/snippet}
+            </ui.Field>
+            <ui.Field label={m.description()} help={m.descriptionHelp()} error={descriptionError}>
+              {#snippet control(at)}
+                <textarea class="k-input" rows="3" {...at} bind:value={description}></textarea>
+              {/snippet}
+            </ui.Field>
+          </ui.FormDialog>
+
+          {@const rule = form?.kind === "rule" ? form.rule : undefined}
+          <ui.FormDialog
+            bind:open={() => form?.kind === "rule", (on) => shown("rule", on)}
+            title={rule ? m.changeTitle({ place: placeOf(rule, names) }) : m.setTitle()}
+            action={m.save()}
+            busy={write.isPending}
+            onsubmit={submit}
+          >
+            {#snippet notice()}{@render problem(f)}{/snippet}
+            {#if !rule}
+              <ui.Field label={m.place()}>
+                {#snippet control(at)}
+                  <select class="k-select" {...at} bind:value={place}>
+                    {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                  </select>
+                {/snippet}
+              </ui.Field>
+            {/if}
+            <ui.Field label={m.value()}>
+              {#snippet control(at)}
+                <select class="k-select" {...at} bind:value={chosen}>
+                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                </select>
+              {/snippet}
+            </ui.Field>
+            {#key opened}
+              <ui.EndField bind:this={endField} initial={rule?.expires_at ?? undefined} help={m.endHelp} />
+            {/key}
+          </ui.FormDialog>
+        {/snippet}
+      </Lazy>{/if}
 
     {#if asked}
       {@const flag = asked}
@@ -544,12 +568,3 @@
     {/if}
   {/if}
 </div>
-
-{#snippet buttons()}
-  <div class="p-form-actions">
-    <button class="k-btn k-btn--primary" disabled={write.isPending}>{write.isPending ? m.saving() : m.save()}</button>
-    <button type="button" class="k-btn" disabled={write.isPending} onclick={() => (form = undefined)}>
-      {m.cancel()}
-    </button>
-  </div>
-{/snippet}
