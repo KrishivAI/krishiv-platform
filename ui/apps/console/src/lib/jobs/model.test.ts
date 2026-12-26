@@ -57,10 +57,12 @@ describe("run states", () => {
 
 describe("the list", () => {
   it("keeps the failing filter in the address", () => {
-    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({ failing: true });
-    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ failing: false });
-    expect(jobFilterSearch({ failing: true })).toBe("?failing=1");
-    expect(jobFilterSearch({ failing: false })).toBe("");
+    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({ q: "", failing: true });
+    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ q: "", failing: false });
+    expect(jobFilterSearch({ q: "", failing: true })).toBe("?failing=1");
+    expect(jobFilterSearch({ q: " ", failing: false })).toBe("");
+    expect(parseJobFilters(new URLSearchParams("q= daily "))).toEqual({ q: "daily", failing: false });
+    expect(jobFilterSearch({ q: "daily load", failing: true })).toBe("?q=daily+load&failing=1");
   });
   it("names a principal by its name, else its id", () => {
     expect(principalText({ kind: "person", id: "usr_1", name: "Asha" })).toBe("Asha");

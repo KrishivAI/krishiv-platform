@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
-// and `part.ts`). It adds the CSRF
+// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`,
+// `part.ts` and `stream.ts`). It adds the CSRF
 // header a cookie session needs, an `Idempotency-Key` on the operations in `idempotent.gen.ts`, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";

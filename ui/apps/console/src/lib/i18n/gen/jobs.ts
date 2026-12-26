@@ -9,6 +9,7 @@ register("jobs", { "en-XA": () => import("./jobs.en-XA.json") });
 export const title = (): string => msg("jobs", "title", "Jobs");
 export const filtersLabel = (): string => msg("jobs", "filtersLabel", "Filter jobs");
 export const filterFailing = (): string => msg("jobs", "filterFailing", "Last run failed");
+export const searchLabel = (): string => msg("jobs", "searchLabel", "Job name starts with");
 export const listLabel = (): string => msg("jobs", "listLabel", "List of jobs");
 export const colName = (): string => msg("jobs", "colName", "Name");
 export const colRecent = (): string => msg("jobs", "colRecent", "Last 10 runs");
@@ -38,6 +39,9 @@ export const emptyBody = (): string => msg("jobs", "emptyBody", "A job runs SQL 
 export const noMatchTitle = (): string => msg("jobs", "noMatchTitle", "No job's last run failed");
 export const noMatchBody = (): string => msg("jobs", "noMatchBody", "None of the jobs you can see has a failed last run.");
 export const clearFilters = (): string => msg("jobs", "clearFilters", "Show all jobs");
+export const noFoundTitle = (): string => msg("jobs", "noFoundTitle", "No job matches");
+export const noFoundBody = (values: { text: string | number }): string => msg("jobs", "noFoundBody", "No job you can see has a name that starts with “{text}”.", values);
+export const noFoundFailingBody = (values: { text: string | number }): string => msg("jobs", "noFoundFailingBody", "No job you can see has a name that starts with “{text}” and a failed last run.", values);
 export const showMore = (): string => msg("jobs", "showMore", "Show more");
 export const shownLine = (values: { shown: string | number }): string => msg("jobs", "shownLine", "{shown} jobs shown", values);
 export const noValue = (): string => msg("jobs", "noValue", "—");

@@ -9,12 +9,15 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { runStateView, runTook, triggerKindText, type Run } from "#lib/jobs/model.ts";
   import { startedText } from "#lib/queries/live.ts";
+  import { GRID_RUNS } from "#lib/jobs/run-view.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import JobGrid from "./JobGrid.svelte";
 
   let {
     ws,
     job,
     runs,
+    tasks,
     now,
     more,
   }: {
@@ -22,6 +25,8 @@
     /** The job's id. */
     job: string;
     runs: Run[];
+    /** The keys of the job's tasks now, in its order. */
+    tasks: readonly string[];
     now: number;
     /** Reads the next page, while there is one. */
     more: { busy: boolean; read: () => void } | undefined;
@@ -37,6 +42,8 @@
 {#if runs.length === 0}
   <Empty title={m.noRunsTitle()} body={m.noRunsBody()} icon="jobs" />
 {:else}
+  <!-- With one task, the list below says the same. -->
+  {#if tasks.length > 1}<JobGrid {ws} {job} {tasks} runs={runs.slice(0, GRID_RUNS)} {now} />{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.runsLabel()}>
     <table class="k-grid k-grid--cards">

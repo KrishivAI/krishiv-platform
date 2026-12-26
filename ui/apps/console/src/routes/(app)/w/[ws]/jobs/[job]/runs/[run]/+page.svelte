@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: the state, the run's facts, then its tasks with what broke first and the
-     chosen task's attempts, errors and queries beside them. Cancel while it moves, Repair and Replay once it is over.
+<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: the state, what broke, the run's facts, then its tasks with the chosen
+     task's log, attempts, errors and queries. Cancel while it moves, Repair and Replay once it is over.
      Both reads repeat while the run moves. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
@@ -17,7 +17,15 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { principalText, runStateView, runTook, triggerKindText, waitReasonText, type Run } from "#lib/jobs/model.ts";
+  import {
+    firstFailure,
+    principalText,
+    runStateView,
+    runTook,
+    triggerKindText,
+    waitReasonText,
+    type Run,
+  } from "#lib/jobs/model.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
@@ -26,6 +34,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import RunFailure from "#lib/jobs/RunFailure.svelte";
   import RunTasks from "#lib/jobs/RunTasks.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -55,6 +64,8 @@
     if (ended) untrack(() => void tasks.refetch());
   });
   const attempts = $derived(tasks.data ?? []);
+  // While a repair runs, what broke before it is not the news.
+  const failure = $derived(r && !busy(r) && runStateView(r.state).tone === "err" ? firstFailure(attempts) : undefined);
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
 
   const loc = $derived(locale());
@@ -202,6 +213,9 @@
     </div>
     {#if cancel.isError}<ErrorState error={cancel.error} title={m.cancelFailed()} />{/if}
 
+    {#if failure}
+      <RunFailure {ws} run={r.id} job={r.job_version == null ? undefined : r.job_id} {failure} />
+    {/if}
     <Facts items={facts(r)} />
     {#if waiting || r.repair_pass > 0 || r.replay_of || r.fire_time || r.ended_at}
       <ul class="jb-facts">
@@ -230,7 +244,7 @@
         <p class="jb-quiet">{m.noAttempts()}</p>
       {:else}
         {#key r.id}
-          <RunTasks {ws} {attempts} {time} {span} />
+          <RunTasks {ws} run={r} {attempts} over={!busy(r)} {now} {time} {span} />
         {/key}
       {/if}
     </section>

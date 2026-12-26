@@ -56,15 +56,19 @@ export function runStateView(text: string): { state: RunState; word: string; ton
   }
 }
 
-/** The list's filters, in the address (U4): `failing=1`. */
-export type JobFilters = { failing: boolean };
+/** The list's filters, in the address (U4): `q=` the start of a name, `failing=1`. */
+export type JobFilters = { q: string; failing: boolean };
 
 export function parseJobFilters(params: Pick<URLSearchParams, "get">): JobFilters {
-  return { failing: params.get("failing") === "1" };
+  return { q: (params.get("q") ?? "").trim(), failing: params.get("failing") === "1" };
 }
 
 export function jobFilterSearch(f: JobFilters): string {
-  return f.failing ? "?failing=1" : "";
+  const out = new URLSearchParams();
+  if (f.q.trim()) out.set("q", f.q.trim());
+  if (f.failing) out.set("failing", "1");
+  const text = out.toString();
+  return text ? `?${text}` : "";
 }
 
 /** A job's runs for the strip: at most 10, newest first, as the server sends them. */

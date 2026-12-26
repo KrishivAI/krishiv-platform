@@ -3,15 +3,16 @@
 // The Jobs pages' reads: the job list a page at a time.
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import { jobKeys } from "#lib/jobs/keys.ts";
-import type { Attempt, Job, JobFire, JobVersion, Run } from "./model.ts";
+import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
 
 const PAGE_SIZE = 50;
 
 export type JobPage = { items: Job[]; next_page_token?: string | null };
 
-/** The job list, or only the failing jobs (`failing=`: the last run failed or timed out), a page at a time. */
-export const jobsQuery = (ws: string, failing: boolean) => ({
-  queryKey: [...jobKeys.jobs(ws), { failing }] as const,
+/** The job list, a page at a time: names that start with `q`, or only the failing jobs (the last run failed or timed
+ *  out). */
+export const jobsQuery = (ws: string, { q, failing }: JobFilters = { q: "", failing: false }) => ({
+  queryKey: [...jobKeys.jobs(ws), { q, failing }] as const,
   queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<JobPage> =>
     body(
       await api.GET("/api/v1/w/{ws}/jobs", {
@@ -19,6 +20,7 @@ export const jobsQuery = (ws: string, failing: boolean) => ({
           path: { ws },
           query: {
             page_size: PAGE_SIZE,
+            ...(q ? { q } : {}),
             ...(failing ? { failing: true } : {}),
             ...(pageParam ? { page_token: pageParam } : {}),
           },
