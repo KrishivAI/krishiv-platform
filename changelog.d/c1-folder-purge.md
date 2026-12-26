@@ -13,5 +13,5 @@
   When they are more than the safety stop allows, they wait for `platformd purge release`.
 - Changed: a file in the object store under a name `platformd` cannot delete (longer than 512 bytes, with an empty,
   `.` or `..` part, a backslash or a control character) no longer keeps the other files of its dropped table or
-  volume. The row stays in the trash until someone removes the file. Tables made below an earlier managed storage
-  root stay in the trash too.
+  volume, unless the store lists a full page (1,000) of such files before them. The row stays in the trash until
+  someone removes the file. Tables made below an earlier managed storage root stay in the trash too.
