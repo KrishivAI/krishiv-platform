@@ -26,7 +26,7 @@
     type Notice,
     type QuerySummary,
   } from "#lib/queries/model.ts";
-  import { cancelQuery, openAgain } from "#lib/queries/queries.ts";
+  import { cancelQuery, openAgain } from "#lib/queries/actions.ts";
   import { encodePath } from "#lib/sql/saved.ts";
   import Empty from "#lib/states/Empty.svelte";
 

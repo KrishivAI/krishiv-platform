@@ -6,6 +6,8 @@ import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/model.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 
+export { LIVE_POLL_MS, startedText } from "./started.ts";
+
 /** One query as the server answers it (`GET …/queries`). */
 export type QueryRecord = components["schemas"]["QueryRecord"];
 export type QueryState = "queued" | "running" | "finished" | "failed" | "cancelled";
@@ -102,9 +104,6 @@ const WINDOW_MS: Record<TimeWindow, number> = {
   "7d": 7 * 86_400_000,
   "30d": 30 * 86_400_000,
 };
-
-/** The live block reads again this often while the page is visible (no `query.state` event in phase 1). */
-export const LIVE_POLL_MS = 5_000;
 
 export type Filters = {
   person: "me" | "everyone";
@@ -274,17 +273,6 @@ const WINDOW_WORD: Record<TimeWindow, () => string> = {
 /** `last 24 hours`: the window in the list's foot line. */
 export function windowWord(t: TimeWindow): string {
   return WINDOW_WORD[t]();
-}
-
-/** When it started: the clock for today, the date and the clock for an earlier day (the window reaches 30 days). */
-export function startedText(iso: string, now: number, locale?: string): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return "";
-  const sameDay = new Date(t).toDateString() === new Date(now).toDateString();
-  const opts: Intl.DateTimeFormatOptions = sameDay
-    ? { hour: "2-digit", minute: "2-digit", second: "2-digit" }
-    : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-  return new Intl.DateTimeFormat(locale, opts).format(t);
 }
 
 /** What a list's action could not do. */
