@@ -320,6 +320,7 @@ test("an engine error names its class, SQLSTATE and line, and marks the line", a
   await expect(alert).toContainText("UNRESOLVED_COLUMN.WITH_SUGGESTION");
   await expect(alert).toContainText("42703");
   await expect(alert).toContainText("sup-42");
+  await expect(alert).toContainText("Correct the statement: check the spelling");
   await expect(page.getByText("Line 2, column 8")).toBeVisible();
   await expect(page.locator(".cm-line.cm-k-error")).toHaveText("  device_rgn");
   await page.getByRole("button", { name: "Go to line 2" }).click();

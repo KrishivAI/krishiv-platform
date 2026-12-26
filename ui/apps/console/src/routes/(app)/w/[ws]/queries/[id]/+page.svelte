@@ -22,6 +22,7 @@
   import { keys } from "#lib/query.ts";
   import { ownPath } from "#lib/nav.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
+  import { errorHint } from "#lib/sql/hint.ts";
   import { planLines } from "#lib/sql/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
@@ -147,6 +148,7 @@
       <section class="qy-error-panel" aria-labelledby="qy-error-title">
         <h2 id="qy-error-title">{m.errorTitle()}</h2>
         {#if q.error.message}<p>{q.error.message}</p>{/if}
+        {#if errorHint(q.error.error_class)}<p>{errorHint(q.error.error_class)}</p>{/if}
         <dl class="qy-dl">
           <dt>{m.errorClass()}</dt>
           <dd><code>{q.error.error_class}</code></dd>
