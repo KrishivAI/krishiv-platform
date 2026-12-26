@@ -1,0 +1,6 @@
+{
+  "kindPerson": "Person",
+  "kindTeam": "Team",
+  "kindServicePrincipal": "Service principal",
+  "kindAgent": "Agent"
+}

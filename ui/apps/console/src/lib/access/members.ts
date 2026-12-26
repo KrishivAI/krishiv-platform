@@ -3,7 +3,7 @@
 // Who is in a workspace and with which roles, for pages that only name them: Access's own words are not loaded here.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
-import * as m from "#lib/i18n/gen/kinds.ts";
+import * as m from "#lib/i18n/gen/memberkinds.ts";
 import { keys } from "#lib/query.ts";
 
 export type Member = components["schemas"]["Member"];

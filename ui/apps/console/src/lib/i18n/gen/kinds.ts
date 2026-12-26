@@ -6,7 +6,21 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("kinds", { "en-XA": () => import("./kinds.en-XA.json") });
 
-export const kindPerson = (): string => msg("kinds", "kindPerson", "Person");
-export const kindTeam = (): string => msg("kinds", "kindTeam", "Team");
-export const kindServicePrincipal = (): string => msg("kinds", "kindServicePrincipal", "Service principal");
-export const kindAgent = (): string => msg("kinds", "kindAgent", "Agent");
+export const kindFile = (): string => msg("kinds", "kindFile", "File");
+export const kindNotebook = (): string => msg("kinds", "kindNotebook", "Notebook");
+export const kindDashboard = (): string => msg("kinds", "kindDashboard", "Dashboard");
+export const kindSavedQuery = (): string => msg("kinds", "kindSavedQuery", "Saved query");
+export const kindJob = (): string => msg("kinds", "kindJob", "Job");
+export const kindWorkspace = (): string => msg("kinds", "kindWorkspace", "Workspace");
+export const kindTag = (): string => msg("kinds", "kindTag", "Tag");
+export const kindCatalog = (): string => msg("kinds", "kindCatalog", "Catalog");
+export const kindForeignCatalog = (): string => msg("kinds", "kindForeignCatalog", "Foreign catalog");
+export const kindSchema = (): string => msg("kinds", "kindSchema", "Schema");
+export const kindTable = (): string => msg("kinds", "kindTable", "Table");
+export const kindView = (): string => msg("kinds", "kindView", "View");
+export const kindMetricView = (): string => msg("kinds", "kindMetricView", "Metric view");
+export const kindMaterializedView = (): string => msg("kinds", "kindMaterializedView", "Materialized view");
+export const kindStreamingTable = (): string => msg("kinds", "kindStreamingTable", "Streaming table");
+export const kindFunction = (): string => msg("kinds", "kindFunction", "Function");
+export const kindVolume = (): string => msg("kinds", "kindVolume", "Volume");
+export const kindSecret = (): string => msg("kinds", "kindSecret", "Secret");

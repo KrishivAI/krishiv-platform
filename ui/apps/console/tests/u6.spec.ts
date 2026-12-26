@@ -224,7 +224,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "landing",
     longReady: "landing",
-    controls: 32,
+    controls: 33,
     part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
@@ -243,7 +243,7 @@ const PAGES: {
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 27,
+    controls: 28,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
   },
