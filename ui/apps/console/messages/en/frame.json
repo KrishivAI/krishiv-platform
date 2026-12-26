@@ -39,6 +39,7 @@
     "one": "{count} request waiting",
     "other": "{count} requests waiting"
   },
+  "waitingMore": "{count} or more requests waiting",
   "help": "Help",
   "helpNotices": "Open source notices",
   "helpSetup": "Set up with your agent",

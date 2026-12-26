@@ -17,7 +17,7 @@
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { lastSignIn, personQuery, stateWord } from "#lib/people/state.ts";
+  import { lastSignIn, personQuery, stateTone, stateWord } from "#lib/people/state.ts";
   import { keys } from "#lib/query.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -66,32 +66,36 @@
   });
 
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
+  // The strip names this many groups and counts the others: the Groups tab has them all.
+  const FACT_GROUPS = 2;
+  const byName = <T extends { name: string }>(list: readonly T[]) =>
+    [...list].sort((a, b) => a.name.localeCompare(b.name));
   const facts = $derived.by(() => {
     if (!member || !row) return [];
     const role = [row.orgAdmin ? "org_admin" : row.role, ...row.also].map(roleWord).join(", ");
+    const groups = person.data ? byName(person.data.teams).map((t) => t.name) : [];
+    const more = groups.length - FACT_GROUPS;
     return [
       { label: m.factRole(), value: role },
+      ...(account && groups.length > 0
+        ? [{ label: m.viewGroups(), value: groups.slice(0, FACT_GROUPS).join(", ") + (more > 0 ? ` +${more}` : "") }]
+        : []),
+      ...(account && person.data ? [{ label: m.factSignIn(), value: lastSignIn(person.data, new Date(), date) }] : []),
       member.email
         ? { label: m.factEmail(), value: member.email }
         : { label: m.colKind(), value: kindWord(member.principal.kind) },
       { label: m.factSince(), value: date.format(new Date(member.added_at)) },
-      ...(account && person.data
-        ? [
-            { label: m.factAccount(), value: stateWord(person.data.state) },
-            { label: m.factSignIn(), value: lastSignIn(person.data, new Date(), date) },
-          ]
-        : []),
     ];
   });
 
-  const IDS = ["reach", "activity", "groups"] as const;
+  const IDS = ["reach", "groups", "activity"] as const;
   // A team does nothing itself: its members' own pages have what they did.
   const tabs = $derived([
     { id: "reach", label: m.viewReach() },
-    ...(kind === "team" ? [] : [{ id: "activity", label: m.viewActivity() }]),
     ...(account
       ? [{ id: "groups", label: m.viewGroups(), ...(person.data ? { count: person.data.teams.length } : {}) }]
       : []),
+    ...(kind === "team" ? [] : [{ id: "activity", label: m.viewActivity() }]),
   ]);
   const asked = $derived(openTab(page.url, IDS));
   const tab = $derived(tabs.some((t) => t.id === asked) ? asked : "reach");
@@ -177,6 +181,11 @@
   {:else}
     {@const who = { id: member.id, name: member.name }}
     <PageHead title={member.name} back={{ href: resolve("/(app)/w/[ws]/access", { ws }), label: m.title() }}>
+      {#snippet badge()}
+        {#if account && person.data}
+          <span class="k-badge k-badge--{stateTone(person.data.state)}">{stateWord(person.data.state)}</span>
+        {/if}
+      {/snippet}
       {#snippet actions()}
         <button class="k-btn k-btn--primary" onclick={give}><Icon name="plus" />{m.give()}</button>
         <MoreMenu name={member.name}>
@@ -243,7 +252,7 @@
         <p class="muted">{m.personNoGroups({ name: member.name })}</p>
       {:else}
         <ul class="a-groups" aria-label={m.personGroups({ name: member.name })}>
-          {#each [...person.data.teams].sort((a, b) => a.name.localeCompare(b.name)) as t (t.id)}
+          {#each byName(person.data.teams) as t (t.id)}
             <li><a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a></li>
           {/each}
         </ul>

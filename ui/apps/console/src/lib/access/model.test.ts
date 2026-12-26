@@ -112,8 +112,8 @@ describe("grants", () => {
   });
 
   it("say the verb with the kind CREATE makes, and the source", () => {
-    expect(verbWord("CREATE", "table")).toBe("CREATE table");
-    expect(verbWord("READ", "")).toBe("READ");
+    expect(verbWord("CREATE", "table")).toBe("create table");
+    expect(verbWord("READ", "")).toBe("read");
     expect(sourceWord("direct")).toBe("This object");
     expect(sourceWord({ inherited_from: "schema/main.ops" })).toBe("Inherited from schema main.ops");
     expect(sourceWord({ role: "viewer" })).toBe("Role Viewer");
@@ -123,9 +123,9 @@ describe("grants", () => {
   it("say a warning about a grantee, by name or id", () => {
     const grantee = { id: "u1", kind: "person", name: "Asha" } as const;
     const parent = { code: "parent_not_visible", grantee } as const;
-    expect(warningText(parent, "table/main.ops.readings")).toContain("USE on schema main.ops and on its catalog");
-    expect(warningText(parent, "schema/main.ops")).toBe("Asha also needs USE on catalog main for this grant to work.");
-    expect(warningText(parent, "table/tbl_order")).toContain("Asha also needs USE on what this object is in");
+    expect(warningText(parent, "table/main.ops.readings")).toContain("use on schema main.ops and on its catalog");
+    expect(warningText(parent, "schema/main.ops")).toBe("Asha also needs use on catalog main for this grant to work.");
+    expect(warningText(parent, "table/tbl_order")).toContain("Asha also needs use on what this object is in");
     const inherited = { code: "already_inherited", grantee: { id: "u1", kind: "person" } } as const;
     expect(warningText(inherited, "schema/main.ops")).toContain("u1");
     expect(warningText({ code: "newer" as never, grantee }, "schema/main.ops")).toContain("may not work for Asha");
@@ -144,12 +144,12 @@ describe("an explanation's chain", () => {
       link("missing"),
       link("x"),
     ]).toEqual([
-      "READ on schema main.ops, granted directly",
-      "READ on schema main.ops, through team analytics",
-      "READ on schema main.ops, through role viewer",
-      "READ on schema main.ops, as the owner",
-      "READ on schema main.ops is missing",
-      "READ on schema main.ops (x)",
+      "read on schema main.ops, granted directly",
+      "read on schema main.ops, through team analytics",
+      "read on schema main.ops, through role viewer",
+      "read on schema main.ops, as the owner",
+      "read on schema main.ops is missing",
+      "read on schema main.ops (x)",
     ]);
   });
 
@@ -157,7 +157,7 @@ describe("an explanation's chain", () => {
     setTimeZone("UTC");
     const link = { object: "schema/main.ops", verb: "READ", held_by: "team", through: "analytics" };
     const text = chainText({ ...link, expires_at: "2026-12-31T17:00:00Z" });
-    expect(text).toMatch(/^READ on schema main\.ops, through team analytics, until .*2026/);
+    expect(text).toMatch(/^read on schema main\.ops, through team analytics, until .*2026/);
   });
   afterEach(() => setTimeZone(undefined));
 });

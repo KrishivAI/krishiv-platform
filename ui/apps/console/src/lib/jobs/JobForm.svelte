@@ -28,10 +28,11 @@
   import { zoneChoices, zoneName } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
   import JobSummary from "./JobSummary.svelte";
-  import ScheduleFields from "./ScheduleFields.svelte";
 
   let {
     values = $bindable(),
@@ -372,15 +373,20 @@
                   {em.formRemoveSchedule({ n: i + 1 })}
                 </button>
               </div>
-              <ScheduleFields
-                {ws}
-                id="{id}-g{i}"
-                {trigger}
-                {zones}
-                problem={problems[`${at}/expression`]}
-                zoneProblem={problems[`${at}/time_zone`]}
-                onchange={(change) => Object.assign(trigger, change)}
-              />
+              <!-- Loaded with the first schedule: a new job has none, and its page has a size budget (U5). -->
+              <Lazy load={() => import("./ScheduleFields.svelte")} loading={Loading}>
+                {#snippet children(ScheduleFields)}
+                  <ScheduleFields
+                    {ws}
+                    id="{id}-g{i}"
+                    {trigger}
+                    {zones}
+                    problem={problems[`${at}/expression`]}
+                    zoneProblem={problems[`${at}/time_zone`]}
+                    onchange={(change) => Object.assign(trigger, change)}
+                  />
+                {/snippet}
+              </Lazy>
             </fieldset>
           {/each}
           <div>

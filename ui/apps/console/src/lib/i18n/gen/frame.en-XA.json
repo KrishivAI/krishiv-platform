@@ -39,6 +39,7 @@
     "one": "[{count} réqüéšt wáîtîñg ········]",
     "other": "[{count} réqüéštš wáîtîñg ········]"
   },
+  "waitingMore": "[{count} ör möré réqüéštš wáîtîñg ···········]",
   "help": "[Hélp ·]",
   "helpNotices": "[Öpéñ šöürçé ñötîçéš ······]",
   "helpSetup": "[Šét üp wîth ýöür ágéñt ·······]",

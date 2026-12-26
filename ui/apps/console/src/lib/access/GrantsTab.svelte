@@ -179,7 +179,7 @@
         {warningText(w, object)}
         {#if parent && manage && members.data?.some((mb) => mb.id === w.grantee.id)}
           <button class="k-btn k-btn--sm" onclick={() => askGive(parent, w.grantee.id, "USE")}>
-            {m.giveThis({ verb: "USE", object: objectWord(parent) })}
+            {m.giveThis({ verb: verbWord("USE"), object: objectWord(parent) })}
           </button>
         {/if}
       </div>
