@@ -6,8 +6,8 @@
 //! One object for each attempt, beside the attempt's log in the task logs' store, so what removes or holds the log
 //! does the same to it. It is written before the commit that ends the attempt and is never needed for that commit.
 //!
-//! **Who reads rows.** The rows were read with the grants, row filters and masks of the run's run-as principal, so only
-//! that principal reads them back, and each such read leaves a `job.output.read` record. Anyone else who may read the
+//! **Who reads rows.** The rows were read with the grants, row filters and masks of the principal the attempt ran as, so
+//! only that principal reads them back, and each such read leaves a `job.output.read` record. Anyone else who may read the
 //! run asks with `rows=false` and gets the state, the count, the size and whether it was cut, without column names.
 
 use axum::Extension;
@@ -45,11 +45,24 @@ pub(crate) enum Output {
     },
 }
 
+/// The stored object. It names its own reader, because a repair changes the run's run-as principal and the attempt's
+/// rows were read with the grants of the one before.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    run_as: Uuid,
+    #[serde(flatten)]
+    output: Output,
+}
+
 impl Output {
-    /// The bytes that are stored.
-    pub(crate) fn stored(&self) -> Vec<u8> {
+    /// The bytes that are stored for an attempt that ran as `run_as`.
+    pub(crate) fn stored(self, run_as: Uuid) -> Vec<u8> {
         // Strings, numbers and JSON values always serialize.
-        serde_json::to_vec(self).unwrap_or_default()
+        serde_json::to_vec(&Stored {
+            run_as,
+            output: self,
+        })
+        .unwrap_or_default()
     }
 }
 
@@ -80,7 +93,7 @@ pub struct TaskOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Vec<Vec<Object>>>)]
     pub rows: Option<Vec<Vec<Value>>>,
-    /// How many rows were kept.
+    /// How many rows the result has, those left out included.
     pub row_count: u64,
     /// The size of the kept rows.
     pub bytes: u64,
@@ -114,13 +127,13 @@ pub static GET_TASK_OUTPUT: RouteEntry = RouteEntry::new(
     QueryParam::optional("attempt", "The attempt in the pass; the newest that fits without it."),
     QueryParam::optional(
         "rows",
-        "`false` leaves out the columns and rows. They are given to the run's run-as principal only.",
+        "`false` leaves out the columns and rows. They are given only to the principal the attempt ran as.",
     ),
 ])
 .doc(Doc {
     operation_id: "get_task_output",
     summary: "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. \
-              Rows are read by the run's run-as principal only; anyone else who may read the run passes `rows=false`.",
+              Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`.",
     request: None,
     answers: &[Answer::json(200, "The attempt's output.", schema::<TaskOutput>)],
 });
@@ -145,10 +158,17 @@ impl RunLogs {
         let key = self.attempt(&caller, ws, run, task, &which).await?;
         let asked = self.asked(&key).await?;
         let rows = query.rows.unwrap_or(true);
-        if rows && asked.run_as != caller.principal_id {
+        let stored = if asked.requested {
+            self.stored_output(&key).await?
+        } else {
+            None
+        };
+        // With nothing stored there are no rows to give, and the run's principal stands in.
+        let reader = stored.as_ref().map_or(asked.run_as, |s| s.run_as);
+        if rows && reader != caller.principal_id {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
-                "Only the run's run-as principal reads its rows.",
+                "Only the principal the attempt ran as reads its rows.",
             )
             .with_hint("`rows=false` answers whether there is an output and how large it is."));
         }
@@ -167,20 +187,10 @@ impl RunLogs {
             return Ok(found);
         }
         found.state = OutputState::Unavailable;
-        let store = self.store().ok_or_else(unavailable)?;
-        let stored = tokio::time::timeout(STORE_WITHIN, store.read_output(&key))
-            .await
-            .map_err(|_| unavailable())?
-            .map_err(log_store_error)?;
-        let Some(body) = stored else {
-            found.reason = Some(missing(&asked.state).to_owned());
-            return Ok(found);
-        };
-        match serde_json::from_slice(&body)
-            .map_err(|_| internal("a stored output does not read"))?
-        {
-            Output::Unavailable { reason } => found.reason = Some(reason),
-            Output::Captured(kept) => {
+        match stored.map(|s| s.output) {
+            None => found.reason = Some(missing(&asked.state).to_owned()),
+            Some(Output::Unavailable { reason }) => found.reason = Some(reason),
+            Some(Output::Captured(kept)) => {
                 found.state = OutputState::Captured;
                 found.row_count = kept.row_count;
                 found.bytes = kept.bytes;
@@ -193,6 +203,17 @@ impl RunLogs {
             }
         }
         Ok(found)
+    }
+
+    async fn stored_output(&self, key: &LogKey) -> Result<Option<Stored>, ApiError> {
+        let store = self.store().ok_or_else(unavailable)?;
+        let body = tokio::time::timeout(STORE_WITHIN, store.read_output(key))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(log_store_error)?;
+        body.map(|b| serde_json::from_slice(&b))
+            .transpose()
+            .map_err(|_| internal("a stored output does not read"))
     }
 
     async fn asked(&self, key: &LogKey) -> Result<Asked, ApiError> {
@@ -208,7 +229,7 @@ impl RunLogs {
             .await
             .map_err(store_error)?;
         let row = sqlx::query(
-            "SELECT r.run_as_principal, r.job_version_id, a.state FROM task_attempts a \
+            "SELECT r.run_as_principal, a.job_version_id, a.state FROM task_attempts a \
              JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
              WHERE a.org_id = $1 AND a.workspace_id = $2 AND a.run_id = $3 AND a.task_key = $4 \
                AND a.repair_pass = $5 AND a.attempt = $6",
@@ -225,7 +246,7 @@ impl RunLogs {
         let version: Uuid = row.try_get("job_version_id").map_err(sql_error)?;
         let definition = crate::outcome::definition(&mut tx, &key.holder, version)
             .await
-            .map_err(|_| internal("a run's definition does not read"))?;
+            .map_err(|_| internal("an attempt's definition does not read"))?;
         tx.rollback().await.map_err(store_error)?;
         Ok(Asked {
             run_as: row.try_get("run_as_principal").map_err(sql_error)?,

@@ -82,6 +82,15 @@ fn keep(
 ) -> Result<(), String> {
     let batch = rows::decode(ipc, types).map_err(|e| e.to_string())?;
     if kept.columns.is_empty() {
+        // Names and types come on top of the rows' bytes, so they have a limit of their own.
+        let named: usize = batch
+            .columns
+            .iter()
+            .map(|c| c.name.len() + c.type_name.len())
+            .sum();
+        if u64::try_from(named).unwrap_or(u64::MAX) > capture.max_bytes {
+            return Err("the column names and types are too large to keep".to_owned());
+        }
         kept.columns = batch
             .columns
             .iter()
@@ -151,6 +160,13 @@ mod tests {
         keep(&mut wide, &strings(2, 600 * 1024)?, None, capture)?;
         assert_eq!((wide.rows.len(), wide.truncated), (1, true));
         assert!(wide.bytes <= capture.max_bytes);
+
+        // A column name over the limit keeps nothing.
+        let narrow = Capture {
+            max_rows: 100,
+            max_bytes: 3,
+        };
+        assert!(keep(&mut Captured::default(), &strings(1, 1)?, None, narrow).is_err());
         Ok(())
     }
 }

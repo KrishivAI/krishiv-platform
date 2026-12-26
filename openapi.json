@@ -16443,7 +16443,7 @@
             "type": "integer"
           },
           "row_count": {
-            "description": "How many rows were kept.",
+            "description": "How many rows the result has, those left out included.",
             "format": "int64",
             "minimum": 0,
             "type": "integer"
@@ -45322,7 +45322,7 @@
             }
           },
           {
-            "description": "`false` leaves out the columns and rows. They are given to the run's run-as principal only.",
+            "description": "`false` leaves out the columns and rows. They are given only to the principal the attempt ran as.",
             "in": "query",
             "name": "rows",
             "required": false,
@@ -45371,7 +45371,7 @@
             }
           }
         },
-        "summary": "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read by the run's run-as principal only; anyone else who may read the run passes `rows=false`.",
+        "summary": "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

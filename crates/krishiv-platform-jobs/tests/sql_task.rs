@@ -238,7 +238,16 @@ async fn kept(
         attempt: claim.attempt.clone(),
     };
     let stored = logs.read_output(&key).await.map_err(|e| e.0)?;
-    let stored = stored.map(|b| serde_json::from_slice(&b)).transpose()?;
+    let mut stored: Option<Value> = stored.map(|b| serde_json::from_slice(&b)).transpose()?;
+    // The object names the principal the attempt ran as.
+    if let Some(object) = stored.as_mut().and_then(Value::as_object_mut) {
+        let run_as = texts(&db, w, "SELECT run_as_principal::text FROM runs").await?;
+        let named = object.remove("run_as");
+        assert_eq!(
+            named.as_ref().and_then(Value::as_str),
+            run_as.first().map(String::as_str)
+        );
+    }
     let captured = engine.lock().captured.clone();
     Ok((stored, captured, texts(&db, w, ATTEMPTS).await?))
 }

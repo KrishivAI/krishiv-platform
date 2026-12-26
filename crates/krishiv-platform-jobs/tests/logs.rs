@@ -654,7 +654,8 @@ async fn an_output_says_why_it_is_not_there() -> TestResult {
             (&json!("unavailable"), &json!(reason))
         );
     }
-    let stored = json!({"state": "unavailable", "reason": "why not"});
+    let stored =
+        json!({"run_as": f.owner.principal_id, "state": "unavailable", "reason": "why not"});
     f.logs
         .write_output(&f.key(0, 1), serde_json::to_vec(&stored)?)
         .await
@@ -673,6 +674,7 @@ async fn only_the_run_as_principal_reads_the_rows_and_each_read_is_recorded() ->
     let f = fixture_of(capturing()).await?;
     f.set("succeeded").await?;
     let stored = json!({
+        "run_as": f.owner.principal_id,
         "state": "captured",
         "columns": [{"name": "n", "type": "bigint"}],
         "rows": [["1"]],
@@ -726,5 +728,42 @@ async fn only_the_run_as_principal_reads_the_rows_and_each_read_is_recorded() ->
         texts(&f.db, f.w, READS).await?,
         ["allowed run t 0.1", "denied run"]
     );
+    Ok(())
+}
+
+/// A repair gives the run a new run-as principal; an earlier attempt's rows stay with the one it ran as.
+#[tokio::test]
+async fn rows_are_read_by_who_the_attempt_ran_as_not_who_the_run_is_now() -> TestResult {
+    let f = fixture_of(capturing()).await?;
+    f.set("succeeded").await?;
+    let before = Caller {
+        org_id: f.w.org,
+        principal_id: Uuid::new_v4(),
+    };
+    let stored = json!({
+        "run_as": before.principal_id,
+        "state": "captured",
+        "columns": [{"name": "n", "type": "bigint"}],
+        "rows": [["1"]],
+        "row_count": 1,
+        "bytes": 5,
+        "truncated": false,
+    });
+    f.logs
+        .write_output(&f.key(0, 1), serde_json::to_vec(&stored)?)
+        .await
+        .map_err(|e| e.0)?;
+    let (status, body) = f.output(&f.app()?, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let logs: Arc<dyn LogStore> = f.logs.clone();
+    let (then, _) = f.routes_holding(
+        &before,
+        Some(logs),
+        FollowLimits::default(),
+        Arc::new(HoldsAll),
+    )?;
+    let (status, body) = f.output(&then, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rows"], stored["rows"]);
     Ok(())
 }

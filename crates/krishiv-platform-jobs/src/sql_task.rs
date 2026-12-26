@@ -379,7 +379,7 @@ impl Attempt<'_> {
                 ..line
             });
             if let Some(output) = output {
-                self.keep(&output).await?;
+                self.keep(output, started.run_as).await?;
             }
             if last {
                 return Err(Stop::End(End::Succeeded, Some(statement)));
@@ -398,7 +398,7 @@ impl Attempt<'_> {
 
     /// Stores the attempt's output, before the commit that ends it. What cannot be stored is not tried again: the
     /// attempt ends by its statement, and the output is then not there.
-    async fn keep(&mut self, output: &Output) -> Result<(), Stop> {
+    async fn keep(&mut self, output: Output, run_as: Uuid) -> Result<(), Stop> {
         let Some(logs) = self.task.logs else {
             return Ok(());
         };
@@ -407,7 +407,7 @@ impl Attempt<'_> {
             attempt: self.claim.attempt.clone(),
         };
         let limit = self.task.timing.close;
-        let body = output.stored();
+        let body = output.stored(run_as);
         // The store logs what failed.
         let _ = self
             .held

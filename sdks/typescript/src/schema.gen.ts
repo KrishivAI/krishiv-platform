@@ -3856,7 +3856,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read by the run's run-as principal only; anyone else who may read the run passes `rows=false`. */
+        /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`. */
         get: operations["get_task_output"];
         put?: never;
         post?: never;
@@ -11331,7 +11331,7 @@ export interface components {
             repair_pass: number;
             /**
              * Format: int64
-             * @description How many rows were kept.
+             * @description How many rows the result has, those left out included.
              */
             row_count: number;
             /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
@@ -25706,7 +25706,7 @@ export interface operations {
                 pass?: string;
                 /** @description The attempt in the pass; the newest that fits without it. */
                 attempt?: string;
-                /** @description `false` leaves out the columns and rows. They are given to the run's run-as principal only. */
+                /** @description `false` leaves out the columns and rows. They are given only to the principal the attempt ran as. */
                 rows?: string;
             };
             header?: never;
