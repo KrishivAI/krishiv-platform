@@ -9,6 +9,7 @@
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -26,6 +27,8 @@
   let { direction }: { direction: "with_me" | "by_me" } = $props();
   const ws = $derived(page.params.ws ?? "");
   const mine = $derived(direction === "by_me");
+  /** The day a share was made: with the time as well, a phone row takes a third line. */
+  const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const title = $derived(mine ? m.byMe() : m.withMe());
   const kind = $derived(SHARED_KINDS.find((k) => k === page.url.searchParams.get("kind")) ?? "");
 
@@ -121,7 +124,7 @@
                     {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
                   </span>
                 </td>
-                <td data-label={m.listAt()}><time datetime={s.at}>{endText(s.at)}</time></td>
+                <td data-label={m.listAt()}><time datetime={s.at}>{day.format(new Date(s.at))}</time></td>
               </tr>
             {/each}
           </tbody>
