@@ -8,7 +8,6 @@ register("jobs-edit", { "en-XA": () => import("./jobs-edit.en-XA.json") });
 
 export const colName = (): string => msg("jobs-edit", "colName", "Name");
 export const crumb = (): string => msg("jobs-edit", "crumb", "Jobs");
-export const editJob = (): string => msg("jobs-edit", "editJob", "Edit");
 export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python");
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");
 export const notFoundBody = (): string => msg("jobs-edit", "notFoundBody", "It was deleted, or you cannot read it.");
@@ -72,6 +71,14 @@ export const formParameterValue = (values: { n: string | number }): string => ms
 export const formRemoveParameter = (values: { n: string | number }): string => msg("jobs-edit", "formRemoveParameter", "Remove parameter {n}", values);
 export const formAddParameter = (): string => msg("jobs-edit", "formAddParameter", "Add a parameter");
 export const formRunAs = (): string => msg("jobs-edit", "formRunAs", "Runs execute as you, the job's creator.");
+export const editRunAs = (values: { who: string | number }): string => msg("jobs-edit", "editRunAs", "Runs execute as {who}.", values);
+export const summary = (): string => msg("jobs-edit", "summary", "Summary");
+export const summaryTasks = (): string => msg("jobs-edit", "summaryTasks", "Tasks");
+export const summaryManual = (): string => msg("jobs-edit", "summaryManual", "By hand only");
+export const summaryUnnamed = (): string => msg("jobs-edit", "summaryUnnamed", "No name yet");
+export const summarySchedule = (values: { when: string | number; zone: string | number }): string => msg("jobs-edit", "summarySchedule", "{when} ({zone})", values);
+export const summaryDay = (values: { day: string | number }): string => msg("jobs-edit", "summaryDay", "day {day}", values);
+export const summaryMinute = (values: { minute: string | number }): string => msg("jobs-edit", "summaryMinute", "minute {minute}", values);
 export const formSaving = (): string => msg("jobs-edit", "formSaving", "Saving…");
 export const formSave = (): string => msg("jobs-edit", "formSave", "Save a new version");
 export const formCreate = (): string => msg("jobs-edit", "formCreate", "Create job");
@@ -108,5 +115,6 @@ export const formDayShort = (): string => msg("jobs-edit", "formDayShort", "Shor
 export const computeAuto = (): string => msg("jobs-edit", "computeAuto", "Automatic");
 export const computeShared = (): string => msg("jobs-edit", "computeShared", "Computes of this workspace");
 export const computeSizes = (): string => msg("jobs-edit", "computeSizes", "Made for each run");
+export const computePerRun = (values: { size: string | number }): string => msg("jobs-edit", "computePerRun", "{size}, made for each run", values);
 export const computeUnread = (): string => msg("jobs-edit", "computeUnread", "Some computes could not be read.");
 export const previewNext = (values: { time: string | number }): string => msg("jobs-edit", "previewNext", "Next run: {time}", values);

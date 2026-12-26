@@ -348,7 +348,7 @@ const PAGES: {
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
@@ -368,13 +368,13 @@ const PAGES: {
     controls: 26,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 27 },
-  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 28 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
     longReady: /daily_device_stats/,
-    controls: 44,
+    controls: 45,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 22, overrides: salesPage() },
@@ -404,7 +404,7 @@ const PAGES: {
     controls: 28,
     overrides: alertPages(),
   },
-  { path: "/w/acme/projects", ready: "Projects", controls: 18 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 19 },
   {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
@@ -415,7 +415,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: 19,
+    controls: 20,
   },
   ...(DRIFT_SERVED
     ? [
@@ -486,6 +486,20 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const doc = document.documentElement;
     if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
+    // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
+    // background): the text it covers is a scroll away, so it is no overlap. Two texts in the same bar still are.
+    const bottomBar = (el: HTMLElement): HTMLElement | null => {
+      for (let e: HTMLElement | null = el; e; e = e.parentElement) {
+        const s = getComputedStyle(e);
+        if (
+          s.position === "sticky" &&
+          s.bottom === "0px" &&
+          !/^rgba\(.*, 0(\.\d+)?\)$|^transparent$/.test(s.backgroundColor)
+        )
+          return e;
+      }
+      return null;
+    };
     for (const el of document.querySelectorAll<HTMLElement>("body *")) {
       if (el.id === "svelte-announcer" || el.closest("#svelte-announcer")) continue;
       const r = el.getBoundingClientRect();
@@ -526,7 +540,7 @@ async function layoutProblems(page: Page): Promise<string[]> {
           b.r.left < a.r.right - 0.5 &&
           a.r.top < b.r.bottom - 0.5 &&
           b.r.top < a.r.bottom - 0.5;
-        if (overlap)
+        if (overlap && bottomBar(a.el) === bottomBar(b.el))
           out.push(
             `overlap: ${a.el.tagName} "${a.el.textContent?.slice(0, 30)}" / ${b.el.tagName} "${b.el.textContent?.slice(0, 30)}"`,
           );
@@ -571,6 +585,28 @@ async function screenProblems(page: Page): Promise<string[]> {
   });
 }
 
+type Violation = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"][number];
+
+/** Axe's findings as text. axe measures the part of a control that shows, so one half under a form's sticky bar of
+ *  buttons is too small where the page happens to be scrolled: each is measured again in the middle of the screen,
+ *  where nothing covers it, and stays a finding when it is too small there too. */
+async function violations(page: Page, found: Violation[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const v of found) {
+    for (const n of v.nodes) {
+      const target = n.target.join(" ");
+      if (v.id === "target-size") {
+        await page.locator(target).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const again = await new AxeBuilder({ page }).include(target).withRules(["target-size"]).analyze();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        if (again.violations.length === 0) continue;
+      }
+      out.push(`${v.id}: ${target}`);
+    }
+  }
+  return out;
+}
+
 for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
   for (const theme of THEMES) {
     // Loaded once as a phone and once as a desktop (some pages choose what is open when they load), then resized.
@@ -605,9 +641,7 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
           const axe = await new AxeBuilder({ page })
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
             .analyze();
-          expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual(
-            [],
-          );
+          expect(await violations(page, axe.violations)).toEqual([]);
           if (width === 390) {
             const small = await page.evaluate((min) => {
               const out: string[] = [];
