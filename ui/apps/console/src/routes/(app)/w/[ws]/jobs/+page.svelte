@@ -119,7 +119,7 @@
             <th>{m.colLast()}</th>
             <th>{m.colNext()}</th>
             <th>{m.colRecent()}</th>
-            <th class="c-opt">{m.colOwner()}</th>
+            <th class="c-opt wide">{m.colOwner()}</th>
           </tr>
         </thead>
         <tbody>

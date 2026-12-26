@@ -4,3 +4,4 @@
 - Changed: the new job and edit job pages show a summary beside the form on wide screens, and keep their buttons in view
   while the form scrolls. The notebook page shows its saved state beside the title and uses the full page width.
 - Changed: comparing two runs lists the tasks that differ first.
+- Changed: on a job's page, Backfill is in the "…" menu, and the triggers, versions and code share one Settings tab.
