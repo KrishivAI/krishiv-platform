@@ -57,6 +57,7 @@
   "levelManage": "Can manage",
   "levelUseBody": "Use it for their own work.",
   "levelUseParentBody": "Open it and see in it what is shared with them.",
+  "levelViewParentBody": "Open it and read everything in it, also what is added later.",
   "levelViewBody": "Open and read, including the last results.",
   "levelRunBody": "Run it on a compute they may use, as themselves.",
   "levelEditBody": "Change and save.",

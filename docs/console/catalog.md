@@ -13,6 +13,12 @@ use. Something you have no access to is not shown, and opening its address says 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
 for example `main.sales.orders`.
 
+> **Draft.** A compute learns which catalogs there are when it starts. To use a new catalog in SQL on a compute that was
+> already running, [stop and start the compute](computes-and-cost.md#start-stop-and-delete). SQL can only use a catalog
+> whose name has the letters a to z (upper or lower case), digits and `_`, and does not start with a digit. The names
+> `spark_catalog`, `system`, `delegation` and `vended` do not work either. A catalog with another name, such as one with
+> a hyphen, is listed here, but no statement finds it.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/table-dark.png">
   <img src="../assets/console/catalog/table-light.png" alt="The page of the table samples.tpch.customer on its Columns tab, with the name and type of eight columns. The other tabs are Sample, Details, History, Branches and Grants.">
@@ -123,15 +129,19 @@ it gives nothing.
 
 Workspace admins also have the **Access** page:
 
-- **Members**: who is in the workspace and their role. You can add and remove members here.
-- **Grants**: who holds which verb on an object, and whether it comes from the object itself, from something above it
-  or from a role.
-- **Check access**: why someone can or cannot do something. The answer names the grant that allows it, or what is missing.
-  Asking about someone else is recorded in the audit log.
+- **People**: who is in the workspace, people and agents, and their role. You can find somebody by name or address, add
+  people, and remove them.
+- **Groups**: the groups of your organization that have access here, and their role.
+- **Who can reach what**: choose an object to see who holds which verb on it, and whether it comes from the object
+  itself, from something above it or from a role. You can also check one person, one action and one object: the answer
+  names the grant that allows it, or what is missing. Asking about someone else is recorded in the audit log.
+
+Choose a name to open that person's page: what they can reach and why, what they did in this workspace, and the groups
+they get access from.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/access-dark.png">
-  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its Members tab. Each person has a role to choose: Viewer, Operator, Admin, or member without a role. Two agents are listed as Viewer.">
+  <img src="../assets/console/catalog/access-light.png" alt="The Access page on its People tab. Each row has a role to choose: Viewer, Operator, Admin, or member without a role. One service principal is listed, and an organization admin whose role is not changed here.">
 </picture>
 
 ## Late and unusual loads

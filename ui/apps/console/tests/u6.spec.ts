@@ -120,9 +120,14 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 34 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
-  { path: "/w/acme/access", ready: "Access", controls: 33 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 29 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 22 },
+  { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 34 : 33 },
+  {
+    path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
+    ready: "Access",
+    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
+  },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
+  { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
   { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
@@ -220,9 +225,9 @@ const PAGES: {
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
-          path: "/w/acme/files/access-requests",
-          ready: "Shared",
-          controls: 27,
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
+          controls: 24,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]
@@ -304,13 +309,13 @@ const PAGES: {
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
-    part: ".o-panel form h2",
+    controls: 36,
+    part: ".a-ends button",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -354,7 +359,7 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 23,
+    controls: 24,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
@@ -363,13 +368,13 @@ const PAGES: {
     controls: 26,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 30 },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 27 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
     longReady: /daily_device_stats/,
-    controls: 48,
+    controls: 44,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 22, overrides: salesPage() },
@@ -697,12 +702,13 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
-      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      // A date or time field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
       for (let part = 0; part < 8 && i > 0; part++) {
         const inside = await page.evaluate(
           (at) => {
             const el = document.activeElement;
-            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+            const parts = el instanceof HTMLInputElement && ["date", "datetime-local", "time"].includes(el.type);
+            return parts && (el as HTMLElement).dataset.kbIndex === at;
           },
           String(i - 1),
         );
