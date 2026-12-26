@@ -5,7 +5,8 @@
 //! called over the Unix socket and never over TCP. platformd is not a TCP caller of its own listener (its
 //! `platform-mcp` calls arrive over the socket) and has no roles to bootstrap.
 
-use krishiv_platform_api::internal::{CallerKind, Program};
+use krishiv_platform_api::internal::{CallerKind, InternalCaller, Program, every_caller};
+use uuid::Uuid;
 
 #[test]
 fn every_program_role_a_route_admits_can_be_bootstrapped() -> Result<(), String> {
@@ -38,6 +39,26 @@ fn every_program_role_a_route_admits_can_be_bootstrapped() -> Result<(), String>
         }
     }
     assert!(seen > 0, "no route admits a program other than platformd");
+    Ok(())
+}
+
+/// The relay is the part of the data plane that browsers talk to: its role reads the ticket keys and nothing else.
+#[test]
+fn the_relay_role_reaches_the_ticket_keys_only() -> Result<(), String> {
+    let table = platformd::route_table().map_err(|p| format!("{p:?}"))?;
+    let relay = every_caller(Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil())
+        .into_iter()
+        .find(|c| {
+            matches!(c, InternalCaller::Program(p) if p.program == Program::Dataplane && p.role == "relay")
+        })
+        .ok_or("no relay caller")?;
+    let admitted: Vec<&str> = table
+        .entries()
+        .iter()
+        .filter(|e| e.callers.iter().any(|kind| kind.admits(&relay)))
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(admitted, ["/internal/v1/notebook-ticket-keys"]);
     Ok(())
 }
 
