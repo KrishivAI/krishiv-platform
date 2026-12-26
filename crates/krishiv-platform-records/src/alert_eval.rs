@@ -3,10 +3,11 @@
 //! The evaluator of the alert rules (OP-1 piece 5): one housekeeping task every 60 s. The loop's cross-organization
 //! transaction only finds the workspaces with rules; each is read and written in its own workspace transaction. A
 //! pass holds a `FOR SHARE` lock on the rules it looks at, so a delete or a disable waits for it or makes it skip the
-//! rule. It never runs a query on a compute.
+//! rule. It never runs a query on a compute. A step takes a few workspaces, so that a pass over many of them renews
+//! the housekeeping lease between steps and ends.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
@@ -21,6 +22,8 @@ const NAME: &str = "records.alert_rules";
 const PERIOD: SignedDuration = SignedDuration::from_secs(60);
 /// How far back a single record still opens an event.
 const LOOK_BACK_US: i64 = 3_600_000_000;
+/// The workspaces one step evaluates.
+const BATCH: u32 = 8;
 /// How long a closed event is kept.
 const KEEP_US: i64 = 30 * 86_400_000_000;
 
@@ -39,6 +42,9 @@ pub struct AlertFailure<'a> {
 pub struct AlertChecks {
     store: Store,
     on_failure: Arc<dyn Fn(&AlertFailure<'_>) + Send + Sync>,
+    batch: u32,
+    /// The last workspace of the running pass.
+    after: Mutex<Option<(Uuid, Uuid)>>,
 }
 
 impl fmt::Debug for AlertChecks {
@@ -51,7 +57,27 @@ impl AlertChecks {
     /// The task over `store`; a workspace that fails is given to `on_failure` and the others are still evaluated.
     #[must_use]
     pub fn new(store: Store, on_failure: Arc<dyn Fn(&AlertFailure<'_>) + Send + Sync>) -> Self {
-        Self { store, on_failure }
+        Self {
+            store,
+            on_failure,
+            batch: BATCH,
+            after: Mutex::new(None),
+        }
+    }
+
+    /// The same task taking `batch` workspaces a step (at least one).
+    #[must_use]
+    pub fn batch(mut self, batch: u32) -> Self {
+        self.batch = batch.max(1);
+        self
+    }
+
+    fn after(&self) -> Option<(Uuid, Uuid)> {
+        *self.after.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_after(&self, after: Option<(Uuid, Uuid)>) {
+        *self.after.lock().unwrap_or_else(PoisonError::into_inner) = after;
     }
 }
 
@@ -64,17 +90,29 @@ impl Work for AlertChecks {
         PERIOD
     }
 
+    fn begin(&self) {
+        self.set_after(None);
+    }
+
     fn run<'a>(
         &'a self,
         tx: &'a mut CrossOrgTx,
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
+            let (org, ws) = self.after().unzip();
             let workspaces: Vec<(Uuid, Uuid)> = sqlx::query_as(
-                "SELECT DISTINCT org_id, workspace_id FROM alert_rules ORDER BY org_id, workspace_id",
+                "SELECT DISTINCT org_id, workspace_id FROM alert_rules \
+                 WHERE $1::uuid IS NULL OR (org_id, workspace_id) > ($1, $2) \
+                 ORDER BY org_id, workspace_id LIMIT $3",
             )
+            .bind(org)
+            .bind(ws)
+            .bind(i64::from(self.batch))
             .fetch_all(&mut **tx)
             .await?;
+            let full = workspaces.len() == self.batch as usize;
+            self.set_after(workspaces.last().copied());
             for (org_id, workspace_id) in workspaces {
                 if let Err(error) = evaluate(&self.store, org_id, workspace_id, now).await {
                     (self.on_failure)(&AlertFailure {
@@ -84,7 +122,7 @@ impl Work for AlertChecks {
                     });
                 }
             }
-            Ok(Step::Done)
+            Ok(if full { Step::More } else { Step::Done })
         })
     }
 }

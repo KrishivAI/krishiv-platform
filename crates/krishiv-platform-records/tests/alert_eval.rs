@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::IfMatch;
 use krishiv_platform_records::alert_eval::{AlertChecks, evaluate};
 use krishiv_platform_records::alerts::{self, RuleChange, RuleInput};
-use krishiv_platform_store::queue::housekeeping::Work;
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -154,10 +154,10 @@ async fn a_long_query_fires_once_and_clears_when_it_ends() -> TestResult {
 
     f.sql("DELETE FROM query_live WHERE org_id = $1 AND workspace_id = $2")
         .await?;
-    f.ended("q1", 60, 0, "succeeded").await?;
+    f.ended("q1", 60, 0, "finished").await?;
     f.pass(0).await?;
     // The same query read again with another end.
-    f.ended("q1", 90, 1, "succeeded").await?;
+    f.ended("q1", 90, 1, "finished").await?;
     f.pass(0).await?;
     let events = f.events().await?;
     assert_eq!(events.len(), 1, "{events:?}");
@@ -169,8 +169,8 @@ async fn a_long_query_fires_once_and_clears_when_it_ends() -> TestResult {
 async fn a_query_between_two_passes_opens_and_closes_at_once() -> TestResult {
     let mut f = Fixture::new().await?;
     f.rule("query_long", json!({ "seconds": 10 }), 0).await?;
-    f.ended("q1", 30, 5, "succeeded").await?;
-    f.ended("quick", 2, 5, "succeeded").await?;
+    f.ended("q1", 30, 5, "finished").await?;
+    f.ended("quick", 2, 5, "finished").await?;
 
     f.pass(0).await?;
     f.pass(0).await?;
@@ -212,7 +212,7 @@ async fn a_long_wait_in_the_queue_fires_and_clears() -> TestResult {
     let mut f = Fixture::new().await?;
     let params = json!({ "seconds": 5, "minutes": 60 });
     f.rule("queue_wait", params, 0).await?;
-    f.ended("q1", 1, 5, "succeeded").await?;
+    f.ended("q1", 1, 5, "finished").await?;
     f.sql(
         "UPDATE query_history SET queued_ns = 9000000000 WHERE org_id = $1 AND workspace_id = $2",
     )
@@ -325,5 +325,50 @@ async fn the_task_finds_the_workspaces_with_rules() -> TestResult {
     tx.commit().await?;
     assert_eq!(failures.load(Ordering::SeqCst), 0);
     assert_eq!(f.events().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pass_takes_the_workspaces_a_batch_at_a_time() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let first = f.key;
+    let second = (first.0, Uuid::now_v7());
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'ev2')")
+        .execute(&mut f.admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1,$2,'x','x','ev2','local')",
+    )
+    .bind(second.0)
+    .bind(second.1)
+    .execute(&mut f.admin)
+    .await?;
+    for key in [first, second] {
+        f.key = key;
+        f.rule("query_long", json!({ "seconds": 10 }), 0).await?;
+        f.running("q1", 60).await?;
+    }
+
+    let task = AlertChecks::new(f.db.store.clone(), Arc::new(|_| {})).batch(1);
+    task.begin();
+    let mut steps = Vec::new();
+    for _ in 0..3 {
+        let mut tx = f.db.store.cross_organization().await?;
+        steps.push(task.run(&mut tx, Timestamp::now()).await?);
+        tx.commit().await?;
+    }
+    assert!(
+        matches!(steps[..], [Step::More, Step::More, Step::Done]),
+        "{steps:?}"
+    );
+    let fired: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT workspace_id, count(*) FROM alert_events GROUP BY workspace_id ORDER BY workspace_id",
+    )
+    .fetch_all(&mut f.admin)
+    .await?;
+    let mut expected = vec![(first.1, 1), (second.1, 1)];
+    expected.sort();
+    assert_eq!(fired, expected);
     Ok(())
 }
