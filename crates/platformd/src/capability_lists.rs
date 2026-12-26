@@ -74,6 +74,12 @@ pub(crate) const CREATES: &[Create] = &[
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
     ),
+    // The sample install's route and not `POST .../catalogs`: both need `CREATE CATALOG` on the workspace, but the
+    // latter asks for it in its handler, so its gate admits a caller who may not.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
+    ),
 ];
 
 #[cfg(test)]

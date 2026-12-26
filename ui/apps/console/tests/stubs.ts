@@ -60,7 +60,6 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
     [
       { key: "compute.default", value: "cmp-2", version: 2 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
-      { key: "results.download_max_rows", value: 500_000, version: 4 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
   );
 
@@ -1837,6 +1836,12 @@ export const HOME: components["schemas"]["HomeBody"] = {
 export const CAPABILITIES_CREATE_COMPUTE = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
+
+/** The capabilities of a caller who may create a job: the Jobs page shows "New job". */
+export const CAPABILITIES_CREATE_JOB = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, job: ["CREATE"] },
 };
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;

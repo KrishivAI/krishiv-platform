@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH gone AS (DELETE FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND at <= now() - make_interval(secs => $4)) SELECT count(*) AS \"all!\", count(*) FILTER (WHERE source_addr = $6::text::inet AND at > now() - make_interval(secs => $5)) AS \"source!\", count(*) FILTER (WHERE started AND at > now() - make_interval(secs => $7)) AS \"recent!\" FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND at > now() - make_interval(secs => $4)",
+  "query": "WITH gone AS (DELETE FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND at <= now() - make_interval(secs => $4)) SELECT count(*) AS \"all!\", count(*) FILTER (WHERE source_addr <<= $6::text::inet AND at > now() - make_interval(secs => $5)) AS \"source!\", count(*) FILTER (WHERE started AND at > now() - make_interval(secs => $7)) AS \"recent!\" FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND at > now() - make_interval(secs => $4)",
   "describe": {
     "columns": [
       {
@@ -39,5 +39,5 @@
       null
     ]
   },
-  "hash": "a707a9cf4a4261f33aa92c0787aea47eadf1f44d8509f3c0e4059cfbe9c263e6"
+  "hash": "321b80c73b4d25ac1e2a5a93a7befeef0f0a63aa9b483e4a196262fb02f7a312"
 }

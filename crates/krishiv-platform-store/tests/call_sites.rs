@@ -301,6 +301,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/event_collectors.rs",
         ".cross_organization()",
     ),
+    // The router's refusals and byte counts (router.md sections 6.2 and 7) name workspaces only: their organizations
+    // are read with no holder set, two ids a row, and each record is written in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-computes/src/router_records.rs",
+        ".cross_organization()",
+    ),
     // A module of tests only: it fills a test database's rows, in the workspace's own transaction, from literals and
     // ids that the test draws.
     (

@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, session_id, operation_id, idempotency_key, request_hash, created_at, updated_at, expires_at, query_tag) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14) ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4da98265d4d4d1c3a27782f29e75a5da36f596a41e4cbfb200a570907cc1913b"
+}

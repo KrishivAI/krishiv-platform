@@ -331,6 +331,21 @@ pageTest("without the right to create a connection, own data says who can", asyn
   await expect(page.getByRole("link", { name: "Connect your own data" })).toBeHidden();
 });
 
+pageTest(
+  "without the right to create a catalog, the sample's button gives way to who can load it",
+  async ({ page }) => {
+    await stubApi(page, {
+      [READ]: { json: onboarding(2) },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: [] } },
+      },
+    });
+    await page.goto("/w/acme/onboarding");
+    await expect(page.getByText("Loading the sample data needs the right to create a catalog.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
+  },
+);
+
 pageTest("in a release without connections, own data shows neither the link nor who can", async ({ page }) => {
   await stubApi(page, { [READ]: { json: onboarding(2) } });
   await page.goto("/w/acme/onboarding");

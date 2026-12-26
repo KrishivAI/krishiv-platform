@@ -49,7 +49,7 @@ macro_rules! tables {
 /// The tables that locate no file, each before the tables it refers to. A pipeline takes its versions and its claim
 /// on its folder with it, so it goes before them. A managed folder lies under the workspace's own prefix, where a
 /// folder purge finds it without these rows; a folder the project file named elsewhere is the customer's and stays.
-const ROWS: [(&str, &str); 82] = tables![
+const ROWS: [(&str, &str); 85] = tables![
     "notebook_presence",
     "notebook_kernels" whole,
     "notebook_sessions" whole,
@@ -116,6 +116,9 @@ const ROWS: [(&str, &str); 82] = tables![
     "lineage_events" whole,
     "router_changes",
     "router_rows",
+    "router_count_receipts",
+    "network_allowlist_entries",
+    "network_allowlists",
     "mcp_token_ids",
     "oauth_consents" whole,
     "member_preferences",
@@ -161,13 +164,14 @@ const TREE: [(&str, &str); 22] = tables![
 ];
 
 /// The workspace tables the purge leaves: records kept for their retention period, and the cursors of those.
-pub const KEPT: [&str; 9] = [
+pub const KEPT: [&str; 10] = [
     "audit_records",
     "audit_denial_counts",
     "usage_day_sums",
     "usage_hour_state",
     "usage_hours",
     "usage_late_records",
+    "router_bytes",
     "cost_tag_values",
     "retention_settings",
     "system_exports",

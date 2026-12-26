@@ -34,7 +34,7 @@ use arrow_array::types::{
 };
 use arrow_array::{Array, ArrowPrimitiveType, PrimitiveArray, RecordBatch};
 use arrow_ipc::reader::StreamReader;
-use arrow_schema::{DataType, Field, IntervalUnit, TimeUnit};
+use arrow_schema::{DataType, Field, IntervalUnit, SchemaRef, TimeUnit};
 use base64::Engine as _;
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::{Offset, TimeZone};
@@ -270,6 +270,8 @@ pub(super) struct Batch {
     /// The columns, from the batch's schema and the result's types.
     pub columns: Vec<Column>,
     batches: Vec<RecordBatch>,
+    /// The stream's schema, which a stream without a batch has too.
+    schema: Option<SchemaRef>,
     /// Each column's zone ([`zone_of`]), the same for every batch of the stream.
     zones: Vec<Option<Zone>>,
     /// Each column's Spark type beyond its Arrow type.
@@ -280,6 +282,24 @@ impl Batch {
     /// The rows of all the stream's batches.
     pub(super) fn len(&self) -> usize {
         self.batches.iter().map(RecordBatch::num_rows).sum()
+    }
+
+    /// The rows `from..to` as batches, sharing the stream's memory; one empty batch when there is none.
+    pub(super) fn slice(&self, from: usize, to: usize) -> Vec<RecordBatch> {
+        let mut start = 0;
+        let mut out = Vec::new();
+        for batch in &self.batches {
+            let end = start + batch.num_rows();
+            let (first, last) = (from.max(start), to.min(end));
+            if first < last {
+                out.push(batch.slice(first - start, last - first));
+            }
+            start = end;
+        }
+        if out.is_empty() {
+            out.extend(self.schema.clone().map(RecordBatch::new_empty));
+        }
+        out
     }
 
     /// Row `k`'s values in column order and the bytes of its JSON text; `None` past the last row.
@@ -333,6 +353,7 @@ pub(super) fn decode(ipc: &[u8], types: Option<&ResultTypes>) -> Result<Batch, R
     Ok(Batch {
         columns,
         batches,
+        schema: Some(schema),
         zones,
         shown,
     })

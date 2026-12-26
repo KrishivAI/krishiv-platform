@@ -6,7 +6,7 @@
 //! refused). The sample is installed into that folder from a TPC-H bundle;
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
-//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with the engine `engine-version.toml`
+//! runs. Ignored by default; nightly's `real-engine` job runs it. By hand, run it with the engine `engine-version.toml`
 //! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
@@ -16,7 +16,7 @@
 //! ```
 //!
 //! The engine's ports are picked by binding and dropping `127.0.0.1:0`; another process can take one in between.
-//! Fine for an ignored local test; let the engine pick its ports before this runs in CI.
+//! Nightly runs these tests one at a time, which keeps that rare; the engine cannot pick its own ports yet.
 
 use std::error::Error;
 use std::io::Write as _;

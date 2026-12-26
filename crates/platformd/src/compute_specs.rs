@@ -42,7 +42,7 @@ use krishiv_platform_computes::local::{self, server_name};
 use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::refusal::RefusalCauses;
 use krishiv_platform_computes::resource_groups::{self, MemberGroups};
-use krishiv_platform_computes::settings::Limits;
+use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
@@ -73,6 +73,10 @@ pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
 /// every query event calls the compute. Without it an engine writes its host's name, and records ingest refuses events
 /// that name another compute.
 pub const COMPUTE_ID_KEY: &str = "krishiv.compute.id";
+
+/// The engine setting that keeps a query's rows for its next run: the default of a member's sessions, which a
+/// session may change.
+pub const RESULT_CACHE_KEY: &str = "krishiv.resultCache.enabled";
 
 /// The engine every member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -360,6 +364,12 @@ impl PlatformSpecs {
     }
 }
 
+/// Whether a member of `profile` starts with the result cache on (`computes.md` section 8.1): dashboards and
+/// editors ask the same query again, a batch job does not.
+fn result_cache(profile: Profile) -> bool {
+    matches!(profile, Profile::Sql)
+}
+
 /// The settings that make a member ask `platformd` ([`ACCESS_CHECK`]) before it opens a session (MCP-E3), all of them
 /// or none: the engine refuses at start a check without the token, and confirmed roles without a check. The check
 /// also needs the compute's name in the question, which every member has ([`COMPUTE_ID_KEY`]).
@@ -641,6 +651,10 @@ impl Specs for PlatformSpecs {
         let id = MemberId(member.id);
         let mut engine_config = self.engine_config(key, id, member.admin_trust)?;
         engine_config.extend(self.catalog_config(key, member).await?);
+        engine_config.push((
+            RESULT_CACHE_KEY.to_owned(),
+            result_cache(compute.profile).to_string(),
+        ));
         engine_config.sort();
         Ok(MemberSpec {
             member_id: id,

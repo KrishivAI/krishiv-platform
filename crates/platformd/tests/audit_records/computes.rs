@@ -13,7 +13,7 @@ pub(crate) const AREA: Area = Area {
     operations: &OPERATIONS,
     without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
-    elsewhere: &[],
+    elsewhere: &[&ELSEWHERE],
 };
 
 #[test]
@@ -26,7 +26,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 16] = [
+const OPERATIONS: [&str; 18] = [
     "cancel_operation",
     "cancel_statement",
     "close_compute_session",
@@ -36,6 +36,8 @@ const OPERATIONS: [&str; 16] = [
     "create_statement_token",
     "delete_compute",
     "delete_compute_policy",
+    "get_statement_result",
+    "put_network_allowlist",
     "resize_compute",
     "restart_compute",
     "run_statement",
@@ -45,22 +47,29 @@ const OPERATIONS: [&str; 16] = [
     "update_compute_policy",
 ];
 
+/// Its record is held by the computes crate's `network_allowlist` tests.
+const ELSEWHERE: [&str; 1] = ["put_network_allowlist"];
+
 /// No allowed call here: they need an operation that can be cancelled, a running compute and a loaded signer. The
 /// tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 5] = [
+const WITHOUT_ALLOWED: [&str; 6] = [
     "cancel_operation",
     "close_compute_session",
     "create_compute_token",
     "create_statement_token",
+    // A download needs a finished statement, so a running compute; the computes crate's tests download one.
+    "get_statement_result",
     "restart_compute",
 ];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 2] = [
+const WITHOUT_FAILED: [&str; 3] = [
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
     // `404` for a compute that is not there and `503` without a signer; else only an error of ours.
     "create_compute_token",
+    // Fails for a result that is gone or too large: the computes crate's tests.
+    "get_statement_result",
 ];
 
 /// Computes, a statement and an operation.

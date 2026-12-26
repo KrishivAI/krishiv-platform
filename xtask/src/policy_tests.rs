@@ -1040,10 +1040,11 @@ fn only_a_push_passes_gates_ready_without_the_heavy_jobs() {
     let queue = rest.split_once("\n          fi\n").unwrap_or_default().0;
     let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
     let base_relative = r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue""#;
-    let expected = format!("{jobs}\n            {base_relative}");
+    let console = r#"[ "$EVENT" = merge_group ] && jobs="$jobs console-on-engine""#;
+    let expected = format!("{jobs}\n            {base_relative}\n            {console}");
     assert!(queue.trim_end().ends_with(&expected), "{queue}");
     // The queue's migration rules run against the queue's base, and the gate waits for them.
-    assert!(gates.contains("pr-policy, migrations-queue,"));
+    assert!(gates.contains("pr-policy, migrations-queue, console-on-engine,"));
     let job = ci
         .split_once("\n  migrations-queue:\n")
         .and_then(|(_, body)| body.split_once("\n  security-review:\n"))

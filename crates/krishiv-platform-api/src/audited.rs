@@ -43,6 +43,8 @@ pub struct Recorder {
     address: Option<IpAddr>,
     user_agent: Option<String>,
     support: Option<String>,
+    session: Option<String>,
+    query: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Recorder {
@@ -338,6 +340,8 @@ impl Recorder {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned),
             support: extensions.get::<SupportId>().map(ToString::to_string),
+            session: None,
+            query: None,
         }
     }
 
@@ -346,6 +350,20 @@ impl Recorder {
     #[must_use]
     pub const fn by(mut self, caller: Caller) -> Self {
         self.caller = Some(caller);
+        self
+    }
+
+    /// The request's support id, for a log line written after the answer began.
+    #[must_use]
+    pub fn support(&self) -> Option<&str> {
+        self.support.as_deref()
+    }
+
+    /// This recorder for a statement: its records name the engine session and the query it ran as.
+    #[must_use]
+    pub fn ran(mut self, session: Option<String>, query: Option<String>) -> Self {
+        self.session = session;
+        self.query = query;
         self
     }
 
@@ -366,6 +384,12 @@ impl Recorder {
         record.client_ip = self.address;
         record.user_agent = self.user_agent.as_deref();
         record.support_id = self.support.as_deref();
+        if self.session.is_some() {
+            record.session_id = self.session.as_deref();
+        }
+        if self.query.is_some() {
+            record.query_id = self.query.as_deref();
+        }
     }
 
     /// Writes the record of `entry`'s action on `changed`, allowed, in `tx`: the change's own transaction, before its
@@ -391,7 +415,7 @@ impl Recorder {
         changed: &Changed<'_>,
     ) -> Result<(), HttpError> {
         let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
-            (entry.audit, self.caller)
+            (entry.makes(), self.caller)
         else {
             return Err(HttpError(
                 ApiError::new(ErrorCode::Internal, INTERNAL_MESSAGE)

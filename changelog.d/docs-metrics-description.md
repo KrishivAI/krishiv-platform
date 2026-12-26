@@ -1,0 +1,1 @@
+- Fixed: the metrics reference page has a description, as the other reference pages have.

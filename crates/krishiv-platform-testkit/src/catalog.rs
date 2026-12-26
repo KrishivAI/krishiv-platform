@@ -861,6 +861,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "owner_principal",
             "updated_at",
             "writes",
+            "query_tag",
         ],
     ),
 ];

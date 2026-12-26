@@ -105,6 +105,9 @@
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
+.sqlx-bar .sqlx-tag {
+  width: 140px;
+}
 .sqlx-bar .cost {
   color: var(--muted);
   font-size: 13px;
@@ -172,6 +175,13 @@
 .sqlx-ok .k-badge,
 .sqlx-progress .k-badge {
   flex: none;
+}
+.sqlx-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
 }
 .sqlx-progress .sqlx-why {
   display: block;

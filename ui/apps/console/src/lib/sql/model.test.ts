@@ -6,6 +6,7 @@ import {
   messageLines,
   nextPageRead,
   resultProblem,
+  rowsLine,
   planLines,
   tabAfterKey,
   canRun,
@@ -27,6 +28,7 @@ import {
   shouldReadMore,
   type Statement,
 } from "./model.ts";
+import { downloadHref, downloadName } from "./downloads.ts";
 
 const base: Statement = { id: "st1", state: "running", compute: "default", submitted_at: "2026-11-29T10:00:00Z" };
 
@@ -154,6 +156,16 @@ describe("result pages", () => {
     expect(shouldReadMore({ ...at, lastVisible: 9_850, fetching: true })).toBe(false);
     expect(shouldReadMore({ ...at, lastVisible: 9_850, failed: true })).toBe(false);
     expect(shouldReadMore({ ...at, loaded: HOLD_ROWS, lastVisible: HOLD_ROWS - 1 })).toBe(false);
+  });
+
+  it("counts the rows only when all are read or the engine counted them", () => {
+    const at = { rowCount: null, held: 10_000, ended: false, time: "2.2 s" };
+    expect(rowsLine(at)).toBe("First 10,000 rows in 2.2 s. There may be more.");
+    expect(rowsLine({ ...at, held: 1 })).toBe("First 1 row in 2.2 s. There may be more.");
+    expect(rowsLine({ ...at, held: 0 })).toBe("Statement done in 2.2 s.");
+    expect(rowsLine({ ...at, held: 0, ended: true })).toBe("0 rows in 2.2 s.");
+    expect(rowsLine({ ...at, held: 12_000, ended: true })).toBe("12,000 rows in 2.2 s.");
+    expect(rowsLine({ ...at, rowCount: 15_000 })).toBe("15,000 rows in 2.2 s.");
   });
 
   it("holds at most HOLD_ROWS rows and says when more were left unread", () => {
@@ -347,5 +359,20 @@ describe("reading a result while it runs", () => {
     expect(nextPageRead({ ...at, problem: "failed" })).toBe("none");
     expect(nextPageRead({ ...at, problem: "gone" })).toBe("none");
     expect(nextPageRead({ ...at, hasNext: false, problem: "wait", lastPageRows: undefined })).toBe("soon");
+  });
+});
+
+describe("download", () => {
+  it("asks the rows path for the whole result in the format, names encoded", () => {
+    expect(downloadHref("acme", "st-1", "csv")).toBe("/api/v1/w/acme/statements/st-1/result?download=csv");
+    expect(downloadHref("a b", "st/2", "parquet")).toBe("/api/v1/w/a%20b/statements/st%2F2/result?download=parquet");
+  });
+
+  it("names the file after the query file, or result for a new query", () => {
+    expect(downloadName("q/late devices.sql", "csv")).toBe("late devices.csv");
+    expect(downloadName("Untitled 2.SQL", "parquet")).toBe("Untitled 2.parquet");
+    expect(downloadName("notes.txt", "csv")).toBe("notes.txt.csv");
+    expect(downloadName(undefined, "csv")).toBe("result.csv");
+    expect(downloadName("q/.sql", "csv")).toBe("result.csv");
   });
 });

@@ -6,7 +6,8 @@
 //!
 //! **The keys** are a closed list ([`KEYS`]); any other is `404`. A value is stored as JSON text in
 //! `workspace_settings` (the workspace's own transaction); a `PUT` of another shape is `400` with the field
-//! `value`. They are:
+//! `value`. A key is on the list only when something reads it, so a setting that is stored is one that holds
+//! (`package_hosts` alone is stored ahead of its reader):
 //!
 //! | Key | Value | Default |
 //! |---|---|---|
@@ -19,7 +20,6 @@
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
-//! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
 //! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
 //!
 //! `compute.default` is checked for an id's form only; that the compute exists is the reader's to check (a
@@ -56,7 +56,10 @@ use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
-use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
+use krishiv_platform_store::settings::{
+    DEFAULT_DOWNLOAD_MAX_ROWS, DEFAULT_PERSONAL_QUOTA_BYTES, DOWNLOAD_MAX_ROWS_KEY,
+    PERSONAL_QUOTA_KEY,
+};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
 use serde_json::{Value, json};
@@ -75,8 +78,6 @@ pub enum Shape {
     ComputeOrNull,
     /// A byte count `>= 0`, or `null`.
     BytesOrNull,
-    /// A byte count `>= 0`.
-    Bytes,
     /// A count `>= 1`.
     Count,
     /// Host names a sandbox may reach.
@@ -103,9 +104,6 @@ pub enum Initial {
     /// The idle limit of a session, in seconds.
     SessionIdle(i64),
 }
-
-/// 10^9 bytes: the spec's GB.
-const GB: i64 = 1_000_000_000;
 
 /// The settings a workspace has: key, shape and default (module doc).
 pub const KEYS: &[(&str, Shape, Initial)] = &[
@@ -134,14 +132,9 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Initial::Int(DEFAULT_PERSONAL_QUOTA_BYTES),
     ),
     (
-        "results.download_max_rows",
+        DOWNLOAD_MAX_ROWS_KEY,
         Shape::Count,
-        Initial::Int(1_000_000),
-    ),
-    (
-        "statement.read_threshold_bytes",
-        Shape::Bytes,
-        Initial::Int(10 * GB),
+        Initial::Int(DEFAULT_DOWNLOAD_MAX_ROWS),
     ),
     ("package_hosts", Shape::Hosts, Initial::EmptyList),
 ];
@@ -192,7 +185,6 @@ fn check_value(shape: Shape, value: &Value) -> Result<(), HttpError> {
             value.is_null() || count_from(0),
             "a whole number of bytes, 0 or more, or null",
         ),
-        Shape::Bytes => (count_from(0), "a whole number of bytes, 0 or more"),
         Shape::Count => (count_from(1), "a whole number, 1 or more"),
         Shape::KernelHosts => (
             hosts_of(value).is_some(),
@@ -494,10 +486,14 @@ mod tests {
         assert_eq!(default_of("kernel_internet"), Some(Value::Bool(true)));
         assert_eq!(default_of("compute.default"), Some(Value::Null));
         assert_eq!(
-            default_of("statement.read_threshold_bytes"),
-            Some(json!(10_000_000_000_i64))
+            default_of(PERSONAL_QUOTA_KEY),
+            Some(json!(100_000_000_000_i64))
         );
-        assert_eq!(default_of("RUN_CODE"), None);
+        assert_eq!(
+            default_of(DOWNLOAD_MAX_ROWS_KEY),
+            Some(json!(DEFAULT_DOWNLOAD_MAX_ROWS))
+        );
+        assert_eq!(default_of("COMPUTE.DEFAULT"), None);
         for (key, shape, _) in KEYS {
             let default = default_of(key).unwrap_or_default();
             assert!(check_value(*shape, &default).is_ok(), "{key}");
@@ -519,9 +515,9 @@ mod tests {
         assert!(check_value(Shape::ComputeOrNull, &json!(7)).is_err());
         assert!(check_value(Shape::BytesOrNull, &Value::Null).is_ok());
         assert!(check_value(Shape::BytesOrNull, &json!(-1)).is_err());
-        assert!(check_value(Shape::Bytes, &json!(0)).is_ok());
-        assert!(check_value(Shape::Bytes, &Value::Null).is_err());
-        assert!(check_value(Shape::Bytes, &json!(1.5)).is_err());
+        assert!(check_value(Shape::BytesOrNull, &json!(0)).is_ok());
+        assert!(check_value(Shape::BytesOrNull, &json!(1.5)).is_err());
+        assert!(check_value(Shape::BytesOrNull, &json!(true)).is_err());
         assert!(check_value(Shape::Count, &json!(0)).is_err());
         assert!(check_value(Shape::Count, &json!(1)).is_ok());
         assert!(check_value(Shape::KernelHosts, &json!(["pypi.org", "db.example:5432"])).is_ok());
@@ -567,7 +563,7 @@ mod tests {
         .await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(caller.org_id, ws).await?;
-        let written = upsert(&mut tx, caller, ws, "run_code", "true", 0)
+        let written = upsert(&mut tx, caller, ws, PERSONAL_QUOTA_KEY, "1000", 0)
             .await
             .map_err(|e| format!("{e:?}"))?;
         assert!(written.is_none());

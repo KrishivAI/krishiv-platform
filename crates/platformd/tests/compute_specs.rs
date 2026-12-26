@@ -31,7 +31,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{AdminTrust, ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
     ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine,
-    PlatformSpecs, admin_tls,
+    PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
 };
 use platformd::install_authority::ProgramCertificates;
 use serde_json::{Map, Value};
@@ -358,6 +358,34 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
 }
 
 #[tokio::test]
+async fn only_a_sql_computes_members_start_with_the_result_cache_on() -> TestResult {
+    let specs = specs(&certificates()?, false);
+    let row = member(Uuid::new_v4(), None, None);
+    for profile in Profile::ALL {
+        let on = if profile == Profile::Sql {
+            "true"
+        } else {
+            "false"
+        };
+        let compute = ComputeRow {
+            profile,
+            ..compute(local::KIND)
+        };
+        let config = specs
+            .member_spec(&key(), &compute, &row)
+            .await?
+            .engine_config;
+        let set: Vec<&str> = config
+            .iter()
+            .filter(|(k, _)| k == RESULT_CACHE_KEY)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(set, [on], "{profile:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_renewed_authority_changes_a_running_members_trust_version_and_files() -> TestResult {
     let now = SystemTime::now();
     let dir = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
@@ -448,6 +476,8 @@ async fn a_member_is_configured_with_the_trust_its_row_records() -> TestResult {
             ComputeId::from_uuid(key.compute_id)
         );
         expected.push((COMPUTE_ID_KEY.to_owned(), name));
+        // A compute with the SQL profile starts its sessions with the result cache on (`computes.md` section 8.1).
+        expected.push((RESULT_CACHE_KEY.to_owned(), "true".to_owned()));
         expected.sort();
         assert_eq!(spec.engine_config, expected, "{recorded:?}");
     }

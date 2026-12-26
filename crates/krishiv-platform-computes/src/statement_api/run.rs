@@ -11,6 +11,7 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, HttpError};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
+use krishiv_platform_store::cost_tags;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -49,6 +50,15 @@ pub(super) async fn run(
         return Err(invalid("The statement's text is empty."));
     }
     let parameters = params::parse(request.wire_parameters().map_err(invalid)?).map_err(invalid)?;
+    if request
+        .query_tag
+        .as_deref()
+        .is_some_and(|tag| !cost_tags::is_value(tag))
+    {
+        return Err(invalid(
+            "The query_tag is 1 to 128 characters, none of them a control character.",
+        ));
+    }
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
@@ -63,6 +73,7 @@ pub(super) async fn run(
             catalog: request.catalog,
             schema: request.schema,
             parameters,
+            query_tag: request.query_tag,
             only_reads: false,
         },
     )
@@ -156,6 +167,8 @@ pub(super) struct NewRun {
     pub(super) schema: Option<String>,
     /// The text's parameters, checked.
     pub(super) parameters: Parameters,
+    /// The query's tag, checked.
+    pub(super) query_tag: Option<String>,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
 }
@@ -179,6 +192,7 @@ pub(super) async fn begin(
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
+        query_tag: run.query_tag,
         created_at: now,
     };
     let row = match statements::insert(&api.store, owner, &new).await {
@@ -319,8 +333,9 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
     }
 }
 
-/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema and the parameters
-/// as sent (only when there are some, so a request without any hashes as it did before parameters were taken).
+/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
+/// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
+/// taken).
 /// The wait is not part of it (a repeat may wait another time).
 fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
     let mut canonical = serde_json::json!({
@@ -345,6 +360,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
                 "positional_parameters".to_owned(),
                 serde_json::Value::Array(positional.clone()),
             );
+        }
+        if let Some(tag) = &request.query_tag {
+            map.insert("query_tag".to_owned(), tag.as_str().into());
         }
     }
     // A map of JSON values always serialises.
@@ -582,10 +600,7 @@ impl Task {
                 }
             }
             Ok(Submitted::Refused(failure)) => {
-                let end = End::Failed {
-                    error: Some(failure.detail()),
-                    class: failure.class.clone(),
-                };
+                let end = failure.end();
                 // Before the row's end, which a waiting call or a state read answers with it.
                 api.refusals.remember(id, &failure);
                 let ended =

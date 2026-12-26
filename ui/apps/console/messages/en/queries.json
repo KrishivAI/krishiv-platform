@@ -27,6 +27,7 @@
   "sourceBiTool": "BI tool",
   "sourceAgent": "Agent",
   "sourceOther": "Other",
+  "taggedAs": "Tag: {tag}",
   "sourceNamed": "{source} {name}",
   "liveTitle": "Running and queued",
   "liveEmpty": "Nothing is running or queued.",

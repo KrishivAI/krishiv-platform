@@ -2954,6 +2954,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/network/allowlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The workspace's network allowlist: the mode and the networks that may connect to its computes; mode `off` and version 0 before the first save. */
+        get: operations["get_network_allowlist"];
+        /** Replaces the whole network allowlist; open connections are never cut. `If-Match` takes the `version` (stale: `412`). An empty list in mode `allowlist` needs `confirm: true`. */
+        put: operations["put_network_allowlist"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/network/allowlist:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Whether the saved network allowlist lets a public connection from an address in. Changes nothing. */
+        post: operations["test_network_allowlist"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/notebook-presence/{file}": {
         parameters: {
             query?: never;
@@ -4185,7 +4220,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it). */
+        /** One page of a succeeded statement's result, or the whole result as a file, read from its compute and never kept (temporary: the statements API replaces it). */
         get: operations["get_statement_result"];
         put?: never;
         post?: never;
@@ -8269,6 +8304,63 @@ export interface components {
             /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
         };
+        /** @description The workspace's network allowlist. */
+        NetworkAllowlist: {
+            /** @description The networks, in order of address. Kept, and not asked, in the other two modes. */
+            entries: components["schemas"]["NetworkAllowlistEntry"][];
+            /** @description What a public connection needs. */
+            mode: components["schemas"]["NetworkAllowlistMode"];
+            /**
+             * Format: int64
+             * @description The list's version, also the `ETag`; 0 before the first save.
+             */
+            version: number;
+        };
+        /** @description One network of the list. */
+        NetworkAllowlistEntry: {
+            /**
+             * @description An IPv4 or IPv6 network, as `203.0.113.0/24` or `2001:db8::/32`; a bare address is that one host, and is
+             *     answered with its prefix. No bits may be set after the prefix.
+             */
+            cidr: string;
+            /** @description A note on it, at most 100 characters. */
+            label?: string;
+        };
+        /** @description `mode`: what a public connection needs. */
+        NetworkAllowlistMode: ("off" | "allowlist" | "private_link_only") | string;
+        /** @description A whole new list. */
+        NetworkAllowlistPut: {
+            /** @description `true` to save an empty list in mode `allowlist`, which refuses every public connection. */
+            confirm?: boolean;
+            /** @description The networks, at most 200, each once. */
+            entries: components["schemas"]["NetworkAllowlistEntry"][];
+            /**
+             * @description What a public connection needs.
+             * @enum {string}
+             */
+            mode: "off" | "allowlist" | "private_link_only";
+        };
+        /** @description An address to check. */
+        NetworkAllowlistTest: {
+            /** @description An IPv4 or IPv6 address. */
+            address: string;
+        };
+        /** @description What the saved list does with a public connection from the address. */
+        NetworkAllowlistTested: {
+            /** @description The address, in its one form. */
+            address: string;
+            /** @description Whether the list lets it in. */
+            allowed: boolean;
+            /** @description The narrowest entry that holds the address, whatever the mode; null when none does. */
+            matched?: string | null;
+            /** @description The mode it was checked in. */
+            mode: components["schemas"]["NetworkAllowlistMode"];
+            /**
+             * Format: int64
+             * @description The list's version.
+             */
+            version: number;
+        };
         /** @description The body of a create. */
         NewAlertRule: {
             /** @description Must be empty until notification channels exist. */
@@ -9616,6 +9708,11 @@ export interface components {
             /** @description The engine's query id. */
             query_id: string;
             /**
+             * @description The query's tag: the one its console statement was sent with, or a client's own `query_tag` once the query has
+             *     ended.
+             */
+            query_tag?: string | null;
+            /**
              * Format: int64
              * @description Nanoseconds queued.
              */
@@ -10060,6 +10157,11 @@ export interface components {
              *     with `parameters`.
              */
             positional_parameters?: unknown[] | null;
+            /**
+             * @description The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
+             *     control characters.
+             */
+            query_tag?: string | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
@@ -22134,6 +22236,136 @@ export interface operations {
             };
         };
     };
+    get_network_allowlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkAllowlist"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    put_network_allowlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAllowlistPut"];
+            };
+        };
+        responses: {
+            /** @description The list. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkAllowlist"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_network_allowlist: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAllowlistTest"];
+            };
+        };
+        responses: {
+            /** @description What the list does with the address. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NetworkAllowlistTested"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_notebook_presence: {
         parameters: {
             query?: never;
@@ -26414,6 +26646,8 @@ export interface operations {
             query?: {
                 /** @description The previous page's `next_page_token`; none for the first page. */
                 page_token?: string;
+                /** @description Answers the whole result as one file instead of a page; not together with `page_token`. */
+                download?: "csv" | "parquet";
             };
             header?: never;
             path: {
@@ -26426,7 +26660,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The page. */
+            /** @description The page. With `download=csv`, the file. With `download=parquet`, the file. */
             200: {
                 headers: {
                     /** @description The request's support id. */
@@ -26435,6 +26669,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResultPage"];
+                    "application/vnd.apache.parquet": string;
+                    "text/csv": string;
                 };
             };
             /** @description An error: `code` is what a program branches on. */

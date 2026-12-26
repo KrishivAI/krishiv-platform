@@ -3,7 +3,7 @@
 // Home's sample data (J6): the button installs it (the person's click; one Idempotency-Key), the page follows the
 // operation, and a refused, failed or unreadable install says which it was and can be started again.
 import { expect, test, type Page } from "@playwright/test";
-import { CATALOGS, HOME, stubApi, WORKSPACE } from "./stubs";
+import { CAPABILITIES, CATALOGS, HOME, stubApi, WORKSPACE } from "./stubs";
 
 test("Home offers the sample data and the SQL editor", async ({ page }) => {
   const stubs = await stubApi(page);
@@ -42,6 +42,31 @@ test("sample data loaded before is a step that is done, without the button", asy
   await expect(page.getByRole("button", { name: /Load sample data|Load again/ })).toHaveCount(0);
   const asked = stubs.sent.filter((s) => s.path === `${API}/lookup`);
   expect(asked.map((s) => new URL(s.request.url()).searchParams.get("name"))).toEqual(["samples.tpch.lineitem"]);
+});
+
+const MAY_NOT_LOAD = {
+  [`GET ${API}/me/capabilities`]: { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: [] } } },
+};
+
+test("without the right to create a catalog Home says who can load the sample, with no button", async ({ page }) => {
+  const stubs = await stubApi(page, MAY_NOT_LOAD);
+  await page.goto("/w/acme");
+  await expect(page.getByText("Loading the sample data needs the right to create a catalog.")).toBeVisible();
+  await stubs.idle();
+  await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
+});
+
+test("sample data loaded before is there for a person who could not load it", async ({ page }) => {
+  await stubApi(page, {
+    ...MAY_NOT_LOAD,
+    [`GET ${API}/catalogs`]: { json: LOADED },
+    [`GET ${API}/lookup`]: {
+      json: { items: [{ id: "tbl_lineitem", kind: "table", full_name: "samples.tpch.lineitem" }] },
+    },
+  });
+  await page.goto("/w/acme");
+  await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
+  await expect(page.getByText("Loading the sample data needs the right")).toHaveCount(0);
 });
 
 test("a samples catalog without the sample's tables still has the offer", async ({ page }) => {

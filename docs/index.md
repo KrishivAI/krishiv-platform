@@ -12,6 +12,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Architecture](concepts/architecture.md): control plane, computes, storage and PostgreSQL, and what runs where.
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): organization, workspace and project, and what separates them.
 - [Access](concepts/access.md): who can hold access, grants and roles, and how each request is decided.
+- [Compute](concepts/compute.md): kinds, sizes, starting and idle stop, limits, Auto and what separates computes.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
@@ -49,8 +50,10 @@ in review, or the design; its note says which, and values that are only design a
 - [Access model](reference/identity/access.md): verbs, grants, roles, and finding out why you cannot do something.
 - [SQL tasks](reference/jobs/sql-tasks.md): how a job's SQL statements run, what a retry repeats, and outcomes that are not known.
 - [What an install starts](reference/install.md): the containers, where computes run and what is not separated.
+- [What the platform sends](privacy.md): where the platform connects, which setting sends it there, and what checks it.
 - [Settings](reference/settings.md): the environment variables `platformd` reads, with their defaults.
 - [Behind a reverse proxy](reference/reverse-proxy.md): the settings that give `platformd` the caller's address, and why sign-in needs them.
+- [Network allowlist](reference/network-allowlist.md): which public connections a workspace lets in (stored, not yet enforced).
 - [Organizations and workspaces](reference/tenancy/index.md): what each owns, naming rules, deleting and restoring.
 - [`system.ai.agent_activity`](reference/system/agent-activity.md): one row per platform MCP tool call.
 - [`system.lineage.tables`](reference/system/lineage-tables.md): one row per run, table read and table written.

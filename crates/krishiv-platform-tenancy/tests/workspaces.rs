@@ -921,7 +921,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ("compute.default", Value::Null),
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
         ("results.download_max_rows", json!(1_000_000)),
-        ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
     ] {
         let read = f
             .call(f.admin, "GET", &setting(ws, key), None, None)
@@ -949,12 +948,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             StatusCode::BAD_REQUEST,
         ),
         ("results.download_max_rows", json!(5000), StatusCode::OK),
-        ("statement.read_threshold_bytes", json!(0), StatusCode::OK),
-        (
-            "statement.read_threshold_bytes",
-            json!("10 GB"),
-            StatusCode::BAD_REQUEST,
-        ),
     ] {
         let put = f
             .call(
@@ -1055,12 +1048,15 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .await?;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.body["error"]["details"][0]["field"], "value");
-    for method in ["GET", "PUT"] {
-        let body = (method == "PUT").then(|| json!({"value": true}));
-        let unknown = f
-            .call(f.admin, method, &setting(ws, "colour"), body, None)
-            .await?;
-        assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method}");
+    // `statement.read_threshold_bytes` was on the list while nothing read it.
+    for key in ["colour", "statement.read_threshold_bytes"] {
+        for method in ["GET", "PUT"] {
+            let body = (method == "PUT").then(|| json!({"value": true}));
+            let unknown = f
+                .call(f.admin, method, &setting(ws, key), body, None)
+                .await?;
+            assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method} {key}");
+        }
     }
     let new = f.create("fresh").await?;
     let creating = f

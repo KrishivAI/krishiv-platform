@@ -34,7 +34,7 @@
   } from "#lib/onboarding.ts";
   import { SAMPLE_QUERY } from "#lib/sample.ts";
   import SampleData from "#lib/SampleData.svelte";
-  import { capabilitiesQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, sampleRefused } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -56,6 +56,8 @@
   // the capability report is in (or when it failed) neither the entry nor the who-can line shows; nor while the
   // release has no connections at all, since no admin could help then.
   const caps = createQuery(() => capabilitiesQuery(ws));
+  // The sample's button waits for the first answer, so it does not come and go; a report that failed hides nothing.
+  const asking = $derived(caps.isPending && caps.failureCount === 0);
   const canConnect = $derived(caps.data?.create.includes("connection") ?? false);
   const askToConnect = $derived(caps.data?.refused.includes("connection") ?? false);
   const base = $derived(consolePath(`/w/${encodeURIComponent(ws)}`));
@@ -205,11 +207,17 @@
                     <p>{m.sampleFailed()}</p>
                   </div>
                 {/if}
-                <div>
-                  <button class="k-btn k-btn--primary" onclick={() => sample.mutate()}>
-                    {sampleState === "failed" || sample.isError ? m.sampleRetry() : m.sampleLoad()}
-                  </button>
-                </div>
+                {#if asking}
+                  <Loading lines={1} />
+                {:else if sampleRefused(caps.data)}
+                  <p class="help">{m.sampleNoRight()}</p>
+                {:else}
+                  <div>
+                    <button class="k-btn k-btn--primary" onclick={() => sample.mutate()}>
+                      {sampleState === "failed" || sample.isError ? m.sampleRetry() : m.sampleLoad()}
+                    </button>
+                  </div>
+                {/if}
               {/if}
               <p class="help">{m.sampleNote()}</p>
               {#if canConnect}
