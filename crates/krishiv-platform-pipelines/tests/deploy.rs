@@ -16,6 +16,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Setup, Workspace, app, get, pipelines, send};
+use jiff::Timestamp;
 use krishiv_platform_api::Caller;
 use krishiv_platform_pipelines::project::Files;
 use krishiv_platform_pipelines::seams::{
@@ -579,6 +580,23 @@ async fn the_sweeper_ends_a_deploy_that_stopped_after_any_step() -> Fallible {
     case.deployed().await?;
     case.fake.sweep(&case.db).await?;
     assert_eq!(case.states().await?, ["1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweeper_waits_while_the_install_is_held() -> Fallible {
+    let case = Case::stopped_after(2, "g2").await?;
+    let before = case.states().await?;
+    let held_at = Timestamp::now();
+    case.db.hold(held_at).await?;
+    let swept = case.fake.sweep(&case.db).await?;
+    assert_eq!(swept.finished, 0);
+    assert!(swept.skipped.is_empty(), "{:?}", swept.skipped);
+    assert_eq!(case.states().await?, before);
+
+    case.db.release(held_at).await?;
+    assert_eq!(case.fake.sweep(&case.db).await?.finished, 1);
+    assert_eq!(case.state_of(2).await?, "live");
     Ok(())
 }
 

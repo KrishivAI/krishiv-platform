@@ -51,7 +51,7 @@ use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyError, KeyFuture, Table
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::bundle::ObjectWrites;
 use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_ext::storage::{Prefix, StorageError};
+use krishiv_platform_ext::storage::{BACKUPS_FOLDER, Prefix, StorageError};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::PlatformId as _;
 use uuid::Uuid;
@@ -163,6 +163,11 @@ impl StorageRoot {
             return Err(
                 "the prefix may not start with `o/`, where the volumes' files are".to_owned(),
             );
+        }
+        if prefix.split('/').next() == Some(BACKUPS_FOLDER) {
+            return Err(format!(
+                "the prefix may not start with `{BACKUPS_FOLDER}/`, where the backups are"
+            ));
         }
         let plain = |segment: &str| {
             !matches!(segment, "" | "." | "..")
@@ -735,6 +740,8 @@ mod tests {
             "s3://bucket/lake?x/",
             "s3://bucket/o/",
             "s3://bucket/o/x/",
+            "s3://bucket/_krishiv_backups",
+            "s3://bucket/_krishiv_backups/x/",
             "s3a://bucket/lake/",
         ] {
             assert!(StorageRoot::parse(bad).is_err(), "{bad}");

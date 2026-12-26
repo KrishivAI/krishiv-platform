@@ -4,7 +4,7 @@
 #
 # A token of the first admin of a fresh compose install, for the release's API scan (security-scans.yml `live`):
 #
-#   scan-token.sh DIR [PROJECT]
+#   scan-token.sh [--recover] DIR [PROJECT]
 #
 # DIR is the folder install.sh installed into (its compose.yml), PROJECT the compose project (default krishiv).
 # The install must be the one install.sh just made: initialised without a link, nobody set up yet. This script
@@ -13,6 +13,9 @@
 # becomes a full one) and with that console session makes one personal token (`POST /api/v1/me/tokens`, scope
 # `write`). It prints the token's secret and nothing else on stdout; the link,
 # the password and the session never leave this process (curl reads them from stdin or files under mktemp).
+# With PASSWORD_FILE set, the password is also written there (this user only), for restore-check.sh to sign in with.
+# `--recover` is for an install that has people and nobody who can sign in, as after a restore: the link is a recover
+# link, and the person one more admin of the organization that is there.
 # Exit 1 with one line on stderr when a step fails. For a scan's own install only: never point it at a real one.
 set -eu
 
@@ -20,7 +23,12 @@ fail() {
   printf 'scan-token: %s\n' "$1" >&2
   exit 1
 }
-[ $# -ge 1 ] && [ $# -le 2 ] || fail 'usage: scan-token.sh DIR [PROJECT]'
+recover=
+if [ "${1:-}" = --recover ]; then
+  recover=yes
+  shift
+fi
+[ $# -ge 1 ] && [ $# -le 2 ] || fail 'usage: scan-token.sh [--recover] DIR [PROJECT]'
 dir=$1
 project=${2:-krishiv}
 base=${KRISHIV_SCAN_BASE:-http://127.0.0.1:8470}
@@ -37,7 +45,7 @@ umask 077
 
 # The setup link: `<console>/setup/<code>` on stdout, nothing else (init.rs `--print-link`).
 link=$(docker compose --project-directory "$dir" -p "$project" -f "$dir/compose.yml" \
-  exec -T platformd platformd init --print-link </dev/null 2>"$tmp/init.err") \
+  exec -T platformd platformd init ${recover:+--recover} --print-link </dev/null 2>"$tmp/init.err") \
   || fail "platformd init --print-link failed: $(tail -n 1 "$tmp/init.err")"
 code=${link##*/setup/}
 origin=${link%%/setup/*}
@@ -46,9 +54,16 @@ case $origin in http://* | https://*) ;; *) fail 'init --print-link printed no s
 
 password=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
 # Through the environment, not argv: `ps` shows every user a process's arguments.
-code="$code" password="$password" jq -n \
-  '{code: env.code, password: env.password, name: "Release scan", email: "release-scan@krishiv.invalid",
-    organization: "Release scan"}' >"$tmp/setup.json"
+if [ -n "$recover" ]; then
+  code="$code" password="$password" jq -n \
+    '{code: env.code, password: env.password, name: "Release recovery",
+      email: "release-recovery@krishiv.invalid"}' >"$tmp/setup.json"
+else
+  code="$code" password="$password" jq -n \
+    '{code: env.code, password: env.password, name: "Release scan", email: "release-scan@krishiv.invalid",
+      organization: "Release scan"}' >"$tmp/setup.json"
+fi
+[ -z "${PASSWORD_FILE:-}" ] || printf '%s\n' "$password" >"$PASSWORD_FILE"
 status=$(curl -sS -o "$tmp/setup.out" -D "$tmp/setup.head" -w '%{http_code}' \
   -H 'Content-Type: application/json' --data-binary "@$tmp/setup.json" "$base/api/v1/auth/setup") \
   || fail 'POST /api/v1/auth/setup did not answer'
