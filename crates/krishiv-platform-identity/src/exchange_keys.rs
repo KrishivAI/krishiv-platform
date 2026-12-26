@@ -127,13 +127,14 @@ impl OutboundExchangeKeys {
     /// [`Limits::default`], the system resolver and the webpki roots.
     ///
     /// # Errors
-    /// As [`Client::new`] (the TLS configuration).
+    /// As [`Client::with_tls12`] (the TLS configuration).
     pub fn for_install(egress: Egress, clock: Arc<dyn Clock>) -> Result<Self, OutboundError> {
         let rules = Rules {
             egress,
             allow_http: false,
         };
-        let client = Client::new(rules, Limits::default())?;
+        // A customer's identity provider may have nothing newer than TLS 1.2.
+        let client = Client::with_tls12(rules, Limits::default())?;
         Ok(Self::new(Arc::new(client), clock))
     }
 

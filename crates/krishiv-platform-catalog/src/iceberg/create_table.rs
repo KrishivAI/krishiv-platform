@@ -28,15 +28,16 @@ use serde_json::{Map, Value};
 use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::create::{self, NewTable};
+use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{now_ms, prepare, run, staged_row};
 use crate::iceberg::commit::swap::Committer;
-use crate::iceberg::commit::updates;
+use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
 use crate::iceberg::routes::{
-    Asked, Call, Caught, IcebergState, Want, body, caller, json, open_for, path,
+    Asked, Call, Caught, IcebergState, Scope, Want, body, caller, json, open_for, path,
 };
-use crate::iceberg::store;
+use crate::iceberg::store::{self, SchemaRow, StagedTable};
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::{CreateTableRequest, LoadTableResponse};
 
@@ -80,30 +81,8 @@ async fn create(
     };
     let scope = open_for(&want, caller, &cap, &prefix).await?;
     let namespace = namespace_from_path(&namespace)?;
-    let (mut scope, schema) = scope.schema_for(&want, &namespace).await?;
-    if let Err(no) = scope.require(
-        Verb::Create(Kind::Table),
-        Object::Schema {
-            catalog: &scope.catalog,
-            schema: &schema,
-        },
-        "creating a table here",
-    ) {
-        let asked = Asked {
-            act: Act::CreateTable,
-            verb: Verb::Create(Kind::Table),
-            subject: Subject::schema(&scope.catalog, &schema),
-        };
-        return Err(scope.refused(state, support_id, &asked, no).await);
-    }
-    if scope.catalog.read_only() {
-        return Err(IcebergError::ReadOnlyCatalog);
-    }
-    if scope.catalog.kind != "managed" {
-        return Err(IcebergError::NotOffered(
-            "creating a table in a catalog that is not managed",
-        ));
-    }
+    let (scope, schema) = scope.schema_for(&want, &namespace).await?;
+    let mut scope = may_create(state, scope, &schema, support_id).await?;
     let root = state
         .commits
         .managed_root(scope.writer.org_id, scope.writer.workspace_id);
@@ -146,24 +125,73 @@ async fn create(
         scope.tx.commit().await?;
         return Ok(answer(None, metadata.as_map().clone()));
     }
-    let table = staged_row(&schema, &stage);
-    let step = prepare(
+    let (location, metadata) = first_commit(
         state,
-        &mut scope,
+        scope,
         &caller,
         &schema,
-        table,
-        Some(stage.clone()),
+        &stage,
+        (version, &updates),
+        support_id,
     )
     .await?;
+    Ok(answer(Some(location), metadata.as_map().clone()))
+}
+
+/// The scope again when the caller may create a table in `schema` and its catalog takes one; a refusal is recorded.
+pub(crate) async fn may_create(
+    state: &IcebergState,
+    scope: Scope,
+    schema: &SchemaRow,
+    support_id: &str,
+) -> Result<Scope, IcebergError> {
+    if let Err(no) = scope.require(
+        Verb::Create(Kind::Table),
+        Object::Schema {
+            catalog: &scope.catalog,
+            schema,
+        },
+        "creating a table here",
+    ) {
+        let asked = Asked {
+            act: Act::CreateTable,
+            verb: Verb::Create(Kind::Table),
+            subject: Subject::schema(&scope.catalog, schema),
+        };
+        return Err(scope.refused(state, support_id, &asked, no).await);
+    }
+    if scope.catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    if scope.catalog.kind != "managed" {
+        return Err(IcebergError::NotOffered(
+            "creating a table in a catalog that is not managed",
+        ));
+    }
+    Ok(scope)
+}
+
+/// Commits the stage and runs its first commit, which makes the table live. A first commit that fails removes the
+/// stage, unless it may have left a file that nothing records.
+pub(crate) async fn first_commit(
+    state: &IcebergState,
+    mut scope: Scope,
+    caller: &Caller,
+    schema: &SchemaRow,
+    stage: &StagedTable,
+    (version, updates): (i64, &[Update]),
+    support_id: &str,
+) -> Result<(String, TableMetadata), IcebergError> {
+    let row = staged_row(schema, stage);
+    let step = prepare(state, &mut scope, caller, schema, row, Some(stage.clone())).await?;
     scope.tx.commit().await?;
-    match run(state, step, &[], &updates, Some(version), support_id).await {
-        Ok((location, metadata)) => Ok(answer(Some(location), metadata.as_map().clone())),
+    match run(state, step, &[], updates, Some(version), support_id).await {
+        Ok(made) => Ok(made),
         Err(failed) => {
             // A file that no `refused_commits` row names keeps its stage: the stage expires into housekeeping,
             // which pages for it. Removing it would leave the file in a folder no row names.
             if !failed.unrecorded_file {
-                unstage(state, &caller, scope.writer.workspace_id, stage.id).await;
+                unstage(state, caller, scope.writer.workspace_id, stage.id).await;
             }
             Err(failed.error)
         }

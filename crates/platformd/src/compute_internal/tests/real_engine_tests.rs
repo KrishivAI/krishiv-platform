@@ -68,6 +68,7 @@ use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
 mod job_loops;
+mod load_route;
 mod loads;
 mod task_sessions;
 mod writes;
@@ -286,7 +287,11 @@ async fn start(
 ) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let now = SystemTime::now();
-    let server = authority.issue_member_server(MEMBER, now)?;
+    let server = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings: trust,
@@ -541,7 +546,12 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
-        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
+        let access = SessionAccess::new(
+            db.store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::default(),
+        );
         let ingest = IngestService::new(db.store.clone(), Arc::default());
         let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;

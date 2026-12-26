@@ -92,7 +92,7 @@
             "type": "string"
           },
           "sha256": {
-            "description": "The certificate's SHA-256 fingerprint.",
+            "description": "The certificate's SHA-256 fingerprint: 64 hexadecimal digits.",
             "type": "string"
           }
         },
@@ -144,7 +144,7 @@
             ]
           },
           "jti": {
-            "description": "The id of the token the program verified.",
+            "description": "The id of the token the program verified: 1 to 256 characters, no control character.",
             "type": [
               "string",
               "null"
@@ -166,7 +166,7 @@
             ]
           },
           "session_id": {
-            "description": "The session about to open.",
+            "description": "The session about to open: 1 to 256 characters, no control character.",
             "type": "string"
           },
           "subject": {
@@ -291,7 +291,7 @@
         "x-krishiv-open": true
       },
       "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.",
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.",
         "oneOf": [
           {
             "description": "For `invalid_request`.",
@@ -302,7 +302,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited` and `conflict`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },

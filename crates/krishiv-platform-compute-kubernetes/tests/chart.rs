@@ -334,7 +334,7 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
 }
 
 /// Images of the chart that no release has yet. One leaves this list in the change that makes the release build it.
-const NOT_RELEASED: [&str; 1] = ["collector"];
+const NOT_RELEASED: [&str; 0] = [];
 
 #[test]
 fn the_charts_images_are_the_releases() -> Result<(), String> {

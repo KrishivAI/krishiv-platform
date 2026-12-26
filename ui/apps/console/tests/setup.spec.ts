@@ -6,7 +6,7 @@
 // call; a field the server refuses (`400`, `details[].field`) has its sentence under it and takes focus; a used or expired
 // link offers sign-in and the command.
 import { expect, test } from "@playwright/test";
-import { answerWith, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
+import { answerWith, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { setupLink, stubApi } from "./stubs";
 
 const LINK_PATH = "/api/v1/auth/setup/c0de";
@@ -25,10 +25,10 @@ async function open(page: import("@playwright/test").Page) {
 }
 
 async function fill(page: import("@playwright/test").Page, password: string) {
-  await page.getByLabel("Organization name").fill("Acme Data");
+  await page.getByLabel("Organization name", { exact: true }).fill("Acme Data");
   await page.getByLabel("Your name").fill("Asha Rao");
   await page.getByLabel("Email").fill("asha@example.com");
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
 }
 
 const NOW = "2026-12-07T14:00:00Z";
@@ -44,9 +44,11 @@ test("says when the link expires as a local time, never the host or the build", 
   await expect(main).not.toContainText("krishiv.internal.example.com");
   await expect(main).not.toContainText("0.1.0");
   await expect(main).not.toContainText("minutes");
-  // No authenticator app yet (`served.ts`): a passkey is the second step, so there is nothing to choose.
-  await expect(page.getByRole("radio")).toHaveCount(0);
-  await expect(main).not.toContainText("recovery codes");
+  // The account chooses its second step; the passkey is the default.
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await expect(page.getByLabel("Passkey on this device (recommended)")).toBeChecked();
+  await expect(page.getByLabel("One-time code from an authenticator app")).toBeVisible();
+  await expect(main).toContainText("You also get ten recovery codes to keep somewhere safe.");
 });
 
 test("under five minutes left the link simply expires soon", async ({ page }) => {
@@ -73,13 +75,13 @@ test("an open page turns to soon, then keeps the typed form under the ended link
   await expect(page.getByText(/^This setup link can be used once and expires at 2:06\sPM\.$/)).toBeVisible();
   await page.clock.runFor("01:30");
   await expect(page.getByText("This setup link can be used once and expires soon.", { exact: true })).toBeVisible();
-  await page.getByLabel("Organization name").fill("Acme");
+  await page.getByLabel("Organization name", { exact: true }).fill("Acme");
   await page.clock.runFor("05:00");
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("This link was used or has expired");
   await expect(alert).toContainText("“krishiv admin init”");
   // What was typed stays; the form cannot be sent.
-  await expect(page.getByLabel("Organization name")).toHaveValue("Acme");
+  await expect(page.getByLabel("Organization name", { exact: true })).toHaveValue("Acme");
   await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
   await expect(page.getByText("This setup link can be used once", { exact: false })).toHaveCount(0);
 });
@@ -128,7 +130,7 @@ test("one call makes the first person, then a passkey and Home, each page naming
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
   await expect(step).toHaveText("Step 2 of 3: two-step sign-in");
   await expect(page.locator("main")).toContainText(
-    "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”",
+    "Add a second step to protect your account. You use it each time you sign in.",
   );
   const [finish] = await Promise.all([
     page.waitForRequest((r) => r.url().endsWith("/api/v1/me/credentials/passkey:finish")),
@@ -159,8 +161,8 @@ test("a password under 8 characters is caught before the call", async ({ page })
   await open(page);
   await fill(page, "short");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByText("Use 8 characters or more.")).toBeVisible();
-  await expect(page.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByText("Use 8 characters or more.", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("aria-invalid", "true");
   expect(stubs.sent.some((s) => s.path === "/api/v1/auth/setup")).toBe(false);
 });
 
@@ -169,17 +171,23 @@ test("a password over the server's 1,024 bytes is caught before the call", async
   await open(page);
   await fill(page, "a".repeat(1025));
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByLabel("Password")).toHaveAccessibleDescription("Use a shorter password.");
-  await expect(page.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(
+    "8 characters or more. Use a shorter password.",
+  );
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute("aria-invalid", "true");
   expect(stubs.sent.some((s) => s.path === "/api/v1/auth/setup")).toBe(false);
 });
 
 // setup.rs's refusals, one per field of the form: the server's `field` picks where the sentence goes.
 const REFUSALS = [
-  { field: "organization", label: "Organization name", text: "Enter your organization's name." },
+  {
+    field: "organization",
+    label: "Organization name",
+    text: "Your company or team, as people in Krishiv will see it. Enter your organization's name.",
+  },
   { field: "name", label: "Your name", text: "Enter your name." },
   { field: "email", label: "Email", text: "Enter an email address, such as you@example.com." },
-  { field: "password", label: "Password", text: "Use a password of 8 characters or more." },
+  { field: "password", label: "Password", text: "8 characters or more. Use a password of 8 characters or more." },
 ] as const;
 
 for (const { field, label, text } of REFUSALS) {
@@ -228,14 +236,18 @@ test("sending an empty form names every empty field under it, focuses the first 
   await open(page);
   await page.getByLabel("Your name").fill("Asha Rao");
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByLabel("Organization name")).toHaveAccessibleDescription("Enter your organization's name.");
+  await expect(page.getByLabel("Organization name", { exact: true })).toHaveAccessibleDescription(
+    /Enter your organization's name\.$/,
+  );
   await expect(page.getByLabel("Email")).toHaveAccessibleDescription("Enter your email address.");
-  await expect(page.getByLabel("Password")).toHaveAccessibleDescription("Use 8 characters or more.");
-  await expect(page.getByLabel("Your name")).toHaveAttribute("aria-invalid", "false");
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(
+    "8 characters or more. Use 8 characters or more.",
+  );
+  await expect(page.getByLabel("Your name")).not.toHaveAttribute("aria-invalid");
   await expect(page.locator('[aria-invalid="true"]')).toHaveCount(3);
-  await expect(page.getByLabel("Organization name")).toBeFocused();
+  await expect(page.getByLabel("Organization name", { exact: true })).toBeFocused();
   // A field filled in loses its sentence.
-  await page.getByLabel("Organization name").fill("Acme Data");
+  await page.getByLabel("Organization name", { exact: true }).fill("Acme Data");
   await expect(page.locator('[aria-invalid="true"]')).toHaveCount(2);
   expect(sent).toBe(false);
 });
@@ -248,10 +260,10 @@ test("a name the server refuses as too long names the limit", async ({ page }) =
   });
   await open(page);
   await fill(page, "a long enough password");
-  await page.getByLabel("Organization name").fill("A".repeat(256));
+  await page.getByLabel("Organization name", { exact: true }).fill("A".repeat(256));
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByLabel("Organization name")).toHaveAccessibleDescription(
-    "Use an organization name of 255 characters or fewer.",
+  await expect(page.getByLabel("Organization name", { exact: true })).toHaveAccessibleDescription(
+    /Use an organization name of 255 characters or fewer\.$/,
   );
 });
 
@@ -263,24 +275,24 @@ test("a refusal holds only while the field has the value that was sent", async (
   });
   await open(page);
   await fill(page, "a long enough password");
-  const org = page.getByLabel("Organization name");
+  const org = page.getByLabel("Organization name", { exact: true });
   await org.fill("A".repeat(256));
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(org).toHaveAccessibleDescription("Use an organization name of 255 characters or fewer.");
+  await expect(org).toHaveAccessibleDescription(/Use an organization name of 255 characters or fewer\.$/);
   // A new value is not the refused one: no sentence, and not "Enter your organization's name." either.
   await org.fill("Acme");
-  await expect(org).toHaveAttribute("aria-invalid", "false");
+  await expect(org).not.toHaveAttribute("aria-invalid");
   await expect(page.locator('[aria-invalid="true"]')).toHaveCount(0);
   // The refused value again: its sentence again.
   await org.fill("A".repeat(256));
-  await expect(org).toHaveAccessibleDescription("Use an organization name of 255 characters or fewer.");
+  await expect(org).toHaveAccessibleDescription(/Use an organization name of 255 characters or fewer\.$/);
 });
 
 test("on a phone the organization's name is the form's first field, in view and required", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await stubApi(page);
   await open(page);
-  const organization = page.getByLabel("Organization name");
+  const organization = page.getByLabel("Organization name", { exact: true });
   await expect(organization).toBeInViewport();
   await expect(organization).toHaveAttribute("required", "");
   await expect(page.locator("form input").first()).toHaveId("organization");
@@ -316,7 +328,7 @@ test("a link found gone when the page regains focus keeps the typed form, closed
   await page.clock.install({ time: new Date(NOW) });
   await stubApi(page, { "GET /api/v1/auth/setup/c0de": LINK("2026-12-07T15:00:00Z") });
   await open(page);
-  await page.getByLabel("Organization name").fill("Acme");
+  await page.getByLabel("Organization name", { exact: true }).fill("Acme");
   await answerWith(page, "GET", "/api/v1/auth/setup/c0de", { status: 404, json: ERROR("not_found") });
   // Past the query's 30 s staleTime, a return to the tab refetches the link.
   await page.clock.runFor("00:31");
@@ -324,7 +336,7 @@ test("a link found gone when the page regains focus keeps the typed form, closed
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("This link was used or has expired");
   await expect(alert).toContainText("“krishiv admin init”");
-  await expect(page.getByLabel("Organization name")).toHaveValue("Acme");
+  await expect(page.getByLabel("Organization name", { exact: true })).toHaveValue("Acme");
   await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
 
@@ -415,11 +427,11 @@ test("a recovery link opens the form without the organization, then a passkey an
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Get back into Krishiv");
   await expect(page.getByText("This recovery link adds one more admin to your organization.")).toBeVisible();
   await expect(page.getByText(/^This recovery link can be used once and expires at 2:36\sPM\.$/)).toBeVisible();
-  await expect(page.getByLabel("Organization name")).toHaveCount(0);
+  await expect(page.getByLabel("Organization name", { exact: true })).toHaveCount(0);
 
   await page.getByLabel("Your name").fill("Asha Rao");
   await page.getByLabel("Email").fill("asha.again@example.com");
-  await page.getByLabel("Password").fill("a long enough password");
+  await page.getByLabel("Password", { exact: true }).fill("a long enough password");
   const [setup] = await Promise.all([
     page.waitForRequest((r) => r.url().endsWith("/api/v1/auth/setup")),
     page.getByRole("button", { name: "Continue" }).click(),
@@ -462,7 +474,7 @@ test("a recovery link with an address someone has says so, and a used one names 
   await open(page);
   await page.getByLabel("Your name").fill("Asha Rao");
   await page.getByLabel("Email").fill("asha@example.com");
-  await page.getByLabel("Password").fill("a long enough password");
+  await page.getByLabel("Password", { exact: true }).fill("a long enough password");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "Someone in Krishiv already has this email address (the account you lost counts too): use another one. If that is not it, run “krishiv admin init --recover” on the server for a new link.",
@@ -475,17 +487,28 @@ test("a recovery link with an address someone has says so, and a used one names 
   await expect(page.locator("main")).toContainText("“krishiv admin init --recover”");
 });
 
-test("a browser that cannot add a passkey is told so before the link is used", async ({ page }) => {
+test("a browser that cannot add a passkey sets up the authenticator app", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
     // No WebAuthn in this browser.
     Object.defineProperty(window, "PublicKeyCredential", { value: undefined, configurable: true });
   });
-  const stubs = await stubApi(page, { "GET /api/v1/auth/setup/c0de": RECOVER });
+  await stubApi(page, { "GET /api/v1/auth/setup/c0de": RECOVER });
+  await answerWith(page, "POST", "/api/v1/auth/setup", { json: { state: "enrol" } });
+  await answerWith(page, "POST", "/api/v1/me/credentials/totp:begin", { json: TOTP });
   await open(page);
-  await expect(page.getByRole("alert")).toHaveText(
-    "Krishiv signs in with a passkey, and this browser cannot use one. Open this page in a browser that can.",
-  );
-  await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
-  expect(stubs.sent.some((s) => s.method === "POST")).toBe(false);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await page.getByLabel("Your name").fill("Ada Lovelace");
+  await page.getByLabel("Email").fill("ada@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery staple");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.locator(".auth-step")).toHaveText("Step 2 of 3: two-step sign-in");
+  await expect(page.getByRole("heading", { name: "Set up two-step sign-in" })).toBeVisible();
+  await Promise.all([
+    page.waitForRequest("**/api/v1/me/credentials/totp:begin"),
+    page.getByRole("button", { name: "Continue" }).click(),
+  ]);
+  await expect(page.getByText("Add this key to your authenticator app, then type the code it shows.")).toBeVisible();
+  await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
 });

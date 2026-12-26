@@ -4,7 +4,9 @@
 // ceremony and shows a first enrolment's recovery codes once; removing the last second step is the server's 409,
 // said as such; sign out everywhere asks once, then lands on the sign-in page.
 import { expect, test, type Page } from "@playwright/test";
+import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "../src/lib/auth/served.ts";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { CREDENTIALS, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -19,6 +21,12 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sent = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
+/** Picks an action in a passkey's "…" menu. */
+async function choose(page: Page, passkey: string, action: string) {
+  await page.getByRole("button", { name: `More actions: ${passkey}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+
 test("the page shows the person, their sign-in, passkeys and sessions, this browser first", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
@@ -30,8 +38,14 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
   const signIn = page.getByRole("region", { name: "Sign-in" });
   await expect(signIn.getByRole("definition")).toHaveText([
     /^Set Sep 1, 2026\s*Change password$/,
-    /^On, added Sep 1, 2026\s*Remove$/,
-    /^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/,
+    ...(AUTHENTICATOR_APP_SERVED
+      ? [/^On, added Sep 1, 2026\s*Remove$/]
+      : []),
+    ...(RECOVERY_CODES_SERVED
+      ? [
+          /^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/,
+        ]
+      : []),
   ]);
   const passkeys = page.getByRole("region", { name: "Your passkeys" }).getByRole("row");
   await expect(passkeys).toHaveCount(3);
@@ -39,7 +53,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
     "MacBook Touch ID",
     "Sep 1, 2026",
     /^Nov 28, 2026, /,
-    /^Rename\s*Remove$/,
+    "",
   ]);
   await expect(passkeys.nth(2).getByRole("cell").nth(2)).toHaveText("Never");
   const sessions = page.getByRole("region", { name: "Your sessions" }).getByRole("row");
@@ -53,7 +67,7 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
 
 test("Remove asks once, naming the passkey, then deletes it and reads the list again", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Remove YubiKey 5C" }).click();
+  await choose(page, "YubiKey 5C", "Remove");
   const dialog = page.getByRole("dialog", { name: "Remove YubiKey 5C?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toBeVisible();
@@ -74,25 +88,29 @@ test("Rename sends the passkey's new name, and the list shows it", async ({ page
     { status: 503, json: ERROR("unavailable") },
     { json: { id: "cred_01jde6x3rgf8xsrbaebxn7q34c", kind: "passkey", name: "Desk key", created_at: NOW } },
   );
-  const opener = page.getByRole("button", { name: "Rename YubiKey 5C" });
-  await opener.click();
+  const opener = page.getByRole("button", { name: "More actions: YubiKey 5C" });
+  await choose(page, "YubiKey 5C", "Rename");
   const dialog = page.getByRole("dialog", { name: "Rename YubiKey 5C" });
   const name = dialog.getByRole("textbox");
   const save = dialog.getByRole("button", { name: "Save" });
   await expect(name).toHaveValue("YubiKey 5C");
   await fitsEverywhere(page, dialog, { modal: true });
-  // An empty name cannot be saved, and saving the name it has closes the dialog without a call.
+  // An empty name is refused at its field, and saving the name it has closes the dialog without a call.
   await name.fill("  ");
-  await expect(save).toBeDisabled();
+  await save.click();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toBeFocused();
   await name.fill("YubiKey 5C");
   await save.click();
   await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
   expect(sent(stubs, "POST", path)).toEqual([]);
-  await opener.click();
+  await choose(page, "YubiKey 5C", "Rename");
   await name.fill("  Desk key ");
   // A refusal keeps the dialog and what was typed.
   await save.click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toBeFocused();
   await expect(name).toHaveValue("  Desk key ");
   const reads = sent(stubs, "GET", "/api/v1/me/credentials").length;
   expect(await bodyOf(page, path, () => save.click())).toEqual({ name: "Desk key" });
@@ -102,24 +120,24 @@ test("Rename sends the passkey's new name, and the list shows it", async ({ page
 
 test("removing the last second step says to add another first", async ({ page }) => {
   await open(page, {
-    "DELETE /api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34d": {
+    "DELETE /api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34c": {
       status: 409,
       json: ERROR("last_second_step"),
     },
   });
-  await page.getByRole("button", { name: "Remove the authenticator app" }).click();
-  await page
-    .getByRole("dialog", { name: "Remove the authenticator app?" })
-    .getByRole("button", { name: "Remove" })
-    .click();
+  await choose(page, "YubiKey 5C", "Remove");
+  await page.getByRole("dialog", { name: "Remove YubiKey 5C?" }).getByRole("button", { name: "Remove" }).click();
   await expect(
-    page.getByText("This is your last second step. Add another passkey or an authenticator app first"),
+    page.getByText(
+      AUTHENTICATOR_APP_SERVED
+        ? "This is your last second step. Add another passkey or an authenticator app first"
+        : "This is your last passkey. Add another one first, then remove this one.",
+    ),
   ).toBeVisible();
 });
 
-test("Add a passkey runs the ceremony and shows a first enrolment's recovery codes once", async ({ page }) => {
-  await standInPasskey(page);
-  await open(page, { "GET /api/v1/me/credentials": { json: { items: [CREDENTIALS.items[0]] } } });
+/** The server takes a new passkey, and answers with ten recovery codes. */
+async function answerPasskey(page: Page) {
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:begin", {
     json: CHALLENGE({
       challenge: "Y2hhbGxlbmdl",
@@ -129,20 +147,52 @@ test("Add a passkey runs the ceremony and shows a first enrolment's recovery cod
     }),
   });
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
+}
+
+test("Add a passkey runs the ceremony, and shows recovery codes only where they are taken", async ({ page }) => {
+  await standInPasskey(page);
+  await open(page, { "GET /api/v1/me/credentials": { json: { items: [CREDENTIALS.items[0]] } } });
+  await answerPasskey(page);
   await expect(page.getByText("No passkeys yet.")).toBeVisible();
   const finish = await bodyOf(page, "/api/v1/me/credentials/passkey:finish", () =>
     page.getByRole("button", { name: "Add a passkey" }).click(),
   );
   expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
   const codes = page.getByRole("dialog", { name: "Your recovery codes" });
-  await fitsEverywhere(page, codes, { modal: true });
-  await expect(codes.getByRole("listitem")).toHaveCount(10);
-  await codes.getByRole("button", { name: "I have saved them" }).click();
-  await expect(codes).toBeHidden();
+  if (RECOVERY_CODES_SERVED) {
+    await fitsEverywhere(page, codes, { modal: true });
+    await expect(codes.getByRole("listitem")).toHaveCount(10);
+    await codes.getByRole("button", { name: "I have saved them" }).click();
+  }
   await expect(page.getByRole("status")).toHaveText("Passkey added.");
+  await expect(codes).toBeHidden();
+});
+
+test("no second step is added until the dialog for its recovery codes has loaded", async ({ page }) => {
+  test.skip(!RECOVERY_CODES_SERVED, "this release takes no one-time codes");
+  await standInPasskey(page);
+  const chunks = await refuseNewChunks(page);
+  const stubs = await open(page, {
+    "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
+  });
+  chunks.failing = true;
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+  await page.getByRole("button", { name: "Set up an authenticator app" }).click();
+  await expect(page.getByText(/^The authenticator app could not be set up/)).toBeVisible();
+  expect(chunks.refused).toBeGreaterThan(0);
+  expect(sent(stubs, "POST", "/api/v1/me/credentials/passkey:begin")).toHaveLength(0);
+  expect(sent(stubs, "POST", "/api/v1/me/credentials/totp:begin")).toHaveLength(0);
+  // Once it loads, the next press adds the passkey and shows its codes.
+  chunks.failing = false;
+  await answerPasskey(page);
+  await page.getByRole("button", { name: "Add a passkey" }).click();
+  await expect(page.getByRole("dialog", { name: "Your recovery codes" })).toBeVisible();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
 });
 
 test("Set up an authenticator app shows the key and sends the code with its challenge", async ({ page }) => {
+  test.skip(!AUTHENTICATOR_APP_SERVED, "this release takes no one-time codes");
   const stubs = await open(page, {
     "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
   });
@@ -194,7 +244,8 @@ test("a name changed elsewhere meanwhile is said, the profile read again and the
   const dialog = page.getByRole("dialog", { name: "Change your name" });
   await dialog.getByLabel("Name").fill("Asha Two");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(/was changed elsewhere and is shown as it is now/);
+  await expect(dialog.getByText(/was changed elsewhere and is shown as it is now/)).toBeVisible();
+  await expect(dialog.getByLabel("Name")).toBeFocused();
   await expect(dialog.getByLabel("Name")).toHaveValue("Asha Two");
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me").length).toBeGreaterThan(reads);
 });
@@ -218,17 +269,22 @@ test("a password change checks the new one twice, says a wrong current one, then
   const stubs = await open(page);
   await page.getByRole("button", { name: "Change password" }).click();
   const dialog = page.getByRole("dialog", { name: "Change your password" });
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByText("Type your current password.")).toBeVisible();
   await dialog.getByLabel("Current password").fill("wrong-password-1");
   await dialog.getByLabel("New password", { exact: true }).fill("short");
   await dialog.getByLabel("New password again").fill("short");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("At least 8 characters.");
+  await expect(dialog.locator(".k-field-msg").getByText("At least 8 characters.")).toBeVisible();
+  await expect(dialog.getByLabel("New password", { exact: true })).toBeFocused();
   await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("The new passwords do not match.");
+  await expect(dialog.getByText("The new passwords do not match.")).toBeVisible();
+  await expect(dialog.getByLabel("New password again")).toBeFocused();
   await dialog.getByLabel("New password again").fill("a long new password");
   await dialog.getByRole("button", { name: "Change password" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText("That is not your current password.");
+  await expect(dialog.getByText("That is not your current password.")).toBeVisible();
+  await expect(dialog.getByLabel("Current password")).toBeFocused();
   const sessionReads = sent(stubs, "GET", "/api/v1/me/sessions").length;
   await dialog.getByLabel("Current password").fill("the old password");
   await dialog.getByRole("button", { name: "Change password" }).click();
@@ -249,6 +305,52 @@ test("a password change checks the new one twice, says a wrong current one, then
   await expect(dialog.getByLabel("New password again")).toHaveValue("");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me/sessions").length).toBeGreaterThan(sessionReads);
+});
+
+test("a password refused after Cancel is not said when the dialog opens again", async ({ page }) => {
+  await open(page);
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/me/credentials/password:change", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Change password" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your password" });
+  await dialog.getByLabel("Current password").fill("wrong-password-1");
+  await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
+  await dialog.getByLabel("New password again").fill("a long new password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  const refused = page.waitForResponse("**/api/v1/me/credentials/password:change");
+  answer();
+  await (await refused).finished();
+  // The refusal is on the closed dialog before it is opened again.
+  const said = page.getByText("That is not your current password.");
+  await expect(said).toHaveCount(1);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog).toBeVisible();
+  await expect(said).toHaveCount(0);
+});
+
+test("the headings and fields explain themselves in their help", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Help: Passkeys" }).click();
+  await expect(page.getByRole("dialog", { name: "Help: Passkeys" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Help: Time zone" }).click();
+  await expect(page.getByRole("dialog", { name: "Help: Time zone" })).toBeVisible();
+});
+
+test("the name and password dialogs fit every width", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Change name" }).click();
+  const name = page.getByRole("dialog", { name: "Change your name" });
+  await fitsEverywhere(page, name, { modal: true });
+  await name.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Change password" }).click();
+  await fitsEverywhere(page, page.getByRole("dialog", { name: "Change your password" }), { modal: true });
 });
 
 test("a theme the server refuses goes back, and says why", async ({ page }) => {

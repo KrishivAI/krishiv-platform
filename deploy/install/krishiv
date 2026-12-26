@@ -18,6 +18,19 @@
 #   krishiv admin root-key add <file>
 #                              platformd makes a new root key file at that path in its container
 #   krishiv start | stop
+#   krishiv backup init [--replace] <kit file>
+#                              set backups up: the database role, the keys and the worker. The kit file opens the
+#                              backups; it is written once and must leave this machine. --replace makes new keys
+#                              for later backups (the old kit still opens the old ones)
+#   krishiv backup kit <kit file> <new kit file>
+#                              the same keys with the install's present authority, when `kit_outdated` asks for it
+#   krishiv restore <backup> --kit <kit file> [--dry-run] [--keep-tokens]
+#                              put the install back to a backup, or only try whether that works (--dry-run). The
+#                              same command again goes on after a stop half way. The install then runs held:
+#   krishiv restore accept <table id>     let a table changed after the backup be written again
+#   krishiv restore check-files           compare the tables and volumes with the files again
+#   krishiv restore release               end the hold
+#   krishiv restore --undo                back to the install before the restore, while it is held
 set -u
 
 here=$(cd "$(dirname "$0")/.." && pwd) || exit 1
@@ -26,8 +39,11 @@ dc() { docker compose --project-directory "$here" -p "$PROJECT" -f "$here/compos
 # platformd inside its container; stdin from /dev/null so nothing here ever waits on a terminal.
 pd() { dc exec -T platformd platformd "$@" </dev/null; }
 
+# The same with the backup worker, whose service is in a profile: an install without backups has no files for it.
+dcb() { dc --profile backup "$@"; }
+
 usage() {
-  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop' >&2
+  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] | restore accept <table id> | restore check-files | restore release | restore --undo' >&2
   exit 64
 }
 
@@ -136,6 +152,323 @@ setup_open() {
   return 0
 }
 
+say_err() { printf '%s\n' "$*" >&2; }
+
+# Makes the file, for this user only, and refuses one that is there: a kit is never written over.
+new_kit_file() {
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    say_err "backup: $1 exists; name a new file"
+    return 1
+  fi
+  (umask 077; set -C; : >"$1") 2>/dev/null || { say_err "backup: cannot make $1"; return 1; }
+}
+
+worker_start() { dcb up -d --no-deps --quiet-pull "$@" backup-worker >/dev/null 2>&1; }
+
+# The backup role's password, from its URL file; a file that is missing or cut short gets a new one.
+backup_password() {
+  f=$here/secrets/database_backup_url
+  pw=$(sed -n 's|^postgres://krishiv_platform_backup:\([0-9a-f]*\)@.*|\1|p' "$f" 2>/dev/null) || pw=
+  if [ "${#pw}" -ne 48 ]; then
+    pw=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+    [ "${#pw}" -eq 48 ] || return 1
+    # Like the other secrets: the container's user reads it, and the folder's mode keeps the machine's users out.
+    printf '%s' "postgres://krishiv_platform_backup:$pw@postgres:5432/krishiv" >"$f" && chmod 644 "$f" || return 1
+  fi
+  printf '%s' "$pw"
+}
+
+# An install made before backups has no backup role, and a new one has it without a login. The SQL goes over stdin,
+# so the password is in no process listing, and this session logs no statement text (see install.sh).
+backup_role() {
+  sql=$(pd backup role-sql) && [ -n "$sql" ] || return 1
+  password=$(backup_password) || return 1
+  {
+    printf "SET log_statement = 'none';\nSET log_min_duration_statement = -1;\nSET log_min_error_statement = 'panic';\n"
+    printf 'SET log_min_duration_sample = -1;\nSET log_transaction_sample_rate = 0;\n'
+    printf '%s\n' "$sql"
+    printf "ALTER ROLE krishiv_platform_backup LOGIN PASSWORD '%s';\n" "$password"
+  } | dc exec -T postgres psql -q -1 -v ON_ERROR_STOP=1 -U krishiv -d krishiv >/dev/null 2>&1
+}
+
+backup_init() {
+  replace=$1 kit=$2 key=$here/secrets/backup_worker_key
+  if [ -z "$replace" ] && [ -e "$key" ]; then
+    say_err 'backup init: backups are set up; --replace makes new keys for later backups'
+    return 1
+  fi
+  new_kit_file "$kit" || return 1
+  # Nothing below may leave an empty file that looks like a kit.
+  trap 'rm -f "$kit"; exit 1' INT TERM HUP
+  # A name nothing else has: the person may have named the kit anything.
+  if ! new_key=$(mktemp "$key.XXXXXX"); then
+    rm -f "$kit"
+    say_err "backup init: cannot write beside $key"
+    return 1
+  fi
+  trap 'rm -f "$kit" "$new_key"; exit 1' INT TERM HUP
+  if ! backup_role; then
+    rm -f "$kit" "$new_key"
+    say_err 'backup init: the backup role could not be made (is the install running?)'
+    return 1
+  fi
+  # An old worker must not seal a backup with keys that are being replaced.
+  [ -z "$replace" ] || dcb stop backup-worker >/dev/null 2>&1
+  # exec, not run: a container's own output is kept in Docker's log files, that of an exec is not. platformd's
+  # refusals are on stderr, for the person to read. The first line is the worker's key, the rest is the kit.
+  keys=$(pd backup init ${replace:+--replace}) || keys=
+  worker_key=$(printf '%s\n' "$keys" | sed -n 1p)
+  kit_text=$(printf '%s\n' "$keys" | sed 1d)
+  unset keys
+  if [ -z "$worker_key" ] || [ -z "$kit_text" ]; then
+    rm -f "$kit" "$new_key"
+    [ ! -e "$key" ] || worker_start
+    say_err 'backup init: no keys were made'
+    return 1
+  fi
+  # The kit first: a worker must not seal a backup that no kit on disk opens.
+  if ! printf '%s\n' "$kit_text" >"$kit" || ! { printf '%s' "$worker_key" >"$new_key" && chmod 644 "$new_key" && mv -f "$new_key" "$key"; }; then
+    rm -f "$kit" "$new_key"
+    say_err "backup init: the kit or the worker's key could not be written; run it again with --replace"
+    return 1
+  fi
+  unset kit_text worker_key
+  trap - INT TERM HUP
+  echo "kit written: $kit"
+  if ! worker_start --force-recreate; then
+    say_err "backup init: the backup worker did not start (see: docker logs krishiv-backup-worker-1); then: krishiv start"
+    return 1
+  fi
+  echo 'backup worker started'
+  kit_leaves
+}
+
+# The kit is of use only somewhere else. This script cannot see whether it went there, and says so.
+kit_leaves() {
+  echo 'Move this file off this machine now, to a safe place such as a password manager. Without it nobody can open'
+  echo 'the backups, and whoever has it and a backup can read everything. This command cannot check that you moved it.'
+  [ -t 0 ] || return 0
+  printf 'Have you moved it? [yes/no] '
+  read -r answer || answer=
+  case $answer in
+    yes) echo 'noted' ;;
+    *) echo "not moved yet: $kit" ;;
+  esac
+}
+
+backup_kit() {
+  old=$1 kit=$2
+  [ -r "$old" ] || { say_err "backup kit: cannot read $old"; return 1; }
+  new_kit_file "$kit" || return 1
+  if ! dc exec -T platformd platformd backup kit <"$old" >"$kit" || [ ! -s "$kit" ]; then
+    rm -f "$kit"
+    say_err 'backup kit: no kit was made'
+    return 1
+  fi
+  echo "kit written: $kit"
+  kit_leaves
+}
+
+# A restore that has begun to change the install, as `name=value` lines: it is what makes the same command go on and
+# `--undo` find its way back. It is there from the person's yes until the release or the undo.
+RESTORE=$here/.restore
+restore_field() { sed -n "s/^$1=//p" "$RESTORE" 2>/dev/null | head -n 1; }
+
+# platformd's restore commands in their one-off container, the only one with the owner's URL and the files.
+pdr() { dc run --rm --no-deps -T restore restore "$@"; }
+
+# SQL on stdin as the database container's superuser, never in the database that is renamed.
+restore_sql() { dc exec -T postgres psql -q -At -v ON_ERROR_STOP=1 "$@" -U krishiv -d postgres; }
+
+# The names of the databases between spaces, or a failure: a database that does not answer is not one without them.
+databases() {
+  names=$(echo 'SELECT datname FROM pg_database;' | restore_sql) && [ -n "$names" ] || return 1
+  printf ' %s ' "$(printf '%s' "$names" | tr '\n' ' ')"
+}
+
+restore_stores() {
+  dc up -d --wait --quiet-pull postgres minio >/dev/null 2>&1 && return 0
+  say_err 'restore: the database and the object store did not start'
+  return 1
+}
+
+restore_drop() { printf 'DROP DATABASE IF EXISTS "%s";\n' "$1" | restore_sql >/dev/null 2>&1; }
+
+# The two databases that $RESTORE names, in $new and $old: they go into SQL, so only names that a restore makes.
+restore_names() {
+  new=$(restore_field new) old=$(restore_field old)
+  case ${new#krishiv_restore_} in "$new" | '' | *[!0-9a-z]*) new= ;; esac
+  case ${old#krishiv_before_} in "$old" | '' | *[!0-9]*) old= ;; esac
+  [ -n "$new" ] && [ -n "$old" ] && return 0
+  say_err "restore: $RESTORE does not name the two databases of a restore; nothing was changed"
+  return 1
+}
+
+# The part that changes the install. Each step may run again, so a run that was stopped is finished by the next.
+restore_switch() {
+  kit=$1 id=$(restore_field backup)
+  restore_names || return 1
+  again="restore: not finished. Run the same command again to go on, or: krishiv-host restore --undo"
+  dcb stop platformd backup-worker >/dev/null 2>&1 || { say_err "$again"; return 1; }
+  there=$(databases) || { say_err "$again"; return 1; }
+  case $there in *" $new "*)
+    # Both names in one transaction: there is no moment without a database `krishiv`.
+    printf 'ALTER DATABASE krishiv RENAME TO "%s";\nALTER DATABASE "%s" RENAME TO krishiv;\n' "$old" "$new" \
+      | restore_sql -1 >/dev/null || { say_err "$again"; return 1; }
+    ;;
+  *" $old "*) ;; # An earlier run renamed them.
+  *)
+    say_err "restore: neither the database $new nor $old is there. To start the install as it is: krishiv-host restore --undo"
+    return 1
+    ;;
+  esac
+  pdr authority "$id" <"$kit" || { say_err "$again"; return 1; }
+  # Before the start: a table that was changed after the backup must refuse commits from the first request.
+  pdr check-files </dev/null || { say_err "$again"; return 1; }
+  echo 'step=held' >>"$RESTORE" || { say_err "$again"; return 1; }
+  start_all || { say_err 'restore: the backup is in place, but the install did not start: krishiv-host start'; return 1; }
+  echo "restored, and held. The database from before is kept as $old."
+  echo 'Look around, then: krishiv-host restore release, or: krishiv-host restore --undo'
+}
+
+restore_backup() {
+  backup=$1 kit=$2 dry=$3 keep=$4
+  # A folder of the store names its backup last.
+  id=${backup%/}
+  id=${id##*/}
+  # The id as the API writes it, or the UUID that names the folder.
+  case $id in
+    bkp_*[!0-9a-hjkmnp-tv-z]*) id= ;;
+    bkp_*) [ "${#id}" -eq 30 ] || id= ;;
+    *[!0-9a-f-]*) id= ;;
+    *) [ "${#id}" -eq 36 ] || id= ;;
+  esac
+  [ -n "$id" ] || { say_err "restore: $backup is no backup's id or folder"; return 1; }
+  [ -f "$kit" ] && [ -r "$kit" ] || { say_err "restore: cannot read $kit"; return 1; }
+  # Without the sum, a restore that goes on could not tell another kit from its own.
+  sum=$(cksum <"$kit") && [ -n "$sum" ] || { say_err 'restore: cksum is needed and did not run; the install was not changed'; return 1; }
+  if [ -e "$RESTORE" ]; then
+    if [ "$(restore_field step)" = held ]; then
+      say_err 'restore: the install is held after a restore; first: krishiv-host restore release, or: krishiv-host restore --undo'
+      return 1
+    fi
+    if [ "$(restore_field backup)" != "$id" ] || [ -n "$dry" ]; then
+      say_err "restore: the restore of $(restore_field backup) is not finished; run it again, or: krishiv-host restore --undo"
+      return 1
+    fi
+    if [ "$(restore_field kit)" != "$sum" ]; then
+      say_err "restore: $kit is not the kit this restore was begun with"
+      return 1
+    fi
+    restore_stores || return 1
+    restore_switch "$kit"
+    return
+  fi
+  if [ -n "$keep" ]; then
+    say_err 'warning: with --keep-tokens, an API token that was revoked after the backup works again'
+  fi
+  restore_stores || return 1
+  new=krishiv_restore_$(printf '%s' "$id" | tr -d _-)
+  # One of this name is what an earlier run left when it was stopped: nothing has used it.
+  # The owner role cannot make a database, so the container's superuser does this one thing.
+  if ! restore_drop "$new" || ! printf 'CREATE DATABASE "%s" OWNER krishiv_platform_owner TEMPLATE template0;\n' "$new" | restore_sql >/dev/null; then
+    say_err 'restore: the new database could not be made; the install was not changed'
+    return 1
+  fi
+  trap 'restore_drop "$new"; exit 1' INT TERM HUP
+  if ! pdr prepare "$new" "$backup" ${dry:+--dry-run} ${keep:+--keep-tokens} <"$kit"; then
+    restore_drop "$new"
+    say_err 'restore: the install was not changed'
+    return 1
+  fi
+  if [ -n "$dry" ]; then
+    restore_drop "$new" || say_err "restore: the database $new of the dry run is still there"
+    trap - INT TERM HUP
+    return 0
+  fi
+  name=${here##*/}
+  echo "The install in $here will be stopped and put back to this backup."
+  printf 'Type the name of its folder (%s) to go on: ' "$name"
+  read -r answer || answer=
+  if [ "$answer" != "$name" ]; then
+    restore_drop "$new"
+    trap - INT TERM HUP
+    say_err 'restore: the install was not changed'
+    return 1
+  fi
+  trap - INT TERM HUP
+  if ! printf 'backup=%s\nnew=%s\nold=krishiv_before_%s\nkit=%s\n' "$id" "$new" "$(date -u +%Y%m%d%H%M%S)" "$sum" >"$RESTORE.new" \
+    || ! mv -f "$RESTORE.new" "$RESTORE"; then
+    rm -f "$RESTORE.new"
+    restore_drop "$new"
+    say_err "restore: cannot write $RESTORE; the install was not changed"
+    return 1
+  fi
+  restore_switch "$kit"
+}
+
+restore_undo() {
+  [ -e "$RESTORE" ] || { say_err 'restore --undo: no restore to undo'; return 1; }
+  id=$(restore_field backup)
+  restore_names || return 1
+  restore_stores || return 1
+  again='restore --undo: not finished; run it again'
+  there=$(databases) || { say_err "$again"; return 1; }
+  case $there in *" $old "*)
+    # After the release the platform deletes files again, also ones that only the old database knows.
+    if [ "$(pdr held </dev/null)" != held ]; then
+      say_err 'restore --undo: the hold is released, or could not be read; nothing was changed'
+      return 1
+    fi
+    undone=krishiv_undone_$(date -u +%Y%m%d%H%M%S)
+    dcb stop platformd backup-worker >/dev/null 2>&1 || { say_err "$again"; return 1; }
+    # Asked again now that nothing runs: a release in between has let the platform delete files.
+    if [ "$(pdr held </dev/null)" != held ]; then
+      say_err 'restore --undo: the hold was released meanwhile, or could not be read; nothing was changed'
+      start_all || say_err 'the install did not start again: krishiv-host start'
+      return 1
+    fi
+    printf 'ALTER DATABASE krishiv RENAME TO "%s";\nALTER DATABASE "%s" RENAME TO krishiv;\n' "$undone" "$old" \
+      | restore_sql -1 >/dev/null || { say_err "$again"; return 1; }
+    echo "The restored database is kept as $undone."
+    ;;
+  *)
+    # Without the old database, only an install that still runs on it, or is back on it, may go on: the restored one is
+    # held. Anything else would put the old authority beside the restored database.
+    now=$(pdr held </dev/null) || { say_err "$again"; return 1; }
+    if [ "$now" = held ]; then
+      say_err "restore --undo: the database from before the restore ($old) is not there; nothing was changed"
+      return 1
+    fi
+    if ! dcb stop platformd backup-worker >/dev/null 2>&1 || ! restore_drop "$new"; then
+      say_err "$again"
+      return 1
+    fi
+    ;;
+  esac
+  pdr authority --undo "$id" </dev/null || { say_err "$again"; return 1; }
+  rm -f "$RESTORE" || return 1
+  start_all || { say_err 'restore --undo: the install is as before, but did not start: krishiv-host start'; return 1; }
+  echo 'undone: the install is as before the restore'
+}
+
+restore_release() {
+  if [ -e "$RESTORE" ] && [ "$(restore_field step)" != held ]; then
+    say_err 'restore release: the restore is not finished; run it again, or: krishiv-host restore --undo'
+    return 1
+  fi
+  pdr release </dev/null || return 1
+  old=$(restore_field old)
+  rm -f "$RESTORE"
+  [ -z "$old" ] || echo "The database from before the restore is still there as $old; drop it when you no longer need it."
+}
+
+start_all() {
+  dc up -d --wait --quiet-pull >/dev/null || return 1
+  # The install is up without its worker, so a worker that does not start is told and is no failure.
+  [ ! -e "$here/secrets/backup_worker_key" ] || worker_start || say_err 'the backup worker did not start: no backups are made'
+}
+
 [ $# -ge 1 ] || usage
 case $1 in
   status)
@@ -157,7 +490,46 @@ case $1 in
       *) usage ;;
     esac
     ;;
-  start) dc up -d --wait --quiet-pull >/dev/null && echo started ;;
-  stop) dc stop >/dev/null && echo stopped ;;
+  start)
+    if [ -e "$RESTORE" ] && [ "$(restore_field step)" != held ]; then
+      say_err 'start: a restore is not finished; run it again, or: krishiv-host restore --undo'
+      exit 1
+    fi
+    start_all || exit 1
+    echo started
+    ;;
+  stop) dcb stop >/dev/null && echo stopped ;;
+  backup)
+    case ${2:-}:$# in
+      init:3) case $3 in -*) usage ;; esac; backup_init '' "$3" ;;
+      init:4) [ "$3" = --replace ] || usage; backup_init yes "$4" ;;
+      kit:4) backup_kit "$3" "$4" ;;
+      *) usage ;;
+    esac
+    ;;
+  restore)
+    case ${2:-}:$# in
+      --undo:2) restore_undo ;;
+      release:2) restore_release ;;
+      check-files:2) pdr check-files </dev/null ;;
+      accept:3) case $3 in -*) usage ;; esac; pdr accept "$3" </dev/null ;;
+      -*:* | :* | release:* | check-files:* | accept:*) usage ;;
+      *)
+        backup=$2 kit_file='' dry='' keep=''
+        shift 2
+        while [ $# -gt 0 ]; do
+          case $1 in
+            --kit) [ $# -ge 2 ] || usage; kit_file=$2; shift ;;
+            --dry-run) dry=yes ;;
+            --keep-tokens) keep=yes ;;
+            *) usage ;;
+          esac
+          shift
+        done
+        [ -n "$kit_file" ] || usage
+        restore_backup "$backup" "$kit_file" "$dry" "$keep"
+        ;;
+    esac
+    ;;
   *) usage ;;
 esac

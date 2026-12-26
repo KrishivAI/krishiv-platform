@@ -14,7 +14,9 @@
   import { tick } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import AuthHead from "./AuthHead.svelte";
   import { signWithPasskey } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
@@ -66,10 +68,7 @@
   }
 </script>
 
-<div>
-  <h1>{m.secondTitle()}</h1>
-  <p class="muted">{m.secondBody()}</p>
-</div>
+<AuthHead title={m.secondTitle()} lead={m.secondBody()} />
 {#if !passkey && !AUTHENTICATOR_APP_SERVED}
   <p role="alert">{m.passkeyRequired()}</p>
 {/if}
@@ -78,27 +77,24 @@
     <Icon name="lock" />{m.usePasskey()}
   </button>
 {/if}
-{#if AUTHENTICATOR_APP_SERVED || recovery}<form class="stack" onsubmit={submitCode}>
-    <div class="k-field">
-      <label for="second-code">{recovery ? m.recoveryLabel() : m.codeLabel()}</label>
-      <input
-        id="second-code"
-        class={["k-input", recovery && "mono"]}
-        bind:this={field}
-        bind:value={code}
-        inputmode={recovery ? "text" : "numeric"}
-        autocomplete={recovery ? "off" : "one-time-code"}
-        autocapitalize={recovery ? "none" : undefined}
-        spellcheck={recovery ? false : undefined}
-        placeholder={recovery ? m.recoveryExample() : undefined}
-        required
-      />
-    </div>
-    {#if AUTHENTICATOR_APP_SERVED}
-      <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
-        {recovery ? m.useAppCode() : m.useRecovery()}
-      </button>
-    {/if}
+{#if AUTHENTICATOR_APP_SERVED}<form class="stack" onsubmit={submitCode}>
+    <Field label={recovery ? m.recoveryLabel() : m.codeLabel()} id="second-code">
+      {#snippet control(at)}<input
+          {...at}
+          class={["k-input", recovery && "mono"]}
+          bind:this={field}
+          bind:value={code}
+          inputmode={recovery ? "text" : "numeric"}
+          autocomplete={recovery ? "off" : "one-time-code"}
+          autocapitalize={recovery ? "none" : undefined}
+          spellcheck={recovery ? false : undefined}
+          placeholder={recovery ? m.recoveryExample() : undefined}
+          required
+        />{/snippet}
+    </Field>
+    <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
+      {recovery ? m.useAppCode() : m.useRecovery()}
+    </button>
     <button class={["k-btn", !passkey && "k-btn--primary"]} disabled={busy}>{m.next()}</button>
   </form>{:else if RECOVERY_CODES_SERVED}
   <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>

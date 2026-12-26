@@ -12,7 +12,7 @@
   import TreeNote from "./TreeNote.svelte";
   import TreeRow from "./TreeRow.svelte";
 
-  let { ws, id, onInsert }: { ws: string; id: string; onInsert: (text: string) => void } = $props();
+  let { ws, id, onInsert }: { ws: string; id: string; onInsert?: (text: string) => void } = $props();
 
   const object = createQuery(() => objectQuery(ws, id));
   const columns = $derived(object.data?.columns ?? []);

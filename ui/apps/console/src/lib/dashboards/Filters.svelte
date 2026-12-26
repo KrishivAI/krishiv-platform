@@ -69,7 +69,7 @@
       </div>
       <!-- The same choice as one list: the buttons do not fit a phone. Only one of the two is shown. -->
       <label class="db-chip db-range-pick">
-        <span>{m.rangeLabel()}</span>
+        <span class="sr-only">{m.rangeLabel()}</span>
         <select class="k-select" value={picked} onchange={(e) => pick(e.currentTarget.value)}>
           {#each offered as r (r)}<option value={r}>{rangeText(r, locale())}</option>{/each}
           <option value="custom">{own && range ? rangeText(range, locale()) : m.custom()}</option>

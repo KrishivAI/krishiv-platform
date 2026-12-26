@@ -73,6 +73,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: None,
         sandboxes: None,
         authority_dir: None,
         root_key: None,
@@ -80,6 +81,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),
@@ -841,8 +843,8 @@ async fn request_limits_hold_through_serve() -> TestResult {
     running.stop().await
 }
 
-/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
-/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+/// Over serve, the capabilities report says who may create dashboards, alerts and budgets: the workspace's admin may,
+/// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
 #[tokio::test]
 async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
     let db = TestDb::new().await?;
@@ -869,7 +871,7 @@ async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() ->
         let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
         assert_eq!(status, 200, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body)?;
-        for kind in ["dashboard", "alert"] {
+        for kind in ["dashboard", "alert", "budget"] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
     }
@@ -2619,6 +2621,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {
@@ -2756,6 +2759,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {

@@ -68,6 +68,8 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
         limits: RequestLimits::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
+        programs_tls: None,
     }
 }
 

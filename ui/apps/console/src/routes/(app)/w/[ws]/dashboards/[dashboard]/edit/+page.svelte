@@ -52,8 +52,9 @@
   {#if object.isPending}
     <Loading lines={5} />
   {:else if missing}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" actions={toList} />
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" heading={1} actions={toList} />
   {:else if !object.data}
+    <h1 class="sr-only">{m.title()}</h1>
     <ErrorState error={object.error} onRetry={() => object.refetch()} />
   {:else if !canEdit}
     <div class="k-page-head"><h1>{title ?? m.title()}</h1></div>
