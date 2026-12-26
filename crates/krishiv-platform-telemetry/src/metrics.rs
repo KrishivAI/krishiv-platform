@@ -300,13 +300,13 @@ pub static ACCESS_CHECK_REFUSED: MetricDef = MetricDef {
     name: "krishiv_platform_access_check_refused_total",
     kind: MetricKind::Counter,
     labels: &[Label::Reason],
-    help: "Sessions a compute asked about (`access:check`) and was told not to open. `reason` is `no_run` (the \
-           principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
-           `actor_mismatch`, each also an audit record, or `unknown_subject` or `program_not_allowed`, which leave none, \
-           or `deactivated` (the principal is deactivated, deleted or gone from the workspace), recorded only when the \
-           `RUN` check found it. \
-           The compute is \
-           not a label: its own log names the session. A check answered with an error is not counted here.",
+    help: "Sessions a compute asked about (`access:check`), and grant renewals, that were refused. `reason` is \
+           `no_run` (the principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
+           `actor_mismatch`, each also an audit record, or `unknown_subject`, \
+           `program_not_allowed` or `unknown_grant` (the renewal names no live grant of this session), which leave \
+           none, or `deactivated` (the principal is deactivated, deleted or gone from the workspace), recorded only \
+           when the `RUN` check found it. The compute is not a label: its own log names the session. A check or \
+           renewal answered with an error is not counted here.",
 };
 
 /// Auto's steps that failed.

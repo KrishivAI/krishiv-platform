@@ -1046,6 +1046,8 @@ async fn a_grant_is_opened_renewed_and_closed() -> TestResult {
         let body = with(w.closing(), "session_id", json!(unknown));
         assert_eq!(post(&app, CLOSE, &body).await?.0, StatusCode::NO_CONTENT);
     }
+    // The two refused renewals are counted; the allowed ones are not.
+    assert_eq!(w.refusals(), ["{reason=\"unknown_grant\"} 2"]);
     Ok(())
 }
 
@@ -1205,6 +1207,11 @@ async fn a_program_session_ends_with_the_sign_in_to_its_client() -> TestResult {
             "the sign-in was ended"
         );
     }
+    // Each refused renewal is recorded too: it names no token and no program.
+    let mut renewals = asked("token_not_live", None, None);
+    renewals.2 = Some(SESSION.to_owned());
+    let recorded = w.sessions().await?;
+    assert_eq!(recorded.iter().filter(|r| **r == renewals).count(), 4);
     Ok(())
 }
 
