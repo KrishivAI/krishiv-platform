@@ -13,7 +13,8 @@
 # GitHub counts a skipped job as a passed required check (a failed `changes` leaves `security-review` skipped), and `gates-ready` reads the
 # results and refuses that. Checks that need code not written yet (migrations, rls, isolation, audit-coverage, authz-generated,
 # metrics-and-logs, budgets, rules, sqlx-offline, generated, engine-pins, docs site) join this file with the PR that brings that code; the
-# list of who adds which is in the pull request that added them. The slowest three tenant-isolation test binaries do not run on a pull request (the `tests` step).
+# list of who adds which is in the pull request that added them. A pull request runs clippy and the unit tests only; the integration
+# tests run in the merge queue and nightly, except on a release pull request (`TEST_TARGETS` in `rust`).
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
 # request (base `release/*` or the label `release`). rust-docs and the ui e2e run on a ready (not draft) pull request, in the merge queue
@@ -144,6 +145,12 @@ jobs:
       # The sqlx macros read `.sqlx/` only, never a live database (security CI 0.1); the `sqlx prepare --check`
       # step below fails a stale `.sqlx/`.
       SQLX_OFFLINE: "true"
+      # The services, the tests and the sqlx check run: everywhere but on a draft pull request.
+      RUN_TESTS: ${{ needs.changes.outputs.heavy == 'true' }}
+      # A pull request builds and runs the unit tests only (the tests in a crate's `src/`); the merge queue, which
+      # every change to `main` goes through, and nightly run everything. A release pull request (base `release/*`,
+      # or the label `release`) has no queue behind it, so it keeps the integration tests.
+      TEST_TARGETS: ${{ github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release/') && !contains(github.event.pull_request.labels.*.name, 'release') && '--lib --bins' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,20 +164,20 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Postgres, MinIO and Keycloak for the database, storage and sign-in tests (TN0-1, PF0-8, ST-T3, ID1-4)
-        if: needs.changes.outputs.heavy == 'true'
+        if: env.RUN_TESTS == 'true'
         uses: ./.github/actions/test-services
       - name: test template
-        if: needs.changes.outputs.heavy == 'true'
+        if: env.RUN_TESTS == 'true'
         # The template every test database is copied from, made before the timed run (default profile: no
         # 60-second limit). Made by the run's first test instead, it holds the harness's lock while it migrates and
         # the tests waiting on the lock timed out on a loaded runner before their own work began.
         run: >-
-          cargo nextest run --workspace --all-features --locked --no-tests=fail
+          cargo nextest run --workspace --all-features --locked $TEST_TARGETS --no-tests=fail
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
       - name: docker backends' test images
         # Only the two `docker` test binaries use them, and a pull request does not run those (the `tests` step).
         # The sandbox image holds the built agent, so its test builds it; only its base image is pulled here.
-        if: github.event_name != 'pull_request' && needs.changes.outputs.heavy == 'true'
+        if: github.event_name != 'pull_request' && env.RUN_TESTS == 'true'
         # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
         # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
         # ends here with its output, not as six silent timeouts.
@@ -179,14 +186,12 @@ jobs:
           docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
           docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
       - name: tests
-        if: needs.changes.outputs.heavy == 'true'
+        if: env.RUN_TESTS == 'true'
         # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backends' tests run in the next
-        # step, with a delegated cgroup for its cgroup form. A pull request leaves out the slow database and compute binaries
-        # below, to stay near 5 minutes. That includes the slowest three tenant-isolation and row-security binaries
-        # (store::tenancy, store::catalog_check, store::records_denials): they and the compute suites do not run on a pull
-        # request; they run in the merge queue and nightly. The platform lead reads both results
-        # and has a red one fixed or the change reverted. A name here that matches no binary fails the run, so a renamed binary
-        # cannot leave the list silently.
+        # step, with a delegated cgroup for its cgroup form. A pull request runs the unit tests only (`TEST_TARGETS`);
+        # the integration tests run in the merge queue and nightly. A release pull request runs them too, without the
+        # slow database and compute binaries below (the slowest three tenant-isolation and row-security ones among
+        # them). A name there that matches no binary fails the run, so a renamed binary cannot leave the list silently.
         env:
           PR_FILTER: >-
             not (binary_id(krishiv-platform-store::tenancy)
@@ -204,22 +209,26 @@ jobs:
         run: |
           filter='all()'
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            filter="$PR_FILTER"
+            # The list names integration-test binaries, which a unit-test run does not build.
+            [ -n "$TEST_TARGETS" ] || filter="$PR_FILTER"
             if [ "$SPLIT" = true ] && [ -n "$PACKAGES" ]; then
               read -ra pkgs <<<"$PACKAGES"
               scope=$(printf 'package(%s) | ' "${pkgs[@]}")
               filter="($filter) and (${scope% | })"
             fi
           fi
-          echo "test filter: $filter"
-          cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass \
-            -E "($filter) and not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))"
+          if [ -z "$TEST_TARGETS" ]; then
+            filter="($filter) and not (binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox))"
+          fi
+          echo "test filter: $filter $TEST_TARGETS"
+          read -ra targets <<<"$TEST_TARGETS"
+          cargo nextest run --workspace --all-features --locked "${targets[@]}" --profile ci --no-tests=pass -E "$filter"
       - name: cgroup-form tests
         # The local backends' tests (computes and sandboxes) in a transient user service with Delegate=yes, so the
         # cgroup form (the processes platformd signals) is tested; under CI a missing subtree fails them. A pull
         # request whose test scope leaves out both crates skips them (the split above).
         if: >-
-          needs.changes.outputs.heavy == 'true' &&
+          env.RUN_TESTS == 'true' && env.TEST_TARGETS == '' &&
           (needs.changes.outputs.split != 'true' || needs.changes.outputs.packages == '' ||
           contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes ') ||
           contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-sandbox-local '))
@@ -228,7 +237,7 @@ jobs:
           cargo nextest run --workspace --all-features --locked --profile ci --no-tests=fail
           -E 'binary_id(krishiv-platform-computes::local) or binary_id(krishiv-platform-sandbox-local::sandbox)'
       - name: sqlx offline data is current
-        if: needs.changes.outputs.heavy == 'true'
+        if: env.RUN_TESTS == 'true'
         # A database of its own, migrated by plain sqlx as the migration owner (the roles exist: the tests made
         # them, with the test password); `prepare --check` fails when `.sqlx/` misses or differs from a query.
         run: |
