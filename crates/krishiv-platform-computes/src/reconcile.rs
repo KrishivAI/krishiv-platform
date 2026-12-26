@@ -34,8 +34,8 @@
 //! - **A final member's object is removed** (its `backend_ref` is still set): the backend's `delete`, retried on
 //!   every pass until it succeeds or [`DELETE_BOUND`] after the member ended (every second for
 //!   [`REMOVE_PROMPTLY`], then on the loop's timer), when the pass gives up on it (`orphaned`, an event) and
-//!   leaves the object to the administrator. A `local` tree deeper than its delete walks, or
-//!   one a process outside the member's group keeps writing, never deletes.
+//!   leaves the object to the orphan sweep ([`crate::orphans`]). A `local` tree deeper than its delete walks, or
+//!   one a process outside the member's group keeps writing, never deletes: that one is the administrator's.
 
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
