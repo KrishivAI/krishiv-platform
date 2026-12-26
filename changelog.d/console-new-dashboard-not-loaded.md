@@ -1,1 +1,2 @@
-- Fixed: when the form of a new dashboard does not load, the page says so and offers a reload, as the other parts of the console do.
+- Fixed: console: when the form for a new dashboard does not load, the page scrolls to the message about it, which has the
+  same text and Reload button as in the other parts of the console.
