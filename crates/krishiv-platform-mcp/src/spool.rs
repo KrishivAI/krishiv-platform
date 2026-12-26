@@ -83,7 +83,7 @@ async fn send(
         {
             Err(error) if refused_for_good(&error) => {
                 tracing::error!(
-                    workspace = %owner.1,
+                    workspace_id = %owner.1,
                     cause = error.message(),
                     "an agent activity record was refused and set aside"
                 );

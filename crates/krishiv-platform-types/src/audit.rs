@@ -310,6 +310,15 @@ const fn plain(name: &'static str) -> AuditField {
     }
 }
 
+/// The change of a workspace's or a table's maintenance settings.
+const MAINTENANCE: &[AuditField] = &[
+    plain("expiry_enabled"),
+    plain("expiry_keep_days"),
+    plain("expiry_keep_last"),
+    plain("orphans_enabled"),
+    plain("orphans_older_than_days"),
+];
+
 /// The change of a retention period.
 const RETENTION_DAYS: &[AuditField] = &[AuditField {
     name: "days",
@@ -442,7 +451,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
-        ..action("compute.run", &["run_statement", "check_compute_access"])
+        ..action(
+            "compute.run",
+            &[
+                "run_statement",
+                "check_compute_access",
+                "renew_session_grant",
+            ],
+        )
     },
     action("compute.session_close", &["close_compute_session"]),
     starting("compute.start", &["start_compute"], "compute.start"),
@@ -597,6 +613,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("proposal.expire", &[]),
     action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
+    action("purge.release", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),
@@ -656,6 +673,12 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         STORAGE_CREDENTIAL,
     ),
     action("table.commit", &[]),
+    starting("table.load", &["load_table"], "table.load"),
+    changing(
+        "table.maintenance.update",
+        &["set_table_maintenance"],
+        MAINTENANCE,
+    ),
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
@@ -708,6 +731,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "workspace.create",
     ),
     action("workspace.delete", &["delete_workspace"]),
+    changing(
+        "workspace.maintenance.update",
+        &["set_workspace_maintenance"],
+        MAINTENANCE,
+    ),
     action("workspace.member_add", &["add_member"]),
     action("workspace.member_remove", &["remove_member"]),
     changing("workspace.rename", &["update_workspace"], NAME),
@@ -832,7 +860,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 8);
+        assert_eq!(starts, 9);
     }
 
     #[test]

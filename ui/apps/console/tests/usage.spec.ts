@@ -4,6 +4,7 @@
 // and cost with what is missing from them, and its empty and failed states.
 import { expect, test } from "@playwright/test";
 import { NOW, stubApi, USAGE } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage";
 
@@ -13,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 
 test("the last 30 days by person, with the totals and whose queries they are", async ({ page }) => {
   await stubApi(page);
-  const asked = page.waitForRequest((r) => r.url().includes("/usage?"));
+  const asked = page.waitForRequest((r) => r.url().includes("group_by=person"));
   await page.goto("/w/acme/usage");
   const query = new URL((await asked).url()).searchParams;
   expect(Object.fromEntries(query)).toEqual({
@@ -106,7 +107,7 @@ test("a size with no rate leaves a dash, never a zero, and is named", async ({ p
   await stubApi(page, { [READ]: { json: { ...USAGE, groups, cost_missing_sizes: ["L", "XL"], is_final: true } } });
   await page.goto("/w/acme/usage");
   const row = page.getByRole("row", { name: /nightly-stats/ });
-  await expect(row.getByRole("cell").last()).toHaveText("–");
+  await expect(row.getByRole("cell").last()).toHaveText("—");
   await expect(page.getByText("Some cost is missing, because these sizes have no rate: L and XL.")).toBeVisible();
   await expect(page.getByText("The last hours of this period can still change.")).toHaveCount(0);
 });
@@ -117,12 +118,9 @@ test("a compute that is not metered says so in place of its hours and cost", asy
   const json = { ...USAGE, group_by: ["compute"], groups, not_metered_computes: [{ id: "cmp_own", name: "on-prem" }] };
   await stubApi(page, { [READ]: { json } });
   await page.goto("/w/acme/usage?by=compute");
-  await expect(
-    page
-      .getByRole("row", { name: /on-prem/ })
-      .getByRole("cell")
-      .last(),
-  ).toHaveText("Not metered");
+  const row = page.getByRole("row", { name: /on-prem/ });
+  await expect(row.getByText("Not metered", { exact: true })).toBeVisible();
+  await expect(row.getByRole("cell").last()).toHaveText("—");
   await expect(page.getByText("Not metered, so in no hours and no cost here: on-prem.")).toBeVisible();
 });
 
@@ -168,4 +166,96 @@ test("a failed read says why", async ({ page }) => {
   });
   await page.goto("/w/acme/usage");
   await expect(page.getByRole("alert")).toContainText("The range is too long.");
+});
+
+test("the chart shows core hours for each day, read with the arrow keys or as a table", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage");
+  const chart = page.getByRole("region", { name: "Core hours per day" });
+  const plot = chart.getByRole("group");
+  // 31 days, one of them with no query: a day of nothing has no column.
+  await expect(plot.locator("path.bar")).toHaveCount(30);
+  const spoken = plot.locator("[aria-live]");
+  await expect(spoken).toHaveText("");
+  // By keyboard the last day is read at once.
+  await page.getByRole("combobox", { name: "Figure", exact: true }).focus();
+  while (!(await plot.evaluate((e) => e === document.activeElement))) await page.keyboard.press("Tab");
+  await expect(spoken).toHaveText(/28.*: 176$/);
+  await expect(plot.locator(".db-tip")).toContainText("176");
+  await page.keyboard.press("ArrowLeft");
+  await expect(spoken).toHaveText(/27.*: 240$/);
+  await page.keyboard.press("Home");
+  await expect(spoken).toHaveText(/29.*: 160$/);
+  await page.keyboard.press("ArrowLeft");
+  await expect(spoken).toHaveText(/29.*: 160$/);
+  await page.keyboard.press("Escape");
+  await expect(plot.locator(".db-tip")).toHaveCount(0);
+
+  await chart.getByRole("button", { name: "Show as table" }).click();
+  const rows = chart.locator("tbody tr");
+  await expect(rows).toHaveCount(31);
+  await expect(rows.nth(12).getByRole("cell").last()).toHaveText("0");
+  await chart.getByRole("button", { name: "Show as chart" }).click();
+  await expect(plot).toBeVisible();
+});
+
+test("another figure is charted, kept in the address, and an unknown day is not drawn as zero", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage");
+  await page.getByRole("combobox", { name: "Figure", exact: true }).selectOption({ label: "Cost" });
+  await expect(page).toHaveURL(/\/usage\?measure=cost$/);
+  const chart = page.getByRole("region", { name: "Cost per day" });
+  await expect(chart.locator("path.bar")).toHaveCount(29);
+  await page.reload();
+  await chart.getByRole("button", { name: "Show as table" }).click();
+  await expect(chart.locator("tbody tr").nth(20).getByRole("cell").last()).toHaveText("Not known");
+});
+
+test("the order is kept in the address, and free compute time stays last", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage");
+  const table = page.getByRole("region", { name: "Usage by Person" });
+  const rows = table.locator("tbody tr");
+  await table.getByRole("button", { name: "Cost" }).click();
+  await expect(page).toHaveURL(/\/usage\?sort=-cost$/);
+  await expect(rows.first()).toContainText("nightly-stats");
+  await expect(rows.last()).toContainText("Free compute time");
+  await table.getByRole("button", { name: "Cost" }).click();
+  await expect(rows.first()).toContainText("Meera Kapoor");
+  await expect(rows.last()).toContainText("Free compute time");
+  await page.reload();
+  await expect(rows.first()).toContainText("Meera Kapoor");
+  await page.getByLabel("Period").selectOption("last");
+  await expect(page).toHaveURL(/sort=cost/);
+  await page.getByLabel("Group by").selectOption("day");
+  await expect(page).not.toHaveURL(/sort=/);
+});
+
+test("grouped by day, one read serves the chart and the table", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme/usage?by=day");
+  await expect(page.getByRole("region", { name: "Usage by Day" }).locator("tbody tr")).toHaveCount(30);
+  await expect(page.getByRole("region", { name: "Core hours per day" }).locator("path.bar")).toHaveCount(30);
+  await stubs.settled();
+  expect(stubs.sent.filter((s) => s.path.endsWith("/usage"))).toHaveLength(1);
+});
+
+test("on a phone a row is the name and the chosen figure", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await stubApi(page);
+  await page.goto("/w/acme/usage?measure=cost");
+  const row = page.getByRole("region", { name: "Usage by Person" }).locator("tbody tr").first();
+  await expect(row.locator("td:visible")).toHaveCount(2);
+  await expect(row).toContainText("167,400");
+  expect((await row.boundingBox())?.height).toBeLessThanOrEqual(80);
+});
+
+test("usage fits every width, light and dark, with its help open", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage");
+  await expect(page.locator("path.bar")).toHaveCount(30);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await page.getByLabel("About these figures").click();
+  await expect(page.getByText("A query counts when it ends.")).toBeVisible();
+  await fitsEverywhere(page, page.locator(".k-page"));
 });

@@ -517,14 +517,6 @@ async fn j15_a_hundred_uploads_and_an_abort() -> TestResult {
     Ok(())
 }
 
-/// J15 step 2 (DI-1 week 1, with T13's page): `CREATE TABLE ... AS SELECT * FROM read_files('/Volumes/...')` on a
-/// compute reads the uploaded file; the catalog sees an ordinary create and commit.
-#[test]
-#[ignore = "T5 DI-1: needs a compute (real engine) and the files routes"]
-fn j15_create_a_table_from_the_uploaded_file() -> TestResult {
-    not_built("read of /Volumes paths on a compute")
-}
-
 /// A file is deleted, brought back from what the deleted listing names, then moved. It is the same file
 /// throughout, with the same bytes.
 #[tokio::test]
