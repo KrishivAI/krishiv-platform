@@ -10,6 +10,7 @@
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Field from "#lib/ui/Field.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import { names, resultChart, valuesFor, type Picked } from "./chart.ts";
 
   let { rows, picked = $bindable() }: { rows: Rows; picked: Picked } = $props();
@@ -26,26 +27,32 @@
     <div class="sqlx-chart-by">
       <Field label={m.chartAcross()}>
         {#snippet control(at)}
-          <select
-            class="k-select"
-            {...at}
-            value={chart.x}
-            onchange={(e) => (picked = { x: e.currentTarget.value, y: chart.y })}
-          >
-            {#each across as name (name)}<option value={name}>{name}</option>{/each}
-          </select>
+          <span class="k-select-wrap">
+            <select
+              class="k-select"
+              {...at}
+              value={chart.x}
+              onchange={(e) => (picked = { x: e.currentTarget.value, y: chart.y })}
+            >
+              {#each across as name (name)}<option value={name}>{name}</option>{/each}
+            </select>
+            <Icon name="cd" small />
+          </span>
         {/snippet}
       </Field>
       <Field label={m.chartUp()}>
         {#snippet control(at)}
-          <select
-            class="k-select"
-            {...at}
-            value={chart.y}
-            onchange={(e) => (picked = { x: chart.x, y: e.currentTarget.value })}
-          >
-            {#each valuesFor(rows.columns, chart.x) as name (name)}<option value={name}>{name}</option>{/each}
-          </select>
+          <span class="k-select-wrap">
+            <select
+              class="k-select"
+              {...at}
+              value={chart.y}
+              onchange={(e) => (picked = { x: chart.x, y: e.currentTarget.value })}
+            >
+              {#each valuesFor(rows.columns, chart.x) as name (name)}<option value={name}>{name}</option>{/each}
+            </select>
+            <Icon name="cd" small />
+          </span>
         {/snippet}
       </Field>
     </div>

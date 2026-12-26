@@ -15,6 +15,7 @@
   import * as fm from "#lib/i18n/gen/computes-form.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
 
   let {
     values = $bindable(),
@@ -154,20 +155,25 @@
             {#if usable.length === 0}
               <p class="k-field-msg">{fm.noSizes()}</p>
             {:else}
-              <select
-                id="{id}-size"
-                class="k-select"
-                bind:value={values.size}
-                disabled={editing}
-                aria-invalid={errors.size ? "true" : undefined}
-                aria-describedby={described("size", "h")}
-              >
-                {#each usable as s (s.name)}
-                  {@const line = sizeLine(s.name, sizes, locale())}
-                  {@const p = price(s)}
-                  <option value={s.name}>{p ? fm.sizeOptionPrice({ line, price: p }) : fm.sizeOption({ line })}</option>
-                {/each}
-              </select>
+              <span class="k-select-wrap">
+                <select
+                  id="{id}-size"
+                  class="k-select"
+                  bind:value={values.size}
+                  disabled={editing}
+                  aria-invalid={errors.size ? "true" : undefined}
+                  aria-describedby={described("size", "h")}
+                >
+                  {#each usable as s (s.name)}
+                    {@const line = sizeLine(s.name, sizes, locale())}
+                    {@const p = price(s)}
+                    <option value={s.name}>
+                      {p ? fm.sizeOptionPrice({ line, price: p }) : fm.sizeOption({ line })}
+                    </option>
+                  {/each}
+                </select>
+                <Icon name="cd" small />
+              </span>
             {/if}
             <p class="help" id="{id}-size-h">{editing ? fm.sizeHelpEdit() : fm.sizeHelp({ ws })}</p>
             {#if errors.size}<p class="k-field-msg" id="{id}-size-e">{errors.size}</p>{/if}

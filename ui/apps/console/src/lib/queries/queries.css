@@ -121,6 +121,10 @@
 .qy-sql {
   font: var(--t-data);
   white-space: pre-wrap;
+  margin: 0;
+}
+/* The Query page only: the alert pages use .qy-sql in a k-code box. */
+.k-panel.qy-sql {
   overflow-wrap: anywhere;
   max-height: 320px;
   overflow-y: auto;

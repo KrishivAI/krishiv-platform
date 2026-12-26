@@ -46,6 +46,7 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -142,54 +143,69 @@
     {#if canEveryone}
       <label class="k-filter">
         <span>{m.filterPerson()}</span>
-        <select
-          class="k-select"
-          value={filters.person}
-          onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
-        >
-          <option value="me">{m.personMe()}</option>
-          <option value="everyone">{m.personEveryone()}</option>
-        </select>
+        <span class="k-select-wrap">
+          <select
+            class="k-select"
+            value={filters.person}
+            onchange={(e) => setFilter("person", e.currentTarget.value === "everyone" ? "everyone" : "me")}
+          >
+            <option value="me">{m.personMe()}</option>
+            <option value="everyone">{m.personEveryone()}</option>
+          </select>
+          <Icon name="cd" small />
+        </span>
       </label>
     {/if}
     <label class="k-filter">
       <span>{m.filterStatus()}</span>
-      <select
-        class="k-select"
-        value={filters.status}
-        onchange={(e) => setFilter("status", STATES.find((s) => s === e.currentTarget.value) ?? "")}
-      >
-        <option value="">{m.any()}</option>
-        {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.status}
+          onchange={(e) => setFilter("status", STATES.find((s) => s === e.currentTarget.value) ?? "")}
+        >
+          <option value="">{m.any()}</option>
+          {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="k-filter">
       <span>{m.filterCompute()}</span>
-      <select class="k-select" value={filters.compute} onchange={(e) => setFilter("compute", e.currentTarget.value)}>
-        <option value="">{m.any()}</option>
-        {#each computeNames as c (c)}<option value={c}>{c}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" value={filters.compute} onchange={(e) => setFilter("compute", e.currentTarget.value)}>
+          <option value="">{m.any()}</option>
+          {#each computeNames as c (c)}<option value={c}>{c}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="k-filter">
       <span>{m.filterSource()}</span>
-      <select
-        class="k-select"
-        value={filters.source}
-        onchange={(e) => setFilter("source", SOURCES.find((s) => s === e.currentTarget.value) ?? "")}
-      >
-        <option value="">{m.any()}</option>
-        {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.source}
+          onchange={(e) => setFilter("source", SOURCES.find((s) => s === e.currentTarget.value) ?? "")}
+        >
+          <option value="">{m.any()}</option>
+          {#each SOURCES as s (s)}<option value={s}>{sourceWord(s)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="k-filter">
       <span>{m.filterTime()}</span>
-      <select
-        class="k-select"
-        value={filters.time}
-        onchange={(e) => setFilter("time", TIMES.find((t) => t === e.currentTarget.value) ?? DEFAULT_FILTERS.time)}
-      >
-        {#each TIMES as t (t)}<option value={t}>{timeWord(t)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={filters.time}
+          onchange={(e) => setFilter("time", TIMES.find((t) => t === e.currentTarget.value) ?? DEFAULT_FILTERS.time)}
+        >
+          {#each TIMES as t (t)}<option value={t}>{timeWord(t)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
   </FilterRow>
 

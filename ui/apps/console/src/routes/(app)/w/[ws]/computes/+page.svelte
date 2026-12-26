@@ -166,18 +166,24 @@
     >
       <label class="k-filter">
         <span>{m.filterState()}</span>
-        <select class="k-select" bind:value={stateFilter}>
-          <option value="">{m.anyState()}</option>
-          {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select class="k-select" bind:value={stateFilter}>
+            <option value="">{m.anyState()}</option>
+            {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
       </label>
       {#if kinds.length > 1 || kindFilter}
         <label class="k-filter">
           <span>{m.filterKind()}</span>
-          <select class="k-select" bind:value={kindFilter}>
-            <option value="">{m.anyKind()}</option>
-            {#each kinds as k (k)}<option value={k}>{kindWord(k)}</option>{/each}
-          </select>
+          <span class="k-select-wrap">
+            <select class="k-select" bind:value={kindFilter}>
+              <option value="">{m.anyKind()}</option>
+              {#each kinds as k (k)}<option value={k}>{kindWord(k)}</option>{/each}
+            </select>
+            <Icon name="cd" small />
+          </span>
         </label>
       {/if}
     </FilterRow>
