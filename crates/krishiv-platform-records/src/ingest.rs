@@ -5,7 +5,7 @@
 //!
 //! - **Idempotent by position.** The member's `ingest_positions` row holds the highest `(generation, line)`
 //!   accepted; a record at or below it, compared generation first, is dropped and counted
-//!   (`krishiv_ingest_duplicate_records_total`), never an error. A record above it is taken even after a gap
+//!   (`krishiv_platform_records_ingest_records_total`, `result="duplicate"`), never an error. A record above it is taken even after a gap
 //!   (gaps are the collector's to count). The new position is the batch's `through`, or the stored one when that
 //!   is higher (a replayed batch moves nothing back).
 //! - **Its own member only.** A `krishiv.event.v1` record that names another compute (its query or its usage) is

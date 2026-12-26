@@ -19,7 +19,7 @@ export const failed = (): string => msg("requests", "failed", "The request was n
 export const sentTitle = (): string => msg("requests", "sentTitle", "Access requested");
 export const sentBody = (values: { level: string | number; name: string | number }): string => msg("requests", "sentBody", "You asked for “{level}” on {name}. The answer shows under Access requests.", values);
 export const home = (): string => msg("requests", "home", "Go to Home");
-export const listIntro = (values: { ws: string | number }): string => msg("requests", "listIntro", "Who asked for access in {ws}: to what you manage, and what you asked for yourself.", values);
+export const listHelp = (): string => msg("requests", "listHelp", "Requests for access to what you manage in this workspace, for you to answer, and the requests you sent yourself. When you approve one, you choose the level of access to give.");
 export const toAnswer = (): string => msg("requests", "toAnswer", "To answer");
 export const toAnswerNone = (): string => msg("requests", "toAnswerNone", "No request waits for your answer");
 export const toAnswerNoneBody = (): string => msg("requests", "toAnswerNoneBody", "Requests for access to what you manage come here.");

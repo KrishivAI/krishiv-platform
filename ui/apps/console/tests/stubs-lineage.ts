@@ -4,6 +4,8 @@
 // see), a chain of three to its right, a dropped view and a query that writes the table from itself. Copies come only when asked.
 import type { components } from "../src/lib/api/schema.gen";
 import { lookedUp, OBJECT_ORDER, type Overrides } from "./stubs";
+import { TABLE_HEALTH } from "./table-health";
+import { TABLE_HISTORY } from "./table-history";
 
 type Graph = components["schemas"]["LineageGraphAnswer"];
 type Impact = components["schemas"]["LineageImpactAnswer"];
@@ -100,6 +102,8 @@ export const NO_IMPACT: Impact = { ...IMPACT, groups: [] };
 
 export const lineagePage = (graph: Graph = GRAPH, impact: Impact = IMPACT): Overrides => ({
   ...lookedUp("tbl_order", "table", "main.sales.order"),
+  ...TABLE_HISTORY,
+  ...TABLE_HEALTH,
   [`GET ${API}/objects/tbl_order`]: { json: OBJECT_ORDER },
   [`GET ${API}/lineage/graph`]: { json: graph },
   [`GET ${API}/lineage/impact`]: { json: impact },

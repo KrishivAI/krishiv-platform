@@ -5,7 +5,8 @@
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "#lib/catalog/keys.ts";
-import { addressOf, nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
+import { addressOf } from "#lib/catalog/address.ts";
+import { nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
 
 type Answer = components["schemas"]["LineageGraphAnswer"];
 export type LineageNode = components["schemas"]["LineageGraphNode"];

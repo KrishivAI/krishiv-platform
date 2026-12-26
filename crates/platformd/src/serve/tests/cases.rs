@@ -470,15 +470,13 @@ fn config_with(
     let url = dir.join("url");
     let read = std::fs::write(&url, "postgres://u:p@127.0.0.1:5432/db\n").map(|()| {
         let url = url.display().to_string();
+        let given = |name: &str| extra.iter().find(|(n, _)| *n == name);
         ServeConfig::from_vars(|name| match name {
             APP_URL_FILE | XORG_URL_FILE | POSITION_URL_FILE | HOUSEKEEPING_URL_FILE => {
                 Some(url.clone())
             }
-            LISTEN_PUBLIC | LISTEN_OPS => Some("127.0.0.1:0".to_owned()),
-            _ => extra
-                .iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, v)| (*v).to_owned()),
+            LISTEN_PUBLIC | LISTEN_OPS if given(name).is_none() => Some("127.0.0.1:0".to_owned()),
+            _ => given(name).map(|(_, v)| (*v).to_owned()),
         })
     });
     std::fs::remove_dir_all(&dir)?;
@@ -537,5 +535,90 @@ async fn the_sign_in_routes_get_the_outbound_oidc_client() -> Result<(), Box<dyn
     );
     let present = config_with(&[(SECRETS_DIR, "/")])??;
     assert!(oidc_client(&present, Arc::new(SystemClock)).is_ok());
+    Ok(())
+}
+
+#[test]
+fn docker_sandboxes_of_several_people_are_kept_off_this_machine_s_ports()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::sandbox_docker::{
+        DOCKER_AGENT, DOCKER_CONNECT, DOCKER_HELPER, DOCKER_PROBE_IMAGE, DOCKER_PROXY_IMAGE,
+        DOCKER_PROXY_PROGRAM, DOCKER_SOCKET,
+    };
+    use crate::sandbox_loop::{SINGLE_PERSON, SandboxSettings};
+
+    let image = format!("reg/sbx@sha256:{}", "0".repeat(64));
+    let docker = [
+        (DOCKER_SOCKET, "/run/docker.sock"),
+        (DOCKER_AGENT, "/opt/sandboxd"),
+        (DOCKER_HELPER, "/opt/files"),
+        (DOCKER_PROBE_IMAGE, image.as_str()),
+        (DOCKER_PROXY_IMAGE, image.as_str()),
+        (DOCKER_PROXY_PROGRAM, "/usr/local/bin/proxy"),
+        (DOCKER_CONNECT, "10.0.0.5:15002"),
+    ];
+    let wall_ports = |more: &[(&str, &str)]| {
+        let extra: Vec<_> = docker.iter().chain(more).copied().collect();
+        config_with(&extra).map(|config| {
+            config.map(|config| match config.sandboxes {
+                Some(SandboxSettings::Docker(docker)) => Some(docker.wall_ports),
+                _ => None,
+            })
+        })
+    };
+    let listeners = [
+        (LISTEN_PUBLIC, "127.0.0.1:8470"),
+        (LISTEN_OPS, "127.0.0.1:8471"),
+    ];
+    assert_eq!(wall_ports(&listeners)??, Some(vec![5432, 8470, 8471]));
+    assert_eq!(wall_ports(&[(SINGLE_PERSON, "true")])??, Some(Vec::new()));
+    // A port the system picks cannot be checked.
+    assert!(matches!(wall_ports(&[])?, Err(ServeError::Config(text)) if text.contains("port 0")));
+    Ok(())
+}
+
+/// Members that are to ask `platformd` need its listener: `from_vars` refuses the start without one, and [`start`]
+/// refuses the same config built by hand before it reaches the store.
+#[tokio::test]
+async fn members_that_ask_without_a_listener_refuse_the_start()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::compute_loop::{
+        LOCAL_ENGINE, LOCAL_ENGINE_ACCESS_CHECK, LOCAL_ENGINE_MEMBER_ID, LOCAL_ENGINE_VERSION,
+        LOCAL_PORTS, LOCAL_ROOT,
+    };
+    let refused = |e: &ServeError| {
+        matches!(e, ServeError::Config(text)
+            if text.contains(LOCAL_ENGINE_ACCESS_CHECK) && text.contains(LISTEN_COMPUTE_INTERNAL))
+    };
+    let mut vars = vec![
+        (LOCAL_ENGINE, "/bin/krishiv"),
+        (LOCAL_ENGINE_VERSION, "0.3.1"),
+        (LOCAL_ENGINE_MEMBER_ID, "true"),
+        (LOCAL_ROOT, "/r"),
+        (LOCAL_PORTS, "20000-20099"),
+        (LOCAL_ENGINE_ACCESS_CHECK, "true"),
+        (AUTHORITY_DIR, "/nonexistent/krishiv-authority"),
+    ];
+    // An empty address is no listener.
+    for listener in [None, Some((LISTEN_COMPUTE_INTERNAL, ""))] {
+        let mut all = vars.clone();
+        all.extend(listener);
+        let read = config_with(&all)?;
+        assert!(
+            read.as_ref().is_err_and(refused),
+            "{listener:?}: {:?}",
+            read.as_ref().err()
+        );
+    }
+
+    vars.push((LISTEN_COMPUTE_INTERNAL, "127.0.0.1:0"));
+    let mut config = config_with(&vars)??;
+    config.compute_internal = None;
+    let started = start(&config).await;
+    assert!(
+        started.as_ref().is_err_and(refused),
+        "{:?}",
+        started.as_ref().err()
+    );
     Ok(())
 }

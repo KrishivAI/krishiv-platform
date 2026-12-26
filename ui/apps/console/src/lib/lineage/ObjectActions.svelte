@@ -7,7 +7,8 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
-  import { addressOf, nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
+  import { addressOf } from "#lib/catalog/address.ts";
+import { nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/lineage.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";

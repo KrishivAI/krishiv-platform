@@ -11,8 +11,10 @@ export const signedInAs = (values: { name: string | number }): string => msg("de
 export const codeLabel = (): string => msg("device", "codeLabel", "Code shown in your terminal");
 export const codeHelp = (): string => msg("device", "codeHelp", "Check it matches the code in your terminal.");
 export const next = (): string => msg("device", "next", "Continue");
-export const from = (values: { host: string | number; address: string | number; time: string | number }): string => msg("device", "from", "From {host} (IP address {address}), at {time}.", values);
-export const fromPlace = (values: { host: string | number; address: string | number; place: string | number; time: string | number }): string => msg("device", "fromPlace", "From {host} (IP address {address}), near {place}, at {time}.", values);
+export const host = (): string => msg("device", "host", "Computer");
+export const address = (): string => msg("device", "address", "Network address");
+export const place = (): string => msg("device", "place", "Near");
+export const time = (): string => msg("device", "time", "Asked at");
 export const confirm = (): string => msg("device", "confirm", "Confirm sign-in");
 export const deny = (): string => msg("device", "deny", "Deny, this was not me");
 export const denyNote = (): string => msg("device", "denyNote", "Denying ends the request. Your admin can see it in the audit log.");

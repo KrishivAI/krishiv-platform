@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The reads of live catalogs, schemas and objects, `GET /lookup`, a table's commits, and `PATCH` of an object
+//! The reads of live catalogs, schemas and objects, `GET /lookup` and `GET /search`, a table's commits, and `PATCH` of an object
 //! (the access rules are in [`super::routes`]).
 //!
 //! **Hidden means absent**. Every route decides on the whole path of the rows it read, from one read of the
@@ -46,6 +46,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use self::search::SearchQuery;
 use super::refusal::Refusal;
 use super::trash_gate::{Children, Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
@@ -64,6 +65,10 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod events;
+mod health;
+mod maintenance;
+mod search;
 mod stats;
 mod writes;
 
@@ -192,6 +197,9 @@ macro_rules! objects {
         )
     };
 }
+
+/// The live objects with one of the ids `$1`.
+const OBJECTS_BY_IDS: &str = objects!("AND o.id = ANY($1)");
 
 /// One live securable with the securables it lies in.
 #[derive(sqlx::FromRow)]
@@ -909,7 +917,7 @@ impl BrowseRoutes {
                     org: caller.org_id,
                     workspace,
                     action,
-                    privilege,
+                    privilege: Some(privilege),
                     policies: &policies,
                     party: &party,
                     kind,
@@ -1407,10 +1415,17 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::OBJECT,
         &routes::OBJECT_PATCH,
         &routes::LOOKUP,
+        &routes::SEARCH,
         &routes::TABLE_COMMITS,
         &routes::TABLE_STATS,
+        &routes::TABLE_HEALTH,
+        &routes::TABLE_MAINTENANCE,
+        &routes::TABLE_MAINTENANCE_PUT,
+        &routes::WORKSPACE_MAINTENANCE,
+        &routes::WORKSPACE_MAINTENANCE_PUT,
         &routes::TABLE_MUTE,
         &routes::TABLE_UNMUTE,
+        &routes::ALERT_EVENTS,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
         &routes::CATALOG_DELETE,
@@ -1437,7 +1452,8 @@ where
 {
     let router = mount_lists(router, browse)?;
     let router = mount_items(router, browse)?;
-    mount_writes(router, browse)
+    let router = mount_writes(router, browse)?;
+    maintenance::mount(router, browse)
 }
 
 type Who = Option<Extension<Caller>>;
@@ -1446,7 +1462,9 @@ fn mount_lists<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalogs, schemas, objects, commits, stats) = (
+    let (catalogs, schemas, objects, commits, stats, health, events) = (
+        browse.clone(),
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1522,6 +1540,34 @@ where
                     .await
                     .map(axum::Json)
             },
+        )?
+        .mount(
+            &routes::TABLE_HEALTH,
+            move |caller: Who, recorder: Recorder, Path((ws, id)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                let answer = health.health(&caller, workspace, id).await;
+                health
+                    .answered(answer, &caller, workspace, id, &recorder)
+                    .await
+                    .map(axum::Json)
+            },
+        )?
+        .mount(
+            &routes::ALERT_EVENTS,
+            move |caller: Who,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(q): ApiQuery<events::EventsQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                events
+                    .events(&caller, workspace, raw.as_deref(), q)
+                    .await
+                    .map(axum::Json)
+                    .map_err(unrecorded)
+            },
         )
 }
 
@@ -1529,7 +1575,8 @@ fn mount_items<S>(router: ApiRouter<S>, browse: &BrowseRoutes) -> Result<ApiRout
 where
     S: Clone + Send + Sync + 'static,
 {
-    let (catalog, schema, object, patch, lookup) = (
+    let (catalog, schema, object, patch, lookup, search) = (
+        browse.clone(),
         browse.clone(),
         browse.clone(),
         browse.clone(),
@@ -1595,6 +1642,15 @@ where
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
                 let answer = lookup.lookup(&caller, workspace, &q).await;
+                answer.map(axum::Json).map_err(unrecorded)
+            },
+        )?
+        .mount(
+            &routes::SEARCH,
+            move |caller: Who, Path(ws): Path<String>, ApiQuery(q): ApiQuery<SearchQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let answer = search.search(&caller, workspace, &q).await;
                 answer.map(axum::Json).map_err(unrecorded)
             },
         )
