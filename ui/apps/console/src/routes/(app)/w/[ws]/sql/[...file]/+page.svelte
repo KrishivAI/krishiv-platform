@@ -42,8 +42,8 @@
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import StoppedRun from "#lib/computes/StoppedRun.svelte";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -86,6 +86,7 @@
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -537,6 +538,8 @@
         ? failureBody(s.error)
         : undefined,
   );
+  // Loaded when a run meets a stopped compute: the page stays inside its size budget (U5).
+  const stoppedRunPart = () => import("#lib/computes/StoppedRun.svelte");
   const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
   // The listed state may be older than the refusal.
   $effect(() => {
@@ -948,7 +951,13 @@
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if stopped && runError}
-            <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
+            {@const compute = stopped}
+            {@const failure = runError}
+            <Lazy load={stoppedRunPart}>
+              {#snippet children(StoppedRun)}
+                <StoppedRun {ws} {compute} {failure} onStarted={() => void run(lastRun)} />
+              {/snippet}
+            </Lazy>
           {:else if callError}
             <SqlError error={callError} onRetry={reopened ? undefined : run} />
           {:else if early && usable.isError}

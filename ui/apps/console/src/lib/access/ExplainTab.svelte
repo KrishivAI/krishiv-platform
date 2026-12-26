@@ -10,7 +10,8 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { chainText, membersQuery, objectRef, objectWord, VERBS } from "./model.ts";
+  import { membersQuery } from "./members.ts";
+  import { chainText, objectRef, objectWord, VERBS } from "./model.ts";
 
   let { ws, ongrant }: { ws: string; ongrant: (g: { object: string; grantee: string; verb: string }) => void } =
     $props();

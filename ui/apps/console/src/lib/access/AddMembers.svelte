@@ -11,7 +11,8 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { addable, kindWord, type Member, PICKER_LIMIT, ROLES, roleWord } from "./model.ts";
+  import { kindWord, type Member } from "./members.ts";
+  import { addable, PICKER_LIMIT, ROLES, roleWord } from "./model.ts";
 
   let {
     ws,

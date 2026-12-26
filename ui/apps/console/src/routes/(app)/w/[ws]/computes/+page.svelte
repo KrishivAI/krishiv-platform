@@ -28,7 +28,8 @@
     stateView,
     type Compute,
   } from "#lib/computes/model.ts";
-  import { computeSizesQuery, computesQuery } from "#lib/computes/queries.ts";
+  import { computesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";

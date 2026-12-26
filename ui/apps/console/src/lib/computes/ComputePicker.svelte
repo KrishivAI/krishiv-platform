@@ -18,7 +18,8 @@
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { chooseCompute } from "#lib/computes/current.svelte.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { price, stateView } from "#lib/computes/state.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import * as m from "#lib/i18n/gen/compute-state.ts";

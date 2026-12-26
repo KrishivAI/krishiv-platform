@@ -12,6 +12,7 @@
   import { IDLE_CHOICES, minutesText, price, sizeLine, type ComputeSize } from "#lib/computes/model.ts";
   import * as shared from "#lib/i18n/gen/compute-state.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
+  import * as fm from "#lib/i18n/gen/computes-form.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
 
@@ -47,8 +48,8 @@
     if (!(error instanceof ApiError)) return {};
     const field = fieldOfError(error.code);
     if (!field) return {};
-    if (error.code === "KRISHIV_COMPUTE_NAME_TAKEN") return { name: m.nameTaken() };
-    if (error.code === "KRISHIV_COMPUTE_NAME_RESERVED") return { name: m.nameReserved() };
+    if (error.code === "KRISHIV_COMPUTE_NAME_TAKEN") return { name: fm.nameTaken() };
+    if (error.code === "KRISHIV_COMPUTE_NAME_RESERVED") return { name: fm.nameReserved() };
     return { [field]: error.message };
   });
   const errors = $derived<FieldErrors>({ ...(tried ? checked : {}), ...server });
@@ -100,23 +101,23 @@
     });
   });
 
-  const idleLabel = (s: number | null) => (s === null ? m.idleNeverOption() : minutesText(s / 60, true));
+  const idleLabel = (s: number | null) => (s === null ? fm.idleNeverOption() : minutesText(s / 60, true));
   const channelLabel = (c: string) =>
     c === "stable"
-      ? m.channelStable()
+      ? fm.channelStable()
       : c === "lts"
-        ? m.channelLts()
+        ? fm.channelLts()
         : c === "preview"
-          ? m.channelPreview()
-          : m.channelPin();
+          ? fm.channelPreview()
+          : fm.channelPin();
   const summary = $derived(
-    m.moreSummary({
-      engine: values.channel === "pin" ? values.pin || m.channelPin() : channelLabel(values.channel),
+    fm.moreSummary({
+      engine: values.channel === "pin" ? values.pin || fm.channelPin() : channelLabel(values.channel),
       concurrency:
         values.concurrency.trim() === ""
-          ? m.concurrencyDefault()
-          : m.concurrencySummary({ count: Number(values.concurrency) }),
-      backend: values.backend === "docker" ? m.backendDockerShort() : m.backendLocalShort(),
+          ? fm.concurrencyDefault()
+          : fm.concurrencySummary({ count: Number(values.concurrency) }),
+      backend: values.backend === "docker" ? fm.backendDockerShort() : fm.backendLocalShort(),
     }),
   );
   const described = (field: keyof FieldErrors, help?: string) =>
@@ -129,11 +130,11 @@
     <!-- Disabled while a save is pending: a value typed then would be lost to the answer (a 412 merges the snapshot). -->
     <fieldset class="stack" disabled={busy}>
       <section class="k-panel" aria-labelledby="{id}-basics">
-        <div class="k-panel-head"><h2 id="{id}-basics">{m.basics()}</h2></div>
+        <div class="k-panel-head"><h2 id="{id}-basics">{fm.basics()}</h2></div>
         <div class="k-panel-body stack">
           {#if !editing}
             <div class="k-field" class:k-field--error={errors.name}>
-              <label for="{id}-name">{m.name()}</label>
+              <label for="{id}-name">{fm.name()}</label>
               <input
                 id="{id}-name"
                 class="k-input mono"
@@ -144,14 +145,14 @@
                 aria-invalid={errors.name ? "true" : undefined}
                 aria-describedby={described("name", "h")}
               />
-              <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
+              <p class="help" id="{id}-name-h">{fm.nameHelp()}</p>
               {#if errors.name}<p class="k-field-msg" id="{id}-name-e">{errors.name}</p>{/if}
             </div>
           {/if}
           <div class="k-field" class:k-field--error={errors.size}>
             <label for="{id}-size">{m.size()}</label>
             {#if usable.length === 0}
-              <p class="k-field-msg">{m.noSizes()}</p>
+              <p class="k-field-msg">{fm.noSizes()}</p>
             {:else}
               <select
                 id="{id}-size"
@@ -164,15 +165,15 @@
                 {#each usable as s (s.name)}
                   {@const line = sizeLine(s.name, sizes, locale())}
                   {@const p = price(s)}
-                  <option value={s.name}>{p ? m.sizeOptionPrice({ line, price: p }) : m.sizeOption({ line })}</option>
+                  <option value={s.name}>{p ? fm.sizeOptionPrice({ line, price: p }) : fm.sizeOption({ line })}</option>
                 {/each}
               </select>
             {/if}
-            <p class="help" id="{id}-size-h">{editing ? m.sizeHelpEdit() : m.sizeHelp({ ws })}</p>
+            <p class="help" id="{id}-size-h">{editing ? fm.sizeHelpEdit() : fm.sizeHelp({ ws })}</p>
             {#if errors.size}<p class="k-field-msg" id="{id}-size-e">{errors.size}</p>{/if}
           </div>
           <fieldset class="k-field">
-            <legend class="k-label">{m.idleStop()}</legend>
+            <legend class="k-label">{fm.idleStop()}</legend>
             <div class="c-radios">
               {#each IDLE_CHOICES as s (s)}
                 <label class="k-check">
@@ -186,7 +187,7 @@
 
       <details class="k-panel c-more">
         <summary class="k-panel-head">
-          <h2>{m.more()}</h2>
+          <h2>{fm.more()}</h2>
           <span class="muted">{summary}</span>
         </summary>
         <div class="k-panel-body stack">
@@ -199,11 +200,11 @@
                 </label>
               {/each}
             </div>
-            <p class="help">{m.engineHelp()}</p>
+            <p class="help">{fm.engineHelp()}</p>
           </fieldset>
           {#if values.channel === "pin"}
             <div class="k-field" class:k-field--error={errors.pin}>
-              <label for="{id}-pin">{m.pinLabel()}</label>
+              <label for="{id}-pin">{fm.pinLabel()}</label>
               <input
                 id="{id}-pin"
                 class="k-input mono"
@@ -212,11 +213,11 @@
                 aria-invalid={errors.pin ? "true" : undefined}
                 aria-describedby={described("pin", "h")}
               />
-              <p class="help" id="{id}-pin-h">{m.pinHelp()}</p>
+              <p class="help" id="{id}-pin-h">{fm.pinHelp()}</p>
               {#if errors.pin}<p class="k-field-msg" id="{id}-pin-e">{errors.pin}</p>{/if}
             </div>
           {/if}
-          {#each [["concurrency", m.concurrency()], ["memoryGib", m.memoryPerQuery()], ["timeLimitMin", m.timeLimit()]] as const as [field, label] (field)}
+          {#each [["concurrency", fm.concurrency()], ["memoryGib", fm.memoryPerQuery()], ["timeLimitMin", fm.timeLimit()]] as const as [field, label] (field)}
             <div class="k-field" class:k-field--error={errors[field]}>
               <label for="{id}-{field}">{label}</label>
               <input
@@ -227,12 +228,12 @@
                 aria-invalid={errors[field] ? "true" : undefined}
                 aria-describedby={described(field, "h")}
               />
-              <p class="help" id="{id}-{field}-h">{m.limitHelp()}</p>
+              <p class="help" id="{id}-{field}-h">{fm.limitHelp()}</p>
               {#if errors[field]}<p class="k-field-msg" id="{id}-{field}-e">{errors[field]}</p>{/if}
             </div>
           {/each}
           <fieldset class="k-field">
-            <legend class="k-label">{m.runsAs()}</legend>
+            <legend class="k-label">{fm.runsAs()}</legend>
             <div class="c-radios">
               {#each ["local", "docker"] as b (b)}
                 <label class="k-check">
@@ -249,25 +250,25 @@
     <div class="row">
       {@render cancel()}
       <button class="k-btn k-btn--primary" disabled={busy || usable.length === 0}>
-        {busy ? (editing ? m.saving() : m.creating()) : editing ? m.save() : m.create()}
+        {busy ? (editing ? fm.saving() : fm.creating()) : editing ? fm.save() : fm.create()}
       </button>
     </div>
   </form>
 
   <aside class="k-panel c-cost" aria-labelledby="{id}-cost">
-    <div class="k-panel-head"><h2 id="{id}-cost">{m.costTitle()}</h2></div>
+    <div class="k-panel-head"><h2 id="{id}-cost">{fm.costTitle()}</h2></div>
     <div class="k-panel-body">
       {#if perHour && chosen?.credits_per_hour != null}
         <dl class="kv">
-          <dt>{m.costRunning()}</dt>
+          <dt>{fm.costRunning()}</dt>
           <dd>{m.perHour({ price: perHour })}</dd>
-          <dt>{m.costStopped()}</dt>
-          <dd>{m.costNothing()}</dd>
-          <dt>{m.costMost()}</dt>
-          <dd>{m.costMostValue({ price: shared.credits({ count: chosen.credits_per_hour * 24 }) })}</dd>
+          <dt>{fm.costStopped()}</dt>
+          <dd>{fm.costNothing()}</dd>
+          <dt>{fm.costMost()}</dt>
+          <dd>{fm.costMostValue({ price: shared.credits({ count: chosen.credits_per_hour * 24 }) })}</dd>
         </dl>
       {:else}
-        <p>{m.costOpen()}</p>
+        <p>{fm.costOpen()}</p>
       {/if}
     </div>
   </aside>

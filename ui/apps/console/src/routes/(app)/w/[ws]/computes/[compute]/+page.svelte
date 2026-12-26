@@ -18,7 +18,6 @@
   import { api, ApiError, ifMatch } from "#lib/api/client.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import {
     badgeClass,
     detailTabs,
@@ -41,8 +40,8 @@
     computeEventsQuery,
     computeQuery,
     computeSessionsQuery,
-    computeSizesQuery,
   } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { SERVED } from "#lib/computes/served.ts";
   import { clients, needsRoots, ROOTS_FILE, snippet, type Client } from "#lib/computes/snippets.ts";
   import * as shared from "#lib/i18n/gen/compute.ts";
@@ -61,9 +60,10 @@
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import Tabs from "#lib/ui/Tabs.svelte";
 
-  // This tab's code is loaded when it is opened: the page stays inside its size budget (U5).
+  // Code loaded when it is opened: the page stays inside its size budget (U5).
   const shareActions = () => import("#lib/share/ShareActions.svelte");
   const computeQueries = () => import("#lib/queries/ComputeQueries.svelte");
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
 
   const ws = $derived(page.params.ws ?? "");
@@ -163,8 +163,13 @@
   }
 
   // Lifecycle: Start at once, Stop and Delete after a confirm.
-  let stopOpen = $state(false);
-  let deleteOpen = $state(false);
+  // `asked` stays after the dialog closes, so that closing it gives the focus back.
+  let asked = $state<"stop" | "delete" | undefined>();
+  let asking = $state(false);
+  function ask(verb: "stop" | "delete") {
+    asked = verb;
+    asking = true;
+  }
   let failed = $state<{ verb: "start" | "stop" | "delete" | "close"; error: unknown } | undefined>();
   const lifecycle = createMutation(() => ({
     mutationFn: async (verb: "start" | "stop" | "delete") => {
@@ -183,13 +188,11 @@
     },
     onMutate: () => (failed = undefined),
     onSuccess: async (verb: "start" | "stop" | "delete") => {
-      stopOpen = false;
-      deleteOpen = false;
+      asking = false;
       if (verb === "delete") await goto(resolve("/(app)/w/[ws]/computes", { ws }));
     },
     onError: (error: unknown, verb: "start" | "stop" | "delete") => {
-      stopOpen = false;
-      deleteOpen = false;
+      asking = false;
       failed = { verb, error };
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.computeAll(ws) }),
@@ -271,7 +274,7 @@
             {m.start()}
           </button>
         {:else if action === "stop"}
-          <button class="k-btn" disabled={lifecycle.isPending} onclick={() => (stopOpen = true)}>{m.stop()}</button>
+          <button class="k-btn" disabled={lifecycle.isPending} onclick={() => ask("stop")}>{m.stop()}</button>
         {/if}
         <Lazy load={shareActions}>
           {#snippet children(ShareActions)}
@@ -286,7 +289,7 @@
                 class="danger"
                 onclick={() => {
                   close();
-                  deleteOpen = true;
+                  ask("delete");
                 }}
               >
                 {m.deleteAction()}
@@ -556,27 +559,36 @@
       {/if}
     </div>
 
-    <Confirm
-      bind:open={stopOpen}
-      title={m.stopTitle({ name: c.name })}
-      action={m.stop()}
-      busy={lifecycle.isPending}
-      onconfirm={() => lifecycle.mutate("stop")}
-    >
-      {#if c.running_queries}<p>{m.stopRunning({ count: c.running_queries })}</p>{/if}
-      <p>{m.stopBody()}</p>
-    </Confirm>
-    <Confirm
-      bind:open={deleteOpen}
-      title={m.deleteTitle({ name: c.name })}
-      action={m.deleteAction()}
-      danger
-      busy={lifecycle.isPending}
-      typed={c.name}
-      typedLabel={m.deleteConfirmLabel()}
-      onconfirm={() => lifecycle.mutate("delete")}
-    >
-      <p>{m.deleteBody()}</p>
-    </Confirm>
+    {#if asked}
+      <Lazy load={confirm}>
+        {#snippet children(Confirm)}
+          {#if asked === "stop"}
+            <Confirm
+              bind:open={asking}
+              title={m.stopTitle({ name: c.name })}
+              action={m.stop()}
+              busy={lifecycle.isPending}
+              onconfirm={() => lifecycle.mutate("stop")}
+            >
+              {#if c.running_queries}<p>{m.stopRunning({ count: c.running_queries })}</p>{/if}
+              <p>{m.stopBody()}</p>
+            </Confirm>
+          {:else}
+            <Confirm
+              bind:open={asking}
+              title={m.deleteTitle({ name: c.name })}
+              action={m.deleteAction()}
+              danger
+              busy={lifecycle.isPending}
+              typed={c.name}
+              typedLabel={m.deleteConfirmLabel()}
+              onconfirm={() => lifecycle.mutate("delete")}
+            >
+              <p>{m.deleteBody()}</p>
+            </Confirm>
+          {/if}
+        {/snippet}
+      </Lazy>
+    {/if}
   {/if}
 </div>

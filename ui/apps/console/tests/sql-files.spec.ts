@@ -702,6 +702,13 @@ test("an address with a line opens the file there, and another line of the open 
   await expect(page.locator(".cm-line", { hasText: /^-- line 3$/ })).toBeInViewport();
   await page.keyboard.insertText("there ");
   await expect(page.locator(".cm-line", { hasText: "there -- line 3" })).toBeVisible();
+  // Another change of the address leaves the cursor where the typing put it.
+  await followLink(page, "/w/acme/sql/a.sql?line=3&from=search");
+  await expect(page).toHaveURL(/from=search$/);
+  // The router takes the focus on every move; a click would place the cursor itself.
+  await fs.editor.focus();
+  await page.keyboard.insertText("again ");
+  await expect(page.locator(".cm-line", { hasText: "there again -- line 3" })).toBeVisible();
   // The same file stayed open: it was read once.
   expect(fs.reads).toHaveLength(1);
 });
@@ -716,6 +723,17 @@ test("Schedule starts a new job with the file's name and text", async ({ page })
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("late devices");
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1;\nSELECT 2");
   await expect(page.getByText("The statement is a copy of late devices.sql.")).toBeVisible();
+});
+
+test("Schedule takes the text as typed: the move waits for the save", async ({ page }) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  await expect(saved(page)).toHaveText("Saved");
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" + 1");
+  await page.getByRole("button", { name: "More actions: a.sql" }).click();
+  await page.getByRole("menuitem", { name: "Schedule" }).click();
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
 });
 
 test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {

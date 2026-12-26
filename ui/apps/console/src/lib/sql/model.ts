@@ -252,8 +252,6 @@ export function costText(s: Pick<Statement, "credits">): string | null {
   return m.cost({ count: Number(c.toPrecision(c < 1 ? 2 : 3)) });
 }
 
-export type PlanNode = components["schemas"]["PlanNode"];
-
 /** The result tabs; Profile is a link to the Query page, not a tab of its own. */
 export const RESULT_TABS = ["results", "chart", "plan", "messages"] as const;
 export type ResultTab = (typeof RESULT_TABS)[number];
@@ -267,34 +265,6 @@ export function tabAfterKey(current: ResultTab, key: string): ResultTab | null {
   if (key === "Home") return RESULT_TABS[0];
   if (key === "End") return RESULT_TABS[n - 1] ?? null;
   return null;
-}
-
-/**
- * The plan as indented lines, the root (the first node) at depth 0 and each input one deeper, in the order the
- * nodes name them. A node reached a second time (a shared input, or a cycle in a damaged record) is shown once, with
- * `repeat` set, and not walked again; ids that name no node are skipped.
- */
-export function planLines(nodes: readonly PlanNode[]): { id: number; name: string; depth: number; repeat: boolean }[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const seen = new Set<number>();
-  const out: { id: number; name: string; depth: number; repeat: boolean }[] = [];
-  const root = nodes[0];
-  if (!root) return out;
-  const stack: { node: PlanNode; depth: number }[] = [{ node: root, depth: 0 }];
-  while (stack.length > 0) {
-    const top = stack.pop();
-    if (!top) break;
-    const { node, depth } = top;
-    const repeat = seen.has(node.id);
-    out.push({ id: node.id, name: node.name, depth, repeat });
-    if (repeat) continue;
-    seen.add(node.id);
-    for (let i = node.children.length - 1; i >= 0; i--) {
-      const child = byId.get(node.children[i] ?? -1);
-      if (child) stack.push({ node: child, depth: depth + 1 });
-    }
-  }
-  return out;
 }
 
 /** `14:03:07`: a moment of the statement's life, in the person's locale and zone. Empty for an unreadable time. */

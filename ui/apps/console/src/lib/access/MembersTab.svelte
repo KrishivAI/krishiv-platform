@@ -15,7 +15,8 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { filterRows, kindWord, membersQuery, ROLES, roleWord, type Row, rolesQuery, rows } from "./model.ts";
+  import { kindWord, membersQuery } from "./members.ts";
+  import { filterRows, ROLES, roleWord, type Row, rolesQuery, rows } from "./model.ts";
 
   let { ws }: { ws: string } = $props();
   const client = useQueryClient();

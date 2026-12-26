@@ -7,9 +7,9 @@ import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
 import { endText } from "./ends.ts";
+import type { Member } from "./members.ts";
 import { nameOf } from "./name.ts";
 
-export type Member = components["schemas"]["Member"];
 export type RoleBinding = components["schemas"]["RoleBinding"];
 export type Grant = components["schemas"]["Grant"];
 export type ObjectGrants = components["schemas"]["ObjectGrants"];
@@ -83,15 +83,6 @@ export const PICKER_LIMIT = 20;
 export function addable<T extends { id: string }>(all: readonly T[], members: readonly Member[]): T[] {
   const there = new Set(members.map((mb) => mb.id));
   return all.filter((p) => !there.has(p.id));
-}
-
-/** A principal's kind as the page says it; one the console does not know yet as the server wrote it. */
-export function kindWord(kind: string): string {
-  if (kind === "person") return m.kindPerson();
-  if (kind === "team") return m.kindTeam();
-  if (kind === "service_principal") return m.kindServicePrincipal();
-  if (kind === "agent") return m.kindAgent();
-  return kind;
 }
 
 /** A role as the page says it; "" is a member without one, an unknown word as the server wrote it. */
@@ -175,25 +166,6 @@ function heldText({ verb, object: ref, held_by, through }: ChainLink): string {
   if (held_by === "missing") return m.chainMissing({ verb, object });
   return m.chainOther({ verb, object, how: held_by });
 }
-
-/** Every member of the workspace: the search and the pickers need the whole list. */
-export const membersQuery = (ws: string) => ({
-  queryKey: keys.accessMembers(ws),
-  queryFn: async () => {
-    const items: Member[] = [];
-    let page_token: string | undefined;
-    do {
-      const page = body(
-        await api.GET("/api/v1/w/{ws}/members", {
-          params: { path: { ws }, query: { page_size: 1000, page_token } },
-        }),
-      );
-      items.push(...page.items);
-      page_token = page.next_page_token;
-    } while (page_token);
-    return items;
-  },
-});
 
 /** Every role bound in the workspace. */
 export const rolesQuery = (ws: string) => ({

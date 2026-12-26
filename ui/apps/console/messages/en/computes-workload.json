@@ -1,0 +1,23 @@
+{
+  "workloadLabel": "Resource groups",
+  "workloadIntro": "The resource groups queries are admitted through. A group's numbers include its subgroups'.",
+  "workloadNote": "Running and Queued show the group's count and its limit; a count in bold is at the limit.",
+  "workloadStopped": "It is stopped, so no queries are admitted.",
+  "workloadEmptyTitle": "No resource groups",
+  "workloadEmptyBody": "Every query is admitted as it arrives. An engine started with krishiv.workload.resourceGroups.file admits queries by group, and its groups are listed here.",
+  "colGroup": "Group",
+  "colClass": "Class",
+  "colScheduling": "Scheduling",
+  "colRunning": "Running",
+  "colQueued": "Queued",
+  "colMemoryInUse": "Memory in use",
+  "colPerQuery": "Per query",
+  "colScanned": "Scanned",
+  "policyFair": "Fair, weight {weight}",
+  "policyPriority": "By priority, {priority}",
+  "usedOf": "{used} / {limit}",
+  "atLimit": "at the limit",
+  "groupRemoved": "Removed",
+  "scanUntil": "until {time}",
+  "roundedUp": "{value} or more"
+}

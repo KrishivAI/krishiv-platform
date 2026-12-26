@@ -18,11 +18,11 @@
   import Icon from "#lib/ui/Icon.svelte";
   import EndField from "./EndField.svelte";
   import { ended, endText } from "./ends.ts";
+  import { membersQuery } from "./members.ts";
   import {
     type Grant,
     type ObjectGrants,
     grantsQuery,
-    membersQuery,
     objectRef,
     objectWord,
     parentRef,

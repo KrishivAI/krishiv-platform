@@ -24,7 +24,7 @@
   import { ownPath } from "#lib/nav.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
   import CopyLink from "#lib/share/CopyLink.svelte";
-  import { planLines } from "#lib/sql/model.ts";
+  import { planLines } from "#lib/sql/plan.ts";
   import { encodePath } from "#lib/sql/saved.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";

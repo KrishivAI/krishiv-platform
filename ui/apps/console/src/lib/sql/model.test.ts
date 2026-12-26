@@ -7,7 +7,6 @@ import {
   nextPageRead,
   placeOf,
   resultProblem,
-  planLines,
   tabAfterKey,
   canRun,
   costText,
@@ -28,6 +27,7 @@ import {
   shouldReadMore,
   type Statement,
 } from "./model.ts";
+import { planLines } from "./plan.ts";
 
 const base: Statement = { id: "st1", state: "running", compute: "default", submitted_at: "2026-11-29T10:00:00Z" };
 

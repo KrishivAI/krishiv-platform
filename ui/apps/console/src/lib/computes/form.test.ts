@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import * as m from "#lib/i18n/gen/computes.ts";
+import * as fm from "#lib/i18n/gen/computes-form.ts";
 import {
   changedGroups,
   createBody,
@@ -142,9 +142,9 @@ describe("bodies", () => {
   });
   it("refuses a limit its unit cannot hold, which would read back as another number", () => {
     // Each is a number with up to 3 decimals, so the message names the seconds, not the decimals.
-    expect(validate(form({ timeLimitMin: "0.01" }), false).timeLimitMin).toBe(m.limitWholeSeconds()); // 0.6 s
-    expect(validate(form({ timeLimitMin: "1.234" }), false).timeLimitMin).toBe(m.limitWholeSeconds()); // 74.04 s
-    expect(validate(form({ timeLimitMin: "1.2345" }), false).timeLimitMin).toBe(m.limitInvalidDecimal());
+    expect(validate(form({ timeLimitMin: "0.01" }), false).timeLimitMin).toBe(fm.limitWholeSeconds()); // 0.6 s
+    expect(validate(form({ timeLimitMin: "1.234" }), false).timeLimitMin).toBe(fm.limitWholeSeconds()); // 74.04 s
+    expect(validate(form({ timeLimitMin: "1.2345" }), false).timeLimitMin).toBe(fm.limitInvalidDecimal());
     expect(validate(form({ timeLimitMin: "1.5" }), false)).toEqual({});
     expect(validate(form({ timeLimitMin: "0.1" }), false)).toEqual({});
     expect(validate(form({ memoryGib: "0.001" }), false)).toEqual({});

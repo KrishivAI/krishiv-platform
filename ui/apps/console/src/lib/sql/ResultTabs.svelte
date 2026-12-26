@@ -15,15 +15,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import type { Picked } from "./chart.ts";
   import SqlError from "./SqlError.svelte";
-  import {
-    isTerminal,
-    messageLines,
-    planLines,
-    RESULT_TABS,
-    tabAfterKey,
-    type ResultTab,
-    type Statement,
-  } from "./model.ts";
+  import { isTerminal, messageLines, RESULT_TABS, tabAfterKey, type ResultTab, type Statement } from "./model.ts";
+  import { planLines } from "./plan.ts";
   import { queryRecordQuery } from "./queries.ts";
 
   let {

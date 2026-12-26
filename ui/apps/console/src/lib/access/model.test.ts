@@ -2,12 +2,11 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
+import { kindWord, type Member } from "./members";
 import {
   addable,
   chainText,
   filterRows,
-  kindWord,
-  type Member,
   objectRef,
   objectWord,
   parentRef,

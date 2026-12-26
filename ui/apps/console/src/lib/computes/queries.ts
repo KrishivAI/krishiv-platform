@@ -80,12 +80,6 @@ export const computeQuery = (ws: string, compute: string) => ({
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/computes/{compute}", { params: { path: { ws, compute } } })),
 });
 
-export const computeSizesQuery = (ws: string) => ({
-  queryKey: keys.computeSizes(ws),
-  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/compute-sizes", { params: { path: { ws } } })),
-  staleTime: 5 * 60_000, // install set-up, read from platformd.toml at start
-});
-
 export const computeSessionsQuery = (ws: string, compute: string, enabled: boolean) => ({
   queryKey: keys.computeSessions(ws, compute),
   queryFn: () =>

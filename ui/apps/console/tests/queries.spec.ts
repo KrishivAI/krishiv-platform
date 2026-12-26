@@ -363,8 +363,10 @@ test.describe("the Query page", () => {
     await expect(page.getByRole("region", { name: "SQL of the query" })).toContainText("USING (device_id)");
     const main = page.getByRole("main");
     await expect(main).toContainText(/Duration\s*1\.4 s/);
-    await expect(main).toContainText(/Data read\s*312 MiB/);
-    await expect(main).toContainText(/Rows read\s*24/);
+    const fact = (label: string) =>
+      page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
+    await expect(fact("Data read")).toHaveText("312 MiB");
+    await expect(fact("Rows read")).toHaveText(/^24/);
     await expect(main).toContainText(/CPU time\s*9\.8 s/);
     // What a reader of the link gets is said before it is copied.
     await expect(page.getByText("People you send the link to see the query, not its result.")).toBeVisible();

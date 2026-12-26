@@ -103,7 +103,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/computes", ready: "Computes", controls: 23 },
+  { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   { path: "/w/acme/usage", ready: "Usage", controls: 30, part: ".k-stats" },
   {
     path: "/w/acme/usage/budgets",
@@ -118,7 +118,7 @@ const PAGES: {
     controls: 21,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 34 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
   { path: "/w/acme/access", ready: "Access", controls: 33 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 29 },
@@ -180,7 +180,7 @@ const PAGES: {
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },
   },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
   { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {
@@ -421,12 +421,12 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  { path: "/w/acme/queries", ready: "Queries", controls: 28 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
     longReady: "Which devices reported late yesterday?",
-    controls: 17,
+    controls: 21,
   },
   { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 21, overrides: CRM },
 ];
