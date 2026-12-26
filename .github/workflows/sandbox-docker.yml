@@ -76,6 +76,9 @@ jobs:
           sudo mkdir -p /var/lib/docker/volumes
           sudo mount -o loop,pquota "$RUNNER_TEMP/volumes.xfs" /var/lib/docker/volumes
           sudo runsc install
+          # The runner has restarted the engine several times by now, and systemd refuses a start past its limit
+          # ("attempted too often"): clear that count first.
+          sudo systemctl reset-failed docker.service docker.socket
           sudo systemctl start docker.service
           docker version --format 'engine {{.Server.Version}}, API {{.Server.APIVersion}}'
           docker info --format '{{json .Runtimes}}'
