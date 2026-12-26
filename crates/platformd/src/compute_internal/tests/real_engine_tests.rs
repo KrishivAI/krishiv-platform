@@ -317,7 +317,7 @@ async fn start(
         .args(["--connect-port", &connect.port().to_string()]);
     // The event file, at the place under its folder that a local member has.
     let events = dir.join("events");
-    std::fs::create_dir_all(&events)?;
+    tokio::fs::create_dir_all(&events).await?;
     let events = events.join("ev");
     command.args([
         "--conf",
@@ -567,9 +567,12 @@ impl Lab {
         // The compute's name in the engine's events, which records ingest compares. No backend sets it yet
         // (#316 does, as `<workspace id>/<compute id>`): until then the harness gives the form ingest takes.
         let mut tx = db.store.workspace(org, ws).await?;
-        let compute: Uuid = sqlx::query_scalar("SELECT id FROM computes")
-            .fetch_one(&mut *tx)
-            .await?;
+        let compute: Uuid =
+            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
+                .bind(org)
+                .bind(ws)
+                .fetch_one(&mut *tx)
+                .await?;
         tx.rollback().await?;
         let mut settings = made.settings.clone();
         settings.push(("krishiv.compute.id".to_owned(), compute.to_string()));
