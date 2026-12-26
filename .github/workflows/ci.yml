@@ -17,9 +17,9 @@
 # tests run in the merge queue and nightly, except on a release pull request (`TEST_TARGETS` in `rust`).
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
-# request (base `release/*` or the label `release`). rust-docs runs on a ready (not draft) pull request, in the merge queue
-# and nightly. The ui e2e (Playwright) runs in the merge queue and nightly only, and on a ready pull request into `release/*`, which has no
-# queue (owner, 2026-12-26). gates-ready requires each of them where it runs.
+# request (base `release/*` or the label `release`). rust-docs, the ui e2e (Playwright) and kubernetes (kubernetes.yml: the kind smoke test
+# and the chart install, only when their paths changed) run in the merge queue and nightly only, and on a ready pull request into
+# `release/*`, which has no queue (owner, 2026-12-26). gates-ready requires each of them where it runs.
 # Celesto CI trial (a prepaid credit): the 11 light jobs (changes, machete, text-lint, workflow-lint,
 # semgrep, secrets, osv, pr-policy, openapi, generated, gates-ready) of a trusted run (a pull request from a branch
 # of this repository, a push, the merge queue) go to a Celesto microVM (`celesto-memory`, 2 vCPU, 8 GB; xtask
@@ -64,7 +64,7 @@ jobs:
   changes:
     # A draft pull request runs the fast checks only: `changes` passes with `heavy=false`, so fmt and clippy
     # (`rust`'s first steps), machete, text-lint, workflow-lint, secrets, private-terms and public-scrub
-    # run (pr-policy.yml too), and the heavy work (the database and compute tests, sqlx, rust-docs, openapi, generated, semgrep, osv,
+    # run (pr-policy.yml too), and the heavy work (the database and compute tests, sqlx, openapi, generated, semgrep, osv,
     # security-review) is skipped. `gates-ready` stays red on a draft, so a draft never looks merge-ready;
     # `ready_for_review`, and every push to a ready pull request, run the whole gate (owner rule "Draft first").
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
@@ -80,7 +80,7 @@ jobs:
       # (xtask/src/policy.rs `is_text`). Both `true` outside a pull request.
       workflows: ${{ steps.filter.outputs.workflows }}
       text: ${{ steps.filter.outputs.text }}
-      # rust-docs and the console's builds and budgets run: on a ready pull request (opened, synchronize,
+      # The console's builds and budgets run: on a ready pull request (opened, synchronize,
       # ready_for_review and the other types, while not a draft), in the merge queue and nightly. A draft keeps
       # the fast set.
       full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
@@ -88,6 +88,11 @@ jobs:
       # runner time of all jobs on every push. A ready pull request into `release/*` still runs it: only `main` has a
       # merge queue.
       e2e: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
+      # rust-docs runs: where the ui e2e does.
+      docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
+      # The kind smoke test and the chart install run: where the ui e2e does, when a path they depend on changed
+      # (.github/scripts/k8s-paths.sh); nightly always.
+      kubernetes: ${{ steps.filter.outputs.kubernetes }}
       # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
       # every crate that depends on them, space-separated; empty is the whole workspace.
       packages: ${{ steps.filter.outputs.packages }}
@@ -110,26 +115,33 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+          # `true` on a ready pull request into a release branch, which has no merge queue.
+          RELEASE_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
         # A merge-queue run takes every job, as in the engine: a group's `base_sha` is the entry
         # before it in the queue, not main, so a path filter there would skip `rust` for a group whose last PR is
         # docs-only while the PRs under it changed Rust (review of cd8de3b). `pipefail`: a refused or failed `cargo
         # xtask changes` (a build cap, a disk guard) fails the step instead of passing with no outputs through `tee`.
-        # The one exception is `ui`: in the queue it is judged against the merge base with the queue's target branch,
+        # The exceptions are `ui` and `kubernetes`: in the queue they are judged against the merge base with the queue's target branch,
         # which holds every pull request of the group and of the groups ahead of it (a superset, so batching cannot
-        # hide a UI change). Nightly (`workflow_call` from a schedule) runs it always.
+        # hide such a change). Nightly (`workflow_call` from a schedule) runs them always.
         run: |
           set -o pipefail
           if [ "$EVENT" = pull_request ]; then
             base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
             .github/scripts/xtask.sh changes --base "$base" | tee -a "$GITHUB_OUTPUT"
+            kubernetes=false
+            if [ "$RELEASE_PR" = true ]; then kubernetes=$(.github/scripts/k8s-paths.sh "$base"); fi
           else
             ui=true
+            kubernetes=true
             if [ "$EVENT" = merge_group ]; then
               from=$(git merge-base "origin/${QUEUE_BASE#refs/heads/}" HEAD)
               ui=$(.github/scripts/xtask.sh changes --base "$from" | sed -n 's/^ui=//p')
+              kubernetes=$(.github/scripts/k8s-paths.sh "$from")
             fi
             printf 'rust=true\nui=%s\nworkflows=true\ntext=true\npackages=\n' "$ui" | tee -a "$GITHUB_OUTPUT"
           fi
+          echo "kubernetes=$kubernetes" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
@@ -264,12 +276,12 @@ jobs:
         run: if [ -n "${KEYCLOAK_CONTAINER:-}" ]; then docker rm -f "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true; fi
 
   rust-docs:
-    # The Rust checks that need no database and no test build, beside `rust` rather than after it: in one job they
+    # rustdoc without warnings, beside `rust` rather than after it: in one job they
     # took the nightly past its 30 minutes on a loaded runner (2026-12-09, run 48226144907: every test passed, `docs`
-    # alone ran 8 minutes and was cancelled). A ready pull request, the merge queue and nightly (8-25
-    # min; `full` above): gates-ready requires it there. Not on a draft.
+    # alone ran 8 minutes and was cancelled). The merge queue and nightly (`docs` above): gates-ready
+    # requires it there. The layering guard and cargo-deny, which every pull request runs, are in `machete`.
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -280,20 +292,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: docs
         run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
-      - name: layering, file size, licence headers, boundary guard
-        run: .github/scripts/xtask.sh precheck
-      - name: cargo-deny
-        run: |
-          # Pinned: a new cargo-deny release changes the gate only through a commit; an older binary is replaced.
-          # renovate: datasource=crate depName=cargo-deny
-          v=0.22.3
-          [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $v" ] || cargo install cargo-deny --version "$v" --locked --force
-          cargo deny check
 
   openapi:
     # The v1 breaking-change check against every released document. Until the first release there is none and
@@ -393,10 +395,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The boundary guard compares with the base.
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: unused dependencies
         run: "$(.github/scripts/ci-tool.sh cargo-machete)"
+      - name: layering, file size, licence headers, boundary guard
+        run: .github/scripts/xtask.sh precheck
+      - name: cargo-deny
+        run: '"$(.github/scripts/ci-tool.sh cargo-deny)" check'
 
   text-lint:
     needs: changes
@@ -857,8 +865,16 @@ jobs:
     permissions:
       contents: read
 
+  kubernetes:
+    # The kind smoke test and the chart install (kubernetes.yml), in the merge queue when their paths changed and nightly.
+    needs: changes
+    if: needs.changes.outputs.kubernetes == 'true'
+    uses: ./.github/workflows/kubernetes.yml
+    permissions:
+      contents: read
+
   gates-ready:
-    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy-result, migrations-queue, security-review, ui]
+    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy-result, migrations-queue, security-review, ui, kubernetes]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
     permissions: {}
@@ -879,13 +895,13 @@ jobs:
         # judged each PR's own head before it could enter the queue. That does not hold for a check against the base, so
         # `migrations-queue` repeats the migration rules in the queue, nor for a title, body or label edited since, so
         # `pr-policy-result` reads each PR's verdict again there. The full
-        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead. rust-docs (with `rust=true`)
-        # must pass wherever `full` is true (a ready pull request, the queue and nightly), and the ui e2e (when `ui`
-        # ran) wherever `e2e` is true (the queue, nightly and a ready pull request into `release/*`).
+        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead. rust-docs (when `rust` ran)
+        # must pass wherever `docs` is true, the ui e2e (when `ui` ran) wherever `e2e` is true, and `kubernetes` when
+        # its paths changed: in the queue, nightly and on a ready pull request into `release/*`.
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           [ "$(echo "$NEEDS" | jq -r '.changes.result')" = success ] || { echo "::error::changes did not pass"; exit 1; }
-          for out in rust ui heavy e2e workflows text; do
+          for out in rust ui heavy e2e docs kubernetes workflows text; do
             case "$(echo "$NEEDS" | jq -r --arg o "$out" '.changes.outputs[$o] // empty')" in
               true | false) ;;
               *) echo "::error::changes passed without a $out= output"; exit 1 ;;
@@ -914,12 +930,12 @@ jobs:
             jobs="rust openapi generated semgrep private-terms osv machete"
             [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result"
           fi
-          full=$(echo "$NEEDS" | jq -r '.changes.outputs.full')
-          if [ "$full" = true ]; then
+          docs=$(echo "$NEEDS" | jq -r '.changes.outputs.docs')
+          if [ "$docs" = true ]; then
             [ "$rust" = true ] && jobs="$jobs rust-docs"
           fi
           # Path-scoped jobs run when their paths changed (always outside a pull request).
-          for pair in workflows:workflow-lint text:text-lint ui:ui; do
+          for pair in workflows:workflow-lint text:text-lint ui:ui kubernetes:kubernetes; do
             [ "$(echo "$NEEDS" | jq -r --arg o "${pair%%:*}" '.changes.outputs[$o]')" = true ] && jobs="$jobs ${pair#*:}"
           done
           for job in $jobs; do

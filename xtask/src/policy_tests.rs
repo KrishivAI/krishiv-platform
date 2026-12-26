@@ -1091,9 +1091,68 @@ fn the_console_e2e_runs_in_the_queue_and_not_on_a_pull_request() {
     let ui = include_str!("../../.github/workflows/ui.yml");
     assert!(job_of(ui, "e2e").contains("    if: inputs.e2e\n"));
     let gates = job_of(CI, "gates-ready");
-    assert!(gates.contains("for out in rust ui heavy e2e workflows text; do"));
+    assert!(gates.contains("for out in rust ui heavy e2e docs kubernetes workflows text; do"));
     let needed = r#"if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.e2e')" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then"#;
     assert!(gates.contains(needed));
+}
+
+/// rust-docs and the Kubernetes tests leave pull requests the same way (owner, 2026-12-26): skipped there, and a skip
+/// or a failure in the queue fails the gate.
+#[test]
+fn rust_docs_and_the_kubernetes_tests_run_in_the_queue_and_not_on_a_pull_request() {
+    let docs = "      docs: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}\n";
+    assert!(CI.contains(docs));
+    let rust_docs = job_of(CI, "rust-docs");
+    assert!(rust_docs.contains("needs.changes.outputs.docs == 'true'"));
+    let changes = job_of(CI, "changes");
+    for line in [
+        "            kubernetes=false\n",
+        r#"if [ "$RELEASE_PR" = true ]; then kubernetes=$(.github/scripts/k8s-paths.sh "$base"); fi"#,
+        r#"kubernetes=$(.github/scripts/k8s-paths.sh "$from")"#,
+        r#"echo "kubernetes=$kubernetes" | tee -a "$GITHUB_OUTPUT""#,
+    ] {
+        assert!(changes.contains(line), "{line}");
+    }
+    let kubernetes = job_of(CI, "kubernetes");
+    assert!(kubernetes.contains("    if: needs.changes.outputs.kubernetes == 'true'\n"));
+    assert!(kubernetes.contains("    uses: ./.github/workflows/kubernetes.yml\n"));
+    let called = include_str!("../../.github/workflows/kubernetes.yml");
+    assert!(!called.contains("pull_request"));
+    let gates = job_of(CI, "gates-ready");
+    let needs = gates.lines().find(|l| l.starts_with("    needs: ["));
+    let needs = needs.unwrap_or_default();
+    assert!(needs.contains(" rust-docs,") && needs.contains(" kubernetes]"));
+    for line in [
+        r#"if [ "$docs" = true ]; then"#,
+        r#"[ "$rust" = true ] && jobs="$jobs rust-docs""#,
+        "for pair in workflows:workflow-lint text:text-lint ui:ui kubernetes:kubernetes; do",
+    ] {
+        assert!(gates.contains(line), "{line}");
+    }
+}
+
+/// The dependency and local-check steps stay on pull requests: they moved from rust-docs to machete.
+#[test]
+fn cargo_deny_stays_on_a_pull_request() {
+    let machete = job_of(CI, "machete");
+    assert!(machete.contains(r#"run: '"$(.github/scripts/ci-tool.sh cargo-deny)" check'"#));
+    assert!(!job_of(CI, "rust-docs").contains("cargo-deny"));
+}
+
+/// A failed run on main shows on no pull request, so the workflows that hold moved jobs open an issue.
+#[test]
+fn a_failed_run_on_main_is_reported() {
+    let codspeed = include_str!("../../.github/workflows/codspeed.yml");
+    let nightly = include_str!("../../.github/workflows/nightly.yml");
+    let on_push = "    if: failure() && github.event_name == 'push'\n";
+    let on_schedule = "    if: failure() && github.event_name == 'schedule'\n";
+    for (workflow, when) in [(codspeed, on_push), (nightly, on_schedule)] {
+        let report = job_of(workflow, "report");
+        assert!(report.contains(when), "{when}");
+        assert!(report.contains("run: .github/scripts/report-failure.sh "));
+    }
+    assert!(job_of(nightly, "report").contains("    needs: [ci, real-engine]\n"));
+    assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));
 }
 
 #[test]
