@@ -20,6 +20,11 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, key: string) => page.getByRole("region", { name: "Tags" }).getByRole("row", { name: key });
+const more = (page: Page, key: string) => page.getByRole("button", { name: `More actions: ${key}` });
+async function choose(page: Page, key: string, item: string) {
+  await more(page, key).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
 
 test("the settings lead to the list, which shows each tag's values, owner and last change", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
@@ -46,12 +51,12 @@ test("New tag sends the key, its values and an idempotency key", async ({ page }
   const made = { ...TEAM, id: "tag_new", key: "region" };
   const stubs = await open(page, { [`POST ${W}/tags`]: { status: 201, json: made } });
   await page.getByRole("button", { name: "New tag" }).click();
-  const form = page.getByRole("form", { name: "New tag" });
-  await expect(form.getByLabel("Key")).toBeFocused();
-  await form.getByLabel("Key").fill(" region ");
-  await form.getByLabel("Allowed values").fill("eu\n\n us \n");
-  await form.getByRole("button", { name: "Make tag" }).click();
-  await expect(page.getByRole("status").getByText("Made the tag region.")).toBeVisible();
+  const form = page.getByRole("dialog", { name: "New tag", exact: true });
+  await expect(form.getByRole("textbox", { name: "Key" })).toBeFocused();
+  await form.getByRole("textbox", { name: "Key" }).fill(" region ");
+  await form.getByRole("textbox", { name: "Allowed values" }).fill("eu\n\n us \n");
+  await form.getByRole("button", { name: "Create tag" }).click();
+  await expect(page.getByRole("status").getByText("Created the tag region.")).toBeVisible();
   await expect(form).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New tag" })).toBeFocused();
   const sent = sentTo(stubs, "POST", `${W}/tags`);
@@ -63,17 +68,17 @@ test("New tag sends the key, its values and an idempotency key", async ({ page }
 test("New tag names what is wrong and sends nothing", async ({ page }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "New tag" }).click();
-  const form = page.getByRole("form", { name: "New tag" });
-  await form.getByLabel("Allowed values").fill("eu\neu");
-  await form.getByRole("button", { name: "Make tag" }).click();
+  const form = page.getByRole("dialog", { name: "New tag", exact: true });
+  await form.getByRole("textbox", { name: "Allowed values" }).fill("eu\neu");
+  await form.getByRole("button", { name: "Create tag" }).click();
   await expect(form.getByText("Give the tag a key.")).toBeVisible();
   await expect(form.getByText("eu is in the list twice.")).toBeVisible();
-  await expect(form.getByLabel("Key")).toBeFocused();
+  await expect(form.getByRole("textbox", { name: "Key" })).toBeFocused();
   expect(sentTo(stubs, "POST", `${W}/tags`)).toHaveLength(0);
 });
 
 for (const [status, code, text] of [
-  [403, "permission_denied", "You may not make tags in this workspace."],
+  [403, "permission_denied", "You may not create tags in this workspace."],
   [409, "KRISHIV_TAG_EXISTS", "This workspace already has a tag region."],
   [502, "x", "may or may not be saved"],
 ] as const)
@@ -81,11 +86,11 @@ for (const [status, code, text] of [
     const stubs = await open(page, { [`POST ${W}/tags`]: { status, json: ERROR(code) } });
     const before = sentTo(stubs, "GET", `${W}/tags`).length;
     await page.getByRole("button", { name: "New tag" }).click();
-    const form = page.getByRole("form", { name: "New tag" });
-    await form.getByLabel("Key").fill("region");
-    await form.getByRole("button", { name: "Make tag" }).click();
+    const form = page.getByRole("dialog", { name: "New tag", exact: true });
+    await form.getByRole("textbox", { name: "Key" }).fill("region");
+    await form.getByRole("button", { name: "Create tag" }).click();
     await expect(form.getByRole("alert")).toContainText(text);
-    await expect(form.getByLabel("Key")).toHaveValue("region");
+    await expect(form.getByRole("textbox", { name: "Key" })).toHaveValue("region");
     await expect.poll(() => sentTo(stubs, "GET", `${W}/tags`).length).toBeGreaterThan(before);
   });
 
@@ -93,19 +98,19 @@ test("Edit sends only what was changed, and says when a value is still in use", 
   const path = `${W}/tags/${LEVEL.id}`;
   const overrides: Overrides = { [`PATCH ${path}`]: { status: 409, json: ERROR("KRISHIV_TAG_VALUE_IN_USE") } };
   const stubs = await open(page, overrides);
-  const button = page.getByRole("button", { name: "Edit: sensitivity" });
-  await button.click();
-  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
-  await expect(form.getByLabel("Allowed values")).toBeFocused();
-  await expect(form.getByLabel("Key")).toHaveCount(0);
-  await fitsEverywhere(page, page.getByRole("main"));
-  await form.getByLabel("Allowed values").fill("public\ninternal");
+  const button = more(page, "sensitivity");
+  await choose(page, "sensitivity", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit the tag sensitivity", exact: true });
+  await expect(form.getByRole("textbox", { name: "Allowed values" })).toBeFocused();
+  await expect(form.getByRole("textbox", { name: "Key" })).toHaveCount(0);
+  await fitsEverywhere(page, form, { modal: true });
+  await form.getByRole("textbox", { name: "Allowed values" }).fill("public\ninternal");
   await form.getByRole("button", { name: "Save tag" }).click();
   await expect(form.getByRole("alert")).toContainText("still on some data in a way the new values do not allow");
 
   overrides[`PATCH ${path}`] = { json: { ...LEVEL, description: undefined } };
-  await form.getByLabel("Allowed values").fill(LEVEL.allowed_values.join("\n"));
-  await form.getByLabel("Description").fill("");
+  await form.getByRole("textbox", { name: "Allowed values" }).fill(LEVEL.allowed_values.join("\n"));
+  await form.getByRole("textbox", { name: "Description" }).fill("");
   await form.getByRole("button", { name: "Save tag" }).click();
   await expect(page.getByRole("status").getByText("Saved the tag sensitivity.")).toBeVisible();
   await expect(button).toBeFocused();
@@ -119,9 +124,9 @@ test("Save keeps a value someone else added while the form was open", async ({ p
   const path = `${W}/tags/${LEVEL.id}`;
   const overrides: Overrides = { [`PATCH ${path}`]: { json: LEVEL } };
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit: sensitivity" }).click();
-  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
-  await form.getByLabel("Allowed values").fill([...LEVEL.allowed_values, "restricted"].join("\n"));
+  await choose(page, "sensitivity", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit the tag sensitivity", exact: true });
+  await form.getByRole("textbox", { name: "Allowed values" }).fill([...LEVEL.allowed_values, "restricted"].join("\n"));
   overrides[`GET ${path}`] = { json: { ...LEVEL, allowed_values: [...LEVEL.allowed_values, "secret"] } };
   await form.getByRole("button", { name: "Save tag" }).click();
   await expect(page.getByRole("status").getByText("Saved the tag sensitivity.")).toBeVisible();
@@ -134,14 +139,14 @@ test("a tag changed between the read and the save is said, and Save again takes 
   const path = `${W}/tags/${LEVEL.id}`;
   const overrides: Overrides = { [`PATCH ${path}`]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit: sensitivity" }).click();
-  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
+  await choose(page, "sensitivity", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit the tag sensitivity", exact: true });
   const typed = [...LEVEL.allowed_values, "restricted"];
-  await form.getByLabel("Allowed values").fill(typed.join("\n"));
+  await form.getByRole("textbox", { name: "Allowed values" }).fill(typed.join("\n"));
   await form.getByRole("button", { name: "Save tag" }).click();
   await expect(form.getByRole("alert")).toContainText("someone else changed the tag sensitivity");
-  await expect(form.getByLabel("Allowed values")).toHaveValue(typed.join("\n"));
-  await fitsEverywhere(page, page.getByRole("main"));
+  await expect(form.getByRole("textbox", { name: "Allowed values" })).toHaveValue(typed.join("\n"));
+  await fitsEverywhere(page, form, { modal: true });
 
   const theirs = { ...LEVEL, allowed_values: [...LEVEL.allowed_values, "secret"], version: 4 };
   overrides[`GET ${path}`] = { json: theirs };
@@ -159,9 +164,9 @@ test("Save does not replace a description written meanwhile until the person has
   const path = `${W}/tags/${LEVEL.id}`;
   const overrides: Overrides = { [`PATCH ${path}`]: { json: { ...LEVEL, version: 5 } } };
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit: sensitivity" }).click();
-  const form = page.getByRole("form", { name: "Edit the tag sensitivity" });
-  await form.getByLabel("Description").fill("Mine.");
+  await choose(page, "sensitivity", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit the tag sensitivity", exact: true });
+  await form.getByRole("textbox", { name: "Description" }).fill("Mine.");
   const theirs = { ...LEVEL, description: "Theirs.", version: 4 };
   overrides[`GET ${path}`] = { json: theirs };
   // The list cannot be read again at first, so it does not show their description: Save again is refused too.
@@ -192,7 +197,7 @@ test("Delete asks for the key and says what goes with the tag", async ({ page })
   const overrides: Overrides = { [`DELETE ${path}`]: { status: 403, json: ERROR("permission_denied") } };
   const stubs = await open(page, overrides);
   const remove = async (fits = false) => {
-    await page.getByRole("button", { name: "Delete: reviewed" }).click();
+    await choose(page, "reviewed", "Delete");
     const dialog = page.getByRole("dialog", { name: "Delete the tag reviewed?" });
     await expect(dialog).toContainText("comes off all data that has it");
     if (fits) await fitsEverywhere(page, dialog, { modal: true });
@@ -222,11 +227,11 @@ test("another person's change is read again, without closing the form", async ({
   await page.goto("/w/acme/settings/tags");
   await stubs.settled();
   await page.getByRole("button", { name: "New tag" }).click();
-  await page.getByLabel("Key").fill("region");
+  await page.getByRole("textbox", { name: "Key" }).fill("region");
   overrides[`GET ${W}/tags`] = { json: { items: [LEVEL] } };
   await nextPoll(page);
   await expect(row(page, "reviewed")).toHaveCount(0);
-  await expect(page.getByLabel("Key")).toHaveValue("region");
+  await expect(page.getByRole("textbox", { name: "Key" })).toHaveValue("region");
 });
 
 test("a reserved tag is not in the list, and its key is refused", async ({ page }) => {
@@ -236,15 +241,29 @@ test("a reserved tag is not in the list, and its key is refused", async ({ page 
   await expect(row(page, TEAM.key)).toBeVisible();
   await expect(row(page, own.key)).toHaveCount(0);
   await page.getByRole("button", { name: "New tag" }).click();
-  const form = page.getByRole("form", { name: "New tag" });
-  await form.getByLabel("Key").fill("Krishiv.team");
-  await form.getByRole("button", { name: "Make tag" }).click();
+  const form = page.getByRole("dialog", { name: "New tag", exact: true });
+  await form.getByRole("textbox", { name: "Key" }).fill("Krishiv.team");
+  await form.getByRole("button", { name: "Create tag" }).click();
   await expect(form.getByText("Keys that start with krishiv. are reserved.")).toBeVisible();
   expect(sentTo(stubs, "POST", `${W}/tags`)).toHaveLength(0);
 
   overrides[`GET ${W}/tags`] = { json: { items: [own] } };
   await page.reload();
   await expect(page.getByText("No tags yet")).toBeVisible();
+});
+
+test("Cancel and Escape give the focus back to where the form was opened", async ({ page }) => {
+  await open(page);
+  await fitsEverywhere(page, page.getByRole("main"));
+  await choose(page, "sensitivity", "Edit");
+  const form = page.getByRole("dialog", { name: "Edit the tag sensitivity" });
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(more(page, "sensitivity")).toBeFocused();
+  await page.getByRole("button", { name: "New tag" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New tag" })).toBeFocused();
 });
 
 test("no tags and no list are said", async ({ page }) => {
