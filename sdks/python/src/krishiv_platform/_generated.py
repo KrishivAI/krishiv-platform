@@ -636,6 +636,12 @@ class ChangeAgent(TypedDict):
     software: NotRequired[str]
 
 
+class ChangedDataset(TypedDict):
+    """A dataset that changed."""
+
+    name: Required[str]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -1129,6 +1135,14 @@ class CreateNotebookSession(TypedDict):
     file_id: Required[str]
 
 
+class CreatePipeline(TypedDict):
+    """A pipeline to make."""
+
+    description: NotRequired[str]
+    files: NotRequired[Union[list["PipelineFile"], None]]
+    name: Required[str]
+
+
 class CreateSavedQuery(TypedDict):
     document: Required["SavedQuery"]
     name: Required[str]
@@ -1284,6 +1298,15 @@ class DeletedFile(TypedDict):
     more_versions: Required[bool]
     version: Required[str]
     versions: Required[list["FileVersionEntry"]]
+
+
+class DeployPipeline(TypedDict):
+    """What to deploy, and what happens to the data of the datasets that changed."""
+
+    accept_diverged: NotRequired[bool]
+    decisions: NotRequired[dict[str, Literal["keep", "full_refresh"]]]
+    fingerprint: NotRequired[Union[str, None]]
+    reason: NotRequired[Union[str, None]]
 
 
 class Deprecated(TypedDict):
@@ -2451,6 +2474,14 @@ class PatchJob(TypedDict):
     run_as: NotRequired[Union[str, None]]
 
 
+class PatchPipeline(TypedDict):
+    """What to change of a pipeline. An absent field stays as it is."""
+
+    description: NotRequired[Union[str, None]]
+    files: NotRequired[Union[list["PipelineFile"], None]]
+    name: NotRequired[Union[str, None]]
+
+
 class Person(TypedDict):
     """A person of the organization."""
 
@@ -2470,6 +2501,68 @@ class PersonPatch(TypedDict):
     """`PATCH /api/v1/org/people/{person}` (a JSON merge patch)."""
 
     name: NotRequired[str]
+
+
+class Pipeline(TypedDict):
+    """A pipeline."""
+
+    created_at: Required[str]
+    current_version: Required[int]
+    deleted_at: NotRequired[str]
+    description: Required[str]
+    id: Required[str]
+    managed_by: Required[str]
+    name: Required[str]
+    owner: Required["PipelinePrincipal"]
+    run_as: Required["PipelinePrincipal"]
+    storage: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class PipelineChanges(TypedDict):
+    """What differs between the newest version and the live one, for someone who may only read the pipeline."""
+
+    checked: Required[bool]
+    datasets: Required[list["ChangedDataset"]]
+    up_to_date: Required[bool]
+    version: Required[int]
+
+
+class PipelineFile(TypedDict):
+    """One file of a pipeline."""
+
+    content: Required[str]
+    path: Required[str]
+
+
+class PipelinePlan(TypedDict):
+    """What a deploy of the newest version would do."""
+
+    compared_with: NotRequired[int]
+    datasets: Required[list["PlannedDataset"]]
+    fingerprint: Required[str]
+    version: Required[int]
+
+
+class PipelinePrincipal(TypedDict):
+    """A person, service principal or agent."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[str]
+
+
+class PipelineVersion(TypedDict):
+    """One version of a pipeline's files. It never changes once saved."""
+
+    created_at: Required[str]
+    created_by: Required["PipelinePrincipal"]
+    files: NotRequired[list["PipelineFile"]]
+    id: Required[str]
+    number: Required[int]
+    source: Required[str]
+    state: Required[str]
 
 
 class PlanChange(TypedDict):
@@ -2507,6 +2600,20 @@ class PlanRequest(TypedDict):
     resources: NotRequired[Union[list["ResourceBody"], None]]
     rollback: NotRequired[Union[dict[str, Any], None]]
     run_as: NotRequired[Union[str, None]]
+
+
+class PlannedDataset(TypedDict):
+    """One dataset of a plan."""
+
+    change: Required["DatasetClass"]
+    decisions: Required[list["Decision"]]
+    full_refresh_may_lose_data: Required[bool]
+    kind: Required["DatasetKind"]
+    name: Required[str]
+    reads: Required[list[str]]
+    reasons: Required[list[str]]
+    user_code: Required[bool]
+    warnings: Required[list[str]]
 
 
 class PointsBody(TypedDict):
@@ -2809,7 +2916,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3784,6 +3891,12 @@ CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recove
 
 CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
 
+DatasetClass: TypeAlias = Union[Literal["unchanged", "options_changed", "format_changed", "added", "removed", "definition_changed", "key_changed"], str]
+
+DatasetKind: TypeAlias = Union[Literal["materialized_view", "streaming_table", "sink", "temporary_view"], str]
+
+Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
+
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
 
 Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "not_applicable"], str]
@@ -4034,6 +4147,7 @@ __all__ = [
     "Change",
     "ChangeAgent",
     "ChangeKind",
+    "ChangedDataset",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -4090,6 +4204,7 @@ __all__ = [
     "CreateExternalLocation",
     "CreateJob",
     "CreateNotebookSession",
+    "CreatePipeline",
     "CreateSavedQuery",
     "CreateStorageCredential",
     "CreatedToken",
@@ -4107,9 +4222,13 @@ __all__ = [
     "DashboardObject",
     "DashboardRun",
     "DashboardVersion",
+    "DatasetClass",
+    "DatasetKind",
     "Deactivate",
+    "Decision",
     "DeleteAnswer",
     "DeletedFile",
+    "DeployPipeline",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
@@ -4274,15 +4393,23 @@ __all__ = [
     "PasswordChange",
     "PasswordSignIn",
     "PatchJob",
+    "PatchPipeline",
     "Person",
     "PersonId",
     "PersonPatch",
     "PersonState",
     "PinnedField",
+    "Pipeline",
+    "PipelineChanges",
+    "PipelineFile",
+    "PipelinePlan",
+    "PipelinePrincipal",
+    "PipelineVersion",
     "PlanChange",
     "PlanDrift",
     "PlanIdentity",
     "PlanRequest",
+    "PlannedDataset",
     "PointsBody",
     "PrincipalChoice",
     "PrincipalChoices",
@@ -4501,6 +4628,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
     "create_notebook_ticket": ("POST", "/api/v1/w/{ws}/notebook-tickets"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_pipeline": ("POST", "/api/v1/w/{ws}/pipelines"),
     "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
@@ -4538,6 +4666,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
     "delete_notebook_session": ("DELETE", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_pipeline": ("DELETE", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
@@ -4549,6 +4678,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_webhook": ("DELETE", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "deploy_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:deploy"),
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
@@ -4606,6 +4736,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
+    "get_pipeline_plan": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/plan"),
+    "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
     "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
@@ -4683,6 +4816,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
+    "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
     "list_project_targets": ("GET", "/api/v1/w/{ws}/projects"),
     "list_proposals": ("GET", "/api/v1/w/{ws}/proposals"),
@@ -4751,6 +4886,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "resume_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:resume"),
+    "resume_pipeline_deploy": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
@@ -4786,6 +4922,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
+    "undelete_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:undelete"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
@@ -4809,6 +4946,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
+    "update_pipeline": ("PATCH", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "update_saved_query": ("PATCH", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
     "update_storage_credential": ("PATCH", "/api/v1/w/{ws}/storage-credentials/{scr}"),
@@ -4816,5 +4954,6 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_webhook": ("PATCH", "/api/v1/w/{ws}/webhooks/{webhook}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
+    "validate_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:validate"),
     "withdraw_proposal": ("POST", "/api/v1/w/{ws}/proposals/{proposal}:withdraw"),
 }

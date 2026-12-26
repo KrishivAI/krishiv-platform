@@ -161,8 +161,9 @@ async fn the_router_follows_platformd_over_the_socket() -> TestResult {
 #[tokio::test]
 async fn another_user_id_is_not_the_router() -> TestResult {
     let other = rustix::process::geteuid().as_raw().wrapping_add(1);
-    // This process is then `platformd`'s own user, which neither route admits.
+    // This process is then `platformd`'s own user: a program the socket knows, but not the router, so both routes
+    // forbid it.
     let got = router_gets_a_table(other, Duration::from_secs(2)).await?;
-    assert_eq!(got, (false, 401, 401));
+    assert_eq!(got, (false, 403, 403));
     Ok(())
 }

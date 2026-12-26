@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! Pipelines.
+
+use super::Class;
+
+/// The public `GET`s of the area, classified.
+pub(crate) const CLASSES: &[(&str, Class)] = &[
+    (
+        "/api/v1/w/{ws}/pipelines",
+        Class::NotInSuite("pipelines: the module's `tests/pipelines.rs` has the two organizations"),
+    ),
+    (
+        "/api/v1/w/{ws}/pipelines/{pipeline}",
+        Class::NotInSuite("pipelines: the module's `tests/pipelines.rs` has the two organizations"),
+    ),
+    (
+        "/api/v1/w/{ws}/pipelines/{pipeline}/plan",
+        Class::NotInSuite("pipelines: the module's `tests/deploy.rs` has the two organizations"),
+    ),
+    (
+        "/api/v1/w/{ws}/pipelines/{pipeline}/versions",
+        Class::NotInSuite("pipelines: the module's `tests/pipelines.rs` has the two organizations"),
+    ),
+    (
+        "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}",
+        Class::NotInSuite("pipelines: the module's `tests/pipelines.rs` has the two organizations"),
+    ),
+];

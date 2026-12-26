@@ -169,6 +169,8 @@ const NAME: &[AuditField] = &[AuditField {
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
 const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+/// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
+const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -570,6 +572,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    action("pipeline.create", &["create_pipeline"]),
+    action("pipeline.delete", &["delete_pipeline"]),
+    action(
+        "pipeline.deploy",
+        &["deploy_pipeline", "resume_pipeline_deploy"],
+    ),
+    action("pipeline.undelete", &["undelete_pipeline"]),
+    changing("pipeline.update", &["update_pipeline"], PIPELINE),
+    action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
     AuditAction {

@@ -307,6 +307,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(PIPELINES_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
@@ -569,6 +570,24 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
+/// One row of every table of the pipelines module: a pipeline with its version, a file, its folder and a
+/// dataset's source, owned by `{p}`.
+const PIPELINES_WORKSPACE_ROWS: &str = "\
+    WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
+         p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                      current_version_id, created_by) \
+               SELECT {org}, {ws}, pipeline, 'daily', 'daily', {p}, 's3://b/' || pipeline, version, {p} FROM n), \
+         v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
+                                              created_by) \
+               SELECT {org}, {ws}, version, pipeline, 1, '[]', 'api', {p} FROM n), \
+         f AS (INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
+               VALUES ({org}, {ws}, sha256('x'), 'x', 1)), \
+         s AS (INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
+                                            source_name, version) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, gen_random_uuid(), 'd', 's', 1 FROM n) \
+    INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
+    SELECT {org}, 's3://b/' || pipeline, {ws}, pipeline FROM n";
+
 /// One row of every organization table of the agents module: an agent owned by `{p}`.
 const AGENT_ORG_ROWS: &str = "\
     WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) \
@@ -692,6 +711,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("pipelines", "org_id", "version = 2"),
+    ("pipeline_versions", "org_id", "source = 'renamed'"),
+    ("pipeline_files", "org_id", "stored_at = now()"),
+    ("dataset_sources", "org_id", "source_name = 'renamed'"),
+    ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
