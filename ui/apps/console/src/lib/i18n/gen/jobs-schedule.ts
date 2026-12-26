@@ -11,6 +11,10 @@ export const range = (values: { zone: string | number }): string => msg("jobs-sc
 export const calendarLabel = (): string => msg("jobs-schedule", "calendarLabel", "Scheduled runs by day and hour");
 export const colHour = (): string => msg("jobs-schedule", "colHour", "Hour");
 export const today = (): string => msg("jobs-schedule", "today", "Today");
+export const day = (): string => msg("jobs-schedule", "day", "Day");
+export const dayToday = (values: { day: string | number }): string => msg("jobs-schedule", "dayToday", "{day}, today", values);
+export const dayRuns = (values: { count: number }): string => msg("jobs-schedule", "dayRuns", "Runs: {count}", values);
+export const dayRunsLeast = (values: { count: number }): string => msg("jobs-schedule", "dayRunsLeast", "Runs: at least {count}", values);
 export const clocksForward = (): string => msg("jobs-schedule", "clocksForward", "Clocks go forward");
 export const clocksBack = (): string => msg("jobs-schedule", "clocksBack", "Clocks go back");
 export const times = (values: { count: number; time: string | number }): string => msg("jobs-schedule", "times", "{count} times, from {time}", values);

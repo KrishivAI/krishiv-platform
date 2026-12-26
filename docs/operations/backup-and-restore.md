@@ -59,6 +59,7 @@ Both are destroyed after you end the hold. These things go on:
 - a job that somebody starts by hand runs, and writes what it writes. Its timeout holds, and a job that keeps failing is
   paused as always;
 - computes that were running are stopped, and one starts again when a statement needs it;
+- the grants of the sessions that were open on them are ended, so each session is opened again;
 - the engine sessions of suspended agents are ended;
 - a request to stop a sandbox from before the restore is accepted, but its operation stays running until you end the
   hold.

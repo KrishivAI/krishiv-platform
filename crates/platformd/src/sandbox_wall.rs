@@ -65,6 +65,7 @@ pub fn wall_ports(
         compute_internal,
         // A socket in the file system, which a container is not given.
         programs_socket: _,
+        mcp_spool_dir: _,
         programs_tls,
         computes,
         object_store: _,
@@ -156,6 +157,7 @@ mod tests {
             forwarded: None,
             console_url: "https://console.example".to_owned(),
             programs_socket: None,
+            mcp_spool_dir: None,
             programs_tls: None,
             compute_internal: compute_internal.map(|address| address.parse().unwrap()),
             authority_dir: None,
