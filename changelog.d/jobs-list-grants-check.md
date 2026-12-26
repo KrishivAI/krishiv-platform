@@ -1,0 +1,2 @@
+- Added: `GET /jobs` filters by name prefix (`q`), `paused` and `last_result`, and each job carries `next_run_at`.
+- Added: grants on one job, `GET /runs/tasks` for the tasks of up to 25 runs, and `POST /job-definitions/check`.

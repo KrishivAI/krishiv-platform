@@ -3,14 +3,14 @@
 <!-- Puts a tag on data named by its full name, or changes the value where the tag already is. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { onMount } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/tags-assign.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import {
     assignBody,
-    type AssignField,
     type AssignProblems,
     assignProblems,
     assignRefusal,
@@ -45,7 +45,6 @@
     onsaved: (said: string) => void;
   } = $props();
 
-  const id = $props.id();
   const client = useQueryClient();
   // svelte-ignore state_referenced_locally
   const fixed = at ? targetOf(at) : undefined;
@@ -55,14 +54,7 @@
   let several = $state.raw<Target[]>([]);
   let which = $state("");
   let wrong = $state.raw<AssignProblems>({});
-  let form: HTMLFormElement | undefined = $state();
   const place = $derived(at ? placeOf(at) : placeText(draft.object.trim(), draft.column.trim()));
-  const focus = (selector: string) => form?.querySelector<HTMLElement>(selector)?.focus();
-  onMount(() => focus("input, select"));
-  // Once the form can be used again: a disabled select takes no focus.
-  $effect(() => {
-    if (!save.isPending && Object.keys(wrong).length > 0) focus("[aria-invalid='true']");
-  });
 
   /** The form as it was when it was sent, which a later edit does not change. */
   interface Asked {
@@ -111,107 +103,81 @@
   }));
   const refused = $derived(save.isError ? assignRefusal(save.error, tag.key, place) : "");
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    if (save.isPending) return;
+  function submit() {
     wrong = assignProblems(draft, tag);
     if (Object.keys(wrong).length > 0) return;
     save.mutate({ name: draft.object.trim(), which, column: draft.column, body: assignBody(draft, tag, at) });
   }
-  const about = (field: AssignField, help: boolean) =>
-    [help && `${id}-${field}-h`, wrong[field] && `${id}-${field}-e`].filter(Boolean).join(" ") || undefined;
-  const invalid = (field: AssignField) => (wrong[field] ? "true" : undefined);
 </script>
 
-{#snippet notes(field: AssignField, help?: string)}
-  {#if help}<p class="help" id="{id}-{field}-h">{help}</p>{/if}
-  {#if wrong[field]}<p class="k-field-msg" id="{id}-{field}-e">{wrong[field]}</p>{/if}
-{/snippet}
-
-<form class="k-panel tg-form" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-  <h2 id="{id}-f">{at ? m.changeTitle({ place }) : m.assignTitle({ key: tag.key })}</h2>
-  {#if refused || removed}
-    <div class="k-callout k-callout--warn" role="alert">
-      <Icon name="warn" />
-      <p>{refused || m.wasRemoved({ place })}</p>
-    </div>
-  {/if}
+<FormDialog
+  open
+  title={at ? m.changeTitle({ place }) : m.assignTitle({ key: tag.key })}
+  action={save.isPending ? m.saving() : at ? m.save() : m.assign()}
+  busy={save.isPending}
+  onsubmit={submit}
+  {onclose}
+  notice={refused || removed ? notice : undefined}
+>
   {#if !at}
-    <div class="k-field" class:k-field--error={wrong.object}>
-      <label for="{id}-object">{m.objectLabel()}</label>
-      <input
-        id="{id}-object"
-        class="k-input"
-        bind:value={draft.object}
-        oninput={() => {
-          several = [];
-          which = "";
-        }}
-        readonly={save.isPending}
-        autocomplete="off"
-        spellcheck="false"
-        aria-invalid={invalid("object")}
-        aria-describedby={about("object", true)}
-      />
-      {@render notes("object", m.objectHelp())}
-    </div>
+    <Field label={m.objectLabel()} hint={m.objectHint()} help={m.objectHelp()} error={wrong.object}>
+      {#snippet control(on)}
+        <input
+          class="k-input"
+          {...on}
+          bind:value={draft.object}
+          oninput={() => {
+            several = [];
+            which = "";
+          }}
+          readonly={save.isPending}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      {/snippet}
+    </Field>
     {#if several.length > 0}
-      <div class="k-field" class:k-field--error={wrong.which}>
-        <label for="{id}-which">{m.whichLabel()}</label>
-        <span class="k-select-wrap">
-          <select
-            id="{id}-which"
-            class="k-select"
-            bind:value={which}
-            disabled={save.isPending}
-            aria-invalid={invalid("which")}
-            aria-describedby={about("which", true)}
-          >
-            <option value="">{m.whichRequired()}</option>
-            {#each several as t (t.id)}<option value={t.id}>{kindText(t.kind)}</option>{/each}
-          </select>
-        </span>
-        {@render notes("which", m.whichHelp())}
-      </div>
+      <Field label={m.whichLabel()} hint={m.whichHint()} error={wrong.which}>
+        {#snippet control(on)}
+          <span class="k-select-wrap">
+            <select class="k-select" {...on} bind:value={which} disabled={save.isPending}>
+              <option value="">{m.whichRequired()}</option>
+              {#each several as t (t.id)}<option value={t.id}>{kindText(t.kind)}</option>{/each}
+            </select>
+          </span>
+        {/snippet}
+      </Field>
     {/if}
-    <div class="k-field" class:k-field--error={wrong.column}>
-      <label for="{id}-column">{m.columnLabel()}</label>
-      <input
-        id="{id}-column"
-        class="k-input"
-        bind:value={draft.column}
-        readonly={save.isPending}
-        autocomplete="off"
-        spellcheck="false"
-        aria-invalid={invalid("column")}
-        aria-describedby={about("column", true)}
-      />
-      {@render notes("column", m.columnHelp())}
-    </div>
+    <Field label={m.columnLabel()} hint={m.columnHint()} help={m.columnHelp()} error={wrong.column}>
+      {#snippet control(on)}
+        <input
+          class="k-input"
+          {...on}
+          bind:value={draft.column}
+          readonly={save.isPending}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      {/snippet}
+    </Field>
   {/if}
   {#if tag.allowed_values.length > 0}
-    <div class="k-field" class:k-field--error={wrong.value}>
-      <label for="{id}-value">{m.valueLabel()}</label>
-      <span class="k-select-wrap">
-        <select
-          id="{id}-value"
-          class="k-select"
-          bind:value={draft.value}
-          disabled={save.isPending}
-          aria-invalid={invalid("value")}
-          aria-describedby={about("value", false)}
-        >
-          <option value="">{m.valueChoose()}</option>
-          {#each tag.allowed_values as v (v)}<option value={v}>{v}</option>{/each}
-        </select>
-      </span>
-      {@render notes("value")}
-    </div>
+    <Field label={m.valueLabel()} error={wrong.value}>
+      {#snippet control(on)}
+        <span class="k-select-wrap">
+          <select class="k-select" {...on} bind:value={draft.value} disabled={save.isPending}>
+            <option value="">{m.valueChoose()}</option>
+            {#each tag.allowed_values as v (v)}<option value={v}>{v}</option>{/each}
+          </select>
+        </span>
+      {/snippet}
+    </Field>
   {/if}
-  <div class="tg-acts">
-    <button class="k-btn k-btn--primary" type="submit" disabled={save.isPending}>
-      {#if save.isPending}{m.saving()}{:else}{at ? m.save() : m.assign()}{/if}
-    </button>
-    <button class="k-btn" type="button" onclick={onclose}>{m.cancel()}</button>
+</FormDialog>
+
+{#snippet notice()}
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />
+    <p>{refused || m.wasRemoved({ place })}</p>
   </div>
-</form>
+{/snippet}

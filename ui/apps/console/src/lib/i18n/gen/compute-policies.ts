@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("compute-policies", { "en-XA": () => import("./compute-policies.en-XA.json") });
 
 export const title = (): string => msg("compute-policies", "title", "Compute policies");
-export const intro = (): string => msg("compute-policies", "intro", "Decide which computes a team or a person may make in this workspace. Who has no policy is not restricted.");
+export const help = (): string => msg("compute-policies", "help", "A policy limits which computes a team, a person or a service principal may make in this workspace. Who has no policy is not restricted. Computes made before a policy are kept; those outside it are listed below the policies.");
 export const backToSettings = (): string => msg("compute-policies", "backToSettings", "Settings");
 export const newPolicy = (): string => msg("compute-policies", "newPolicy", "New policy");
 export const listLabel = (): string => msg("compute-policies", "listLabel", "Compute policies");
@@ -19,7 +19,6 @@ export const emptyBody = (): string => msg("compute-policies", "emptyBody", "Eve
 export const more = (): string => msg("compute-policies", "more", "More policies");
 export const edit = (): string => msg("compute-policies", "edit", "Edit");
 export const remove = (): string => msg("compute-policies", "remove", "Delete");
-export const actionOn = (values: { action: string | number; name: string | number }): string => msg("compute-policies", "actionOn", "{action}: {name}", values);
 export const newTitle = (): string => msg("compute-policies", "newTitle", "New policy");
 export const editTitle = (values: { name: string | number }): string => msg("compute-policies", "editTitle", "Edit the policy of {name}", values);
 export const whoLabel = (): string => msg("compute-policies", "whoLabel", "Team, person or service principal");
@@ -38,12 +37,12 @@ export const maxSizeNone = (): string => msg("compute-policies", "maxSizeNone", 
 export const idleLegend = (): string => msg("compute-policies", "idleLegend", "Idle stop");
 export const idleMinLabel = (): string => msg("compute-policies", "idleMinLabel", "Shortest idle stop, in minutes");
 export const idleMaxLabel = (): string => msg("compute-policies", "idleMaxLabel", "Longest idle stop, in minutes");
-export const idleHelp = (): string => msg("compute-policies", "idleHelp", "Leave empty for no limit.");
+export const emptyHint = (): string => msg("compute-policies", "emptyHint", "Leave empty for no limit.");
 export const idleWrong = (): string => msg("compute-policies", "idleWrong", "Type a number of minutes above 0, or leave it empty.");
 export const idleOrder = (): string => msg("compute-policies", "idleOrder", "The longest idle stop cannot be shorter than the shortest one.");
 export const neverLabel = (): string => msg("compute-policies", "neverLabel", "Allow computes that never stop when idle");
 export const countLabel = (): string => msg("compute-policies", "countLabel", "Computes at once");
-export const countHelp = (): string => msg("compute-policies", "countHelp", "How many computes one owner may have at the same time. Leave empty for no limit.");
+export const countHelp = (): string => msg("compute-policies", "countHelp", "How many computes one owner may have at the same time.");
 export const countWrong = (): string => msg("compute-policies", "countWrong", "Type a whole number, 0 or more, or leave it empty.");
 export const profilesLegend = (): string => msg("compute-policies", "profilesLegend", "Kinds of work");
 export const profilesOnly = (): string => msg("compute-policies", "profilesOnly", "Allow only some kinds of work");
@@ -77,7 +76,6 @@ export const create = (): string => msg("compute-policies", "create", "Make poli
 export const creating = (): string => msg("compute-policies", "creating", "Making the policy");
 export const save = (): string => msg("compute-policies", "save", "Save");
 export const saving = (): string => msg("compute-policies", "saving", "Saving");
-export const cancel = (): string => msg("compute-policies", "cancel", "Cancel");
 export const created = (values: { name: string | number }): string => msg("compute-policies", "created", "The policy of {name} is in force.", values);
 export const saved = (values: { name: string | number }): string => msg("compute-policies", "saved", "The policy of {name} is saved.", values);
 export const deleted = (values: { name: string | number }): string => msg("compute-policies", "deleted", "The policy of {name} is deleted.", values);

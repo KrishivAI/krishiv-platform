@@ -102,7 +102,7 @@ describe("a refusal", () => {
   const text = (e: unknown, doing: "create" | "replace" | "comment") => refusal(e, doing, "pg").text;
 
   it("says who can help when the person may not, and the server's words for a quota", () => {
-    expect(text(api(403), "create")).toMatch(/may not make secrets/);
+    expect(text(api(403), "create")).toMatch(/may not create secrets/);
     expect(text(api(403), "replace")).toMatch(/Only the owner of pg/);
     expect(text(api(403, "KRISHIV_QUOTA_EXCEEDED"), "create")).toBe("Nothing was saved. no room");
   });
