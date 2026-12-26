@@ -288,6 +288,38 @@ async fn a_hidden_node_is_in_no_answer_and_the_way_through_it_is_dashed() -> Tes
     Ok(())
 }
 
+// An edge can outlive its object's row (a purged object), and then nothing says what the caller
+// could see of it: it is treated as dropped.
+#[tokio::test]
+async fn an_object_with_no_row_is_told_to_workspace_admins_only() -> TestResult {
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    let purged = Uuid::new_v4();
+    w.edge(a, purged, true).await?;
+
+    let body = w.ok(w.reader, &format!("graph?node={}", key(a))).await?;
+    assert_eq!(nodes(&body), keys(&[a]));
+    assert_eq!(
+        w.get(w.reader, &format!("graph?node={}", key(purged)))
+            .await?
+            .0,
+        404
+    );
+
+    let body = w.ok(w.boss, &format!("graph?node={}", key(purged))).await?;
+    assert_eq!(nodes(&body), keys(&[a, purged]));
+    let node = body["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|node| node["id"] == key(purged).as_str());
+    assert_eq!(
+        node.map(|node| (node["dropped"].clone(), node["name"].clone())),
+        Some((json!(true), json!(format!("main.sales.was_{purged}"))))
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_dropped_object_is_told_to_workspace_admins_only() -> TestResult {
     let w = world().await?;
@@ -346,6 +378,14 @@ async fn a_views_definition_edge_takes_read_and_impact_follows_it_anyway() -> Te
     let view = w.object("view", "v").await?;
     // `USE` shows the view and not its definition.
     w.grant("USE", "view", view).await?;
+    // The row in `views` is what makes the `lineage_views` row the edge points at.
+    w.run(
+        "INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
+         SELECT $1, $2, $3, '{\"spark\": \"SELECT 1\"}', created_by FROM objects \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        view,
+    )
+    .await?;
     w.run(
         &format!(
             "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind, \

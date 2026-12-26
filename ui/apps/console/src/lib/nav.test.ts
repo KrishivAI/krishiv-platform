@@ -113,6 +113,18 @@ describe("openPath", () => {
   });
 });
 
+describe("neededFor", () => {
+  it("is the page being opened, and nothing once a page is open", async () => {
+    vi.resetModules();
+    const nav = await import("./nav.ts");
+    expect(nav.neededFor("/w/a")).toBe("/w/a");
+    nav.setOpening("/login");
+    expect(nav.neededFor("/w/a")).toBe("/login");
+    nav.setOpening(undefined);
+    expect(nav.neededFor("/w/a")).toBeUndefined();
+  });
+});
+
 describe("openingOr", () => {
   it("is the address being opened during a navigation, the current page otherwise", () => {
     expect(openingOr("/w/a")).toBe("/w/a");

@@ -194,6 +194,13 @@ pub async fn pending(
         sqlx::query_scalar!("SELECT coalesce(max(position), 0) AS \"newest!\" FROM outbox")
             .fetch_one(&mut **tx)
             .await?;
+    // One person's setup steps are never sent out, whatever an endpoint asks for.
+    let kinds: Vec<String> = endpoint
+        .event_types
+        .iter()
+        .filter(|kind| *kind != crate::onboarding::CHANGED)
+        .cloned()
+        .collect();
     let rows = sqlx::query_as!(
         Row,
         "SELECT position AS \"position!\", id, type AS kind, \
@@ -205,7 +212,7 @@ pub async fn pending(
          ORDER BY position LIMIT $6",
         endpoint.org_id,
         endpoint.workspace_id,
-        &endpoint.event_types,
+        &kinds,
         endpoint.position,
         newest,
         i64::from(limit),

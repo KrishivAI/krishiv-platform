@@ -353,10 +353,11 @@ const fn starting(
 
 /// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
 /// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
-/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
-/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
-/// `schema.*`). The token route (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for
-/// the token-exchange grant; a route names one action, so `token.exchange` names no operation.
+/// Iceberg REST catalog's creates and registers (`object.create`, `object.register`), `table.commit`, `table.read` and
+/// `view.read`. Its drops, renames, view replaces and namespace writes share the actions of the REST API's routes
+/// (`object.drop`, `object.rename`, `object.update`, `schema.*`). The token route
+/// (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for the token-exchange grant; a
+/// route names one action, so `token.exchange` names no operation.
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
@@ -576,6 +577,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("run.cancel", &["cancel_run"]),
     action("run.repair", &["repair_run"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    starting("sandbox.stop", &["stop_sandbox"], "sandbox.stop"),
     action("saved_query.create", &["create_saved_query"]),
     action("saved_query.delete", &["delete_saved_query"]),
     action("saved_query.restore", &["restore_saved_query"]),
@@ -660,6 +662,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("view.read", &[])
+    },
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("volume.credentials", &["get_volume_credentials"])
@@ -797,7 +803,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 7);
+        assert_eq!(starts, 8);
     }
 
     #[test]

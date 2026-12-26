@@ -26,6 +26,8 @@
   const fromLink = page.url.searchParams.get("user_code") || page.url.searchParams.get("code") || "";
   let code = $state(normalizeUserCode(fromLink));
   let typed = $state(fromLink);
+  // Whether the code was typed here: one nobody asked for is then most likely a slip of the keys.
+  let byHand = $state(false);
 
   const me = createQuery(meQuery);
   const request = createQuery(() => ({
@@ -35,8 +37,11 @@
     enabled: code !== "",
     staleTime: 0,
   }));
+  const failed = $derived(request.error instanceof ApiError ? request.error.status : undefined);
+  const unknown = $derived(byHand && failed === 404);
   const expired = $derived(
-    (request.error instanceof ApiError && [404, 410].includes(request.error.status)) ||
+    failed === 404 ||
+      failed === 410 ||
       (request.data !== undefined && Date.parse(request.data.expires_at) <= Date.now()),
   );
   const when = $derived(
@@ -61,7 +66,16 @@
 
   function lookUp(event: SubmitEvent) {
     event.preventDefault();
-    code = normalizeUserCode(typed);
+    byHand = true;
+    const next = normalizeUserCode(typed);
+    if (next === code) void request.refetch();
+    else code = next;
+  }
+
+  function another() {
+    decide.reset();
+    byHand = true;
+    code = typed = "";
   }
 </script>
 
@@ -81,9 +95,9 @@
       <h1>{m.title()}</h1>
       {#if me.data}<p class="muted">{m.signedInAs({ name: me.data.name })}</p>{/if}
     </div>
-    {#if !code}
+    {#if !code || unknown}
       <form class="stack" onsubmit={lookUp}>
-        <div class="k-field">
+        <div class="k-field" class:k-field--error={unknown}>
           <label for="code">{m.codeLabel()}</label>
           <input
             id="code"
@@ -93,7 +107,13 @@
             autocapitalize="characters"
             spellcheck="false"
             required
+            aria-invalid={unknown ? "true" : undefined}
+            aria-describedby={unknown ? "code-m" : undefined}
+            {@attach (node) => {
+              if (byHand) node.focus();
+            }}
           />
+          {#if unknown}<p class="k-field-msg" id="code-m">{m.unknownCode()}</p>{/if}
         </div>
         <button class="k-btn k-btn--primary">{auth.next()}</button>
       </form>
@@ -107,8 +127,9 @@
           <p>{m.expiredBody()}</p>
         </div>
       </div>
+      <button class="k-btn" type="button" onclick={another}>{m.anotherCode()}</button>
     {:else if request.isError}
-      <ErrorState error={request.error} onRetry={() => request.refetch()} />
+      <ErrorState error={request.error} onRetry={failed === 429 ? undefined : () => request.refetch()} />
     {:else}
       {@const r = request.data}
       <div class="k-field">

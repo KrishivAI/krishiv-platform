@@ -23,14 +23,17 @@
 //!
 //! The settings are read and checked at start, so a missing or malformed one stops `serve` before any bind. With
 //! none of the three set there is no object store (the folder form). The volumes' files
-//! live in it ([`crate::volume_files`]); the managed tables stay on the storage root.
+//! live in it ([`crate::volume_files`]); the managed tables stay on the storage root, which may be a prefix of
+//! the same bucket ([`crate::managed`]).
 
 use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
 
 use krishiv_platform_ext::storage::policy::PolicyDialect;
+use krishiv_platform_ext::storage::{S3Store, VendedKey};
 
+use crate::s3_transport::StoreTransport;
 use crate::serve::ServeError;
 
 /// The endpoint's variable.
@@ -148,11 +151,7 @@ impl ObjectStoreConfig {
             Some(public) => Some(address(PUBLIC_URL, &public)?),
             None => None,
         };
-        let bucket_ok = (3..=63).contains(&bucket.len())
-            && bucket
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.');
-        if !bucket_ok {
+        if !crate::managed::is_bucket(&bucket) {
             return Err(config(format!(
                 "{BUCKET}: `{bucket}` is not 3 to 63 lower-case letters, digits, `-` or `.`"
             )));
@@ -183,6 +182,28 @@ impl ObjectStoreConfig {
             access_key_id,
             secret_access_key,
         }))
+    }
+
+    /// The store under `root` in the bucket (`""` for its top), with the key of the credentials file and no address
+    /// for people: it signs no URL.
+    pub(crate) fn open(&self, root: &str) -> Result<S3Store<StoreTransport>, ServeError> {
+        let refused = |e: &dyn fmt::Display| ServeError::Config(format!("the object store: {e}"));
+        let key = VendedKey {
+            access_key_id: self.access_key_id.clone(),
+            secret_access_key: self.secret_access_key.clone(),
+            session_token: None,
+            expires_at: None,
+        };
+        S3Store::new(
+            StoreTransport::new().map_err(|e| refused(&e))?,
+            &self.endpoint,
+            &self.region,
+            &self.bucket,
+            root,
+            key,
+        )
+        .map(S3Store::without_public_endpoint)
+        .map_err(|e| refused(&e))
     }
 
     /// The address pre-signed URLs name on an install whose console is at `console_url`: [`PUBLIC_URL`], else
