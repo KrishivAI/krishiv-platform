@@ -7,7 +7,8 @@ import { msg, plural, register } from "../runtime.svelte";
 register("settings", { "en-XA": () => import("./settings.en-XA.json") });
 
 export const title = (): string => msg("settings", "title", "Settings");
-export const intro = (values: { ws: string | number }): string => msg("settings", "intro", "How {ws} works for everyone in it. Only workspace admins see this page.", values);
+export const lead = (values: { ws: string | number }): string => msg("settings", "lead", "How {ws} works for everyone in it.", values);
+export const help = (): string => msg("settings", "help", "Only workspace admins see this page. A change applies to everyone in the workspace.");
 export const openSecrets = (): string => msg("settings", "openSecrets", "Secrets");
 export const openTags = (): string => msg("settings", "openTags", "Tags");
 export const openPolicies = (): string => msg("settings", "openPolicies", "Compute policies");
@@ -16,6 +17,7 @@ export const formLabel = (): string => msg("settings", "formLabel", "Workspace s
 export const general = (): string => msg("settings", "general", "General");
 export const name = (): string => msg("settings", "name", "Workspace name");
 export const nameHelp = (): string => msg("settings", "nameHelp", "The name is part of the workspace's links. A new name breaks links people have saved.");
+export const nameLinks = (): string => msg("settings", "nameLinks", "Links to this workspace change.");
 export const nameRequired = (): string => msg("settings", "nameRequired", "Enter a name.");
 export const nameTaken = (values: { name: string | number }): string => msg("settings", "nameTaken", "Another workspace is called {name}. Choose another name.", values);
 export const compute = (): string => msg("settings", "compute", "Default compute");

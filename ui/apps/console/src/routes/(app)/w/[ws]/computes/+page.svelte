@@ -215,8 +215,8 @@
               <th>{m.colState()}</th>
               <th class="c-opt2">{m.colSize()}</th>
               {#if cloud}<th class="num">{m.colPrice()}</th>{/if}
-              <th class="num c-opt">{m.colLoad()}</th>
-              <th class="c-opt">{m.colIdle()}</th>
+              <th class="num wide">{m.colLoad()}</th>
+              <th class="wide">{m.colIdle()}</th>
               <th class="c-opt2">{m.colEngine()}</th>
               {#if monthly}<th class="num">{m.colMonth()}</th>{/if}
               <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
@@ -237,16 +237,16 @@
                   {/if}
                 </td>
                 <td class="c-opt2">{sizeLine(c.size, sizes.data?.items, locale())}</td>
-                {#if cloud}<td class="num wide">{price(sizeOf(c)) ?? "—"}</td>{/if}
-                <td class="num c-opt wide">
+                {#if cloud}<td class="num c-room">{price(sizeOf(c)) ?? "—"}</td>{/if}
+                <td class="num wide">
                   {c.running_queries == null
                     ? "—"
                     : m.load({ running: c.running_queries, queued: c.queued_queries ?? 0 })}
                 </td>
-                <td class="c-opt wide">{idleCell(c, now)}</td>
+                <td class="wide">{idleCell(c, now)}</td>
                 <td class="c-opt2" data-label={m.colEngine()}>{c.engine_version ?? c.engine_setting}</td>
                 {#if monthly}
-                  <td class="num wide">
+                  <td class="num c-room">
                     {c.month_credits == null ? "—" : m.creditsShort({ amount: fmt.format(c.month_credits) })}
                   </td>
                 {/if}

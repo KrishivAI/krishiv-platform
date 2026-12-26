@@ -20,6 +20,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -49,17 +50,11 @@
 
 <svelte:head><title>{fm.formNewTitle()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={fm.crumbs()}>
-    <a href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.title()}</a><span>
-      {fm.formNewTitle()}
-    </span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{fm.formNewTitle()}</h1>
-      <p class="sub">{fm.formNewSub()}</p>
-    </div>
-  </div>
+  <PageHead
+    title={fm.formNewTitle()}
+    back={{ href: resolve("/(app)/w/[ws]/computes", { ws }), label: m.title() }}
+    help={fm.formNewSub()}
+  />
   {#if caps.isSuccess && !allowed}
     <Empty title={fm.formNewTitle()} body={fm.noRightCreate()} icon="lock" />
   {:else if sizes.isPending}

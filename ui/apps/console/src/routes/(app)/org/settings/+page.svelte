@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The organization's settings, `/org/settings`: its name (a merge patch with `If-Match`) and product analytics,
-     a form of its own (`org/Analytics.svelte`). What is typed keeps the version it was typed over, so a save after
+<!-- The organization's settings, `/org/settings`: its name (a merge patch with `If-Match`) and product analytics
+     (`org/Analytics.svelte`), one form with one save bar. Each is saved by calls of its own: what saved stays saved
+     when another is refused. What is typed keeps the version it was typed over, so a save after
      someone else's change is refused with `412` and says what they set. -->
 <script lang="ts">
-  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
@@ -17,7 +18,10 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import SaveBar from "#lib/ui/SaveBar.svelte";
 
   const org = createQuery(() => organizationQuery());
   $effect(() => getLive()?.watch(["organization.renamed"]));
@@ -27,39 +31,40 @@
 
   let edit = $state<{ text: string; version: number } | undefined>();
   let problem = $state("");
-  let general = $state("");
+  let general = $state<string[]>([]);
   let done = $state("");
   let saved = $state<HTMLElement>();
-  let nameInput = $state<HTMLInputElement>();
+  let busy = $state(false);
+  let analytics = $state<ReturnType<typeof Analytics>>();
+  let analyticsCount = $state(0);
 
   const shown = $derived(edit?.text ?? org.data?.name ?? "");
   const changed = $derived(edit !== undefined && edit.text !== org.data?.name);
+  const count = $derived((changed ? 1 : 0) + analyticsCount);
 
   function type(text: string) {
     edit = { text, version: edit?.version ?? org.data?.version ?? 0 };
     problem = "";
     done = "";
   }
-  function discard() {
+  async function discard() {
+    const name = changed;
+    const setting = analytics?.discard();
     edit = undefined;
     problem = "";
-    general = "";
+    general = [];
     done = "";
+    await tick(); // the save bar is gone: focus goes to the first field that was changed
+    document.getElementById(name ? `${id}-name` : (setting ?? ""))?.focus();
   }
 
-  const save = createMutation(() => ({
-    mutationFn: async ({ name, version }: { name: string; version: number }) =>
-      body(await api.PATCH("/api/v1/org", { params: { header: ifMatch(version) }, body: { name } })),
-  }));
-
-  /** Says why the save was refused. A `412` reads the name again: the typed one is then based on that read, or gone
-   * when they set the same. */
-  async function refused(error: unknown, name: string) {
+  /** Says why the name was refused, at its field or as a failure returned. A `412` reads the name again: the typed one
+   * is then based on that read, or gone when they set the same. */
+  async function refused(error: unknown, name: string): Promise<string[]> {
     if (error instanceof ApiError && error.status === 412) {
       const fresh = await org.refetch();
-      if (fresh.isError || !fresh.data) {
-        general = m.failed({ reason: error.message });
-      } else if (fresh.data.name === name) {
+      if (fresh.isError || !fresh.data) return [m.failed({ reason: error.message })];
+      if (fresh.data.name === name) {
         edit = undefined;
       } else {
         edit = { text: name, version: fresh.data.version };
@@ -68,33 +73,54 @@
     } else if (error instanceof ApiError && error.status === 400) {
       problem = error.message;
     } else {
-      general = m.failed({ reason: error instanceof Error ? error.message : String(error) });
+      return [m.failed({ reason: error instanceof Error ? error.message : String(error) })];
     }
+    return [];
+  }
+
+  async function saveName(): Promise<string[]> {
+    if (!edit) return [];
+    const name = edit.text.trim();
+    try {
+      if (name !== org.data?.name) {
+        const header = ifMatch(edit.version);
+        const set = body(await api.PATCH("/api/v1/org", { params: { header }, body: { name } }));
+        client.setQueryData(organizationQuery().queryKey, set);
+      }
+      edit = undefined;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) throw error; // the sign-in page takes over
+      return refused(error, name);
+    }
+    return [];
   }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!edit || save.isPending) return;
-    general = "";
+    if (busy || count === 0) return;
+    const form = e.currentTarget as HTMLFormElement;
+    general = [];
     done = "";
-    const name = edit.text.trim();
-    problem = organizationNameProblem(name) ?? "";
-    if (!problem) {
+    problem = (changed && edit && organizationNameProblem(edit.text.trim())) || "";
+    const valid = analytics?.check() ?? true;
+    if (!problem && valid) {
+      busy = true;
       try {
-        if (name !== org.data?.name) {
-          client.setQueryData(organizationQuery().queryKey, await save.mutateAsync({ name, version: edit.version }));
-        }
-        edit = undefined;
-      } catch (error) {
-        await refused(error, name);
+        const failures = [...(await saveName()), ...((await analytics?.save()) ?? [])];
+        general = [...new Set(failures)];
+      } catch {
+        return; // signed out
+      } finally {
+        busy = false;
       }
     }
-    await tick(); // the field is enabled again, or what was saved is shown
-    if (problem) {
-      nameInput?.focus();
-    } else if (!general) {
+    await tick(); // the fields are enabled again, or what was saved is shown
+    const invalid = form.querySelector<HTMLElement>("[aria-invalid=true]");
+    if (invalid) {
+      invalid.focus();
+    } else if (general.length === 0) {
       done = m.saved();
-      await tick(); // the Save button is disabled now: focus goes to what it did
+      await tick(); // the save bar is gone: focus goes to what it did
       saved?.focus();
     }
   }
@@ -104,64 +130,57 @@
   <title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={m.lead()} help={m.help()} />
   {#if org.isPending}
     <Loading lines={4} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if !org.data}
     <ErrorState read error={org.error} onRetry={() => org.refetch()} />
   {:else}
-    <div class="stack s-form">
-      <form class="stack" aria-label={m.formLabel()} novalidate onsubmit={submit}>
-        {#if general}
-          <div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>
-        {/if}
-        <fieldset class="stack" disabled={save.isPending}>
-          <section class="k-panel" aria-labelledby="{id}-g">
-            <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
-            <div class="k-panel-body stack">
-              <div class="k-field" class:k-field--error={problem}>
-                <label for="{id}-name">{m.name()}</label>
+    <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
+      {#if general.length > 0}
+        <div class="k-callout k-callout--err" role="alert">
+          <Icon name="warn" />
+          <div>
+            {#each general as text (text)}<p>{text}</p>{/each}
+          </div>
+        </div>
+      {/if}
+      <fieldset class="stack" disabled={busy}>
+        <section class="k-panel" aria-labelledby="{id}-g">
+          <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
+          <div class="k-panel-body stack">
+            <Field id="{id}-name" label={m.name()} help={m.nameHelp()} error={problem}>
+              {#snippet control(at)}
                 <input
-                  id="{id}-name"
                   class="k-input"
-                  bind:this={nameInput}
+                  {...at}
                   value={shown}
                   oninput={(e) => type(e.currentTarget.value)}
                   autocomplete="off"
                   spellcheck="false"
-                  aria-invalid={problem ? "true" : undefined}
-                  aria-describedby={problem ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
                 />
-                <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-                {#if problem}<p class="k-field-msg" id="{id}-name-e">{problem}</p>{/if}
-              </div>
-            </div>
-          </section>
-        </fieldset>
-        {#if done}
-          <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
-            <Icon name="check" />{done}
+              {/snippet}
+            </Field>
           </div>
-        {/if}
-        <div class="row">
-          {#if changed}<span class="muted">{m.unsaved()}</span>{/if}
-          <span class="spacer"></span>
-          <button type="button" class="k-btn" disabled={!changed || save.isPending} onclick={discard}>
-            {m.discard()}
-          </button>
-          <button class="k-btn k-btn--primary" disabled={!changed || save.isPending}>
-            {save.isPending ? m.saving() : m.save()}
-          </button>
+        </section>
+        <Analytics bind:this={analytics} bind:count={analyticsCount} ontype={() => (done = "")} />
+      </fieldset>
+      {#if done}
+        <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
+          <Icon name="check" />{done}
         </div>
-      </form>
-      <Analytics />
-    </div>
+      {/if}
+      {#if count > 0 || busy}
+        <SaveBar
+          text={m.unsaved({ count })}
+          save={busy ? m.saving() : m.save()}
+          discard={m.discard()}
+          {busy}
+          ondiscard={discard}
+        />
+      {/if}
+    </form>
   {/if}
 </div>

@@ -6,7 +6,7 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
   import * as jobs from "#lib/i18n/gen/jobs.ts";
   import * as m from "#lib/i18n/gen/jobs-backfill.ts";

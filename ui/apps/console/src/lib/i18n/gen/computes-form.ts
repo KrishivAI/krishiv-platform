@@ -6,9 +6,7 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("computes-form", { "en-XA": () => import("./computes-form.en-XA.json") });
 
-export const edit = (): string => msg("computes-form", "edit", "Edit");
 export const cancel = (): string => msg("computes-form", "cancel", "Cancel");
-export const crumbs = (): string => msg("computes-form", "crumbs", "Breadcrumb");
 export const backendLocalShort = (): string => msg("computes-form", "backendLocalShort", "a local process");
 export const backendDockerShort = (): string => msg("computes-form", "backendDockerShort", "a Docker container");
 export const formNewTitle = (): string => msg("computes-form", "formNewTitle", "New compute");

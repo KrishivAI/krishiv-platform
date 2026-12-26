@@ -442,11 +442,12 @@ async fn expired_setup_links_are_removed() -> Result<(), Box<dyn Error>> {
         .await?;
     let hk = worker(&s, store_work(), Housekeeping::TICK)?;
     hk.start().await?;
-    // The store's work runs in name order; the outbox removal (API1-2) and the sign-in sweep find nothing.
+    // The store's work runs in name order; the outbox removal (API1-2) and the other sweeps find nothing.
     assert_eq!(
         hk.pass().await?.finished,
         vec![
             "store.outbox_aged",
+            "store.session_grants_expired",
             "store.setup_links_expired",
             "store.sign_in_expired",
             "store.table_commit_stats_aged",

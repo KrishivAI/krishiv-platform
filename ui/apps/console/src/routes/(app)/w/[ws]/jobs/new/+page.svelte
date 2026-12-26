@@ -11,47 +11,20 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
-  import { readFile } from "#lib/sql/files.ts";
-  import { pathProblem, tabName } from "#lib/sql/saved.ts";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   let values = $state<JobFormValues>(emptyJobForm());
 
-  const from = $derived(page.url.searchParams.get("file") ?? "");
-  let filling = $state<"reading" | "filled" | "failed">();
-  $effect(() => {
-    const [w, path] = [ws, from];
-    let current = true;
-    if (path === "") filling = undefined;
-    else untrack(() => void fill(w, path, () => current));
-    return () => void (current = false);
-  });
-  // What the person typed while the file was read stays.
-  async function fill(w: string, path: string, current: () => boolean): Promise<void> {
-    filling = "reading";
-    try {
-      if (pathProblem(path)) throw new Error("not a path of My files");
-      const { text } = await readFile(w, path);
-      if (!current()) return;
-      if (values.name === "")
-        values.name = tabName(path)
-          .replace(/\.sql$/i, "")
-          .slice(0, 128);
-      const task = values.tasks[0];
-      if (task?.kind === "sql" && task.statements.length === 1 && task.statements[0] === "") task.statements = [text];
-      filling = "filled";
-    } catch {
-      if (current()) filling = "failed";
-    }
-  }
+  const from = $derived(page.url.searchParams.get("file"));
+  let note = $state("");
 
   const create = createMutation(() => ({
     mutationFn: async (v: JobFormValues) =>
@@ -70,23 +43,20 @@
 
 <svelte:head><title>{em.newTitle()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{em.newTitle()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{em.newTitle()}</h1>
-    </div>
-  </div>
-  <p role="status" class="sub">
-    {#if filling === "reading"}{em.fileReading({ name: tabName(from) })}
-    {:else if filling === "filled"}{em.fileFilled({ name: tabName(from) })}{/if}
-  </p>
-  {#if filling === "failed"}<p role="alert" class="k-callout k-callout--warn">
-      {em.fileFailed({ name: tabName(from) })}
-    </p>{/if}
+  <PageHead
+    title={em.newTitle()}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
+    help={em.formRunAs()}
+  />
+  {#if from}
+    <!-- Here from the start: a screen reader announces only what changes in a live region it already knows. -->
+    <p role="status" class="sub">{note}</p>
+    {#await import("#lib/jobs/FromFile.svelte") then file}
+      <file.default {ws} {from} bind:values bind:note />
+    {:catch}
+      <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
+    {/await}
+  {/if}
   <JobForm
     bind:values
     {ws}
