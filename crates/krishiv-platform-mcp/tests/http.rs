@@ -1496,6 +1496,12 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             assert!(sampled.raw.contains("sample_rows"), "{}", sampled.raw);
             let after = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
             assert_eq!(after, reads + 1, "only `list_verified_queries` since");
+            let none = rpc(call(
+                "describe_table",
+                json!({"table": "main.s.t", "sample_rows": 0}),
+            ))
+            .await;
+            assert_eq!(none.body["result"]["isError"], false, "{}", none.raw);
         }
 
         let unknown = rpc(call("no_such_tool", json!({}))).await;

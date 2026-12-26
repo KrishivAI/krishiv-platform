@@ -7,7 +7,9 @@
 //! A search reads on until it has its answer or the end of the matches, as `/search` does: a read that gave up
 //! after a number of rows would tell that hidden names match.
 
+use futures_util::TryStreamExt;
 use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_store::StoreError;
 use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
@@ -60,10 +62,9 @@ pub struct AgentColumn {
     pub comment: Option<String>,
 }
 
-/// The statement of one round of a search: tables and views whose name key is `LIKE $1`, after `($2, $3)`.
+/// The statement of a search: tables and views whose name key is `LIKE $1`, by name.
 const SEARCH_TABLES: &str = objects!(list "AND o.kind IN ('table', 'view') AND o.name_key LIKE $1 \
-     AND ($2::text IS NULL OR (o.name_key COLLATE \"C\", o.id) > ($2, $3::uuid)) \
-     ORDER BY o.name_key COLLATE \"C\", o.id LIMIT $4");
+     ORDER BY o.name_key COLLATE \"C\", o.id");
 
 /// The `LIKE` pattern of `pattern`, where `*` is the one wildcard.
 fn like_of(pattern: &str) -> String {
@@ -251,28 +252,19 @@ impl BrowseRoutes {
         let (mut tx, rights) = self.open(caller, workspace).await?;
         let like = like_of(pattern);
         let mut answer = AgentTables::default();
-        let mut after: Option<(String, Uuid)> = None;
-        // Unbounded: see the module's note.
-        'rounds: loop {
-            let mut rows: Vec<Row> = sqlx::query_as(SEARCH_TABLES)
+        // One sorted query, read until the answer is full or the matches end: hidden names use no room.
+        {
+            let mut found = sqlx::query_as::<_, Row>(SEARCH_TABLES)
                 .bind(&like)
-                .bind(after.as_ref().map(|a| &a.0))
-                .bind(after.as_ref().map(|a| a.1))
-                .bind(super::limit(ROUND_ROWS))
-                .fetch_all(&mut *tx)
-                .await?;
-            let ended = rows.len() <= ROUND_ROWS;
-            rows.truncate(ROUND_ROWS);
-            for row in rows {
-                after = Some((row.name_key.clone(), row.id));
+                .fetch(&mut *tx);
+            answer.complete = loop {
+                let Some(row) = found.try_next().await.map_err(StoreError::from)? else {
+                    break true;
+                };
                 if row.may(rights.as_ref(), Need::See)? && !answer.add(&row) {
-                    break 'rounds;
+                    break false;
                 }
-            }
-            if ended {
-                answer.complete = true;
-                break;
-            }
+            };
         }
         tx.commit().await?;
         Ok(answer)

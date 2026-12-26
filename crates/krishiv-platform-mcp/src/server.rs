@@ -504,6 +504,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         } else if !names.contains(&name) {
             // Served here but not under this workspace's setting: say so, run nothing, and record the refusal.
             Err(tool_disabled(name, token.data_tools.as_str()))
+        // TODO(MCP-E3): a `sarathi` token gets handles to sample rows, not this refusal.
         } else if token.data_tools != DataTools::On
             && args
                 .get("sample_rows")
