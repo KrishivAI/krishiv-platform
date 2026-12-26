@@ -1,5 +1,5 @@
 ---
-description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, server_status, propose_change), tool classes, run_query's caps and the tools planned next."
+description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, propose_change, server_status), tool classes, run_query's caps and the tools planned next."
 ---
 
 # Tools
@@ -17,8 +17,8 @@ The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, w
 | `get_table_context` | read | no | One table's description and columns, its relationships to other tables and the terms about it. |
 | `list_verified_queries` | read | no | Questions with SQL that a person vouches for. |
 | `search_terms` | read | no | Business terms of the workspace and what they mean. |
+| `propose_change` | write | no | Asks a person to make a change. Preview. |
 | `server_status` | read | no | The server's name and version, MCP revisions, vocabulary version and its preview and deprecated tools. |
-| `propose_change` | write | no | Files a change for a person to approve. Only an agent may call it. |
 
 Every tool but `server_status` is listed only where the platform MCP runs with the workspace's data, as on a one-machine
 install.
@@ -45,7 +45,11 @@ principal cannot.
 
 An address without a compute uses the agent's own default compute, then the workspace's default MCP compute; without
 either, the answer is
-`KRISHIV_MCP_NO_COMPUTE`. A stopped compute is started. When it is not ready in time, nothing ran and the answer is
+`KRISHIV_MCP_NO_COMPUTE`. A compute that stopped on its own, for example because it was idle, is
+started. One that a person stopped, or that stopped after repeated crashes, is not: nothing ran and the answer is
+`KRISHIV_COMPUTE_STOPPED`, with `stopped_by_user` or `crash_loop` in its message, until someone starts the compute.
+Other causes, such as its spending cap, give the same class with their own word. When a compute that is
+starting is not ready in time, nothing ran and the answer is
 `KRISHIV_MCP_COMPUTE_STARTING`: call again. When `max_seconds` ends, the rows read so far are the answer and the
 statement is cancelled; it is also cancelled when the rows reach a cap or the client hangs up. When the time ends
 before the first rows, the answer has none, and the audit record's state is `cancelled`.
@@ -106,19 +110,16 @@ of a column at 2,000 characters.
 
 ## `propose_change`
 
-The one tool of class `write`. It changes nothing: it files a [proposal](approvals.md) that a person approves or
-rejects. Only an agent of the workspace may call it; a person makes the change themselves.
-
 | Argument | Type | |
 |---|---|---|
-| `kind` | string | Required. `api`; a `diff` is refused in this version. |
-| `summary` | string | Required. One line, at most 500 characters. |
-| `operation` | string | For `api`: `update_context_item` or `delete_context_item`. |
-| `arguments` | object | For `api`: the arguments of the operation. |
-| `base_version`, `file`, `diff` | | For a `diff` *(design)*. |
+| `kind` | string | Required. `api`: one API operation. |
+| `summary` | string | Required. One line, at most 500 characters, for the person who decides. |
+| `operation` | string | The operation's id. |
+| `arguments` | object | The operation's path parameters and its body. |
 
-The arguments of one call are at most 64 KiB. The answer has `proposal` (its id), `state`, `url` and `expires_at`. The
-same proposal filed again within 10 minutes answers with the one already open.
+It files a [proposal](approvals.md) and changes nothing else. The answer has the proposal's id (`proposal`), `state`,
+`url` and `expires_at`. The arguments take at most 64 KiB, and any other argument is refused. Only an agent principal
+can call it, since a person makes the change themselves. An agent cannot sign in yet ([Agents](index.md)).
 
 ## Classes
 
@@ -134,13 +135,24 @@ never from the tool's name.
 
 ## Data tools setting
 
-*(design)* A workspace setting, `mcp_data_tools`, decides what callers from outside may get: `on` (the default),
-`metadata_only` (tools that return table data are refused) or `off` (no data tools). A refused tool answers
-`KRISHIV_MCP_TOOL_DISABLED`.
+A workspace setting, `mcp_data_tools`, decides what callers over the platform MCP may get:
+
+| Value | What is served |
+|---|---|
+| `on` (the default) | Every tool. |
+| `metadata_only` | No tool that returns table data. Today that leaves out `run_query`. |
+| `off` | No data tools. Today that leaves out `run_query` and `query_history`. |
+
+A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
+without running anything. A change applies from the next request.
+
+When the value is not `on`, the SQL of a verified query is answered with every quoted string and number as `?` and
+without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote or comment), the
+whole statement is `?`. The question of a verified query is answered as written, so keep row values out of it.
 
 ## Planned tools *(design)*
 
-Next, in the first release: `get_query_profile`, `sql_reference` and `list_metric_views`. Later: browsing catalogs and tables, `explain`, jobs
+Next, in the first release: `get_query_profile`, `sql_reference`, `list_metric_views`. Later: browsing catalogs and tables, `explain`, jobs
 and runs (`trigger_run` only for an agent whose limits allow it), metric queries and agent memory.
 
 ## Versions

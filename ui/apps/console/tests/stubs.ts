@@ -6,6 +6,7 @@
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { WORKSPACE_MAINTENANCE, WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
@@ -143,6 +144,71 @@ export const HEALTH = {
   ],
 };
 
+/** `GET …/failure-causes`: the week still running with failures not diagnosed yet, two whole ones and a partly kept one. */
+export const FAILURE_CAUSES = {
+  checked_at: "2026-11-28T17:40:56Z",
+  kept_days: 21,
+  weeks: [
+    {
+      starts_at: "2026-11-23T00:00:00Z",
+      ends_at: "2026-11-30T00:00:00Z",
+      current: true,
+      partly_kept: false,
+      failures: 131,
+      explained: 118,
+      unexplained: 11,
+      undiagnosed: 2,
+      causes: [
+        { cause: "not_found", count: 61 },
+        { cause: "query_error", count: 38 },
+        { cause: "out_of_memory", count: 12 },
+        { cause: "time_limit", count: 5 },
+        { cause: "storage", count: 2 },
+      ],
+    },
+    {
+      starts_at: "2026-11-16T00:00:00Z",
+      ends_at: "2026-11-23T00:00:00Z",
+      current: false,
+      partly_kept: false,
+      failures: 1204,
+      explained: 1087,
+      unexplained: 117,
+      undiagnosed: 0,
+      causes: [
+        { cause: "query_error", count: 702 },
+        { cause: "not_found", count: 385 },
+      ],
+    },
+    {
+      starts_at: "2026-11-09T00:00:00Z",
+      ends_at: "2026-11-16T00:00:00Z",
+      current: false,
+      partly_kept: false,
+      failures: 0,
+      explained: 0,
+      unexplained: 0,
+      undiagnosed: 0,
+      causes: [],
+    },
+    {
+      starts_at: "2026-11-02T00:00:00Z",
+      ends_at: "2026-11-09T00:00:00Z",
+      current: false,
+      partly_kept: true,
+      failures: 9,
+      explained: 9,
+      unexplained: 0,
+      undiagnosed: 0,
+      causes: [{ cause: "compute_lost", count: 9 }],
+    },
+  ],
+  unexplained_classes: [
+    { error_class: "KRISHIV_SHUFFLE_FETCH_FAILED", count: 96 },
+    { error_class: "UNSUPPORTED_FEATURE.LATERAL_COLUMN_ALIAS_IN_AGGREGATE_FUNC", count: 32 },
+  ],
+};
+
 /** `GET /api/v1/org/system/health`: one part that needs attention, one that has failed, one that was not read. */
 export const SYSTEM_HEALTH = {
   state: "failing",
@@ -214,7 +280,14 @@ export const BACKUPS = [
   backup("q9c1", "2026-11-26", { trigger: "upgrade", target: "offsite", verified_at: "2026-11-26T09:30:00Z" }),
 ];
 
-/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
+/** A person who may decide on requests: the Access page has them as its last tab. */
+export const APPROVALS_OVERRIDES = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] },
+  },
+};
+
+/** Activity has its Health tab in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
     json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "monitoring"], monitor: ["etl-m"] },
@@ -341,6 +414,23 @@ export const USAGE = {
     },
   ],
   truncated: false,
+};
+
+/** The same period by day: day 12 had no query, and day 20 ran on a size without a rate, so its cost is not known. */
+export const USAGE_DAYS = {
+  ...USAGE,
+  group_by: ["day"],
+  groups: Array.from({ length: 31 }, (_, i) => ({
+    kind: "value",
+    day: new Date(Date.UTC(2026, 9, 29 + i)).toISOString(),
+    queries: 400 + ((i * 7) % 11) * 40,
+    wall_ns: (20 + ((i * 7) % 11)) * 1e12,
+    cpu_ns: (60 + ((i * 7) % 11)) * 1e12,
+    bytes_scanned: (80 + ((i * 7) % 11)) * 1024 ** 3,
+    compute_hours: 10 + ((i * 7) % 11),
+    core_hours: 160 + ((i * 7) % 11) * 16,
+    cost: i === 20 ? undefined : 20_000 + ((i * 7) % 11) * 2_000,
+  })).filter((_, i) => i !== 12),
 };
 
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
@@ -812,7 +902,7 @@ export const PEOPLE = {
 };
 
 /** What Priya Shah owns (`GET /api/v1/org/people/{person}/owned`): a job and a compute in acme, a job in a
- * workspace the switcher does not hold; nobody else owns anything. */
+ * workspace the first page of workspaces does not hold; nobody else owns anything. */
 export const OWNED = {
   items: [
     {
@@ -1346,6 +1436,12 @@ export const OBJECT_ORDER = {
 export const lookedUp = (id: string, kind: string, full_name: string): Overrides => ({
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: { items: [{ id, kind, full_name }] } },
 });
+/** What the search by part of a name answers: `[id, kind, full_name]` each. */
+export const searched = (more: boolean, ...names: [id: string, kind: string, full_name: string][]): Overrides => ({
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search": {
+    json: { items: names.map(([id, kind, full_name]) => ({ id, kind, full_name })), more },
+  },
+});
 /** A schema's page for a person with MANAGE on it: its grants and the grant form show. */
 export const SCHEMA_PAGE: Overrides = {
   ...lookedUp("sch_sales", "schema", "main.sales"),
@@ -1434,6 +1530,47 @@ export const METRIC_VIEW = {
 export const METRIC_VIEW_PAGE: Overrides = {
   ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
+};
+/** A view and a function as a person who may read, run and manage them sees them. */
+export const VIEW = {
+  ...OBJECT_ORDER,
+  id: "vw_daily",
+  kind: "view",
+  name: "daily_totals",
+  full_name: "main.sales.daily_totals",
+  comment: "Sales by day.",
+  details: {
+    security: "definer",
+    dialects: {
+      duckdb: "SELECT day, sum(amount) FROM main.sales.order GROUP BY ALL",
+      spark: "SELECT day, sum(amount) AS total\nFROM main.sales.order\nGROUP BY day",
+    },
+  },
+};
+export const VIEW_READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vw_daily";
+export const VIEW_PAGE: Overrides = {
+  ...lookedUp("vw_daily", "view", "main.sales.daily_totals"),
+  [VIEW_READ]: { json: VIEW },
+};
+export const FUNCTION = {
+  ...OBJECT_ORDER,
+  id: "fun_tax",
+  kind: "function",
+  name: "tax",
+  full_name: "main.sales.tax",
+  comment: "The tax on an amount.",
+  columns: undefined,
+  details: {
+    language: "sql",
+    security: "invoker",
+    signature: { params: [{ name: "amount", type: "decimal(12,2)" }], returns: "decimal(12,2)" },
+    body: "amount * 0.21",
+  },
+};
+export const FUNCTION_READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/fun_tax";
+export const FUNCTION_PAGE: Overrides = {
+  ...lookedUp("fun_tax", "function", "main.sales.tax"),
+  [FUNCTION_READ]: { json: FUNCTION },
 };
 /** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
 const volume = (id: string, schema: string, name: string) => ({
@@ -1761,6 +1898,12 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
+/** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
+export const CAPABILITIES_BUDGETS = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, budget: ["CREATE"] },
+};
+
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 
 /** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */
@@ -1864,7 +2007,7 @@ export type Stubs = {
 export type Answer = { status?: number; json?: unknown };
 /**
  * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
- * A list answers one call each, in order; its last goes on answering.
+ * A list answers one call each, in order; its last goes on answering. A `json` function answers for the call's parameters.
  */
 export type Overrides = Record<string, Answer | Answer[]>;
 
@@ -2102,6 +2245,18 @@ const WORKSPACE_READS = [
 ];
 const PICKER_READ = WORKSPACE_READS[1];
 
+/** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
+export async function followLink(page: Page, href: string): Promise<void> {
+  await page.evaluate((to) => {
+    const link = document.createElement("a");
+    link.href = to;
+    document.querySelector(".k-main")!.append(link);
+    link.click();
+    link.remove();
+  }, href);
+  await page.waitForURL((url) => url.pathname === href);
+}
+
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
 export async function stubApi(page: Page, overrides: Overrides = {}): Promise<Stubs> {
   const sent: Sent[] = [];
@@ -2163,7 +2318,10 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       overrideCalls.set(key, nth + 1);
       await (override.json === undefined
         ? route.fulfill({ status: override.status ?? 200 })
-        : route.fulfill({ status: override.status ?? 200, json: override.json }));
+        : route.fulfill({
+            status: override.status ?? 200,
+            json: typeof override.json === "function" ? override.json(url.searchParams) : override.json,
+          }));
       answer(url);
       return;
     }
@@ -2303,7 +2461,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
 
 /** A name another service principal has, in any case. */
 function servicePrincipalConflict(method: string, path: string, request: Request): boolean {
-  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/]+))?$/.exec(path);
+  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/:]+))?$/.exec(path);
   if (!match || (method !== "POST" && method !== "PATCH")) return false;
   const name = (request.postDataJSON() as { name: string }).name.toLowerCase();
   return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
@@ -2363,6 +2521,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/certifications":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
         return TAGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":
@@ -2381,6 +2541,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return OBJECT_ORDER;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/health":
         return HEALTH;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/failure-causes":
+        return FAILURE_CAUSES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
@@ -2394,9 +2556,12 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats":
         return DAILY;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats/backfills":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs":
         // `job=` takes an id alone, as the server does: a name is answered with a 400 (here: nothing to serve).
-        return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
+        if (!(url.searchParams.get("job") ?? "job_").startsWith("job_")) return undefined;
+        return { items: JOB_RUNS.items.filter((r) => r.state === (url.searchParams.get("state") ?? r.state)) };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
@@ -2503,6 +2668,10 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       version: 1,
       created_at: NOW,
     };
+  const spState = /^\/api\/v1\/org\/service-principals\/([^/:]+):(deactivate|reactivate)$/.exec(path);
+  const spChanged = spState && SERVICE_PRINCIPALS.items.find((x) => x.id === spState[1]);
+  if (spChanged && method === "POST")
+    return { ...spChanged, deactivated: spState[2] === "deactivate", version: spChanged.version + 1 };
   const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens|\/trust-rules)?$/.exec(path);
   const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
   if (sp && spPath[2] === undefined && method === "GET") return sp;
@@ -2549,7 +2718,20 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return p ? teamMember(p, NOW) : undefined;
   }
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members") {
-    if (method === "GET") return WS_MEMBERS;
+    if (method === "GET") {
+      // As the server: `q` is the start of a name or address, `kind` one kind.
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const kind = url.searchParams.get("kind");
+      const starts = (x: object, key: string) =>
+        String((x as Record<string, unknown>)[key] ?? "")
+          .toLowerCase()
+          .startsWith(q);
+      return {
+        items: WS_MEMBERS.items.filter(
+          (x) => (kind === null || x.principal.kind === kind) && (starts(x, "name") || starts(x, "email")),
+        ),
+      };
+    }
     const sent = (request.postDataJSON() as { principal: string }).principal;
     const p = PEOPLE.items.find((x) => x.id === sent);
     const t = TEAMS.items.find((x) => x.id === sent);
@@ -2559,11 +2741,13 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings") return WS_ROLES;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/role-bindings") return { items: [] };
   const binding = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/role-bindings\/([^/]+)$/.exec(path);
   if (method === "PUT" && binding) {
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
+  if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")
@@ -2610,7 +2794,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
     return url.searchParams.get("group_by") === "person"
       ? USAGE
-      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+      : url.searchParams.get("group_by") === "day"
+        ? USAGE_DAYS
+        : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

@@ -1,5 +1,12 @@
 {
   "statePending": "[Îñvîtéd ·]",
   "stateActive": "[Åçtîvé ·]",
-  "stateDeactivated": "[Šüšpéñdéd ··]"
+  "stateDeactivated": "[Šüšpéñdéd ··]",
+  "roleMember": "[Mémbér, ñö rölé ····]",
+  "roleViewer": "[Vîéwér ·]",
+  "roleOperator": "[Öpérátör ··]",
+  "roleAdmin": "[Ådmîñ ·]",
+  "signInNever": "[Ñévér ·]",
+  "signInToday": "[Tödáý ·]",
+  "signInYesterday": "[Yéštérdáý ··]"
 }

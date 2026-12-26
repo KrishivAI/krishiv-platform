@@ -39,6 +39,7 @@ use crate::api::wire::dotted;
 use crate::iceberg::cap::Sent;
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
+use crate::iceberg::views::ViewRow;
 
 /// A write of these routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,12 @@ pub(crate) enum Act {
     RegisterTable,
     /// A read: only its refusal is recorded.
     LoadTable,
+    CreateView,
+    ReplaceView,
+    DropView,
+    RenameView,
+    /// A read: only its refusal is recorded.
+    LoadView,
 }
 
 impl Act {
@@ -64,12 +71,14 @@ impl Act {
             Self::CreateSchema => "schema.create",
             Self::UpdateSchema => "schema.update",
             Self::DropSchema => "schema.drop",
-            Self::DropTable => "object.drop",
-            Self::RenameTable => "object.rename",
-            Self::CreateTable => "object.create",
+            Self::DropTable | Self::DropView => "object.drop",
+            Self::RenameTable | Self::RenameView => "object.rename",
+            Self::CreateTable | Self::CreateView => "object.create",
             Self::CommitTable => "table.commit",
             Self::RegisterTable => "object.register",
             Self::LoadTable => "table.read",
+            Self::ReplaceView => "object.update",
+            Self::LoadView => "view.read",
         }
     }
 
@@ -78,11 +87,11 @@ impl Act {
     fn event(self) -> Option<&'static str> {
         match self {
             Self::CreateSchema => Some("schema.created"),
-            Self::UpdateSchema => Some("object.altered"),
-            Self::DropSchema | Self::DropTable => Some("object.dropped"),
-            Self::RenameTable => Some("object.renamed"),
-            Self::CreateTable => Some("object.created"),
-            Self::CommitTable | Self::RegisterTable | Self::LoadTable => None,
+            Self::UpdateSchema | Self::ReplaceView => Some("object.altered"),
+            Self::DropSchema | Self::DropTable | Self::DropView => Some("object.dropped"),
+            Self::RenameTable | Self::RenameView => Some("object.renamed"),
+            Self::CreateTable | Self::CreateView => Some("object.created"),
+            Self::CommitTable | Self::RegisterTable | Self::LoadTable | Self::LoadView => None,
         }
     }
 }
@@ -146,6 +155,14 @@ impl Subject {
         }
     }
 
+    pub(crate) fn view(catalog: &CatalogRow, schema: &SchemaRow, view: &ViewRow) -> Self {
+        Self {
+            kind: "view",
+            id: view.id,
+            full_name: table_name(catalog, schema, &view.name),
+        }
+    }
+
     /// The table `id` by the name step 1 of a commit found it under.
     pub(crate) fn table_named(id: Uuid, full_name: &str) -> Self {
         Self {
@@ -188,7 +205,7 @@ fn fill<'r>(
     record.support_id = Some(support_id);
 }
 
-/// A table's full name in `schema`.
+/// A table's or view's full name in `schema`.
 pub(crate) fn table_name(catalog: &CatalogRow, schema: &SchemaRow, name: &str) -> String {
     dotted(&[catalog.name.clone(), schema.name.clone(), name.to_owned()])
 }
@@ -406,7 +423,10 @@ async fn write_denied(
 }
 
 /// The kind of the principal `id` and the id a record names it by.
-async fn party(tx: &mut TenantTx, id: Uuid) -> Result<(PrincipalKind, String), StoreError> {
+pub(crate) async fn party(
+    tx: &mut TenantTx,
+    id: Uuid,
+) -> Result<(PrincipalKind, String), StoreError> {
     let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -425,7 +445,7 @@ mod tests {
 
     use super::Act;
 
-    const ALL: [Act; 9] = [
+    const ALL: [Act; 14] = [
         Act::CreateSchema,
         Act::UpdateSchema,
         Act::DropSchema,
@@ -435,6 +455,11 @@ mod tests {
         Act::CommitTable,
         Act::RegisterTable,
         Act::LoadTable,
+        Act::CreateView,
+        Act::ReplaceView,
+        Act::DropView,
+        Act::RenameView,
+        Act::LoadView,
     ];
 
     #[test]
@@ -443,7 +468,7 @@ mod tests {
             let entry = audit_action(act.action());
             let records = entry.map(|e| e.records);
             let expected = match act {
-                Act::LoadTable => AuditRecords::DeniedOnly,
+                Act::LoadTable | Act::LoadView => AuditRecords::DeniedOnly,
                 _ => AuditRecords::One,
             };
             assert_eq!(records, Some(expected), "{act:?}: {}", act.action());

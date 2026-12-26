@@ -13,9 +13,13 @@ import { DRIFT_SERVED } from "../src/lib/projects/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { HISTORY_PAGE, historyPage, editPage, SALES_PAGE, salesPage } from "./dashboards-stubs";
+import { BUSY_HOME } from "./home-stubs";
+import { WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
+  APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
+  CAPABILITIES_BUDGETS,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
   DROPPED_PAGE,
@@ -34,6 +38,7 @@ import {
   VOLUME_PAGE,
 } from "./stubs";
 import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
@@ -94,8 +99,8 @@ const PAGES: Screen[] = [
     ready: "Let a program use a workspace as you?",
     reads: ["/api/v1/me/client-consent"],
   },
-  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
-  { name: "workspace-home", path: "/w/acme", ready: "Home" },
+  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal" },
+  { name: "workspace-home", path: "/w/acme", ready: "Good afternoon, Asha", at: NOW, overrides: BUSY_HOME },
   ...(ONBOARDING_SERVED
     ? [{ name: "workspace-onboarding", path: "/w/acme/onboarding", ready: "Set up with your agent" }]
     : []),
@@ -106,7 +111,8 @@ const PAGES: Screen[] = [
     path: "/w/acme/usage/budgets",
     ready: "Budgets",
     at: NOW,
-    part: ".bu-list > li:nth-child(2) .bu-alerts",
+    part: ".bu-grid tbody:nth-of-type(2) .bu-state",
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS } },
   },
   {
     name: "compute-new",
@@ -118,19 +124,27 @@ const PAGES: Screen[] = [
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
   { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
   { name: "access", path: "/w/acme/access", ready: "Access", at: NOW },
+  { name: "access-groups", path: "/w/acme/access?tab=groups", ready: "Access", at: NOW },
   {
-    name: "access-grants",
-    path: "/w/acme/access?tab=grants&object=table/main.ops.readings",
+    name: "access-reach-object",
+    path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
     ready: "Access",
     at: NOW,
   },
-  { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
-  { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  { name: "access-reach", path: "/w/acme/access?tab=reach", ready: "Access", at: NOW },
+  { name: "access-person", path: "/w/acme/access/m-1?object=table/main.ops.readings", ready: "Asha Rao", at: NOW },
+  {
+    name: "settings",
+    path: "/w/acme/settings",
+    ready: "Settings",
+    at: NOW,
+    reads: [WORKSPACE_MAINTENANCE_PATH],
+  },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ name: "secrets", path: "/w/acme/settings/secrets", ready: "Secrets", at: NOW }] : []),
   { name: "tags", path: "/w/acme/settings/tags", ready: "Tags", at: NOW },
   { name: "tag", path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", at: NOW },
-  { name: "approvals", path: "/w/acme/approvals", ready: "Approvals", at: NOW },
+  { name: "approvals", path: "/w/acme/approvals", ready: "Access", at: NOW, overrides: APPROVALS_OVERRIDES },
   { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
   { name: "webhooks", path: "/w/acme/settings/webhooks", ready: "Webhooks", at: NOW },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
@@ -138,7 +152,7 @@ const PAGES: Screen[] = [
     ? [{ name: "compute-policies", path: "/w/acme/settings/compute-policies", ready: "Compute policies", at: NOW }]
     : []),
   { name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES },
-  { name: "monitoring", path: "/w/acme/monitoring", ready: "Monitoring", at: NOW, overrides: MONITORING_OVERRIDES },
+  { name: "monitoring", path: "/w/acme/monitoring", ready: "Activity", at: NOW, overrides: MONITORING_OVERRIDES },
   { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
   { name: "profile", path: "/me", ready: "My profile", at: NOW },
   { name: "people", path: "/org/people", ready: "People", at: NOW },
@@ -169,30 +183,38 @@ const PAGES: Screen[] = [
   {
     name: "catalog-schema",
     path: "/w/acme/catalog/main/sales",
-    ready: "main.sales",
+    ready: "sales",
     at: NOW,
-    part: "form h2",
+    part: "table",
     overrides: SCHEMA_PAGE,
   },
   {
     name: "catalog-table",
     path: "/w/acme/catalog/main/sales/order",
-    ready: "main.sales.order",
+    ready: "order",
     at: NOW,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     name: "catalog-table-history",
     path: "/w/acme/catalog/main/sales/order?tab=history",
-    ready: "main.sales.order",
+    ready: "order",
     at: NOW,
     part: ".db-plot svg",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
+    name: "catalog-table-health",
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "order",
+    at: NOW,
+    part: "table[aria-labelledby=h-reasons]",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HEALTH },
+  },
+  {
     name: "catalog-metric-view",
-    path: "/w/acme/catalog/main/sales/sales_metrics",
-    ready: "main.sales.sales_metrics",
+    path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
+    ready: "sales_metrics",
     at: NOW,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
@@ -200,9 +222,9 @@ const PAGES: Screen[] = [
   {
     name: "catalog-files",
     path: "/w/acme/catalog/main/raw/landing",
-    ready: "main.raw.landing",
+    ready: "landing",
     at: NOW,
-    part: "[role=tabpanel] input[type=file]",
+    part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
   {
@@ -216,7 +238,7 @@ const PAGES: Screen[] = [
   {
     name: "files-shared",
     path: "/w/acme/files/shared-with-me",
-    ready: "Shared with me",
+    ready: "Shared",
     at: NOW,
     overrides: SHARED_PAGE,
   },
@@ -224,8 +246,8 @@ const PAGES: Screen[] = [
     ? [
         {
           name: "access-requests",
-          path: "/w/acme/files/access-requests",
-          ready: "Access requests",
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
           at: NOW,
           overrides: ACCESS_REQUESTS_PAGE,
         },
@@ -240,7 +262,7 @@ const PAGES: Screen[] = [
     overrides: DROPPED_PAGE,
   },
   ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW }]
+    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
     name: "catalog-connect",
@@ -284,14 +306,14 @@ const PAGES: Screen[] = [
   { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
   {
     name: "dashboard-history",
-    path: HISTORY_PAGE,
+    path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     at: NOW,
     part: "#db-history .k-diff >> nth=0",
     overrides: historyPage(),
   },
   { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
-  { name: "alerts", path: "/w/acme/alerts", ready: "Alerts", at: NOW, overrides: alertPages() },
+  { name: "alerts", path: "/w/acme/alerts", ready: "Activity", at: NOW, overrides: alertPages() },
   { name: "alert", path: LATE_PAGE, ready: "Late orders", at: NOW, overrides: alertPages({ query_changed: true }, 3) },
   { name: "alert-edit", path: `${LATE_PAGE}/edit`, ready: "Edit Late orders", at: NOW, overrides: alertPages() },
   { name: "projects", path: "/w/acme/projects", ready: "Projects", at: NOW },

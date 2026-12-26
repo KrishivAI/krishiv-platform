@@ -5,10 +5,22 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/people.ts";
-import { stateWord, type Person } from "#lib/people/state.ts";
+import { addRoleWord, roleWord, stateWord, type AddRole, type Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 
-export { peopleQuery, stateTone, stateWord, type Person } from "#lib/people/state.ts";
+export {
+  ADD_ROLES,
+  ADD_ROLE_DEFAULT,
+  addRoleWord,
+  lastSignIn,
+  peopleQuery,
+  personQuery,
+  roleWord,
+  stateTone,
+  stateWord,
+  type AddRole,
+  type Person,
+} from "#lib/people/state.ts";
 export type NewPerson = components["schemas"]["NewPerson"];
 export type AddedPerson = components["schemas"]["AddedPerson"];
 export type OneUseCode = components["schemas"]["OneUseCode"];
@@ -57,31 +69,7 @@ export function teamsText(p: Person): string {
 export function workspaceRoles(p: Person): string[] {
   return [...p.workspaces]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => m.workspaceRole({ workspace: w.name, role: w.role }));
-}
-
-/**
- * The last sign-in as the row says it: Never before the first, Today or Yesterday by the viewer's calendar,
- * otherwise the date.
- */
-export function lastSignIn(p: Person, now: Date, date: Intl.DateTimeFormat): string {
-  if (p.last_sign_in_at === undefined) return m.signInNever();
-  const at = new Date(p.last_sign_in_at);
-  // The calendar day in the formatter's time zone (the viewer's setting), not the browser's.
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: date.resolvedOptions().timeZone,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-  });
-  const day = (d: Date) => {
-    const n = (t: string) => Number(parts.formatToParts(d).find((x) => x.type === t)?.value);
-    return Date.UTC(n("year"), n("month") - 1, n("day"));
-  };
-  const days = Math.round((day(now) - day(at)) / 86_400_000);
-  if (days === 0) return m.signInToday();
-  if (days === 1) return m.signInYesterday();
-  return date.format(at);
+    .map((w) => m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }));
 }
 
 /** Suspend's new owner, for its refusals: their name, and a workspace's name by id (the id when unknown). */
@@ -119,10 +107,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   if (error.code === "reassign_not_member") {
     const where = notMemberOf(error, reassign.wsName);
     if (where.length === 0) return m.reassignNotMemberAny({ target, name });
-    const workspaces = where.join(", ");
-    return where.length === 1
-      ? m.reassignNotMember({ target, name, workspaces })
-      : m.reassignNotMemberMany({ target, name, workspaces });
+    return m.reassignNotMember({ target, name, workspaces: where.join(", ") });
   }
   if (error.code === "reassign_inactive") return m.reassignInactive({ target, name });
   if (error.code === "reassign_kind") return m.reassignKind({ name });
@@ -225,12 +210,6 @@ export function splitFields(line: string): string[] {
   return fields;
 }
 
-/** One person, with the `version` a rename is based on. */
-export const personQuery = (id: string) => ({
-  queryKey: keys.person(id),
-  queryFn: async () => body(await api.GET("/api/v1/org/people/{person}", { params: { path: { person: id } } })),
-});
-
 /** Everything the person owns (the server's order: workspace, kind, id), every page: Suspend offers to move it all. */
 export const ownedQuery = (id: string) => ({
   queryKey: keys.personOwned(id),
@@ -269,19 +248,6 @@ export function newOwners(people: readonly Person[], leaving: string): Person[] 
 export function nameProblem(name: string): string | undefined {
   if (name.trim() === "") return m.nameRequired();
   return undefined;
-}
-
-/** The roles Add people offers in the chosen workspace; `member` binds no role. */
-export const ADD_ROLES = ["member", "viewer", "operator", "admin"] as const;
-export type AddRole = (typeof ADD_ROLES)[number];
-/** Viewer: a new person reads before they change anything. */
-export const ADD_ROLE_DEFAULT: AddRole = "viewer";
-
-export function addRoleWord(role: AddRole): string {
-  if (role === "viewer") return m.roleViewer();
-  if (role === "operator") return m.roleOperator();
-  if (role === "admin") return m.roleAdmin();
-  return m.roleMember();
 }
 
 /** What Add people sets on each person after their `201`. */

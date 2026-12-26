@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       runner:
-        description: 'the runner of the jobs, as JSON (a label or a list); empty = vps2 (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
+        description: 'the runner of the jobs, as JSON (a label or a list); empty = ubuntu-latest (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
         type: string
         default: ""
 permissions: {}
@@ -42,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   targets:
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 5
@@ -73,7 +73,7 @@ jobs:
     # one job at a time.
     needs: targets
     if: inputs.bundle != '' && needs.targets.outputs.openapi == 'true'
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
       packages: read
@@ -151,6 +151,7 @@ jobs:
         id: token
         env:
           REQUIRE: ${{ inputs.require || false }}
+          PASSWORD_FILE: ${{ runner.temp }}/scan-password
         run: |
           token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
           if [ -z "$token" ]; then
@@ -175,12 +176,26 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
+      - name: a backup restores on the emptied install
+        # deploy/compose/restore-check.sh: a real backup, the database and the authority deleted, a real restore with
+        # nothing but the store, the tables' storage and the kit. The token from before it is refused after it, so the
+        # scans below use the new one it prints.
+        id: restored
+        if: steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+          PASSWORD_FILE: ${{ runner.temp }}/scan-password
+        run: |
+          token="$(KRISHIV_SCAN_BASE="$BASE" deploy/compose/restore-check.sh "$RUNNER_TEMP/krishiv" "$PROJECT" \
+            "$RUNNER_TEMP/bundle/install.sh")"
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
       - name: Schemathesis against openapi.json
         # Every check, a fixed seed so a failure replays; as the scan admin when there is a token. Two passes with the
         # same seed: the four operations that revoke the caller's own token or session run in the second, so the main
         # pass keeps its token to the end (before, every operation tested after the first revoke met only `401`).
         env:
-          TOKEN: ${{ steps.token.outputs.token }}
+          TOKEN: ${{ steps.restored.outputs.token }}
           # renovate: datasource=pypi depName=schemathesis
           SCHEMATHESIS_VERSION: 4.35.3
         # --python: the runner's default interpreter may be free-threaded; pin the one ci.yml's semgrep uses.
@@ -237,7 +252,7 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv"
+          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password"
       - name: registry logout
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/docker"
@@ -257,7 +272,7 @@ jobs:
     # release.yml's `images` job (the template here names placeholders, not images).
     # HIGH and CRITICAL with a fix fail; .trivyignore holds exceptions, each with its reason and review date.
     needs: targets
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 45
@@ -349,7 +364,7 @@ jobs:
     # The one result: a failed job fails; under `require` a job that did not run fails too.
     needs: [targets, live, artifacts, scorecard]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 5
@@ -375,7 +390,7 @@ jobs:
     # Only a failed nightly writes an issue, so only this job holds `issues: write`.
     needs: gate
     if: failure() && github.event_name == 'schedule'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       issues: write
     timeout-minutes: 5

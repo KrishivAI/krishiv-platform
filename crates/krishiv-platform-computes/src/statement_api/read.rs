@@ -9,14 +9,19 @@
 
 use std::time::Duration;
 
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
-use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
+use krishiv_platform_api::{ApiJson, ApiQuery, CapScope, HttpError, TOKEN_SCOPE, TokenCap};
+use krishiv_platform_engine_client::SessionMode;
+use krishiv_platform_engine_client::load::LoadStep;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, StatementId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, OperationId, PlatformId, StatementId, WorkspaceId,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -27,7 +32,8 @@ use super::engine::{
 use super::rows::ResultTypes;
 use super::{
     Caught, Live, MAX_PAGE_TOKEN, ResultColumn, ResultLimits, ResultPage, ResultQuery, StateQuery,
-    StatementApi, StatementBody, body, internal, invalid, statement_path, store_internal, wait,
+    StatementApi, StatementBody, body, caller, internal, invalid, statement_path, store_internal,
+    wait,
 };
 use crate::statements::{
     self, EXPIRED, End, ErrorDetail, MEMBER_LOST, MEMBER_LOST_MESSAGE, OUTCOME_UNKNOWN,
@@ -52,7 +58,10 @@ pub const PAGE_GONE: &str = "KRISHIV_STATEMENT_PAGE_GONE";
 pub const TYPE_NOT_SHOWN: &str = "KRISHIV_STATEMENT_TYPE_NOT_SHOWN";
 
 fn expired() -> HttpError {
-    HttpError(ApiError::gone("The statement's result is no longer kept.").with_class(EXPIRED, None))
+    HttpError(
+        ApiError::gone("This query's result is no longer kept. Run it again.")
+            .with_class(EXPIRED, None),
+    )
 }
 
 /// The caller's own console row `id`, as the routes may read it.
@@ -80,6 +89,29 @@ async fn own_row(
         .await
         .map_err(store_internal)?
         .filter(|s| s.origin == Origin::Console))
+}
+
+/// The row of the caller's own table load `id` whose rows a person may read: a preview's.
+async fn preview_row(api: &StatementApi, owner: &Owner, id: Uuid) -> Result<Statement, HttpError> {
+    let row = statements::get(&api.store, owner, id)
+        .await
+        .map_err(store_internal)?
+        .filter(|s| s.origin == Origin::Load && s.mode == SessionMode::Load(LoadStep::Preview))
+        .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    if is_expired(api, &row) {
+        return Err(expired());
+    }
+    Ok(row)
+}
+
+/// The row `s` as it is now, looked up as the route that read it did.
+async fn again(api: &StatementApi, owner: &Owner, s: &Statement) -> Result<Statement, HttpError> {
+    match s.origin {
+        Origin::Load => preview_row(api, owner, s.id).await,
+        Origin::Console | Origin::Mcp { .. } | Origin::Lineage => {
+            console_row(api, owner, s.id).await
+        }
+    }
 }
 
 fn is_expired(api: &StatementApi, row: &Statement) -> bool {
@@ -201,7 +233,7 @@ async fn follow_keeping(
                     statements::finish(&api.store, owner, s.id, &end, api.clock.now())
                         .await
                         .map_err(store_internal)?;
-                    s = console_row(api, owner, s.id).await?;
+                    s = again(api, owner, &s).await?;
                     continue;
                 };
                 let asked =
@@ -234,7 +266,7 @@ async fn follow_keeping(
             | StatementState::Cancelled
             | StatementState::NotStarted => break,
         }
-        s = console_row(api, owner, s.id).await?;
+        s = again(api, owner, &s).await?;
     }
     // A message is the row's only while the row ended with the engine's failure that carried it.
     if s.state != StatementState::Failed {
@@ -359,15 +391,12 @@ pub(super) fn not_succeeded(s: &Statement) -> HttpError {
     let error = match s.state {
         StatementState::Pending | StatementState::Running => ApiError::new(
             ErrorCode::NotReady,
-            format!(
-                "The statement is {}: its result is not ready.",
-                s.state.as_str()
-            ),
+            "This query has not finished. Its result is not ready yet.",
         )
         .with_class(NOT_FINISHED, None),
         StatementState::Cancelled => ApiError::new(
             ErrorCode::Conflict,
-            "The statement was cancelled: it has no result.",
+            "This query was cancelled, so it has no result.",
         )
         .with_class(CANCELLED, None),
         StatementState::Failed | StatementState::NotStarted | StatementState::Succeeded => {
@@ -380,7 +409,7 @@ pub(super) fn not_succeeded(s: &Statement) -> HttpError {
                 .map(str::to_owned);
             ApiError::new(
                 ErrorCode::Conflict,
-                "The statement failed: it has no result.",
+                "This query did not finish, so it has no result.",
             )
             .with_class(class, sqlstate)
         }
@@ -413,11 +442,38 @@ pub(super) async fn result(
     // forward: the last one may be read again, an earlier one the member dropped is `PAGE_GONE`. The row keeps the
     // newest cursor (`page_read`) as the resume point of a whole-result read (the download, a later slice), not as
     // a check of this token.
-    let token = query.page_token.filter(|t| !t.is_empty());
+    let token = page_token(query.page_token)?;
+    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+}
+
+/// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`.
+pub(super) async fn load_preview(
+    State(api): State<StatementApi>,
+    caught: Caught,
+    path: Result<Path<(String, String)>, PathRejection>,
+    ApiQuery(query): ApiQuery<ResultQuery>,
+) -> Result<ApiJson<ResultPage>, HttpError> {
+    let caller = caller(caught)?;
+    let missing = || HttpError(ApiError::not_found());
+    let Path((ws, operation)) = path.map_err(|_| missing())?;
+    let workspace: WorkspaceId = ws.parse().map_err(|_| missing())?;
+    let operation: OperationId = operation.parse().map_err(|_| missing())?;
+    let owner = Owner {
+        org_id: caller.org_id,
+        workspace_id: workspace.as_uuid(),
+        principal: caller.principal_id,
+    };
+    let page = load_page(&api, &owner, operation.as_uuid(), query.page_token).await?;
+    Ok(ApiJson(page))
+}
+
+/// The token as a caller sent it: an empty one is none, a longer one than any given is refused.
+fn page_token(token: Option<String>) -> Result<Option<String>, HttpError> {
+    let token = token.filter(|t| !t.is_empty());
     if token.as_ref().is_some_and(|t| t.len() > MAX_PAGE_TOKEN) {
         return Err(invalid("The page token is not one this route gave."));
     }
-    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+    Ok(token)
 }
 
 /// One page of a statement's result, at `token` (none: the first).
@@ -428,6 +484,31 @@ pub(super) async fn page_of(
     token: Option<String>,
 ) -> Result<ResultPage, HttpError> {
     let row = console_row(api, owner, id).await?;
+    page_of_row(api, owner, row, token).await
+}
+
+/// One page of the rows of the caller's own table-load preview `id`, at `token` (none: the first).
+///
+/// # Errors
+/// As the statements' result route: `404` for any other row, a load that writes included.
+pub async fn load_page(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let token = page_token(token)?;
+    let row = preview_row(api, owner, id).await?;
+    page_of_row(api, owner, row, token).await
+}
+
+async fn page_of_row(
+    api: &StatementApi,
+    owner: &Owner,
+    row: Statement,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let id = row.id;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
     if !matches!(
@@ -452,7 +533,7 @@ pub(super) async fn page_of(
     let unavailable = || {
         HttpError(ApiError::new(
             ErrorCode::Unavailable,
-            "The compute did not answer; try again.",
+            "The compute did not answer. Try again.",
         ))
     };
     let page = match read {
@@ -614,16 +695,22 @@ const fn cancelled<'a>(id: &'a str, compute: &'a str) -> Changed<'a> {
 /// otherwise the engine's cancel, answered once the engine has it. A cancel that took effect leaves its audit record
 /// in the transaction that ends the row; one that found the statement ended changed nothing and leaves none. One of an
 /// expired statement (`410`) or that the compute did not answer (`503`) leaves a `failed` record; another person's
-/// statement answers as one that is not there, and the access check records the refusal.
+/// statement answers as one that is not there, and the access check records the refusal. With a token, only the scope
+/// `write` cancels an open statement that may write (`403`, class [`TOKEN_SCOPE`]).
 pub(super) async fn cancel(
     State(api): State<StatementApi>,
     caught: Caught,
     recorder: Recorder,
+    cap: Option<Extension<TokenCap>>,
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
+    let of = match cap {
+        Some(Extension(cap)) if cap.scope != CapScope::Write => Cancels::OnlyReads,
+        _ => Cancels::Any,
+    };
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder).await })
+    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder, of).await })
         .await
         .map_err(|e| {
             internal(if e.is_panic() {
@@ -635,12 +722,39 @@ pub(super) async fn cancel(
         .map(ApiJson)
 }
 
+/// Which of the owner's open statements a cancel may end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cancels {
+    /// Each.
+    Any,
+    /// Those of a session that only reads.
+    OnlyReads,
+}
+
+impl Cancels {
+    /// Refuses `row` when it is open and may write, and this cancel may not end such a one.
+    fn check(self, row: &Statement) -> Result<(), HttpError> {
+        if self == Self::Any || row.state.is_final() || row.mode == SessionMode::Read {
+            return Ok(());
+        }
+        Err(HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "This token's scope does not cover cancelling a statement that may write.",
+            )
+            .with_class(TOKEN_SCOPE, None)
+            .with_hint("Use a token with the scope write, or the console."),
+        ))
+    }
+}
+
 /// Cancels one statement as [`cancel`] says (its audit record included) and answers it as it then is.
 pub(super) async fn cancel_one(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
     recorder: &Recorder,
+    of: Cancels,
 ) -> Result<StatementBody, HttpError> {
     let Some(row) = own_row(api, owner, id).await? else {
         let theirs = statements::belongs_to_another(&api.store, owner, id)
@@ -656,6 +770,7 @@ pub(super) async fn cancel_one(
         return Err(record_failed_cancel(api, owner, recorder, &row, expired()).await);
     }
     let (mut row, mut live) = follow(api, owner, row, Duration::ZERO).await?;
+    of.check(&row)?;
     if (row.state, row.member_id) == (StatementState::Pending, None) {
         // Never submitted: cancelled at once, but only while it still names no member. A submit task that
         // recorded one meanwhile may be submitting, so that row goes to the engine's cancel below.
@@ -676,6 +791,8 @@ pub(super) async fn cancel_one(
         tx.commit().await.map_err(store_internal)?;
         if !unsubmitted {
             row = console_row(api, owner, id).await?;
+            // A repeat with a wider token may have submitted it as one that writes.
+            of.check(&row)?;
         }
     }
     if let (StatementState::Pending | StatementState::Running, Some(member_id)) =

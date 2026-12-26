@@ -3,12 +3,12 @@
 //! The shapes of the alerts' routes: alerts with their evaluations. `alert_routes` holds the handlers. Nothing evaluates
 //! a saved alert on its schedule yet, only `:evaluate` does when a person asks: the console says so on its alert pages.
 
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, request_schema, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::alert::Alert;
-use crate::api::{ObjectAuthor, ObjectExport, ObjectPrivilege, request};
+use crate::api::{ObjectAuthor, ObjectExport, ObjectPrivilege};
 use crate::routes::WORKSPACE_USE;
 
 /// `POST /alerts`.
@@ -140,7 +140,7 @@ pub static CREATE_ALERT: RouteEntry = RouteEntry::new(
     summary: "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the \
               query the body names (another is current: `409`). Alerts are not evaluated on their \
               schedule yet, only by `:evaluate`.",
-    request: Some(request::<CreateAlert>),
+    request: Some(request_schema::<CreateAlert>),
     answers: &[Answer::json(201, "The alert.", schema::<AlertObject>)],
 });
 
@@ -193,7 +193,7 @@ pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
     summary: "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. \
               `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is \
               current: `409`). A new document for an alert that a project declares is `409` too.",
-    request: Some(request::<UpdateAlert>),
+    request: Some(request_schema::<UpdateAlert>),
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });
 
@@ -225,7 +225,7 @@ pub static EVALUATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "evaluate_alert",
     summary: "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. \
               The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, \
-              or four of the workspace are: `429`.",
+              or four of the workspace are: `429`, which leaves no audit record.",
     request: None,
     answers: &[Answer::json(
         200,

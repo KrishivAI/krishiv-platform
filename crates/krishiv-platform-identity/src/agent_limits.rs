@@ -465,7 +465,8 @@ async fn is_admitted(
     .await?)
 }
 
-/// Whether `caller` is an admin of the workspace, as the access check decides it: a person only while a member.
+/// Whether `caller` is an admin of the workspace, as the access check decides it: by its own role, a person's
+/// only while a member itself, or by the role of an active team it is in; never an agent.
 async fn is_workspace_admin(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -474,13 +475,15 @@ async fn is_workspace_admin(
 ) -> Result<bool, StoreError> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM role_bindings b \
-                        JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
-                        WHERE b.org_id = $1 AND b.workspace_id = $2 AND b.principal_id = $3 AND b.role = 'admin' \
+                        JOIN principals p ON p.org_id = b.org_id AND p.id = $3 \
+                        WHERE b.org_id = $1 AND b.workspace_id = $2 AND b.role = 'admin' \
                           AND p.kind <> 'agent' \
-                          AND (p.kind <> 'person' \
-                               OR EXISTS (SELECT 1 FROM workspace_members m \
-                                          WHERE m.org_id = b.org_id AND m.workspace_id = b.workspace_id \
-                                            AND m.principal_id = b.principal_id)))",
+                          AND (b.principal_id IN (SELECT t.team_id FROM active_teams_of($3) t) \
+                               OR (b.principal_id = $3 \
+                                   AND (p.kind <> 'person' \
+                                        OR EXISTS (SELECT 1 FROM workspace_members m \
+                                                   WHERE m.org_id = b.org_id AND m.workspace_id = b.workspace_id \
+                                                     AND m.principal_id = $3)))))",
     )
     .bind(org_id)
     .bind(ws)

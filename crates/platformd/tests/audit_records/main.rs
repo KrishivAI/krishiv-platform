@@ -56,9 +56,11 @@ mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -88,9 +90,11 @@ const AREAS: &[Area] = &[
     jobs::AREA,
     notebooks::AREA,
     organization::AREA,
+    pipelines::AREA,
     platform::AREA,
     projects::AREA,
     records::AREA,
+    sandboxes::AREA,
 ];
 
 /// One record: its action, outcome, support id and the operation its details name.
@@ -135,6 +139,17 @@ struct World {
     calls: u32,
 }
 
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
+}
+
 impl World {
     /// A served platform whose first person, the admin of the organization and of its workspace, redeemed the setup
     /// link.
@@ -176,13 +191,20 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
             samples_dir: None,
+            mcp_spool_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         };
@@ -445,7 +467,8 @@ fn action(entry: &RouteEntry) -> &'static str {
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
-    // A token that may only read is refused every change; an audited read is refused to who has no role.
+    // A token that may only read is refused every change but a statement, which it runs in a session that only reads
+    // and may cancel; a statement and an audited read are refused to who has no role.
     let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
@@ -459,6 +482,7 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
         let (who, refused) = match entry.audit {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
+            _ if ["run_statement", "cancel_statement"].contains(&operation) => (&his, 404),
             _ => (&readers[n % readers.len()], 403),
         };
         let (status, body) = w

@@ -331,7 +331,7 @@ pub struct Page<T> {
 
 impl<T> Page<T> {
     /// The page of a caller who sees nothing below the object: complete, not cut.
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             items: Vec::new(),
             next: None,
@@ -343,7 +343,7 @@ impl<T> Page<T> {
 /// Fills a page from rounds of candidates in key order (`api.md` item 3): at most [`LIST_ROUNDS`] rounds of
 /// [`LIST_ROUND`]; a token only after a returned row, and only when another visible row follows or the bound ended the
 /// search for one, so hidden rows behind a full page do not show.
-async fn paged<T, F>(
+pub(crate) async fn paged<T, F>(
     conn: &mut PgConnection,
     scope: Uuid,
     after: Option<String>,
@@ -430,7 +430,7 @@ pub const LIST_SCHEMAS: &str = list_schemas_sql!("");
 pub const LIST_ONLY_SCHEMAS: &str = list_schemas_sql!("AND (id = ANY($4) OR owner_id = $5)");
 
 /// What a list binds for [`Children::Only`].
-fn only(reads: &Children) -> Option<(Vec<Uuid>, Uuid)> {
+pub(crate) fn only(reads: &Children) -> Option<(Vec<Uuid>, Option<Uuid>)> {
     match reads {
         Children::Only { ids, owner } => Some((ids.clone(), *owner)),
         Children::All | Children::None => None,

@@ -2,8 +2,15 @@
   "components": {
     "schemas": {
       "AccessAnswer": {
-        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is.",
+        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is. With a grant asked for\nor renewed, `principal` whenever it is known, and `actor`, `delegated_by` and `acting_app` as sent.",
         "properties": {
+          "acting_app": {
+            "description": "The app the session is for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "actor": {
             "description": "The OAuth client acting for it.",
             "type": [
@@ -14,6 +21,24 @@
           "allowed": {
             "description": "Whether the session may open.",
             "type": "boolean"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionGrant",
+                "description": "The session's grant, when it was asked for or renewed and the session is allowed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "principal": {
             "oneOf": [
@@ -53,7 +78,7 @@
         "x-krishiv-open": true
       },
       "AccessPrincipal": {
-        "description": "The principal of a `program` session.",
+        "description": "The principal of a session.",
         "properties": {
           "groups": {
             "description": "Its groups; none yet.",
@@ -92,7 +117,7 @@
             "type": "string"
           },
           "sha256": {
-            "description": "The certificate's SHA-256 fingerprint.",
+            "description": "The certificate's SHA-256 fingerprint: 64 hexadecimal digits.",
             "type": "string"
           }
         },
@@ -110,7 +135,9 @@
               "unknown_subject",
               "token_not_live",
               "actor_mismatch",
-              "program_not_allowed"
+              "program_not_allowed",
+              "deactivated",
+              "unknown_grant"
             ],
             "type": "string"
           },
@@ -125,6 +152,13 @@
         "additionalProperties": false,
         "description": "One session about to open. `actor`, `jti` and `program` are present exactly when `kind` is `program`.",
         "properties": {
+          "acting_app": {
+            "description": "The app the session is for, recorded with the grant; it decides nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "actor": {
             "description": "The OAuth client acting for the subject.",
             "type": [
@@ -143,8 +177,12 @@
               "null"
             ]
           },
+          "grant": {
+            "description": "Whether the compute asks for a grant of the session.",
+            "type": "boolean"
+          },
           "jti": {
-            "description": "The id of the token the program verified.",
+            "description": "The id of the token the program verified: 1 to 256 characters, no control character.",
             "type": [
               "string",
               "null"
@@ -166,7 +204,7 @@
             ]
           },
           "session_id": {
-            "description": "The session about to open.",
+            "description": "The session about to open: 1 to 256 characters, no control character.",
             "type": "string"
           },
           "subject": {
@@ -222,6 +260,78 @@
         ],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "ActivityRequest": {
+        "additionalProperties": false,
+        "description": "The rows of one workspace to write. Its `Debug` leaves the rows out: content stays out of logs.",
+        "properties": {
+          "org_id": {
+            "description": "The organization.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "The rows, as `system.ai.agent_activity` names their fields.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workspace_id": {
+            "description": "The workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id",
+          "workspace_id",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "ActivityWritten": {
+        "description": "How many rows were new.",
+        "properties": {
+          "written": {
+            "description": "Rows written; a row delivered before is not counted.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "written"
+        ],
+        "type": "object"
+      },
+      "CloseRequest": {
+        "additionalProperties": false,
+        "description": "One session's end.",
+        "properties": {
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "grant_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "The grant the compute holds, if any; the session's grant ends whichever it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "description": "The session.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id"
+        ],
+        "type": "object"
       },
       "ErrorBody": {
         "description": "The error object on the wire. Absent fields are left out.",
@@ -291,7 +401,7 @@
         "x-krishiv-open": true
       },
       "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.",
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.",
         "oneOf": [
           {
             "description": "For `invalid_request`.",
@@ -302,7 +412,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited` and `conflict`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
@@ -338,6 +448,20 @@
         "required": [
           "field",
           "problem"
+        ],
+        "type": "object"
+      },
+      "GrantSubject": {
+        "additionalProperties": false,
+        "description": "The principal a session runs as.",
+        "properties": {
+          "name": {
+            "description": "The principal's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -666,6 +790,80 @@
         ],
         "type": "object"
       },
+      "RenewRequest": {
+        "additionalProperties": false,
+        "description": "One session's renewal. `delegated_by`, `actor` and `acting_app` are as they were at the open.",
+        "properties": {
+          "acting_app": {
+            "description": "The app the session was opened for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "description": "The OAuth client acting for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant to renew."
+          },
+          "session_id": {
+            "description": "The session.",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/GrantSubject",
+            "description": "Who the session runs as."
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id",
+          "grant_id",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "Secret": {
+        "format": "password",
+        "type": "string"
+      },
+      "SessionGrant": {
+        "description": "A grant, as its member gets it.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant's id: 43 characters. It proves the session, so it is never logged."
+          },
+          "lifetime_seconds": {
+            "description": "How long it lives from this answer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "lifetime_seconds"
+        ],
+        "type": "object"
+      },
       "StatementRequest": {
         "additionalProperties": false,
         "description": "One statement for the internal route (its body). Its `Debug` leaves the statement out: content\nstays out of logs.",
@@ -831,6 +1029,186 @@
             "compute"
           ],
           "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/session-grants:close": {
+      "post": {
+        "operationId": "close_session_grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The session has no grant; also when it never had one.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "End the grant of a session of the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/session-grants:renew": {
+      "post": {
+        "operationId": "renew_session_grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessAnswer"
+                }
+              }
+            },
+            "description": "Whether the session may stay open, with its grant; when not, why.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renew the grant of a session open on the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/v1/mcp/activity": {
+      "post": {
+        "operationId": "mcp_write_activity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityWritten"
+                }
+              }
+            },
+            "description": "How many rows were new.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Writes the platform MCP's records of its tool calls to system.ai.agent_activity.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:platform-mcp",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the caller is the platform MCP's program, which serves every workspace; the write takes a row only when the workspace and its principal are the organization's"
         }
       }
     },

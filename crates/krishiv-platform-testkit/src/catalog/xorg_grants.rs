@@ -19,6 +19,16 @@ pub struct XorgGrant {
 /// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
+        table: "session_grants",
+        privilege: "UPDATE (closed_at)",
+        why: "the end of a gone member's sessions and of an expired grant's (computes.md section 10, session.changed)",
+    },
+    XorgGrant {
+        table: "session_grants",
+        privilege: "UPDATE (version)",
+        why: "the seq of the same session.changed event (computes.md section 10)",
+    },
+    XorgGrant {
         table: "workspaces",
         privilege: "UPDATE (state)",
         why: "workspace create, creating to active (tenancy.md section 6 Create)",
@@ -123,6 +133,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "org_audit_records",
         privilege: "INSERT (<content>)",
         why: "retention.apply, organization.update (plan) and the denial sweep's summaries (audit 10.2, 5.4)",
+    },
+    XorgGrant {
+        table: "agent_activity",
+        privilege: "DELETE",
+        why: "the hourly retention delete (tenancy.md section 5 Who deletes rows (a); audit section 10.2 step 2)",
     },
     XorgGrant {
         table: "org_audit_records",
@@ -482,5 +497,30 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "job_triggers",
         privilege: "UPDATE (next_fire_at)",
         why: "the Trigger loop: the move to the next fire",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_position)",
+        why: "the Trigger loop: an event trigger's consumption",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_read_at)",
+        why: "the Trigger loop: when an event trigger last read",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_pending)",
+        why: "the Trigger loop: the files that wait for a file trigger's run",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_volume_closed)",
+        why: "the Trigger loop: a lost right to the volume, written down once",
+    },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_lost_before)",
+        why: "the outbox removal's hold: files removed before the trigger read them",
     },
 ];

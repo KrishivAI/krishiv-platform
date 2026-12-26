@@ -1,27 +1,38 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An object's page under the lookup: read by id, its comment changed on
-     the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Definition (metric views; MetricView, its own chunk), Columns, Details, History and Branches (tables; a chunk each).
-     Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
-     grants. The tab is kept in the address (`?tab=`). -->
+<!-- An object's page under its head: its facts, then its tabs, each filled only by what the API answers. Overview has
+     the comment, changed on the version shown (If-Match; a 412 is "Changed since you opened it"), the first rows of a
+     sample, run only when asked, and what the object is connected to. The other views are a chunk each. The tab is
+     kept in the address (`?tab=`). -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
+  import { ago } from "#lib/ago.ts";
+  import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { readsQuery } from "#lib/access/manages.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as s from "#lib/i18n/gen/states.ts";
+  import * as t from "#lib/i18n/gen/tablestats.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import ReadError from "./ReadError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { branchable, detailRows, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
-  import { withoutDefinition } from "./metricview.ts";
-  import SampleView from "./SampleView.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab, tabHref } from "#lib/ui/tabs.ts";
+  import { addressOf } from "./address.ts";
+  import { CERTIFIABLE } from "./certification.ts";
+  import { queryable } from "./kindnames.ts";
+  import { branchable, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { isDefined } from "./definition.ts";
+  import { metricDefinition } from "./metricview.ts";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
+  import { rowCount, statsQuery } from "./tablestats.ts";
 
   let { ws, id }: { ws: string; id: string } = $props();
 
@@ -32,54 +43,40 @@
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
 
-  type Tab = "files" | "definition" | "columns" | "sample" | "details" | "history" | "branches" | "grants";
-  const ALL: readonly Tab[] = ["files", "definition", "columns", "sample", "details", "history", "branches", "grants"];
-  const TABS = $derived(
-    ALL.filter((t) =>
-      t === "files"
-        ? o?.kind === "volume"
-        : t === "definition"
-          ? isMetricView
-          : t === "columns"
-            ? HAS_COLUMNS.includes(o?.kind ?? "") && !(isMetricView && o?.columns === undefined)
-            : t === "sample"
-              ? SAMPLED.includes(o?.kind ?? "")
-              : t === "branches"
-                ? isTable && branchable(o?.details)
-                : t !== "history" || isTable,
-    ),
-  );
-  const fromUrl = page.url.searchParams.get("tab") as Tab | null;
-  let chosen = $state<Tab | undefined>(fromUrl && ALL.includes(fromUrl) ? fromUrl : undefined);
-  const tab = $derived<Tab>(chosen && TABS.includes(chosen) ? chosen : (TABS[0] ?? "details"));
-  const label: Record<Tab, () => string> = {
+  const LABELS = {
     files: m.tabFiles,
+    overview: m.tabOverview,
     definition: m.tabDefinition,
     columns: m.tabColumns,
     sample: m.tabSample,
-    details: m.tabDetails,
     history: m.tabHistory,
+    health: t.tabHealth,
     branches: m.tabBranches,
     grants: m.tabGrants,
+    details: m.tabDetails,
   };
-  function choose(t: Tab) {
-    chosen = t;
-    const url = new URL(page.url.href);
-    if (t === TABS[0]) url.searchParams.delete("tab");
-    else url.searchParams.set("tab", t);
-    url.searchParams.delete("prefix");
-    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
-  }
-  function tabKey(e: KeyboardEvent) {
-    const at = TABS.indexOf(tab);
-    const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? TABS.length - 1 : 0;
-    if (step === 0) return;
-    e.preventDefault();
-    const to = TABS[(at + step) % TABS.length] ?? tab;
-    choose(to);
-    document.getElementById(`tab-${to}`)?.focus();
-  }
+  type Tab = keyof typeof LABELS;
+  const kind = $derived(o?.kind ?? "");
+  // A volume opens on its files: they are what it is for.
+  const shown = $derived<Record<Tab, boolean>>({
+    files: kind === "volume",
+    overview: true,
+    definition: isMetricView || isDefined(kind),
+    columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
+    sample: SAMPLED.includes(kind),
+    history: isTable,
+    health: isTable,
+    branches: isTable && branchable(o?.details),
+    grants: true,
+    details: true,
+  });
+  const ids = $derived((Object.keys(LABELS) as Tab[]).filter((id) => shown[id]) as [Tab, ...Tab[]]);
+  const tab = $derived(openTab(page.url, ids));
+  const tabs = $derived(
+    ids.map((id) => ({ id, label: LABELS[id](), ...(id === "columns" && { count: o?.columns?.length ?? 0 }) })),
+  );
+  const toTab = (id: Tab) => tabHref(page.url, id, ids[0], ["prefix"]);
+  let sampleRun = $state<string>();
 
   const when = $derived(
     new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
@@ -88,6 +85,51 @@
     const t = Date.parse(iso);
     return Number.isFinite(t) ? when.format(t) : iso;
   };
+  // "2 minutes ago" stays true while the page is open.
+  let now = $state(Date.now());
+  $effect(() => {
+    const tick = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(tick);
+  });
+
+  // Rows and size as the last commit recorded them; a table whose statistics cannot be read shows neither.
+  const stats = createInfiniteQuery(() => ({ ...statsQuery(ws, id), enabled: isTable, retry: false }));
+  const last = $derived(stats.data?.pages[0]?.items[0]);
+  /** What a metric view reads, as far as the person may see it. */
+  const sources = $derived(isMetricView ? (metricDefinition(o?.details, o?.columns)?.source?.objects ?? []) : []);
+  const WHY = { missing: t.rowsMissing, deletes: t.rowsDeletes, inconsistent: t.rowsInconsistent };
+  const measured = $derived.by(() => {
+    if (!last) return [];
+    const count = rowCount(last);
+    return [
+      "rows" in count
+        ? { label: m.factRows(), value: new Intl.NumberFormat(locale()).format(count.rows) }
+        : { label: m.factRows(), value: m.factUnknown(), help: WHY[count.unknown]() },
+      last.total_bytes == null
+        ? { label: m.factSize(), value: m.factUnknown(), help: t.sizeUnknown() }
+        : { label: m.factSize(), value: dataBytes(last.total_bytes, locale()) },
+    ];
+  });
+  // A commit changes the data without changing the object: the later of the two is when the table last changed.
+  const updated = $derived(
+    o && last && Date.parse(last.committed_at) > Date.parse(o.updated_at) ? last.committed_at : (o?.updated_at ?? ""),
+  );
+  // What the person may do with the data; nothing is claimed while the answer is out or when it fails.
+  const reads = createQuery(() => ({
+    ...readsQuery(ws, o && queryable(o.kind) ? `${o.kind}/${o.id}` : ""),
+    retry: false,
+  }));
+  const facts = $derived(
+    o
+      ? [
+          ...measured,
+          { label: m.factUpdated(), value: updatedAgo },
+          { label: m.factOwner(), value: ownerText(owner, o.owner) },
+          ...(reads.isSuccess ? [{ label: m.factYouCan(), value: reads.data ? m.canRead() : m.canSee() }] : []),
+        ]
+      : [],
+  );
+  const schemaParts = $derived(nameParts(o?.full_name ?? "").slice(0, -1));
 
   // The comment, changed on the version it was read at when the edit began: the object may be read again meanwhile.
   let editVersion = 0;
@@ -121,82 +163,150 @@
   }
   const changed = $derived(commentError instanceof ApiError && commentError.status === 412);
   async function reload() {
-    const now = await object.refetch();
-    if (!now.isSuccess) return;
-    editVersion = now.data.version;
+    const read = await object.refetch();
+    if (!read.isSuccess) return;
+    editVersion = read.data.version;
     commentError = undefined;
   }
 
-  const details = $derived(
-    detailRows((isMetricView ? withoutDefinition(o?.details) : o?.details) ?? {}, (n) => dataBytes(n, locale())),
-  );
-
   // Loaded when first shown.
   const filesView = () => import("./FilesView.svelte");
+  const sampleView = () => import("./SampleView.svelte");
   const metricView = () => import("./MetricView.svelte");
+  const definitionView = () => import("./DefinitionView.svelte");
+  const columnsView = () => import("./ColumnsView.svelte");
+  const detailsView = () => import("./DetailsView.svelte");
   const historyView = () => import("./HistoryView.svelte");
+  const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
+  const certificationNote = () => import("./CertificationNote.svelte");
   const grantsView = () => import("./GrantsView.svelte");
 </script>
+
+{#snippet timeAgo(iso: string)}
+  <time datetime={iso} title={dateText(iso)}>{ago(iso, locale(), now)}</time>
+{/snippet}
+{#snippet updatedAgo()}{@render timeAgo(updated)}{/snippet}
 
 {#if object.isPending}
   <Loading />
 {:else if object.isError}
-  <ErrorState read error={object.error} title={m.objectNotFound()} onRetry={() => object.refetch()} />
+  <ReadError {ws} error={object.error} onRetry={() => object.refetch()} />
 {:else if o}
-  <div class="o-head">
-    <p class="o-meta" aria-busy={owner.isLoading}>
-      {m.objectMeta({ kind: o.kind, owner: ownerText(owner, o.owner), when: dateText(o.updated_at) })}
-    </p>
-    {#if editing}
-      <form
-        class="o-comment"
-        onsubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <label for="o-comment">{m.commentLabel()}</label>
-        <textarea id="o-comment" class="k-textarea" rows="2" bind:value={draft}></textarea>
-        <div class="o-actions">
-          <button class="k-btn k-btn--primary" type="submit" disabled={saving}>{m.commentSave()}</button>
-          <button class="k-btn k-btn--ghost" type="button" onclick={() => (editing = false)}>{s.cancel()}</button>
+  <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
+  <Tabs label={m.tabsLabel()} {tabs} current={tab} drops={["prefix"]} />
+
+  <section class="o-panel" aria-label={LABELS[tab]()}>
+    {#if tab === "overview"}
+      <div class="o-cols">
+        <div class="o-main">
+          {#if CERTIFIABLE.includes(o.kind)}
+            {@const object = `${o.kind}/${o.id}`}
+            <Lazy load={certificationNote}>
+              {#snippet children(CertificationNote)}<CertificationNote {ws} {object} {dateText} />{/snippet}
+            </Lazy>
+          {/if}
+          <section class="k-panel" aria-labelledby="o-about">
+            <div class="k-panel-head">
+              <h2 id="o-about">{m.about()}</h2>
+              {#if !editing}
+                <button class="k-btn k-btn--sm o-end" type="button" onclick={startEdit}>
+                  {m.commentEdit()}
+                </button>
+              {/if}
+            </div>
+            <div class="k-panel-body">
+              {#if editing}
+                <form
+                  class="o-comment"
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    void save();
+                  }}
+                >
+                  <label for="o-comment">{m.commentLabel()}</label>
+                  <textarea id="o-comment" class="k-textarea" rows="2" bind:value={draft}></textarea>
+                  <div class="o-actions">
+                    <button class="k-btn" type="submit" disabled={saving}>{m.commentSave()}</button>
+                    <button class="k-btn k-btn--ghost" type="button" onclick={() => (editing = false)}>
+                      {s.cancel()}
+                    </button>
+                  </div>
+                </form>
+                {#if commentError}
+                  <ErrorState error={commentError} onRetry={changed ? reload : save} />
+                {/if}
+              {:else}
+                <p class="o-comment-text">
+                  {o.comment ?? m.commentNone()}
+                </p>
+                {#if saved}<p role="status">{m.commentSaved()}</p>{/if}
+              {/if}
+            </div>
+          </section>
+          {#if shown.sample}
+            <section class="k-panel k-panel--flush" aria-labelledby="o-sample">
+              <div class="k-panel-head"><h2 id="o-sample">{m.tabSample()}</h2></div>
+              <div class="k-panel-body">
+                <Lazy load={sampleView} loading={Loading}>
+                  {#snippet children(SampleView)}
+                    <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} first={6} />
+                  {/snippet}
+                </Lazy>
+              </div>
+            </section>
+          {/if}
         </div>
-      </form>
-      {#if commentError}
-        <ErrorState error={commentError} onRetry={changed ? reload : save} />
-      {/if}
-    {:else}
-      <p class="o-comment-text">
-        {o.comment ?? m.commentNone()}
-        <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={startEdit}>{m.commentEdit()}</button>
-      </p>
-      {#if saved}<p role="status">{m.commentSaved()}</p>{/if}
-    {/if}
-  </div>
-
-  <div class="k-tabs o-tabs" role="tablist" aria-label={m.tabsLabel()}>
-    {#each TABS as t (t)}
-      <button
-        class="k-tab"
-        role="tab"
-        id="tab-{t}"
-        aria-selected={tab === t}
-        aria-controls="panel-{t}"
-        tabindex={tab === t ? 0 : -1}
-        onclick={() => choose(t)}
-        onkeydown={tabKey}
-      >
-        {label[t]()}
-      </button>
-    {/each}
-  </div>
-
-  <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="o-panel">
-    {#if tab === "files"}
+        <section class="k-panel" aria-labelledby="o-connected">
+          <div class="k-panel-head"><h2 id="o-connected">{m.connected()}</h2></div>
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- this page's own tabs -->
+          <ul class="k-rows o-rows">
+            {#if schemaParts.length > 0}
+              <li>
+                <Icon name="layers" small />
+                <a
+                  href={resolve("/(app)/w/[ws]/catalog/[...path]", {
+                    ws,
+                    path: schemaParts.map(encodeURIComponent).join("/"),
+                  })}
+                >
+                  {schemaParts.join(".")}
+                </a>
+                <span class="meta">{m.connectedSchema()}</span>
+              </li>
+            {/if}
+            {#each sources as from (from.id)}
+              <li>
+                <Icon name="table" small />
+                <a href={addressOf(ws, ...nameParts(from.full_name))}>{from.full_name}</a>
+                <span class="meta">{m.mvReadsFrom()}</span>
+              </li>
+            {/each}
+            {#if last}
+              <li>
+                <Icon name="hist" small />
+                <a href={toTab("history")}>{m.connectedChange()}</a>
+                <span class="meta">{@render timeAgo(last.committed_at)}</span>
+              </li>
+            {/if}
+            <li>
+              <Icon name="shield" small />
+              <a href={toTab("grants")}>{m.connectedAccess()}</a>
+            </li>
+          </ul>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        </section>
+      </div>
+    {:else if tab === "files"}
       <Lazy load={filesView} loading={Loading}>
         {#snippet children(FilesView)}
           <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} versioned={keepsVersions(o.details)} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "definition" && !isMetricView}
+      <Lazy load={definitionView} loading={Loading}>
+        {#snippet children(DefinitionView)}
+          <DefinitionView {kind} details={o.details} />
         {/snippet}
       </Lazy>
     {:else if tab === "definition"}
@@ -206,42 +316,27 @@
         {/snippet}
       </Lazy>
     {:else if tab === "columns"}
-      {#if (o.columns ?? []).length === 0}
-        <Empty title={m.columnsNone()} body="" icon="db" />
-      {:else}
-        <div class="k-grid-wrap">
-          <table class="k-grid k-grid--cards">
-            <thead>
-              <tr><th>{m.colName()}</th><th>{m.colType()}</th><th>{m.colNulls()}</th><th>{m.colComment()}</th></tr>
-            </thead>
-            <tbody>
-              {#each o.columns ?? [] as c (c.name)}
-                <tr>
-                  <td class="lead">
-                    {c.name}{#if c.masked}<span class="k-badge k-badge--warn o-masked">{m.maskedForYou()}</span>{/if}
-                  </td>
-                  <td data-label={m.colType()}><code>{c.type}</code></td>
-                  <td data-label={m.colNulls()}>{c.nullable === false ? m.nullsNo() : m.nullsYes()}</td>
-                  <td data-label={m.colComment()}>{c.comment ?? ""}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {/if}
+      <Lazy load={columnsView} loading={Loading}>
+        {#snippet children(ColumnsView)}
+          {#key o.id}<ColumnsView columns={o.columns ?? []} />{/key}
+        {/snippet}
+      </Lazy>
     {:else if tab === "details"}
-      {#if details.length === 0}
-        <Empty title={m.detailsNone()} body="" icon="db" />
-      {:else}
-        <dl class="o-details">
-          {#each details as d (d.key)}<dt>{d.key}</dt>
-            <dd>{d.value}</dd>{/each}
-        </dl>
-      {/if}
+      <Lazy load={detailsView} loading={Loading}>
+        {#snippet children(DetailsView)}
+          <DetailsView object={o} {dateText} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "history"}
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "health"}
+      <Lazy load={healthView} loading={Loading}>
+        {#snippet children(HealthView)}
+          <HealthView {ws} id={o.id} {dateText} />
         {/snippet}
       </Lazy>
     {:else if tab === "branches"}
@@ -251,7 +346,11 @@
         {/snippet}
       </Lazy>
     {:else if tab === "sample"}
-      <SampleView {ws} parts={nameParts(o.full_name)} />
+      <Lazy load={sampleView} loading={Loading}>
+        {#snippet children(SampleView)}
+          <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} />
+        {/snippet}
+      </Lazy>
     {:else}
       <Lazy load={grantsView} loading={Loading}>
         {#snippet children(GrantsView)}
@@ -259,18 +358,43 @@
         {/snippet}
       </Lazy>
     {/if}
-  </div>
+  </section>
 {/if}
 
 <style>
-  .o-head {
-    display: grid;
-    gap: var(--space-2);
-    margin-bottom: var(--space-4);
+  /* By the room the page has, not the window: beside the tree there is less of it. */
+  .o-panel {
+    container-type: inline-size;
   }
-  .o-meta,
+  .o-cols,
+  .o-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+  }
+  @container (min-width: 760px) {
+    .o-cols {
+      grid-template-columns: minmax(0, 1fr) 280px;
+    }
+  }
+  .o-end {
+    margin-left: auto;
+  }
+  .o-rows > li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-inline: 16px;
+  }
+  .o-rows > li:last-child {
+    border-bottom: 0;
+  }
+  .o-rows a {
+    overflow-wrap: anywhere;
+  }
   .o-comment-text {
     margin: 0;
+    overflow-wrap: anywhere;
   }
   .o-comment {
     display: grid;
@@ -280,32 +404,5 @@
   .o-actions {
     display: flex;
     gap: var(--space-2);
-  }
-  /* Six tabs fit one row of a 360 px phone with smaller words and less padding. Longer words (another language) still
-     wrap rather than scroll out of sight. */
-  @media (max-width: 767px) {
-    .o-tabs {
-      flex-wrap: wrap;
-      gap: 0;
-    }
-    .o-tabs .k-tab {
-      padding: 0 4px;
-      font-size: 12px;
-    }
-  }
-  .o-panel {
-    margin-top: var(--space-4);
-  }
-  .o-masked {
-    margin-left: var(--space-2);
-  }
-  .o-details {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-1) var(--space-4);
-  }
-  .o-details dd {
-    margin: 0;
-    overflow-wrap: anywhere;
   }
 </style>

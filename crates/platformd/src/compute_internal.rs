@@ -3,8 +3,8 @@
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
 //! compute-internal token (the file the member's engine setting names as `<member-token>`). It holds the Iceberg
 //! REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's catalogs as the
-//! statement's owner (`crate::act_as`), [`ACCESS_CHECK`], which says whether a session may open on the member, and
-//! records ingest (`records:ingest`, a member's collector posting its query events:
+//! statement's owner (`crate::act_as`), [`ACCESS_CHECK`], which says whether a session may open on the member, the
+//! renewal and the close of a session's grant (`crate::session_grants`), and records ingest (`records:ingest`, a member's collector posting its query events:
 //! `krishiv_platform_records::serve`).
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
@@ -24,7 +24,7 @@
 //!
 //! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
 //!
-//! The table holds [`ACCESS_CHECK`] and `records:ingest`; the catalog is a protocol root, so the frame gives it the
+//! The table holds [`ACCESS_CHECK`], `RENEW_GRANT`, `CLOSE_GRANT` and `records:ingest`; the catalog is a protocol root, so the frame gives it the
 //! support id, the deadline and the body limit.
 
 use std::net::SocketAddr;
@@ -55,6 +55,7 @@ use crate::install_authority::InstallAuthority;
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::program_engine::Assertions;
 use crate::serve::ServeError;
+use crate::session_grants::{CLOSE_GRANT, RENEW_GRANT, close_grant, renew_grant};
 use crate::statement_exchange::{self, Exchange};
 
 /// The Iceberg REST catalog's root on this listener: a member's `krishiv.catalog.<name>.uri` is the listener's
@@ -75,7 +76,8 @@ impl VerifyToken for NoVerifier {
 /// inside the frame of `frame` (`serve` gives the default; a test, a capturing error log). Its commits are
 /// refused (`crate::mounts::NoCommits`); `serve` builds it with `router_over` and the public listener's
 /// Iceberg state, so both listeners commit through the same managed folder. `authority` names the program whose
-/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may.
+/// certificate may act for a principal in [`ACCESS_CHECK`]; without one none may. `metrics` counts
+/// the sessions refused there.
 ///
 /// # Errors
 /// [`ServeError`] when the router cannot be built (a bug: the table and the root are fixed).
@@ -84,10 +86,11 @@ pub fn router(
     verifier: impl VerifyToken,
     frame: FrameConfig,
     authority: Option<Arc<InstallAuthority>>,
+    metrics: Arc<Metrics>,
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
-        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), authority, metrics),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -108,7 +111,12 @@ pub fn router_with_exchange(
 ) -> Result<Router, ServeError> {
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
-        SessionAccess::new(store.clone(), Arc::new(SystemClock), None),
+        SessionAccess::new(
+            store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::clone(&exchange.metrics),
+        ),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
@@ -131,13 +139,15 @@ pub(crate) fn router_over(
     let catalog =
         iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
     let mut entries = ingest_entries();
-    entries.push(&ACCESS_CHECK);
+    entries.extend([&ACCESS_CHECK, &RENEW_GRANT, &CLOSE_GRANT]);
     let table = RouteTable::new(entries).map_err(ServeError::Table)?;
     let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
         .deadline(ICEBERG_DEADLINE)
         .body_limit(ICEBERG_BODY_LIMIT);
     let router = ApiRouter::internal(table, Listener::ComputeInternal, auth)?
-        .mount(&ACCESS_CHECK, check_access)?;
+        .mount(&ACCESS_CHECK, check_access)?
+        .mount(&RENEW_GRANT, renew_grant)?
+        .mount(&CLOSE_GRANT, close_grant)?;
     let mut router = mount_ingest(router, ingest)?.protocol(protocol)?;
     if let Some(exchange) = exchange {
         router = router.protocol(statement_exchange::protocol(exchange))?;

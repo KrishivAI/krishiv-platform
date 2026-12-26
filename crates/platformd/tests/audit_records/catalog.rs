@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! The catalog's objects, the trash, a volume's files, the samples and the context items.
+//! The catalog's objects, the trash, a volume's files, the samples, the context items, the connections and
+//! the storage credentials with their external locations.
 
 use std::error::Error;
 
@@ -27,26 +28,35 @@ pub(crate) const AREA: Area = Area {
 fn each_operation_leaves_its_records() -> TestResult {
     leaves_its_records(&AREA, async |run| {
         context(run).await?;
-        objects(run).await
+        objects(run).await?;
+        connections(run).await?;
+        storage(run).await
     })
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 31] = [
+const OPERATIONS: [&str; 43] = [
     "abort_file_upload",
     "complete_file_upload",
     "create_branch",
     "create_catalog",
+    "create_connection",
     "create_context_item",
+    "create_external_location",
     "create_schema",
+    "create_storage_credential",
+    "delete_connection",
     "delete_context_item",
+    "delete_external_location",
     "delete_file",
+    "delete_storage_credential",
     "discard_branch",
     "drop_catalog",
     "drop_object",
     "drop_schema",
     "get_volume_credentials",
     "install_samples",
+    "load_table",
     "move_file",
     "mute_table_stats",
     "patch_catalog",
@@ -58,12 +68,17 @@ const OPERATIONS: [&str; 31] = [
     "read_file",
     "rename_object",
     "restore_file",
+    "set_table_maintenance",
+    "set_workspace_maintenance",
     "start_file_upload",
     "undrop_catalog",
     "undrop_object",
     "undrop_schema",
     "unmute_table_stats",
+    "update_connection",
     "update_context_item",
+    "update_external_location",
+    "update_storage_credential",
 ];
 
 /// No failing call here, and why.
@@ -74,10 +89,10 @@ const WITHOUT_FAILED: [&str; 1] = [
 ];
 
 /// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
-/// rename) and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
+/// rename), the maintenance settings and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
 /// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
 /// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
-const CATALOG: [&str; 12] = [
+const CATALOG: [&str; 14] = [
     "create_branch",
     "create_catalog",
     "create_schema",
@@ -89,16 +104,20 @@ const CATALOG: [&str; 12] = [
     "patch_catalog",
     "patch_schema",
     "rename_object",
+    "set_table_maintenance",
+    "set_workspace_maintenance",
     "unmute_table_stats",
 ];
 
-/// The operations on a volume's files, which have no call here: a folder install takes no upload, so there is no file
-/// to call them on, and gives no storage keys (`volume_files::keys` holds a key's records). The catalog crate's route tests hold the records of their allowed and failed calls.
-const FILES: [&str; 8] = [
+/// The operations on a volume's files and the load of one into a table, which have no call here: a folder install takes
+/// no upload, so there is no file to call them on, and gives no storage keys (`volume_files::keys` holds a key's
+/// records). The catalog crate's route and load tests hold the records of their allowed and failed calls.
+const FILES: [&str; 9] = [
     "abort_file_upload",
     "complete_file_upload",
     "delete_file",
     "get_volume_credentials",
+    "load_table",
     "move_file",
     "read_file",
     "restore_file",
@@ -173,6 +192,86 @@ async fn objects(run: &mut Run<'_>) -> TestResult {
         run.fails(operation, to(big)).await?;
     }
     run.made("purge_object", to(&lake.gone)).await?;
+    Ok(())
+}
+
+/// A connection, with a secret put in as the create would: the server here has no secrets store to make one.
+async fn connections(run: &mut Run<'_>) -> TestResult {
+    let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;
+    let mut rows = Rows {
+        tx: &mut tx,
+        w: run.w,
+    };
+    let vault = rows.catalog("vault").await?;
+    let keys = rows.schema(vault, "keys").await?;
+    sqlx::query(
+        "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                            owner_id, created_by) \
+                       VALUES ($1, $2, gen_random_uuid(), $3, 'secret', 'secret', 'pg', 'pg', $4, $4) RETURNING id) \
+         INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+         SELECT $1, $2, id, 'generic', 1, $4 FROM made",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(keys)
+    .bind(run.w.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let options = json!({"host": "db.example.com", "database": "shop", "user": "reader"});
+    let connection = json!({
+        "name": "shop", "kind": "postgres", "options": options, "secret_ref": "vault.keys.pg",
+    });
+    let made = run
+        .made("create_connection", with("", connection.clone()))
+        .await?;
+    let id = text(&made, "id")?;
+    run.fails("create_connection", with("", connection)).await?;
+    run.made("update_connection", with(&id, json!({"name": "till"})))
+        .await?;
+    run.fails("update_connection", stale(&id, json!({"name": "shop"})))
+        .await?;
+    run.fails("delete_connection", stale(&id, Value::Null))
+        .await?;
+    run.made("delete_connection", to(&id)).await?;
+    Ok(())
+}
+
+/// A storage credential and an external location on it. The credential's delete is last: a location keeps it.
+async fn storage(run: &mut Run<'_>) -> TestResult {
+    let credential = json!({
+        "name": "lake", "cloud": "aws", "identity": {"role_arn": "arn:aws:iam::123456789012:role/lake"},
+    });
+    let made = run
+        .made("create_storage_credential", with("", credential.clone()))
+        .await?;
+    let lake = text(&made, "id")?;
+    run.fails("create_storage_credential", with("", credential))
+        .await?;
+    let rename = json!({"name": "ocean"});
+    run.made("update_storage_credential", with(&lake, rename.clone()))
+        .await?;
+    run.fails("update_storage_credential", stale(&lake, rename))
+        .await?;
+    let location =
+        json!({"name": "landing", "url": "s3://acme-data/landing", "credential_id": lake});
+    let made = run
+        .made("create_external_location", with("", location.clone()))
+        .await?;
+    let id = text(&made, "id")?;
+    run.fails("create_external_location", with("", location))
+        .await?;
+    let rename = json!({"name": "arrivals"});
+    run.made("update_external_location", with(&id, rename.clone()))
+        .await?;
+    run.fails("update_external_location", stale(&id, rename))
+        .await?;
+    run.fails("delete_external_location", stale(&id, Value::Null))
+        .await?;
+    run.made("delete_external_location", to(&id)).await?;
+    run.fails("delete_storage_credential", stale(&lake, Value::Null))
+        .await?;
+    run.made("delete_storage_credential", to(&lake)).await?;
     Ok(())
 }
 

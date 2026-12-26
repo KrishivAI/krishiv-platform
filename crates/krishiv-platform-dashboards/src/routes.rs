@@ -39,7 +39,7 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, request_schema, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::statement_start::StatementStarts;
 use krishiv_platform_api::{
@@ -60,7 +60,7 @@ use uuid::Uuid;
 
 use crate::api::{
     ObjectAuthor, ObjectDiff, ObjectExport, ObjectPrivilege, ObjectSummary, ObjectVersion,
-    RestoreVersion, request,
+    RestoreVersion,
 };
 use crate::diff::diff;
 use crate::document::Dashboard;
@@ -286,7 +286,7 @@ macro_rules! resource {
             .doc(Doc {
                 operation_id: concat!("create_", $word),
                 summary: concat!("Creates a ", $label, " and its version 1. A name in use is `409`."),
-                request: Some(request::<$create>),
+                request: Some(request_schema::<$create>),
                 answers: &[Answer::json(201, concat!("The ", $label, "."), schema::<$object>)],
             });
 
@@ -344,7 +344,7 @@ macro_rules! resource {
                           version when the same person made that one and it was first written less than a minute \
                           ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a \
                           project declares is `409`.",
-                request: Some(request::<$update>),
+                request: Some(request_schema::<$update>),
                 answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
             });
 
@@ -428,7 +428,7 @@ macro_rules! resource {
                 operation_id: concat!("restore_", $word),
                 summary: "Saves a kept version's document as the current one. It always adds a version, so every kept \
                           version stays. `If-Match` takes the `version` (stale: `412`).",
-                request: Some(request::<RestoreVersion>),
+                request: Some(request_schema::<RestoreVersion>),
                 answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
             });
 
@@ -555,7 +555,11 @@ struct DiffQuery {
 }
 
 pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
@@ -653,7 +657,7 @@ pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// A JSON object body as `T` (serde reads a struct from an array by position too, so that is refused first).

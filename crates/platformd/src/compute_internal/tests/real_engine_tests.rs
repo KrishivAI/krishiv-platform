@@ -68,6 +68,7 @@ use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
 mod job_loops;
+mod load_route;
 mod loads;
 mod task_sessions;
 mod writes;
@@ -286,7 +287,11 @@ async fn start(
 ) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let now = SystemTime::now();
-    let server = authority.issue_member_server(MEMBER, now)?;
+    let server = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings: trust,
@@ -315,6 +320,14 @@ async fn start(
         .args(["--host", "127.0.0.1"])
         .args(["--port", &admin.port().to_string()])
         .args(["--connect-port", &connect.port().to_string()]);
+    // The event file, at the place under its folder that a local member has.
+    let events = dir.join("events");
+    std::fs::create_dir_all(&events)?;
+    let events = events.join("ev");
+    command.args([
+        "--conf",
+        &format!("krishiv.events.file.path={}", events.display()),
+    ]);
     let tls = [
         (
             "krishiv.server.tls.certFile".to_owned(),
@@ -504,7 +517,7 @@ impl Lab {
         // The managed folder, the samples installed into it as asha, and the listener over the same state.
         let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
         root.prepare()?;
-        let commits = ManagedCommits::new(&root);
+        let commits = ManagedCommits::in_folder(&root)?;
         let writes = Arc::new(commits.writes());
         let knobs = writes::Knobs::default();
         let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
@@ -533,7 +546,12 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
-        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
+        let access = SessionAccess::new(
+            db.store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::default(),
+        );
         let ingest = IngestService::new(db.store.clone(), Arc::default());
         let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
@@ -541,6 +559,7 @@ impl Lab {
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let mut folder = root
             .folder()
+            .ok_or("a folder root")?
             .join("o")
             .join(org.to_string())
             .join("w")
@@ -556,7 +575,16 @@ impl Lab {
             auth: CatalogAuth::MemberToken,
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
-        let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
+        // The compute's name in the engine's events, which records ingest compares. A backend sets it as
+        // `<workspace id>/<compute id>`; ingest also takes the bare compute id, which the harness gives.
+        let mut tx = db.store.workspace(org, ws).await?;
+        let compute: Uuid = sqlx::query_scalar("SELECT id FROM computes")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        let mut settings = made.settings.clone();
+        settings.push(("krishiv.compute.id".to_owned(), compute.to_string()));
+        let server = start(&authority, &engine_dir, settings, &token).await?;
         Ok(Self {
             org,
             ws,

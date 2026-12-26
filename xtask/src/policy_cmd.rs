@@ -266,7 +266,7 @@ pub(crate) fn deny_ignores(root: &Path) -> Outcome {
 }
 
 /// `security-review --paths FILE --changed FILE --head SHA --evidence FILE`: a PR that changes a path of the paths
-/// file needs a trusted comment or review that passes a Fable diff review of `--head` (CONTRIBUTING.md).
+/// file needs a trusted comment or review that passes a Fable or Opus diff review of `--head` (CONTRIBUTING.md).
 pub(crate) fn security_review(args: &[String]) -> Outcome {
     use crate::security_review as sr;
     let patterns = sr::parse_patterns(&read(flag(args, "--paths")?)?).map_err(|e| vec![e])?;
@@ -284,8 +284,11 @@ pub(crate) fn security_review(args: &[String]) -> Outcome {
     let records = sr::parse_records(&read(flag(args, "--evidence")?)?).map_err(|e| vec![e])?;
     if let Some(r) = sr::approval(&records, head) {
         println!(
-            "security-review: ok, Fable diff review of {head} posted by {} ({}, {})",
-            r.user, r.permission, r.at
+            "security-review: ok, diff review of {head} posted by {} ({}, {}; {})",
+            r.user,
+            r.permission,
+            r.at,
+            sr::reviewer_line(r.body.as_deref().unwrap_or_default()).unwrap_or_default()
         );
         return Ok(());
     }
@@ -303,11 +306,12 @@ pub(crate) fn security_review(args: &[String]) -> Outcome {
         }
     }
     Err(vec![format!(
-        "{} security-sensitive path(s) changed and the newest Fable record of {head} on the PR is not a pass (or there \
-         is none): a comment or review by someone with write permission with the line `{}` and the line `Diff review \
-         passed at <full 40-character head sha>` (CONTRIBUTING.md \"Security-sensitive paths\"), then rerun the \
-         failed jobs; a pass of an earlier commit counts only when the head is clean merges of the base away from it",
+        "{} security-sensitive path(s) changed and the newest review record of {head} on the PR is not a pass (or \
+         there is none): a comment or review by someone with write permission with the line `{}` and the line \
+         `Diff review passed at <full 40-character head sha>` (CONTRIBUTING.md \"Security-sensitive \
+         paths\"), then rerun the failed jobs; a pass of an earlier commit counts only when the head is clean \
+         merges of the base away from it",
         hits.len(),
-        sr::REVIEWER_LINE
+        sr::REVIEWER_LINES.join("` or `")
     )])
 }

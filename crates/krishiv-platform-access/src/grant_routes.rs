@@ -639,6 +639,7 @@ impl GrantRoutes {
         let written = write::grant_write(
             tx,
             &GrantWrite {
+                org: call.caller.org_id,
                 workspace: call.workspace,
                 kind: call.kind,
                 object_id: &call.object.node.id,
@@ -806,7 +807,11 @@ pub(crate) fn hidden(kind: Kind, wire_id: &str) -> ApiError {
 }
 
 fn unkeyed(cause: &'static str) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// A grant change its caller may make.
@@ -931,13 +936,25 @@ pub(crate) async fn grantee_in(tx: &mut TenantTx, id: &str, field: &str) -> Resu
 
 /// Whether an object of `kind` takes a grant of `verb` *(mine)*: the verbs that flow to it ([`Kind::takes`],
 /// access model section 4a, and `MANAGE`), `RUN CODE` on the workspace only, `CREATE` on the containers (workspace,
-/// catalog, schema), and `READ` on a tag, which reads what carries the tag and nothing of the tag itself.
+/// catalog, schema) and `CREATE <foreign catalog>` on a connection, and `READ` where it reads other objects and nothing
+/// of the object itself: on a tag, what carries it; on a catalog or a schema, all that lies in it, now and later. Not
+/// on the workspace, where a role says that.
 #[must_use]
 pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     match verb {
         Verb::RunCode => matches!(kind, Kind::Workspace),
-        Verb::Create(_) => matches!(kind, Kind::Workspace | Kind::Catalog | Kind::Schema),
-        Verb::Read => matches!(kind, Kind::Tag) || kind.takes(verb),
+        Verb::Create(created) => {
+            matches!(
+                kind,
+                Kind::Workspace | Kind::Catalog | Kind::Schema | Kind::StorageCredential
+            ) || matches!((kind, created), (Kind::Connection, Kind::ForeignCatalog))
+        }
+        Verb::Read => {
+            matches!(
+                kind,
+                Kind::Tag | Kind::Catalog | Kind::ForeignCatalog | Kind::Schema
+            ) || kind.takes(verb)
+        }
         _ => kind.takes(verb),
     }
 }
@@ -968,8 +985,12 @@ pub const fn created_in(created: Kind, kind: Kind) -> bool {
         | Kind::Project
         | Kind::Branch
         | Kind::Tag => matches!(kind, Kind::Workspace),
-        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
-        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
+        // A foreign catalog is registered on the connection it reads.
+        Kind::ForeignCatalog => matches!(kind, Kind::Connection),
+        // A location is made with a right on the credential that reaches it.
+        Kind::ExternalLocation => matches!(kind, Kind::StorageCredential),
+        // A workspace is in nothing.
+        Kind::Workspace => false,
     }
 }
 
@@ -1071,9 +1092,12 @@ pub async fn principal_party(
 }
 
 pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caller
-        .map(|Extension(c)| c)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caller.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 /// Mounts [`grants::GRANTS`], [`grants::GRANT_ADD`] and [`grants::GRANT_REMOVE`] on `router`, answered from
@@ -1124,4 +1148,30 @@ where
                     .map_err(HttpError)
             },
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_types::log::Cause;
+
+    #[test]
+    fn a_call_without_a_caller_is_told_to_sign_in() {
+        let refused = signed_in(None).err().map(|HttpError(e)| e);
+        assert_eq!(
+            refused.as_ref().map(|e| (e.code(), e.message())),
+            Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
+    }
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = unkeyed("no key");
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(error.cause().map(Cause::as_str), Some("no key"));
+    }
 }

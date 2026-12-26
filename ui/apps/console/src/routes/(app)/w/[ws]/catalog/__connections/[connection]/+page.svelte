@@ -7,15 +7,20 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import ConnectionCheck from "#lib/catalog/ConnectionCheck.svelte";
   import { connectionQuery, connectionSessionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+
+  const check = () => import("#lib/catalog/ConnectionCheck.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -61,29 +66,35 @@
     <ErrorState read error={connection.error} onRetry={() => connection.refetch()} />
   {:else}
     {@const o = connection.data.options}
-    <div class="k-page-head">
-      <div>
-        <h1>{connection.data.name}</h1>
-        <p class="sub">
-          {o.user
-            ? m.connectionMeta({ user: o.user, host: o.host, database: o.database })
-            : m.connectionMetaNoUser({ host: o.host, database: o.database })}
-        </p>
-      </div>
-      {#if FOREIGN_CATALOGS_SERVED}
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
-        <a class="k-btn" href={registerHref}>{m.connectionRegister()}</a>
-      {/if}
-    </div>
+    {#snippet kind()}<span class="k-badge">{m.connectPick()}</span>{/snippet}
+    {#snippet register()}
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
+      <a class="k-btn k-btn--primary" href={registerHref}>{m.connectionRegister()}</a>
+    {/snippet}
+    <PageHead
+      title={connection.data.name}
+      back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.title() }}
+      badge={kind}
+      actions={FOREIGN_CATALOGS_SERVED ? register : undefined}
+    />
+    <Facts
+      items={[
+        { label: m.fieldHost(), value: o.host },
+        ...(o.port == null ? [] : [{ label: m.fieldPort(), value: String(o.port) }]),
+        { label: m.fieldDatabase(), value: o.database },
+        ...(o.user ? [{ label: m.fieldUser(), value: o.user }] : []),
+        ...(connection.data.secret_ref ? [{ label: m.connectionSecret(), value: connection.data.secret_ref }] : []),
+        { label: c.factCreated(), value: when.format(Date.parse(connection.data.created_at)) },
+      ]}
+    />
     <div class="stack">
-      {#if CONNECTION_TEST_SERVED}{#key id}<ConnectionCheck {ws} {id} />{/key}{/if}
+      {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>
+            {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} />{/snippet}
+          </Lazy>{/key}{/if}
       {#if limits.length > 0}
         <section>
           <h2>{m.limits()}</h2>
-          <dl class="c-limits">
-            {#each limits as l (l.label)}<dt>{l.label}</dt>
-              <dd>{l.value}</dd>{/each}
-          </dl>
+          <Facts items={limits} />
         </section>
       {/if}
       {#if CONNECTION_SESSIONS_SERVED}
@@ -98,9 +109,13 @@
           {:else if held.length === 0 && !sessions.hasNextPage}
             <p class="muted">{m.sessionsNone()}</p>
           {:else}
-            <table class="k-grid k-grid--cards" aria-label={m.sessions()}>
+            <table class="k-grid k-grid--rows" aria-label={m.sessions()}>
               <thead>
-                <tr><th>{m.sessionsCompute()}</th><th>{m.sessionsCount()}</th><th>{m.sessionsSince()}</th></tr>
+                <tr>
+                  <th scope="col">{m.sessionsCompute()}</th>
+                  <th scope="col">{m.sessionsCount()}</th>
+                  <th scope="col">{m.sessionsSince()}</th>
+                </tr>
               </thead>
               <tbody>
                 {#each held as s, i (i)}
@@ -119,16 +134,3 @@
     </div>
   {/if}
 </div>
-
-<style>
-  .c-limits {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: var(--space-2) var(--space-4);
-    margin: 0;
-  }
-  .c-limits dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-</style>

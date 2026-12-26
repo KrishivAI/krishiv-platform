@@ -153,6 +153,7 @@ fn arb_subject() -> impl Strategy<Value = Subject> {
                 teams,
                 org_admin,
                 member,
+                own_member: member,
                 agent: kind == 0,
                 person: kind == 1,
             }
@@ -189,7 +190,9 @@ fn visible(read: &Read, parent: &[Node], child: &Node) -> bool {
 fn reads(filter: &Children, child: &Node) -> bool {
     match filter {
         Children::All => true,
-        Children::Only { ids, owner } => ids.contains(&child.id) || child.owner == Some(*owner),
+        Children::Only { ids, owner } => {
+            ids.contains(&child.id) || (owner.is_some() && child.owner == *owner)
+        }
         Children::None => false,
     }
 }
@@ -244,6 +247,7 @@ fn member(roles: Vec<(Role, Uuid)>) -> Subject {
         teams: vec![T1],
         org_admin: false,
         member: true,
+        own_member: true,
         roles,
         agent: false,
         person: true,
@@ -282,14 +286,27 @@ fn a_flowing_right_reads_every_child_and_a_row_on_a_child_reads_that_one() {
         ]),
         Children::Only {
             ids: vec!["t1".to_owned(), "t2".to_owned()],
-            owner: P,
+            owner: Some(P),
         }
     );
     assert_eq!(
         with(&[]),
         Children::Only {
             ids: Vec::new(),
-            owner: P,
+            owner: Some(P),
+        }
+    );
+    // An agent sees nothing for owning it, so what it owns is not read.
+    let agent = Subject {
+        agent: true,
+        person: false,
+        ..member(Vec::new())
+    };
+    assert_eq!(
+        read(agent, true, use_above.to_vec()).children(WORKSPACE, &schema(), Kind::Table),
+        Children::Only {
+            ids: Vec::new(),
+            owner: None,
         }
     );
     // `READ` on the schema flows to every table.

@@ -17,16 +17,19 @@ ext-suite = []
 
 [dependencies]
 axum = { workspace = true }
+base64 = { workspace = true }
 bytes = { workspace = true }
+getrandom = { workspace = true }
 http = { workspace = true }
 http-body = { workspace = true }
 http-body-util = { workspace = true }
-hyper = { workspace = true, features = ["client", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
+hyper = { workspace = true, features = ["client", "http1", "server"] }
+hyper-util = { workspace = true, features = ["service", "tokio"] }
 jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-backup = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
 krishiv-platform-collector = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
@@ -41,36 +44,52 @@ krishiv-platform-jobs = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
+krishiv-platform-pipelines = { workspace = true }
 krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-sandbox-docker = { workspace = true }
+krishiv-platform-sandbox-local = { workspace = true }
+krishiv-platform-sandboxes = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 rustix = { workspace = true }
 rustls = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tower = { workspace = true, features = ["util"] }
+tokio = { workspace = true, features = [
+  "io-util",
+  "macros",
+  "net",
+  "process",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+] }
 toml = { workspace = true }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+tower = { workspace = true, features = ["util"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 aws-lc-rs = { workspace = true }
+zeroize = { workspace = true }
 axum = { workspace = true }
-base64 = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
-rustls = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "test-util"] }

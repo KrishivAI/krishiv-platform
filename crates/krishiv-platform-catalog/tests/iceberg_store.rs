@@ -17,6 +17,7 @@ use krishiv_platform_catalog::iceberg::gate::Children;
 use krishiv_platform_catalog::iceberg::store::{
     self, CatalogRow, LIST_ROUND, LIST_ROUNDS, SchemaRow, TableRow, WorkspaceLookup, Writer,
 };
+use krishiv_platform_catalog::iceberg::views::store as views;
 use krishiv_platform_catalog::trash::BoxFuture;
 use krishiv_platform_catalog::{Level, PurgeHook, Trash};
 use krishiv_platform_store::StoreError;
@@ -499,7 +500,7 @@ async fn a_list_reads_in_bounded_rounds() -> TestResult {
     assert!(page.items.is_empty() && page.truncated, "the case at hand");
     let reads = Children::Only {
         ids: vec![last, Uuid::new_v4()],
-        owner: me,
+        owner: Some(me),
     };
     let page = store::list_schemas(&mut tx, w.catalog, None, 10, &reads, &mine).await?;
     let names: Vec<_> = page.items.iter().map(|s| s.name.as_str()).collect();
@@ -533,6 +534,64 @@ async fn a_list_reads_in_bounded_rounds() -> TestResult {
     Ok(())
 }
 
+/// A live view, as the catalog's own `CREATE VIEW` leaves it.
+async fn view(w: &Ws, schema: Uuid, name: &str, owner: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+         created_by) VALUES ($1, $2, gen_random_uuid(), $3, 'view', 'relation', $4, lower($4), $5, $5) RETURNING id",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(name)
+    .bind(owner)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
+         VALUES ($1, $2, $3, '{\"spark\": \"SELECT 1\"}', $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(id)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn views_are_listed_by_what_the_caller_reads_and_owns() -> TestResult {
+    let w = workspace().await?;
+    let sales = namespace(&w, "sales").await?;
+    let shared = view(&w, sales.id, "Shared", w.owner).await?;
+    view(&w, sales.id, "daily", w.owner).await?;
+    // Neither a table nor a name of the platform's own is a view to list.
+    table(&w, sales.id, "orders", "iceberg", true, "live").await?;
+    view(&w, sales.id, "__own", w.owner).await?;
+
+    let stranger = Uuid::new_v4();
+    let only = |ids, owner| Children::Only { ids, owner };
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    for (reads, listed) in [
+        (Children::All, vec!["daily", "Shared"]),
+        (Children::None, vec![]),
+        (only(vec![shared], Some(stranger)), vec!["Shared"]),
+        (only(vec![], Some(stranger)), vec![]),
+        (only(vec![], Some(w.owner)), vec!["daily", "Shared"]),
+        // An agent: no owner is named, and that matches no row.
+        (only(vec![shared], None), vec!["Shared"]),
+        (only(vec![], None), vec![]),
+    ] {
+        let page = views::list_views(&mut tx, sales.id, None, 10, &reads, &|_| true).await?;
+        let names: Vec<_> = page.items.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, listed, "{reads:?}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn tables_list_find_rename_and_drop() -> TestResult {
     let w = workspace().await?;
@@ -560,9 +619,12 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
 
     let stranger = Uuid::new_v4();
     for (ids, owner, listed) in [
-        (vec![external], stranger, vec!["ext"]),
-        (Vec::new(), stranger, Vec::new()),
-        (Vec::new(), w.owner, vec!["ext", "orders"]),
+        (vec![external], Some(stranger), vec!["ext"]),
+        (Vec::new(), Some(stranger), Vec::new()),
+        (Vec::new(), Some(w.owner), vec!["ext", "orders"]),
+        // An agent: no owner is named, and that matches no row.
+        (vec![external], None, vec!["ext"]),
+        (Vec::new(), None, Vec::new()),
     ] {
         let reads = Children::Only { ids, owner };
         let page = store::list_tables(&mut tx, sales.id, None, None, 10, &reads, &all).await?;
@@ -934,7 +996,26 @@ async fn a_filtered_list_reads_by_id_and_by_owner() -> TestResult {
     .bind(Uuid::new_v4())
     .fetch_all(&mut *tx)
     .await?;
-    for (index, plan) in [("schemas_owner", schemas), ("objects_owner", tables)] {
+    let mut plans = vec![("schemas_owner", schemas), ("objects_owner", tables)];
+    // The lists of the browse API.
+    for (index, sql, parent) in [
+        ("schemas_owner", browse::LIST_ONLY_SCHEMAS, w.catalog),
+        ("objects_owner", browse::LIST_ONLY_OBJECTS, schema),
+    ] {
+        let plan = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("EXPLAIN {sql}")))
+            .bind(parent)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(None::<Uuid>)
+            .bind(1_001_i64)
+            .bind(&ids)
+            .bind(Uuid::new_v4())
+            .bind(Vec::<String>::new())
+            .fetch_all(&mut *tx)
+            .await?;
+        plans.push((index, plan));
+    }
+    for (index, plan) in plans {
         let plan = plan.join("\n");
         assert!(plan.contains(index), "{index} is not used:\n{plan}");
     }

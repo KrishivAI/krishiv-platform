@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   attemptStateView,
   firstFailure,
-  orderedAttempts,
   waitReasonText,
   type Attempt,
   definitionText,
@@ -166,15 +165,6 @@ describe("a run's attempts", () => {
   it("says why a run waits, and shows a newer reason as sent", () => {
     expect(waitReasonText("overlap")).toBe("the previous run");
     expect(waitReasonText("new_reason")).toBe("new_reason");
-  });
-  it("lists the newest repair pass first, then by task and attempt", () => {
-    const list = orderedAttempts([
-      attempt("b", 1, "failed"),
-      attempt("a", 2, "succeeded", { repair_pass: 1 }),
-      attempt("a", 1, "failed"),
-      attempt("a", 1, "succeeded", { repair_pass: 1 }),
-    ]);
-    expect(list.map((a) => `${a.repair_pass}${a.task_key}${a.attempt}`)).toEqual(["1a1", "1a2", "0a1", "0b1"]);
   });
   it("shows first the earliest task whose last attempt failed, never an upstream-failed one", () => {
     const a = [

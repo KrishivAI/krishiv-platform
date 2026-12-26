@@ -12,8 +12,8 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
 [platform MCP](connect-an-agent.md). Krishiv treats it as a principal of its own, with kind `agent`, next to
 people, teams and service principals ([Signing in and principals](../reference/identity/index.md)). What it
-can do comes from its own grants. *(design)* Every call it makes will be recorded in
-[`system.ai.agent_activity`](../reference/system/agent-activity.md).
+can do comes from its own grants. Its tool calls are recorded, where the install records them, for
+[`system.ai.agent_activity`](../reference/system/agent-activity.md), which cannot be queried yet.
 
 A person who connects an assistant such as Claude Code to the platform MCP signs in as themselves; that
 assistant is not an agent principal and runs with the person's rights. An agent principal is for a program that
@@ -81,8 +81,8 @@ suspend it, with a reason if they like. The platform ends its tokens at once, an
 credentials, its grants and its workspaces. Resuming it gives it back what it had, except the tokens: it signs in
 again. Until an old token would have expired, at most 15 minutes after it was issued, a compute accepts it again once
 the agent is resumed. So if its credentials or tokens may have been stolen, do not resume it: delete it, or
-transfer it, which revokes its credentials. A call a suspended agent makes is refused with `KRISHIV_AGENT_SUSPENDED`, and its open sessions end within 30
-seconds, with the statements they run.
+transfer it, which revokes its credentials. A call a suspended agent makes is refused with `401`, and its open
+sessions end within 30 seconds, with the statements they run.
 
 What an organization admin suspended, only an organization admin resumes. An admin can take over an owner's suspension
 by suspending the agent again.

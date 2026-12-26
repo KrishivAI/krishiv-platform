@@ -58,7 +58,7 @@ async fn content_columns(
     let cols = sqlx::query_scalar(
         "SELECT attname::text FROM pg_attribute \
          WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attname <> ALL($2) \
-         ORDER BY attnum",
+           AND attgenerated = '' ORDER BY attnum",
     )
     .bind(table)
     .bind(RELAY_COLUMNS.to_vec())
@@ -67,9 +67,9 @@ async fn content_columns(
     Ok(cols)
 }
 
-/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id` and `event_key`
-/// (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to `$3` when it
-/// is not null (test text, not input).
+/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id`, `query_id`, `call_id` and
+/// `event_key` (`$2`, so no key refuses it; a key the table lacks is ignored) and the tenancy column `org_col` set to
+/// `$3` when it is not null (test text, not input).
 fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<String> {
     let list = cols
         .iter()
@@ -78,7 +78,7 @@ fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<
         .join(", ");
     AssertSqlSafe(format!(
         "INSERT INTO \"{table}\" ({list}) SELECT {list} FROM json_populate_record(NULL::\"{table}\", \
-         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, \
+         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, 'call_id', $2::text, \
          'event_key', $2::text, '{org_col}', coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
     ))
 }
@@ -244,6 +244,10 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              WHERE org_id = $1 AND workspace_id = $2",
             "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) \
              VALUES ($1, $2, now(), gen_random_uuid(), 'platform', 'job.create', 'allowed')",
+            "INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, \
+             surface, tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id) \
+             VALUES ($1, $2, now(), 'c-1', 'p-1', 'agent', 'platform_mcp', 'server_status', 'read', 'v1', '{}', \
+             'ok', 1, 's-1')",
             "INSERT INTO audit_denial_counts (org_id, workspace_id, key_hash, minute, key_level, name) \
              VALUES ($1, $2, sha256('n'::bytea), date_trunc('minute', now()), 'workspace_name', 'ws')",
             "INSERT INTO retention_settings (org_id, workspace_id, class, days, set_by) \
@@ -307,6 +311,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(PIPELINES_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
@@ -372,6 +377,8 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, {p}, 'onboarding.dismissed', 'true'); \
     INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) \
     VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'person'); \
+    INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 30); \
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute', {p}, {p}); \
     INSERT INTO grant_versions (org_id, workspace_id, object_type, object_id) VALUES ({org}, {ws}, 'workspace', 'x'); \
@@ -469,6 +476,13 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
            '{}', gen_random_uuid(), {p} FROM objects WHERE kind = 'metric_view'; \
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
+    INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
+    WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                                created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
+    INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, created_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), 'landing', 'landing', 's3://x/landing', id, {p}, {p} FROM c; \
     INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
     SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
@@ -484,8 +498,14 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
+    INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'expiry', now() FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+    SELECT org_id, workspace_id, id, current_date, 1 FROM objects WHERE kind = 'table'; \
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits) \
+    SELECT org_id, workspace_id, id, now(), now(), 1 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
@@ -529,7 +549,10 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, gen_random_uuid(), id, now(), 'idle_timeout', 600, 450, 'idle_unused' FROM computes \
     WHERE org_id = {org} AND workspace_id = {ws}; \
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
-    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
+    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1; \
+    INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
+    SELECT {org}, {ws}, id, repeat('s', 22), decode(repeat('00', 32), 'hex'), {p} FROM compute_members \
+    WHERE org_id = {org} AND workspace_id = {ws}";
 
 /// One row of every workspace table of the jobs module: a job with a version and a trigger, and
 /// a run with an attempt, a task value and an event, owned by `{p}`.
@@ -551,9 +574,32 @@ const JOBS_WORKSPACE_ROWS: &str = "\
                                           task_kind, job_version_id) \
                SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
          tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
-                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r) \
+                SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r), \
+         bf AS (INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal, \
+                                       run_as_principal, operation_id, state, start_at, end_at, step, time_zone, \
+                                       max_concurrency, skip_succeeded, succeeded_steps, parameters) \
+                SELECT {org}, {ws}, gen_random_uuid(), job_id, 'nightly', id, {p}, {p}, gen_random_uuid(), 'running', \
+                       now(), now() + interval '1 day', '1d', 'UTC', 1, false, 0, '{}' FROM v) \
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
+
+/// One row of every table of the pipelines module: a pipeline with its version, a file, its folder and a
+/// dataset's source, owned by `{p}`.
+const PIPELINES_WORKSPACE_ROWS: &str = "\
+    WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
+         p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                      current_version_id, created_by) \
+               SELECT {org}, {ws}, pipeline, 'daily', 'daily', {p}, 's3://b/' || pipeline, version, {p} FROM n), \
+         v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
+                                              created_by) \
+               SELECT {org}, {ws}, version, pipeline, 1, '[]', 'api', {p} FROM n), \
+         f AS (INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
+               VALUES ({org}, {ws}, sha256('x'), 'x', 1)), \
+         s AS (INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
+                                            source_name, version) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, gen_random_uuid(), 'd', 's', 1 FROM n) \
+    INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
+    SELECT {org}, 's3://b/' || pipeline, {ws}, pipeline FROM n";
 
 /// One row of every organization table of the agents module: an agent owned by `{p}`.
 const AGENT_ORG_ROWS: &str = "\
@@ -656,13 +702,17 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
+    ("table_scan_stats", "org_id", "scans = 2"),
     ("table_quality_state", "org_id", "muted_at = now()"),
+    ("table_loads", "org_id", "commits = 2"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
+    ("maintenance_runs", "org_id", "error_class = 'renamed'"),
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
+    ("session_grants", "org_id", "acting_app = 'x'"),
     ("compute_intervals", "org_id", "billable = false"),
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
@@ -677,6 +727,12 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("pipelines", "org_id", "version = 2"),
+    ("pipeline_versions", "org_id", "source = 'renamed'"),
+    ("pipeline_files", "org_id", "stored_at = now()"),
+    ("dataset_sources", "org_id", "source_name = 'renamed'"),
+    ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
+    ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
     ("idempotency_keys", "org_id", "lease_until = now()"),
@@ -694,10 +750,16 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ),
     ("proposals", "org_id", "error_class = 'renamed'"),
     ("context_items", "org_id", "state = 'published'"),
+    // After `principals`: its owner is one.
+    ("connections", "org_id", "read_default = true"),
+    ("storage_credentials", "org_id", "cloud = 'other'"),
+    // After `storage_credentials`: it names one.
+    ("external_locations", "org_id", "read_only = true"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
     ("compute_policies", "org_id", "never_allowed = true"),
+    ("maintenance_policies", "org_id", "expiry_enabled = false"),
     ("credentials", "org_id", "name = 'renamed'"),
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
@@ -775,6 +837,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),
+    ("agent_activity", "org_id", "tool = 'renamed'"),
     ("audit_records", "org_id", "object_name = 'renamed'"),
     ("org_audit_records", "org_id", "object_name = 'renamed'"),
     ("audit_denial_counts", "org_id", "name = 'renamed'"),

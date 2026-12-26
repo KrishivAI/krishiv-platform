@@ -73,11 +73,15 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: None,
+        sandboxes: None,
         authority_dir: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),
@@ -839,8 +843,8 @@ async fn request_limits_hold_through_serve() -> TestResult {
     running.stop().await
 }
 
-/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
-/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+/// Over serve, the capabilities report says who may create dashboards, alerts and budgets: the workspace's admin may,
+/// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
 #[tokio::test]
 async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
     let db = TestDb::new().await?;
@@ -867,7 +871,7 @@ async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() ->
         let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
         assert_eq!(status, 200, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body)?;
-        for kind in ["dashboard", "alert"] {
+        for kind in ["dashboard", "alert", "budget"] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
     }
@@ -968,12 +972,17 @@ async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
 }
 
 /// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
-/// bound to the caller itself, the routes write and explain by the full decision. So a role bound to a team, and
-/// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still
-/// gets `404` on the workspace; `MANAGE` on the workspace given by a grant is refused `403` the same way. When serve
-/// decides with the full decision, these refusals become `200` and `204`.
+/// bound to the caller or its teams, the routes write and explain by the full decision. So `USE` granted to a person
+/// who is no member is stored and `access:explain` says it holds, and the person still gets `404` on the workspace,
+/// while a role bound to a team opens it for the team's members; `MANAGE` on the workspace given
+/// by a grant is refused `403` the same way. When serve decides with the full decision, these refusals become
+/// `200` and `204`.
+///
+/// The grants of a named object are past that gap: serve asks the full decision for `USE` on the workspace there and
+/// the route decides `MANAGE` on the object itself, so who holds `MANAGE` by a grant shares, and who does not is
+/// refused by the route.
 #[tokio::test]
-async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet() -> TestResult {
+async fn a_teams_role_opens_serves_gate_and_a_grant_on_the_workspace_does_not_yet() -> TestResult {
     let db = TestDb::new().await?;
     let acme = acme(&db).await?;
     let admin = bearer(&db, acme.org, acme.admin).await?;
@@ -992,7 +1001,10 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
     let (status, _, body) = call(public, "POST", &grants, &admin, &grant).await?;
     assert_eq!(status, 200, "{body}");
 
-    for (who, person) in [("by the team", acme.meera), ("by the grant", acme.ravi)] {
+    for (who, person, gate) in [
+        ("by the team", acme.meera, 200),
+        ("by the grant", acme.ravi, 404),
+    ] {
         let id = PersonId::from_uuid(person);
         let ask = format!(r#"{{"principal":"{id}","verb":"USE","object":"workspace/{ws}"}}"#);
         let explain = format!("/api/v1/w/{ws}/access:explain");
@@ -1004,7 +1016,10 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
         let own = bearer(&db, acme.org, person).await?;
         let shared = format!("/api/v1/w/{ws}/shared?direction=with_me");
         let (status, _, body) = call(public, "GET", &shared, &own, "").await?;
-        assert_eq!(status, 404, "{who}: {body}");
+        assert_eq!(status, gate, "{who}: {body}");
+        let one = format!("/api/v1/org/workspaces/{ws}");
+        let (status, _, body) = call(public, "GET", &one, &own, "").await?;
+        assert_eq!(status, gate, "{who}: {body}");
     }
 
     // `MANAGE` on the workspace given by a grant: its holder, a member without a role, may not use it here.
@@ -1030,13 +1045,18 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
     assert_eq!(answer["allowed"], true, "{body}");
     let own = bearer(&db, acme.org, acme.ravi).await?;
     let bindings = format!("/api/v1/w/{ws}/role-bindings");
-    for (method, path, body) in [
-        ("POST", &grants, grant.as_str()),
-        ("DELETE", &grants, grant.as_str()),
-        ("GET", &bindings, ""),
+    let (status, _, body) = call(public, "GET", &bindings, &own, "").await?;
+    assert_eq!(status, 403, "{body}");
+    // By the team's role she uses the workspace and does not manage it: the route refuses her.
+    let meera = bearer(&db, acme.org, acme.meera).await?;
+    for (method, who, expected) in [
+        ("POST", &meera, 403),
+        ("DELETE", &meera, 403),
+        ("POST", &own, 200),
+        ("DELETE", &own, 204),
     ] {
-        let (status, _, body) = call(public, method, path, &own, body).await?;
-        assert_eq!(status, 403, "{method} {path}: {body}");
+        let (status, _, body) = call(public, method, &grants, who, &grant).await?;
+        assert_eq!(status, expected, "{method}: {body}");
     }
     running.stop().await
 }
@@ -2608,6 +2628,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {
@@ -2688,10 +2709,36 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
 /// A member row as the real-engine test reads it: id, state, address, the compute's owner, state reason.
 type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 
+/// The members under a local compute root, which outlive `platformd` (the local backend's rule): ended here, and the
+/// folder removed, also when the test fails.
+struct LocalMembers(std::path::PathBuf);
+
+impl Drop for LocalMembers {
+    fn drop(&mut self) {
+        for entry in std::fs::read_dir(self.0.join("computes"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let pid = std::fs::read(entry.path().join("state.json"))
+                .ok()
+                .and_then(|state| serde_json::from_slice::<serde_json::Value>(&state).ok())
+                .and_then(|state| state.get("pid")?.as_i64());
+            if let Some(pid) = pid.filter(|pid| *pid > 1) {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .status();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The whole J6-A2 path against a real `krishiv server`: `serve` with the `local` compute loop, setup makes
 /// `default`, the loop starts its member with the install authority's trust, the probe sees it ready (below the
 /// floor: the engine has no CM-E1 yet, so its verified name is its identity), and `platformd`'s program certificate
-/// runs `SELECT 1` on it as the owner. Ignored by default (CI has no engine binary; build it with
+/// runs a statement on it as the owner; the engine's events then bring the statement's text, its literals masked,
+/// into the query history, under the statement's session and owner. Ignored by default (CI has no engine binary; build it with
 /// `cargo build --release -p krishiv-cli --features server` in krishiv-engine); run it with
 /// `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E
 /// 'test(a_setup_default_compute_starts_a_real_member)'`.
@@ -2710,6 +2757,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         .ok_or("KRISHIV_PLATFORM_TEST_ENGINE names no engine binary")?;
     let db = TestDb::new().await?;
     let base = authority_base()?;
+    let _members = LocalMembers(base.clone());
     let mut config = config(&db)?;
     config.authority_dir = Some(base.join("authority"));
     config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
@@ -2718,6 +2766,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
         },
         local: LocalConfig {
@@ -2785,6 +2834,20 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
     let client = EngineClient::connect_lazy(&address, Some(&tls))?;
     let (session, operation) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     let user = owner.to_string();
+    // The row the console's submit writes: ingest finds the statement of the engine's events by it.
+    sqlx::query(
+        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, session_id, \
+         operation_id, idempotency_key, request_hash, state, created_at, expires_at) \
+         SELECT m.org_id, m.workspace_id, $2::uuid, $3, 'console', m.compute_id, $4::uuid, $2::uuid, 'k', \
+         decode(repeat('00', 32), 'hex'), 'pending', now(), now() + interval '1 hour' \
+         FROM compute_members m WHERE m.id = $1",
+    )
+    .bind(member)
+    .bind(&operation)
+    .bind(owner)
+    .bind(&session)
+    .execute(&mut admin)
+    .await?;
     let ids = Ids {
         session_id: &session,
         operation_id: &operation,
@@ -2794,28 +2857,43 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         assertion: None,
         observed: None,
     };
-    let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
+    let mut stream = client
+        .execute_sql(ids, "SELECT 1, 'pm6-literal'", false)
+        .await?;
     let mut responses = 0;
     while let Some(response) = stream.message().await? {
         responses += 1;
         let _ = response;
     }
     assert!(responses > 0, "SELECT 1 answered nothing");
-    eprintln!("member {member} at {address} ran SELECT 1 ({responses} responses)");
+    eprintln!("member {member} at {address} ran the statement ({responses} responses)");
+
+    // The engine names its compute in every event; ingest takes them and the history has the masked text.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let (text, own_compute, principal) = loop {
+        let row: Option<(Option<String>, bool, Option<String>)> = sqlx::query_as(
+            "SELECT h.statement_text, h.compute_id::text = m.compute_id::text, h.principal_id FROM query_history h \
+             JOIN compute_members m ON m.id = $2 WHERE h.session_id::text = $1",
+        )
+        .bind(&session)
+        .bind(member)
+        .fetch_optional(&mut admin)
+        .await?;
+        match row {
+            Some((Some(text), own_compute, principal)) => break (text, own_compute, principal),
+            _ if std::time::Instant::now() > deadline => {
+                return Err(format!("no statement text in the history in 60 s: {row:?}").into());
+            }
+            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    };
+    eprintln!("the history has {text:?}");
+    assert!(own_compute, "the row names another compute");
+    assert_eq!(principal, Some(PersonId::from_uuid(owner).to_string()));
+    assert!(text.starts_with("SELECT"), "{text}");
+    assert!(!text.contains("pm6-literal"), "{text}");
 
     running.stop().await?;
-    // The member outlives `platformd` (the local backend's rule): end it here.
-    let state: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        base.join("computes")
-            .join(member.to_string())
-            .join("state.json"),
-    )?)?;
-    if let Some(pid) = state.get("pid").and_then(serde_json::Value::as_i64) {
-        let _ = std::process::Command::new("kill")
-            .arg(pid.to_string())
-            .status();
-    }
-    std::fs::remove_dir_all(&base)?;
     Ok(())
 }
 

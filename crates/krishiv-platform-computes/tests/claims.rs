@@ -17,6 +17,7 @@ use krishiv_platform_computes::reconcile::{self, Action, Policy};
 use krishiv_platform_computes::refusal::StartRefusal;
 use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::AdminTrust;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -217,6 +218,7 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
             size: "small".to_owned(),
             start_cause: StartCause::Start,
             accepts_new: true,
+            admin_trust: None,
             created_at: Timestamp::now(),
         },
         snap.asked,
@@ -349,6 +351,75 @@ async fn a_pass_writes_its_member_interval_events_and_stop_under_the_fence() -> 
 }
 
 #[tokio::test]
+async fn a_members_trust_is_written_with_its_row_and_never_changes() -> TestResult {
+    let db = TestDb::new().await?;
+    let _key = compute(&db, "c5t").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let mut wrote = Vec::new();
+    for admin_trust in [None, Some(AdminTrust::Both), Some(AdminTrust::Manager)] {
+        let id = Uuid::now_v7();
+        f.insert_member(
+            &NewMember {
+                id,
+                size: "small".to_owned(),
+                start_cause: StartCause::Start,
+                accepts_new: false,
+                admin_trust,
+                created_at: Timestamp::now(),
+            },
+            None,
+        )
+        .await?;
+        wrote.push((id, admin_trust));
+    }
+    let mut members = f.snapshot(now).await?.ok_or("compute")?.members;
+    members.sort_by_key(|m| m.id);
+    wrote.sort_by_key(|(id, _)| *id);
+    let read: Vec<_> = members.iter().map(|m| (m.id, m.admin_trust)).collect();
+    assert_eq!(read, wrote);
+    f.commit().await?;
+
+    // The role the loop writes with may not change it, and the column takes the two words only.
+    let mut tx = db.store.cross_organization().await?;
+    let denied = sqlx::query("UPDATE compute_members SET admin_trust = 'both'")
+        .execute(&mut *tx)
+        .await
+        .err()
+        .ok_or("the loop's role changed a member's trust")?;
+    assert_eq!(sql_state(&denied).as_deref(), Some("42501"), "{denied}");
+    drop(tx);
+    let mut tx = db.store.cross_organization().await?;
+    // The member's own tenant, so that the row is refused for its word and not by the tenant policy.
+    sqlx::query(
+        "SELECT set_config('krishiv.org_id', org_id::text, true), \
+                set_config('krishiv.workspace_id', workspace_id::text, true) FROM compute_members LIMIT 1",
+    )
+    .execute(&mut *tx)
+    .await?;
+    let refused = sqlx::query(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new, \
+                                      created_at, updated_at, admin_trust) \
+         SELECT org_id, workspace_id, gen_random_uuid(), compute_id, size, 'pending', start_cause, false, created_at, \
+                updated_at, 'statements' FROM compute_members LIMIT 1",
+    )
+    .execute(&mut *tx)
+    .await
+    .err()
+    .ok_or("an unknown word was stored")?;
+    assert_eq!(sql_state(&refused).as_deref(), Some("23514"), "{refused}");
+    Ok(())
+}
+
+/// The SQLSTATE of a refused statement.
+fn sql_state(e: &sqlx::Error) -> Option<String> {
+    e.as_database_error()?.code().map(|c| c.into_owned())
+}
+
+#[tokio::test]
 async fn the_snapshot_keeps_ended_members_for_the_crash_window_only() -> TestResult {
     let db = TestDb::new().await?;
     let _key = compute(&db, "c5").await?;
@@ -365,6 +436,7 @@ async fn the_snapshot_keeps_ended_members_for_the_crash_window_only() -> TestRes
                 size: "small".to_owned(),
                 start_cause: StartCause::CrashRestart,
                 accepts_new: true,
+                admin_trust: None,
                 created_at: Timestamp::now(),
             },
             None,
@@ -471,6 +543,7 @@ async fn a_start_asked_during_a_pass_keeps_its_wake_and_its_cause() -> TestResul
             size: "small".to_owned(),
             start_cause: StartCause::CrashRestart,
             accepts_new: true,
+            admin_trust: None,
             created_at: Timestamp::now(),
         },
         snap.asked,
@@ -551,6 +624,7 @@ async fn a_final_member_with_an_object_stays_until_it_is_forgotten() -> TestResu
                 size: "small".to_owned(),
                 start_cause: StartCause::Start,
                 accepts_new: true,
+                admin_trust: None,
                 created_at: Timestamp::now(),
             },
             None,
@@ -668,6 +742,7 @@ async fn a_switch_swaps_who_takes_sessions_and_cuts_the_bill_in_one_commit() -> 
                 size: "small".to_owned(),
                 start_cause: StartCause::Start,
                 accepts_new,
+                admin_trust: None,
                 created_at: now,
             },
             None,
@@ -796,6 +871,7 @@ async fn a_switch_whose_old_member_no_longer_serves_is_refused_and_leaves_the_ne
                 size: "small".to_owned(),
                 start_cause: StartCause::Start,
                 accepts_new: false,
+                admin_trust: None,
                 created_at: now,
             },
             None,
@@ -847,5 +923,94 @@ async fn a_switch_whose_old_member_no_longer_serves_is_refused_and_leaves_the_ne
     .fetch_one(&mut *tx)
     .await?;
     assert!(!new_takes, "the new member was left as it was");
+    Ok(())
+}
+
+/// `computes.md` section 10: a member that stops or fails ends its open sessions, each said once.
+#[tokio::test]
+async fn a_member_that_is_gone_ends_its_open_sessions() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "c1").await?;
+    let now = later(1)?;
+    let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+    let mut f = claims::fence(&db.store, &c, now, LEASE)
+        .await?
+        .ok_or("fence")?;
+    let mut ids = [Uuid::now_v7(), Uuid::now_v7()];
+    ids.sort_unstable();
+    for id in ids {
+        let member = NewMember {
+            id,
+            size: "small".to_owned(),
+            start_cause: StartCause::Start,
+            accepts_new: true,
+            admin_trust: None,
+            created_at: Timestamp::now(),
+        };
+        f.insert_member(&member, None).await?;
+    }
+    f.commit().await?;
+    let person = Uuid::new_v4();
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    for (member, session, closed) in [
+        (ids[0], "an-open-session-of-the-first", false),
+        (ids[0], "a-closed-session-of-the-first", true),
+        (ids[1], "an-open-session-of-the-second", false),
+    ] {
+        sqlx::query(
+            "INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id, \
+             closed_at) VALUES ($1, $2, $3, $4, decode(repeat('00', 32), 'hex'), $5, CASE WHEN $6 THEN now() END)",
+        )
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .bind(member)
+        .bind(session)
+        .bind(person)
+        .bind(closed)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    for state in [
+        MemberState::Running,
+        MemberState::Failed,
+        MemberState::Failed,
+    ] {
+        let mut f = claims::fence(&db.store, &c, now, LEASE)
+            .await?
+            .ok_or("fence")?;
+        let members = f.snapshot(now).await?.ok_or("compute")?.members;
+        let mut m = members.into_iter().find(|m| m.id == ids[0]).ok_or("m")?;
+        m.state = state;
+        assert!(f.update_member(&m, Timestamp::now()).await?);
+        f.commit().await?;
+    }
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let open: Vec<String> =
+        sqlx::query_scalar("SELECT session_id FROM session_grants WHERE closed_at IS NULL")
+            .fetch_all(&mut *tx)
+            .await?;
+    assert_eq!(open, ["an-open-session-of-the-second"]);
+    tx.commit().await?;
+    let mut admin = db.connect_admin().await?;
+    let said: Vec<(i64, String, String, String, String)> = sqlx::query_as(
+        "SELECT seq, data->>'session_id', data->>'state', data->>'reason', data->>'person_id' FROM outbox \
+         WHERE workspace_id = $1 AND type = 'session.changed'",
+    )
+    .bind(key.workspace_id)
+    .fetch_all(&mut admin)
+    .await?;
+    let word = str::to_owned;
+    assert_eq!(
+        said,
+        [(
+            2,
+            word("an-open-session-of-the-first"),
+            word("closed"),
+            word("member_gone"),
+            person.to_string()
+        )]
+    );
     Ok(())
 }
