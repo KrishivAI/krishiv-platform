@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { AUDIT_OVERRIDES, CAPABILITIES, GRANTS, ME, NOW, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import { AUDIT_FIRST } from "./stubs-audit";
 import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -88,6 +89,21 @@ test("Activity reads the person's records only when it is opened, and says that 
   await expect.poll(() => sentTo(stubs, "GET", `${WS}/audit`).length).toBeGreaterThan(0);
   for (const s of sentTo(stubs, "GET", `${WS}/audit`))
     expect(new URL(s.request.url()).searchParams.get("principal")).toBe(who);
+});
+
+test("a record opened on Activity stays on the person's page: the address keeps the tab, and Back closes it", async ({
+  page,
+}) => {
+  const who = id("Asha Rao");
+  await open(page, who, "?tab=activity&time=7d");
+  const here = `/w/acme/access/${who}?tab=activity&time=7d`;
+  const dialog = page.getByRole("dialog", { name: "secret.update" });
+  await page.getByRole("link", { name: /^Open the record secret\.update/ }).click();
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(`${here}&record=${AUDIT_FIRST[2]!.id}`);
+  await page.goBack();
+  await expect(dialog).toBeHidden();
+  await expect(page).toHaveURL(here);
 });
 
 test("Groups lists the person's groups for an organization admin and is absent for anyone else", async ({ page }) => {

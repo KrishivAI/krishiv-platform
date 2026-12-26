@@ -7,7 +7,6 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { SvelteURLSearchParams } from "svelte/reactivity";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import "#lib/access/access.css";
   import { kindWord, membersQuery, roleWord, rolesQuery, rows, VERBS } from "#lib/access/model.ts";
@@ -96,23 +95,17 @@
   ]);
   const asked = $derived(openTab(page.url, IDS));
   const tab = $derived(tabs.some((t) => t.id === asked) ? asked : "reach");
-  const DROPS = ["object", "verb", ...Object.keys(NO_FILTERS)];
+  const DROPS = ["object", "verb", "record", ...Object.keys(NO_FILTERS)];
 
   const object = $derived(page.url.searchParams.get("object") ?? "");
   const verb = $derived.by(() => {
     const of = page.url.searchParams.get("verb") ?? "";
     return of !== "CREATE" && (VERBS as readonly string[]).includes(of) ? of : "READ";
   });
+  const at = $derived(resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: id }));
   function show(query: URLSearchParams, replace: boolean) {
-    const at = resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: id });
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with its query string
     void goto(`${at}?${query}`, { replace, reset: false });
-  }
-  function search(to: string) {
-    const query = new SvelteURLSearchParams(to);
-    query.delete("principal");
-    query.set("tab", "activity");
-    show(query, false);
   }
 
   // A new form for each opening. What was given may change the answer below, so the question is asked again.
@@ -238,7 +231,7 @@
         <Lazy load={trail}>
           {#snippet children(Trail)}
             {#key `${ws} ${who.id}`}
-              <Trail {ws} search={page.url.search} principal={who.id} onnavigate={search} />
+              <Trail {ws} path={at} keep={{ tab: "activity" }} principal={who.id} />
             {/key}
           {/snippet}
         </Lazy>

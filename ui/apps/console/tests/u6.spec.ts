@@ -27,6 +27,7 @@ import {
   APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
   CAPABILITIES,
+  CAPABILITIES_BUDGETS,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
   CRM,
@@ -103,8 +104,14 @@ const PAGES: {
       ]
     : []),
   { path: "/w/acme/computes", ready: "Computes", controls: 23 },
-  { path: "/w/acme/usage", ready: "Usage", controls: 18, part: ".k-stats" },
-  { path: "/w/acme/usage/budgets", ready: "Budgets", controls: 25, part: ".bu-list > li:nth-child(2) .bu-alerts" },
+  { path: "/w/acme/usage", ready: "Usage", controls: 30, part: ".k-stats" },
+  {
+    path: "/w/acme/usage/budgets",
+    ready: "Budgets",
+    controls: 29,
+    part: ".bu-grid tbody:nth-of-type(2) .bu-state",
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS } },
+  },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
@@ -126,7 +133,7 @@ const PAGES: {
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 24 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 21 },
-  { path: "/w/acme/approvals", ready: "Access", controls: 25, overrides: APPROVALS_OVERRIDES },
+  { path: "/w/acme/approvals", ready: "Access", controls: 29, overrides: APPROVALS_OVERRIDES },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
@@ -138,7 +145,7 @@ const PAGES: {
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 24 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 31, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
@@ -168,7 +175,7 @@ const PAGES: {
   { path: "/org/quotas", ready: "Quotas", controls: 16 },
   { path: "/org/flags", ready: "Feature flags", controls: 25 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 28 },
+  { path: "/org/audit", ready: "Audit", controls: 29 },
   { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 17 : 16 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 25 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
@@ -370,10 +377,10 @@ const PAGES: {
     controls: 44,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
-  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 20, overrides: salesPage() },
+  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 22, overrides: salesPage() },
   { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 37, overrides: salesPage() },
   {
-    path: HISTORY_PAGE,
+    path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     longReady: "Sales",
     controls: 47,
@@ -381,20 +388,20 @@ const PAGES: {
     overrides: historyPage(),
   },
   { path: `${SALES_PAGE}/edit`, ready: "Edit Sales", longReady: /Sales/, controls: 49, overrides: editPage() },
-  { path: "/w/acme/alerts", ready: "Activity", controls: 26, overrides: alertPages() },
-  { path: "/w/acme/alerts/new", ready: "New alert", controls: 28, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: 27, overrides: alertPages() },
+  { path: "/w/acme/alerts/new", ready: "New alert", controls: 25, overrides: alertPages() },
   {
     path: LATE_PAGE,
     ready: "Late orders",
     longReady: /Late orders/,
-    controls: 43,
+    controls: 34,
     overrides: alertPages({ query_changed: true }, 3),
   },
   {
     path: `${LATE_PAGE}/edit`,
     ready: "Edit Late orders",
     longReady: /Late orders/,
-    controls: 31,
+    controls: 28,
     overrides: alertPages(),
   },
   { path: "/w/acme/projects", ready: "Projects", controls: 18 },
@@ -419,7 +426,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/queries", ready: "Queries", controls: 26 },
+  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
@@ -661,11 +668,11 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
           )
           .map((e, i) => {
             e.dataset.kbIndex = String(i);
-            return i;
+            return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
           })
       );
     });
-    expect(focusable).toHaveLength(controls);
+    expect(focusable, focusable.join("\n")).toHaveLength(controls);
     const seen: string[] = [];
     // The ring is what focus changes: each stop's outline and shadow (and those of the frames around a shadow host's
     // editable content, up to the host) are read before the Tab and after it. A shadow that is always there is no ring.
@@ -718,7 +725,7 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         }, before),
       );
     }
-    expect(seen).toEqual(focusable.map(String));
+    expect(seen).toEqual(focusable.map((_, i) => String(i)));
     await page.keyboard.press("Tab");
     // One more Tab leaves the page (focus is not trapped and does not cycle inside it).
     expect(await page.evaluate(() => document.activeElement === document.body || !document.hasFocus())).toBe(true);

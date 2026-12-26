@@ -33,6 +33,9 @@ export const notFoundTitle = (): string => msg("approvals", "notFoundTitle", "Pr
 export const notFoundBody = (): string => msg("approvals", "notFoundBody", "It does not exist, or you cannot see it.");
 export const accept = (): string => msg("approvals", "accept", "Approve");
 export const reject = (): string => msg("approvals", "reject", "Reject");
+export const acceptOf = (values: { target: string | number }): string => msg("approvals", "acceptOf", "Approve {target}", values);
+export const rejectOf = (values: { target: string | number }): string => msg("approvals", "rejectOf", "Reject {target}", values);
+export const colDecide = (): string => msg("approvals", "colDecide", "Decide");
 export const factsTitle = (): string => msg("approvals", "factsTitle", "What was asked");
 export const factOperation = (): string => msg("approvals", "factOperation", "Operation");
 export const factObject = (): string => msg("approvals", "factObject", "Object");
@@ -60,7 +63,7 @@ export const stateWithdrawn = (): string => msg("approvals", "stateWithdrawn", "
 export const stateExpired = (): string => msg("approvals", "stateExpired", "Expired");
 export const acceptTitle = (): string => msg("approvals", "acceptTitle", "Approve this change?");
 export const acceptBody = (values: { target: string | number; agent: string | number }): string => msg("approvals", "acceptBody", "{target} runs now, as you and with your rights. The audit log names you and the agent {agent}.", values);
-export const acceptOnce = (): string => msg("approvals", "acceptOnce", "It runs exactly as shown on this page, once.");
+export const acceptOnce = (): string => msg("approvals", "acceptOnce", "It runs exactly as shown here, once.");
 export const rejectTitle = (): string => msg("approvals", "rejectTitle", "Reject this change?");
 export const rejectBody = (values: { target: string | number; agent: string | number }): string => msg("approvals", "rejectBody", "{target} will not run. The agent {agent} has to ask again.", values);
 export const saidApplied = (): string => msg("approvals", "saidApplied", "Approved, and the change was made.");
