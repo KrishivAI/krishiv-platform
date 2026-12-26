@@ -195,16 +195,15 @@ async fn bindings(tx: &mut TenantTx, workspace: Uuid) -> Result<Vec<(Uuid, Role)
         .collect()
 }
 
-/// The teams `principal` is in.
+/// The active teams `principal` is in, none for an agent: those whose rows count for it.
 ///
 /// # Errors
 /// The read's.
 pub async fn teams_of(tx: &mut TenantTx, principal: Uuid) -> Result<Vec<Uuid>, StoreError> {
-    let read: Vec<(Uuid,)> =
-        sqlx::query_as("SELECT team_id FROM team_members WHERE principal_id = $1")
-            .bind(principal)
-            .fetch_all(&mut **tx)
-            .await?;
+    let read: Vec<(Uuid,)> = sqlx::query_as("SELECT team_id FROM active_teams_of($1)")
+        .bind(principal)
+        .fetch_all(&mut **tx)
+        .await?;
     Ok(read.into_iter().map(|(t,)| t).collect())
 }
 

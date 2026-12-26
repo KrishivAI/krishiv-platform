@@ -109,13 +109,13 @@
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-      <table class="k-grid k-grid--cards">
+      <table class="k-grid k-grid--cards jb-rows">
         <thead>
           <tr>
             <th>{m.colName()}</th>
-            <th>{m.colRecent()}</th>
             <th>{m.colLast()}</th>
-            <th class="c-opt">{m.colNext()}</th>
+            <th>{m.colNext()}</th>
+            <th>{m.colRecent()}</th>
             <th class="c-opt">{m.colOwner()}</th>
           </tr>
         </thead>
@@ -129,7 +129,17 @@
                 {#if job.paused}<span class="k-badge">{m.paused()}</span>{/if}
                 {#if isManaged(job)}<span class="k-badge">{m.managed()}</span>{/if}
               </td>
-              <td data-label={m.colRecent()}>
+              <td data-label={m.colLast()}>
+                {#if last}
+                  {@const v = runStateView(last.state)}
+                  <span class={badgeClass(v.tone)}>{v.word}</span>
+                  <span class="jb-quiet jb-wide">{time(last.queued_at)}</span>
+                {:else}
+                  <span class="jb-quiet">{m.noValue()}</span>
+                {/if}
+              </td>
+              <td data-label={m.colNext()}>{nextText(job)}</td>
+              <td>
                 {#if runs.length === 0}
                   <!-- A server that does not send the runs yet says nothing about whether there were any. -->
                   <span class="jb-quiet">{job.recent_runs ? m.noRuns() : m.noValue()}</span>
@@ -144,18 +154,6 @@
                     {/each}
                   </ol>
                 {/if}
-              </td>
-              <td data-label={m.colLast()}>
-                {#if last}
-                  {@const v = runStateView(last.state)}
-                  <span class={badgeClass(v.tone)}>{v.word}</span>
-                  <span class="jb-quiet">{time(last.queued_at)}</span>
-                {:else}
-                  <span class="jb-quiet">{m.noValue()}</span>
-                {/if}
-              </td>
-              <td class="c-opt" data-label={m.colNext()}>
-                {nextText(job)}
               </td>
               <td class="c-opt" data-label={m.colOwner()}>{principalText(job.owner)}</td>
             </tr>

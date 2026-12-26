@@ -154,6 +154,7 @@ fn new_statement(k: &ComputeKey, key: &str, hash: u8, created_at: Timestamp) -> 
         operation_id: Uuid::new_v4(),
         idempotency_key: key.to_owned(),
         request_hash: [hash; 32],
+        may_write: false,
         created_at,
     }
 }

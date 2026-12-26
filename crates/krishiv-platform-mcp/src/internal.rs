@@ -34,6 +34,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, PrincipalRef};
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use crate::activity::McpActivity;
 use crate::errors::{
     NO_COMPUTE, TOKEN_NOT_LIVE, invalid_argument, new_support_id, secret_in_argument,
 };
@@ -110,6 +111,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
         &STATEMENTS,
         &crate::reads::READS,
+        &crate::activity::ACTIVITY,
         &crate::proposals::PROPOSALS,
     ]
 }
@@ -299,6 +301,7 @@ pub type LostWriteLog = Arc<dyn Fn(&ErrorLine) + Send + Sync>;
 pub struct StatementBackends {
     pub(crate) tokens: Arc<dyn McpTokenRows>,
     pub(crate) reads: Option<Arc<dyn McpReads>>,
+    pub(crate) activity: Option<Arc<dyn McpActivity>>,
     pub(crate) proposals: Option<Arc<dyn McpProposals>>,
     computes: Arc<dyn StatementComputes>,
     audit: Arc<dyn StatementAudit>,
@@ -322,6 +325,7 @@ impl StatementBackends {
         Self {
             tokens,
             reads: None,
+            activity: None,
             proposals: None,
             computes,
             audit,
@@ -333,6 +337,14 @@ impl StatementBackends {
     #[must_use]
     pub fn with_reads(mut self, reads: Arc<dyn McpReads>) -> Self {
         self.reads = Some(reads);
+        self
+    }
+
+    /// Keeps the delivered `agent_activity` rows in `activity`. Without it
+    /// [`ACTIVITY`](crate::activity::ACTIVITY) answers `not_found`.
+    #[must_use]
+    pub fn with_activity(mut self, activity: Arc<dyn McpActivity>) -> Self {
+        self.activity = Some(activity);
         self
     }
 

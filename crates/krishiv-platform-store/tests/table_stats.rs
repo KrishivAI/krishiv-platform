@@ -173,21 +173,23 @@ async fn old_rows_are_thinned_then_removed_in_batches() -> TestResult {
 #[tokio::test]
 async fn scan_days_past_90_are_removed_in_batches() -> TestResult {
     let (db, org, ws) = workspace().await?;
+    // One reading of the clock for the rows, the removal and the check: midnight UTC may pass during the test.
+    let now = Timestamp::now();
     let mut tx = db.store.workspace(org, ws).await?;
     // Two tables with a row for each of the last 100 days; one day more than 90 is kept, as days are whole.
     sqlx::query(
         "INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
-         SELECT $1, $2, t.id, (now() AT TIME ZONE 'UTC')::date - g, 1 \
+         SELECT $1, $2, t.id, (to_timestamp($3::bigint / 1000000.0) AT TIME ZONE 'UTC')::date - g, 1 \
          FROM (SELECT gen_random_uuid() AS id FROM generate_series(1, 2)) AS t, generate_series(0, 99) AS g",
     )
     .bind(org)
     .bind(ws)
+    .bind(now.as_microsecond())
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
 
     let work = ScanStatsRetention::with_batch(8);
-    let now = Timestamp::now();
     for expected in [Step::More, Step::More, Step::Done] {
         let mut tx = db.store.cross_organization().await?;
         assert_eq!(work.run(&mut tx, now).await?, expected);
@@ -195,8 +197,10 @@ async fn scan_days_past_90_are_removed_in_batches() -> TestResult {
     }
     let mut tx = db.store.workspace(org, ws).await?;
     let (rows, oldest): (i64, i32) = sqlx::query_as(
-        "SELECT count(*), max((now() AT TIME ZONE 'UTC')::date - day) FROM table_scan_stats",
+        "SELECT count(*), max((to_timestamp($1::bigint / 1000000.0) AT TIME ZONE 'UTC')::date - day) \
+         FROM table_scan_stats",
     )
+    .bind(now.as_microsecond())
     .fetch_one(&mut *tx)
     .await?;
     assert_eq!((rows, oldest), (182, 90));

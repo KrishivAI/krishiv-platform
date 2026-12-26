@@ -414,6 +414,46 @@ async fn a_dispatch_asks_for_the_last_editor_again() -> TestResult {
     Ok(())
 }
 
+/// A person who is in the workspace only through a team is a member of it, for as long as the team is active; so is the
+/// `USE` that the team holds on a service principal.
+#[tokio::test]
+async fn a_member_teams_people_may_be_run_as_while_the_team_is_active() -> TestResult {
+    let w = world().await?;
+    w.leave(w.ann).await?;
+    assert_eq!(w.still(w.ann, None).await?, Err("not_a_member"));
+    for person in [w.ann, w.bob] {
+        exec(
+            &w.db,
+            w.org,
+            None,
+            "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)",
+            &[w.org, w.team, person],
+        )
+        .await?;
+    }
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        &[w.org, w.ws, w.team],
+    )
+    .await?;
+    w.org_grant(USE, w.sp, w.team).await?;
+    assert_eq!(w.still(w.ann, None).await?, Ok(()));
+    assert_eq!(w.dispatch(w.ann, w.sp, w.compute).await?, Ok(()));
+    assert_eq!(w.dispatch(w.bob, w.sp, w.compute).await?, Ok(()));
+
+    w.deactivate(w.team).await?;
+    assert_eq!(w.still(w.ann, None).await?, Err("not_a_member"));
+    assert_eq!(
+        w.dispatch(w.ann, w.sp, w.compute).await?,
+        Err("not_a_member")
+    );
+    assert_eq!(w.dispatch(w.bob, w.sp, w.compute).await?, Err("no_use"));
+    Ok(())
+}
+
 /// The principal itself must be able to `RUN` on the compute: by a role or as its owner.
 #[tokio::test]
 async fn a_dispatch_needs_run_on_the_compute() -> TestResult {

@@ -124,7 +124,7 @@
   <div class="k-page-head">
     <div>
       <h1>{sm.title()}</h1>
-      <p class="sub">{sm.intro({ ws, zone: here })}</p>
+      <p class="sub">{sm.range({ zone: here })}</p>
     </div>
   </div>
 
@@ -140,7 +140,7 @@
     </Empty>
   {:else if narrow.current}
     {#each days as day, i (day.start)}
-      <section class="jb-day" aria-labelledby="day-{i}">
+      <section class="jb-day" class:jb-day--none={day.planned.length === 0} aria-labelledby="day-{i}">
         <h2 id="day-{i}">
           {dayText.format(day.start)}
           {#if i === 0}<span class="jb-quiet">{sm.today()}</span>{/if}

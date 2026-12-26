@@ -33,7 +33,8 @@ use http::{HeaderMap, HeaderValue, Method, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, RootCertStore};
+use rustls::version::{TLS12, TLS13};
+use rustls::{ClientConfig, RootCertStore, SupportedProtocolVersion};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -157,32 +158,72 @@ pub fn webpki_roots() -> RootCertStore {
     }
 }
 
-/// A TLS configuration over aws-lc-rs that trusts `roots` and sends no client certificate.
+/// A TLS 1.3 configuration over aws-lc-rs that trusts `roots` and sends no client certificate.
+///
+/// The hybrid post-quantum key exchange needs TLS 1.3. [`tls_config_with_tls12`] is for the endpoints that may have
+/// nothing newer than TLS 1.2.
 ///
 /// # Errors
-/// [`OutboundError::Tls`] when the provider refuses its default protocol versions (it does not).
+/// [`OutboundError::Tls`] when the provider does not support the protocol version (it does).
 pub fn tls_config(roots: RootCertStore) -> Result<ClientConfig, OutboundError> {
+    config_of(roots, &[&TLS13])
+}
+
+/// As [`tls_config`], also accepting a server that speaks TLS 1.2 only. TLS 1.3 is still chosen with a server that
+/// has it.
+///
+/// Only for endpoints a customer runs and may not be able to upgrade: OIDC identity providers (sign-in and token
+/// exchange) and S3-compatible object stores. Add a new use to this list.
+///
+/// # Errors
+/// As [`tls_config`].
+pub fn tls_config_with_tls12(roots: RootCertStore) -> Result<ClientConfig, OutboundError> {
+    config_of(roots, &[&TLS13, &TLS12])
+}
+
+fn config_of(
+    roots: RootCertStore,
+    versions: &[&'static SupportedProtocolVersion],
+) -> Result<ClientConfig, OutboundError> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     Ok(ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .map_err(|e| OutboundError::Tls(e.to_string()))?
         .with_root_certificates(roots)
         .with_no_client_auth())
 }
 
 impl Client {
-    /// A client with `rules` and `limits` over the system resolver, plain TCP and the webpki roots.
+    /// A client with `rules` and `limits` over the system resolver, plain TCP and the webpki roots, TLS 1.3 only.
     ///
     /// # Errors
     /// As [`tls_config`].
     pub fn new(rules: Rules, limits: Limits) -> Result<Self, OutboundError> {
-        Ok(Self::with_parts(
+        Ok(Self::over_system(
+            rules,
+            limits,
+            tls_config(webpki_roots())?,
+        ))
+    }
+
+    /// As [`Client::new`], also accepting a server that speaks TLS 1.2 only: for the endpoints
+    /// [`tls_config_with_tls12`] lists.
+    ///
+    /// # Errors
+    /// As [`tls_config`].
+    pub fn with_tls12(rules: Rules, limits: Limits) -> Result<Self, OutboundError> {
+        let tls = tls_config_with_tls12(webpki_roots())?;
+        Ok(Self::over_system(rules, limits, tls))
+    }
+
+    fn over_system(rules: Rules, limits: Limits, tls: ClientConfig) -> Self {
+        Self::with_parts(
             rules,
             limits,
             Arc::new(SystemResolver),
             Arc::new(TcpDial),
-            tls_config(webpki_roots())?,
-        ))
+            tls,
+        )
     }
 
     /// A client from its parts (tests give a resolver, a dial and roots of their own).
@@ -430,5 +471,80 @@ struct Abort<T>(tokio::task::JoinHandle<T>);
 impl<T> Drop for Abort<T> {
     fn drop(&mut self) {
         self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+    use std::io;
+    use std::sync::Arc;
+
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+    use rustls::version::TLS12;
+    use rustls::{AlertDescription, ServerConfig};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+    use super::{Client, Limits};
+    use crate::address::Egress;
+    use crate::resolve::Rules;
+
+    const CERT: &[u8] = include_bytes!("../tests/data/server.der");
+    const KEY: &[u8] = include_bytes!("../tests/data/server.key.der");
+
+    fn rules() -> Rules {
+        Rules {
+            egress: Egress {
+                cell_ranges: Vec::new(),
+                allow_private_hosts: Vec::new(),
+            },
+            allow_http: false,
+        }
+    }
+
+    /// Why `tls` refuses a server that has TLS 1.2 only and a certificate of a CA outside the public roots.
+    async fn refusal(tls: &TlsConnector) -> Result<rustls::Error, Box<dyn Error>> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let server = ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&TLS12])?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(CERT.to_vec())],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(KEY.to_vec())),
+            )?;
+        let acceptor = TlsAcceptor::from(Arc::new(server));
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await?;
+            acceptor.accept(tcp).await.map(drop)
+        });
+        let tcp = TcpStream::connect(addr).await?;
+        let refused: io::Error = match tls.connect(ServerName::try_from("idp.test")?, tcp).await {
+            Ok(_) => return Err("the connection was accepted".into()),
+            Err(refused) => refused,
+        };
+        let refused = refused.into_inner().ok_or("an error without a cause")?;
+        Ok(*refused
+            .downcast::<rustls::Error>()
+            .map_err(|other| other.to_string())?)
+    }
+
+    /// The certificate is looked at only after a version is agreed on, so the two errors tell the constructors apart.
+    #[tokio::test]
+    async fn only_the_client_for_the_listed_endpoints_agrees_on_tls_1_2()
+    -> Result<(), Box<dyn Error>> {
+        let refused = refusal(&Client::new(rules(), Limits::default())?.tls).await?;
+        assert_eq!(
+            refused,
+            rustls::Error::AlertReceived(AlertDescription::ProtocolVersion)
+        );
+        let refused = refusal(&Client::with_tls12(rules(), Limits::default())?.tls).await?;
+        assert!(
+            matches!(refused, rustls::Error::InvalidCertificate(_)),
+            "{refused:?}"
+        );
+        Ok(())
     }
 }

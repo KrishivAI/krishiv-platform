@@ -46,7 +46,6 @@
   <div class="k-page-head">
     <div>
       <h1>{em.newTitle()}</h1>
-      <p class="sub">{em.newSub()}</p>
     </div>
   </div>
   <JobForm

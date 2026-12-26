@@ -46,6 +46,7 @@ fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Bo
             domain: "krishiv.test".to_owned(),
             socket_uid: Some(router_uid),
         }),
+        mcp_spool_dir: None,
         authority_dir: None,
         computes: None,
         sandboxes: None,

@@ -19,7 +19,8 @@
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
-//! first stage; a copy it was in the middle of is finished by the next run.
+//! first stage; a copy it was in the middle of is finished by the next run. The MCP's spooled tool calls are
+//! sent once more after the listeners drained.
 //!
 //! **Outbox relay** ([`Relay`](krishiv_platform_store::outbox::relay::Relay)): every process runs one, and the one holding the lease gives the rows of the outbox
 //! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
@@ -51,10 +52,10 @@
 //! ([`crate::catalog_objects::with_catalog_objects`]), connections
 //! ([`crate::connection_access::with_connections`]), storage credentials and external locations
 //! ([`crate::storage_access::with_storage`]); a kind without a resolver is `404`). **The gate honours less
-//! than these routes write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
-//! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
-//! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
-//! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
+//! than these routes write:** they write and explain by the full decision, the gate reads memberships and roles, the
+//! caller's own and those of the active teams it is in. So `USE` granted to a person who is not a member, and
+//! `MANAGE` on the workspace given by a grant, have no effect on the gate until it decides with the full decision,
+//! although `access:explain` says they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
 //! grants. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
@@ -83,7 +84,6 @@ use std::{fmt, io};
 use axum::Router;
 use axum::http::HeaderValue;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
 use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
@@ -103,8 +103,7 @@ use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
-use krishiv_platform_mcp::internal::MCP_ROLE;
-use krishiv_platform_mcp::reads::McpReads;
+use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
@@ -171,7 +170,7 @@ pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, INSTALL_ROOT_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS,
     LISTEN_NOT_IP, LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES,
-    LISTEN_PUBLIC, POSITION_URL_FILE, PROGRAMS_ROUTER_UID, PUBLIC_BIND_NEEDS_TLS,
+    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PROGRAMS_ROUTER_UID, PUBLIC_BIND_NEEDS_TLS,
     PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, ROUTER_DOMAIN,
     RouterSettings, SAMPLES_DIR, ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
@@ -181,7 +180,7 @@ use jobs::job_loops;
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::{Ready, read_compat, read_fold_version};
-use programs::{PROGRAMS_SOCKET_MODE, RouterRoutes, programs_router};
+use programs::{PROGRAMS_SOCKET_MODE, RouterRoutes};
 pub use routes::{public_entries, public_entries_with};
 pub use sign_in::oidc_client;
 
@@ -252,6 +251,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The MCP's spooled tool calls and the router their delivery goes through.
+    activity: Option<(Arc<Spool>, Router)>,
     /// Deletes the files of purged tables and volumes; `None` without a store for either.
     purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
@@ -585,69 +586,50 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     )?;
     let keys = PlatformKeys::new();
     let install_id = install_id(&store).await?;
-    let own_uid = rustix::process::geteuid().as_raw();
-    let platformd_peer = (own_uid, (Program::Platformd, MCP_ROLE.to_owned()));
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
-    let tls_reads: Arc<dyn McpReads> = mcp_reads.clone();
-    let tls_metrics = Arc::clone(&metrics);
-    let socket_reads: Arc<dyn McpReads> = mcp_reads.clone();
-    // The public listener's MCP calls, made in process as `platformd`.
-    let program_routes = programs_router(
+    // A plain function: the routers it assembles stay off this future's stack frame.
+    let programs::Routers {
+        socket: socket_routes,
+        public: program_routes,
+        tls: programs_tls_router,
+    } = programs::routers(
+        config,
         &store,
-        Arc::clone(&engine),
-        mcp_reads,
-        Arc::clone(&metrics),
-        Arc::new(PeerPrograms::new(
-            install_id,
-            [platformd_peer.clone()].into(),
-        )),
-        None,
-    )?;
-    let mut socket_peers = vec![platformd_peer];
-    if let Some(uid) = config.router.as_ref().and_then(|r| r.socket_uid) {
-        socket_peers.push((uid, (Program::Router, "default".to_owned())));
-    }
-    let socket_routes = programs_router(
-        &store,
-        Arc::clone(&engine),
-        socket_reads,
-        Arc::clone(&metrics),
-        Arc::new(PeerPrograms::new(
-            install_id,
-            socket_peers.into_iter().collect(),
-        )),
+        &engine,
+        mcp_reads.clone(),
+        &metrics,
+        install_id,
+        authority.as_ref().map(|authority| authority.install_id()),
         router_routes.as_ref(),
     )?;
+    let spool = match &config.mcp_spool_dir {
+        Some(dir) => {
+            Some(Arc::new(Spool::open(dir, DEFAULT_SHARE).map_err(|e| {
+                ServeError::Config(format!("{MCP_SPOOL_DIR}: {e}"))
+            })?))
+        }
+        None => {
+            log(
+                "mcp",
+                &format!("tool calls are not recorded ({MCP_SPOOL_DIR} unset)"),
+            );
+            None
+        }
+    };
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
         store.clone(),
         clock,
-        program_routes,
+        program_routes.clone(),
         frame,
+        spool.clone(),
     ) {
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
     };
     let public_router = with_console(config, public_router)?;
-
-    let programs_tls_router = match (&config.programs_tls, &authority) {
-        (Some(_), Some(authority)) => Some(programs_router(
-            &store,
-            Arc::clone(&engine),
-            tls_reads,
-            tls_metrics,
-            Arc::new(CertPrograms::new(authority.install_id())),
-            router_routes.as_ref(),
-        )?),
-        (Some(_), None) => {
-            return Err(ServeError::Config(format!(
-                "{LISTEN_PROGRAMS_TLS} is set but {AUTHORITY_DIR} is not"
-            )));
-        }
-        (None, _) => None,
-    };
 
     // One records ingest for the members that post over HTTP and the collectors this process runs.
     let ingest = IngestService::new(store.clone(), records);
@@ -724,6 +706,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
+        activity: spool.map(|spool| (spool, program_routes)),
         storage_folder: config
             .storage_root
             .as_ref()
@@ -741,10 +724,6 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     })
 }
 
-/// The install's id: its organization's. Before `platformd init` there is none, and no token row exists either, so
-/// every statement is refused at the token check. Read once: a `serve` started before `init` keeps the nil id until a
-/// restart. No check of the program socket's routes reads it (the object of both is `CheckedByHandler`); read it per
-/// request once a route there does.
 /// The router's routes, when the router is configured: they are mounted on the program listeners.
 async fn start_router(
     config: &ServeConfig,
@@ -781,6 +760,10 @@ async fn start_router(
     }))
 }
 
+/// The install's id: its organization's. Before `platformd init` there is none, and no token row exists either, so
+/// every statement is refused at the token check. Read once: a `serve` started before `init` keeps the nil id until a
+/// restart. No check of the program socket's routes reads it (the object of both is `CheckedByHandler`); read it per
+/// request once a route there does.
 async fn install_id(store: &Store) -> Result<Uuid, ServeError> {
     Ok(step("the install identity read", store.install_identity())
         .await?
