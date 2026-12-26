@@ -657,6 +657,12 @@ class ChangedDataset(TypedDict):
     name: Required[str]
 
 
+class CheckDefinition(TypedDict):
+    """`POST /job-definitions/check`."""
+
+    definition: Required[dict[str, Any]]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -1312,6 +1318,12 @@ class Deactivate(TypedDict):
     reassign_to: NotRequired[str]
 
 
+class DefinitionProblems(TypedDict):
+    """The answer of [`CHECK_JOB_DEFINITION`]."""
+
+    problems: Required[list["FieldProblem"]]
+
+
 class DeleteAnswer(TypedDict):
     """The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
     an undelete (`:restore` with `file_id`) names."""
@@ -1793,6 +1805,7 @@ class Job(TypedDict):
     id: Required[str]
     managed_by: Required[str]
     name: Required[str]
+    next_run_at: NotRequired[Union[str, None]]
     owner: Required["JobPrincipal"]
     owner_team: NotRequired["JobTeam"]
     paused: Required[bool]
@@ -3702,6 +3715,19 @@ class TagPolicy(TypedDict):
     value: NotRequired[str]
 
 
+class TasksOfRun(TypedDict):
+    """The tasks of one run."""
+
+    run_id: Required[str]
+    tasks: Required[list["Attempt"]]
+
+
+class TasksOfRuns(TypedDict):
+    """The answer of [`LIST_TASKS_OF_RUNS`]."""
+
+    items: Required[list["TasksOfRun"]]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -4398,6 +4424,7 @@ __all__ = [
     "ChangeAgent",
     "ChangeKind",
     "ChangedDataset",
+    "CheckDefinition",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -4478,6 +4505,7 @@ __all__ = [
     "DatasetKind",
     "Deactivate",
     "Decision",
+    "DefinitionProblems",
     "DeleteAnswer",
     "DeletedFile",
     "DeployPipeline",
@@ -4807,6 +4835,8 @@ __all__ = [
     "TagPolicy",
     "TagPolicyId",
     "TagPolicyKind",
+    "TasksOfRun",
+    "TasksOfRuns",
     "Team",
     "TeamId",
     "TeamRef",
@@ -4889,6 +4919,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "check_job_definition": ("POST", "/api/v1/w/{ws}/job-definitions/check"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
@@ -5128,6 +5159,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_tag_assignments": ("GET", "/api/v1/w/{ws}/tags/{tag}/assignments"),
     "list_tag_policies": ("GET", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "list_tags": ("GET", "/api/v1/w/{ws}/tags"),
+    "list_tasks_of_runs": ("GET", "/api/v1/w/{ws}/runs/tasks"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_trust_rules": ("GET", "/api/v1/org/service-principals/{service_principal}/trust-rules"),

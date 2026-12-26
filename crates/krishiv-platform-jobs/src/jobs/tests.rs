@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Tests of the job module's checks and readings.
+//! Tests of the job routes' own checks.
 
 use super::*;
 

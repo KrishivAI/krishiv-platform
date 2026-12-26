@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Mounts the job routes: what each takes from its request and answers.
+//! Where the job routes join the router.
 
 use axum::Extension;
 use axum::body::Bytes;
@@ -13,8 +13,9 @@ use krishiv_platform_api::{ApiJson, ApiQuery, ApiRouter, Caller, HttpError, IfMa
 
 use super::{
     CREATE_JOB, DELETE_JOB, DeleteQuery, GET_JOB, Jobs, LIST_JOBS, LIST_VERSIONS, ListQuery,
-    PATCH_JOB, PageQuery, signed_in, with_etag, workspace_of,
+    PATCH_JOB, PageQuery, with_etag,
 };
+use crate::errors::{signed_in, workspace_of};
 use crate::record::By;
 
 /// Mounts the job routes.

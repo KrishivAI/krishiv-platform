@@ -37,7 +37,8 @@ A larger value is cut down to the cap, and each cell is cut at 500 characters. T
 something was cut. Any other argument is refused.
 
 The statement must only read: the session it runs in refuses anything else, with
-`KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. It runs as the signed-in principal, on the compute the address names, and
+`KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. If the compute cannot confirm a read-only session, the call is
+refused with `KRISHIV_MCP_READ_ONLY_UNAVAILABLE` and nothing ran. The statement runs as the signed-in principal, on the compute the address names, and
 needs `RUN` on that compute; every grant, row filter and column mask applies. Each statement is one audit
 record, `mcp_statement.run`, which never holds the statement's text. A person or an agent can run it; a service
 principal cannot.
@@ -104,6 +105,9 @@ left out or cut.
 `query_history`, the compute tools and the context tools change nothing and are not written to the audit log. A
 person or an agent can call them, and sees only what its own role and grants show.
 
+A text argument of these tools holds at most 4,096 bytes, and `limit` is at least 1. `get_table_context` cuts the text
+of a column at 2,000 characters.
+
 ## `propose_change`
 
 | Argument | Type | |
@@ -115,7 +119,7 @@ person or an agent can call them, and sees only what its own role and grants sho
 
 It files a [proposal](approvals.md) and changes nothing else. The answer has the proposal's id (`proposal`), `state`,
 `url` and `expires_at`. The arguments take at most 64 KiB, and any other argument is refused. Only an agent principal
-can call it, since a person makes the change themselves. An agent cannot sign in yet ([Agents](index.md)).
+can call it, since a person makes the change themselves.
 
 ## Classes
 
@@ -154,4 +158,5 @@ and runs (`trigger_run` only for an agent whose limits allow it), metric queries
 ## Versions
 
 The vocabulary is versioned `major.minor`. A minor version only adds tools. A change that is not an addition is a
-new major, served at its own address (`.../mcp/v<major>`); `server_status` lists the majors and their addresses.
+new major, which will be served at its own address (`.../mcp/v<major>`) *(design)*; `server_status` lists the majors and
+their addresses.

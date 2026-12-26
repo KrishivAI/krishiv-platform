@@ -66,6 +66,7 @@ use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
 use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
+use crate::job_grants::HeldOnJobs;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
@@ -183,7 +184,8 @@ pub(super) fn job_routes(
         Arc::clone(metrics),
     )
     .rates(size_rates())
-    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())));
+    .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())))
+    .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());
     let router = krishiv_platform_jobs::mount(router, &jobs, &run_logs)?;
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
