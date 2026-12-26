@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // A person's state word and tone, and the organization's people list: the part of the people model the team
-// and workspace pages share. Kept apart from `model.ts` so those pages do not load the People page's messages
+// and workspace pages share, and one person's account. Kept apart from `model.ts` so those pages do not load the People page's messages
 // (U5 budget).
 
 import type { components } from "#lib/api/schema.gen.ts";
@@ -53,6 +53,36 @@ export function stateTone(state: string): "ok" | "info" | "warn" | "plain" {
   if (state === "deactivated") return "warn";
   return "plain";
 }
+
+/**
+ * The last sign-in as the row says it: Never before the first, Today or Yesterday by the viewer's calendar,
+ * otherwise the date.
+ */
+export function lastSignIn(p: Person, now: Date, date: Intl.DateTimeFormat): string {
+  if (p.last_sign_in_at === undefined) return m.signInNever();
+  const at = new Date(p.last_sign_in_at);
+  // The calendar day in the formatter's time zone (the viewer's setting), not the browser's.
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: date.resolvedOptions().timeZone,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  });
+  const day = (d: Date) => {
+    const n = (t: string) => Number(parts.formatToParts(d).find((x) => x.type === t)?.value);
+    return Date.UTC(n("year"), n("month") - 1, n("day"));
+  };
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  if (days === 0) return m.signInToday();
+  if (days === 1) return m.signInYesterday();
+  return date.format(at);
+}
+
+/** One person, with the `version` a rename is based on. */
+export const personQuery = (id: string) => ({
+  queryKey: keys.person(id),
+  queryFn: async () => body(await api.GET("/api/v1/org/people/{person}", { params: { path: { person: id } } })),
+});
 
 /** Every person of the organization, by name: the filters and their counts need the whole list. */
 export const peopleQuery = () => ({

@@ -1,0 +1,20 @@
+{
+  "viewLabel": "[Šhöw áš ·]",
+  "viewGraph": "[Gráph ·]",
+  "viewTable": "[Táblé ·]",
+  "colState": "[Štáté ·]",
+  "colAfter": "[Rüñš áftér ··]",
+  "colThen": "[Föllöwéd bý ···]",
+  "noRuns": "[Ñö rüñš ýét ···]",
+  "newestFirst": "[Ñéwéšt rüñ fîršt ·····]",
+  "ofRun": "[{run}: {state} ····]",
+  "ofTask": "[{task}, {run}: {state} ·······]",
+  "notInRun": "[{task}, {run}: ñöt îñ thîš rüñ ··········]",
+  "sinceStart": "[Tîmé šîñçé thé štárt ······]",
+  "took": "[Töök ·]",
+  "attempt": "[{title}: {state}, štártéd áftér {at}, töök {took} ··················]",
+  "days": "[{value} d ··]",
+  "hours": "[{value} h ··]",
+  "minutes": "[{value} mîñ ···]",
+  "seconds": "[{value} š ··]"
+}

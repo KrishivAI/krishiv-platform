@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH memberships AS (SELECT m.member_id FROM workspace_memberships_of($2, $1) m), held AS (SELECT b.role FROM role_bindings b JOIN principals p ON p.org_id = b.org_id AND p.id = $1 WHERE b.workspace_id = $2 AND (b.principal_id IN (SELECT t.team_id FROM active_teams_of($1) t) OR (b.principal_id = $1 AND CASE p.kind WHEN 'agent' THEN b.role = 'viewer' WHEN 'person' THEN EXISTS (SELECT 1 FROM memberships WHERE member_id = $1) ELSE true END))) SELECT EXISTS (SELECT 1 FROM memberships) OR EXISTS (SELECT 1 FROM held) AS \"sees!\", EXISTS (SELECT 1 FROM held WHERE role = 'admin') AS \"admin!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sees!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "admin!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "3bd4a3e03afa186aff2a0a9c36adeb7d1d84ed0fa886bf07ebc7fa237876f42f"
+}
