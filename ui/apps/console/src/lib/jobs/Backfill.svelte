@@ -4,6 +4,7 @@
      start (`dry_run`) for every change and says it before anything runs; its button carries the number of runs. Not
      shown until the server has the route (`served.ts`). -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createMutation, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { retryKey } from "#lib/api/retry-key.ts";
@@ -29,7 +30,18 @@
   import { jobKeys } from "./keys.ts";
   import type { Job } from "./model.ts";
 
-  let { ws, job, onstarted }: { ws: string; job: Job; onstarted: (runs: number) => void } = $props();
+  let {
+    open = $bindable(false),
+    ws,
+    job,
+    onstarted,
+  }: {
+    /** Set to open the dialog; each opening starts with fresh fields. */
+    open?: boolean;
+    ws: string;
+    job: Job;
+    onstarted: (runs: number) => void;
+  } = $props();
 
   const id = $props.id();
   const client = useQueryClient();
@@ -37,7 +49,6 @@
   const zone = $derived(zoneOf(job));
   const appends = $derived(appendingTasks(job));
 
-  let open = $state(false);
   let from = $state("");
   let to = $state("");
   let every = $state<Every>("day");
@@ -104,17 +115,17 @@
     },
   }));
 
-  function show() {
+  function fresh() {
     start.reset();
     ({ from, to } = lastWeek(Date.now(), zone));
     every = "day";
     atOnce = 2;
     skip = true;
-    open = true;
   }
+  $effect.pre(() => {
+    if (open) untrack(fresh);
+  });
 </script>
-
-<button class="k-btn" onclick={show}>{m.backfill()}</button>
 
 <Confirm
   bind:open

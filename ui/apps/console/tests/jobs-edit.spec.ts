@@ -180,7 +180,8 @@ test("Edit sends only the changed definition with If-Match, and a rename alone",
       json: { ...DAILY, current_version: 4, version: 8 },
     },
   });
-  await page.getByRole("link", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit daily_device_stats");
   await expect(page.getByText("Saving makes version 4.")).toBeVisible();
   await expect(page.getByLabel("Statement 2")).toHaveValue("SELECT 2");

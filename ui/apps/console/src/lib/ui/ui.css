@@ -474,13 +474,16 @@ code {
   .k-page:has(.s-form) {
     max-width: calc(44rem + 2 * var(--space-6));
   }
-  .k-page:has(.jb-form):not(:has(.jb-tabs)) {
-    max-width: calc(880px + 2 * var(--space-6));
+  .k-page:has(.jb-form):not(:has(.k-page-tabs)) {
+    max-width: calc(720px + var(--space-4) + 380px + 2 * var(--space-6));
   }
   .k-page:has(.si-page) {
     max-width: calc(56rem + 2 * var(--space-6));
   }
-  .k-page:has(.c-form) {
+  .k-page:has(.k-formpage) {
+    max-width: calc(720px + 2 * var(--space-6));
+  }
+  .k-page:has(.k-formpage--aside) {
     max-width: calc(1040px + 2 * var(--space-6));
   }
 }
@@ -995,6 +998,88 @@ code {
   }
   .k-form-row > .k-btn {
     margin-top: 0;
+  }
+  /* With its button below, a field takes the line, so the two read as one. */
+  .k-formpage .k-form-row:has(> .k-btn) > .k-field {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+/* A form on a page of its own (FormPage). */
+.k-formpage {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+}
+.k-formpage--aside {
+  max-width: 1040px;
+}
+.k-formpage-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 1280px) {
+  .k-formpage--aside > .k-formpage-cols {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+.k-formpage fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.k-formpage-more > summary {
+  cursor: pointer;
+  list-style: none;
+  flex-wrap: wrap;
+  min-height: 44px;
+  gap: 4px 12px;
+  position: relative;
+  padding-right: 44px;
+}
+/* The arrow says that the section opens; it points up while it is open. */
+.k-formpage-more > summary > svg {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.k-formpage-more[open] > summary > svg {
+  transform: translateY(-50%) rotate(180deg);
+}
+.k-formpage-more:not([open]) > summary {
+  border-bottom: 0;
+}
+.k-formpage-more > summary::-webkit-details-marker {
+  display: none;
+}
+.k-formpage-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: var(--space-3) 0;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+/* A field that takes the focus stops clear of the top bar and of the buttons, also when these take two lines. */
+.k-formpage-cols :is(input, select, textarea, button, summary) {
+  scroll-margin: calc(var(--topbar-h) + 40px) 0 136px;
+}
+.k-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+/* On a touch screen each choice is a full target. */
+@media (pointer: coarse), (max-width: 767px) {
+  .k-radios .k-check {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
 }
 /* A label with its help beside it. */

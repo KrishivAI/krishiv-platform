@@ -20,6 +20,7 @@
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { readFile } from "#lib/sql/files.ts";
   import { pathProblem, tabName } from "#lib/sql/saved.ts";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -70,16 +71,11 @@
 
 <svelte:head><title>{em.newTitle()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{em.newTitle()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{em.newTitle()}</h1>
-    </div>
-  </div>
+  <PageHead
+    title={em.newTitle()}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
+    help={em.formRunAs()}
+  />
   <p role="status" class="sub">
     {#if filling === "reading"}{em.fileReading({ name: tabName(from) })}
     {:else if filling === "filled"}{em.fileFilled({ name: tabName(from) })}{/if}

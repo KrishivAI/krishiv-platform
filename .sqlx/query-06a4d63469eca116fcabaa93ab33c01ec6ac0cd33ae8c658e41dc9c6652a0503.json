@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO agent_activity (\n               org_id, workspace_id, event_time, call_id, principal_id, principal_name, principal_kind,\n               conversation_id, trace_id, surface, tool, tool_class, vocabulary_version, inputs_redacted,\n               refusal_count, query_id, rows_returned, bytes_returned, outcome, reason_class, proposal_id,\n               latency_ms, support_id)\n           SELECT $1, $2, r.event_time, r.call_id, r.principal ->> 'id', r.principal ->> 'name',\n                  CASE r.principal ->> 'kind' WHEN 'service_principal' THEN 'service'\n                       ELSE r.principal ->> 'kind' END,\n                  r.conversation_id, r.trace_id, r.surface, r.tool, r.tool_class, r.vocabulary_version,\n                  r.inputs_redacted, r.refusal_count, r.query_id, r.rows_returned, r.bytes_returned, r.outcome,\n                  r.reason_class, r.proposal_id, r.latency_ms, r.support_id\n           FROM jsonb_to_recordset($3::jsonb) AS r(\n               event_time timestamptz, call_id text, principal jsonb, conversation_id text, trace_id text,\n               surface text, tool text, tool_class text, vocabulary_version text, inputs_redacted text,\n               refusal_count bigint, query_id text, rows_returned bigint, bytes_returned bigint, outcome text,\n               reason_class text, proposal_id text, latency_ms bigint, support_id text)\n           ON CONFLICT (org_id, workspace_id, event_time, call_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "06a4d63469eca116fcabaa93ab33c01ec6ac0cd33ae8c658e41dc9c6652a0503"
+}
