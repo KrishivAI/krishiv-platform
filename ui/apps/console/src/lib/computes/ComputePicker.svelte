@@ -4,20 +4,11 @@
      and (cloud) price an hour; the choice is kept per workspace (prefs.ts) and the SQL editor starts it on the first
      query. `compute.state` on the workspace stream refreshes the list (its key is under the workspace's computes).
      Absent while the person may use no compute. -->
-<script module lang="ts">
-  // The current compute, for a page with no picker of its own (the catalog's Sample tab): read through this file,
-  // so `current.svelte.ts` and `picker.ts` stay in the chunk that every workspace page loads with the frame
-  // instead of making one of their own (U5's route budgets).
-  import { storedChoice } from "#lib/computes/current.svelte.ts";
-  import { pickCompute } from "#lib/computes/picker.ts";
-
-  export { pickCompute, storedChoice };
-</script>
-
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
-  import { chooseCompute } from "#lib/computes/current.svelte.ts";
+  import { chooseCompute, storedChoice } from "#lib/computes/current.svelte.ts";
+  import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import { price, stateView } from "#lib/computes/state.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";

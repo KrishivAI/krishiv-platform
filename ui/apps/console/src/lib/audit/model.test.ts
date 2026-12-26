@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
 import {
+  addressOf,
   filtersOf,
   jsonText,
   NO_FILTERS,
@@ -26,6 +27,13 @@ describe("the address", () => {
   it("is empty for the default search, and drops what it does not know", () => {
     expect(searchOf(NO_FILTERS)).toBe("");
     expect(filtersOf(new URLSearchParams("time=99y&from=2026-01-01&x=1"))).toEqual(NO_FILTERS);
+  });
+  it("keeps a page's own parameters, and adds the open record last", () => {
+    const search = searchOf({ ...NO_FILTERS, action: "table.", time: "7d" });
+    expect(addressOf("/w/acme/access/usr_1", search, { tab: "activity" }, "evt_1")).toBe(
+      "/w/acme/access/usr_1?tab=activity&action=table.&time=7d&record=evt_1",
+    );
+    expect(addressOf("/w/acme/audit", "", {})).toBe("/w/acme/audit");
   });
   it("links to an object's history", () => {
     expect(searchOf(objectHistory("table", "tbl_1"))).toBe("?object_kind=table&object_id=tbl_1&time=30d");

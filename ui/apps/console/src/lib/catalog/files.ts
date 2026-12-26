@@ -10,6 +10,7 @@ import { api, ApiError, body } from "#lib/api/client.ts";
 import { putPart } from "#lib/api/part.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "#lib/catalog/keys.ts";
+import { nameParts } from "#lib/catalog/objects.ts";
 
 export type FileEntry = components["schemas"]["FileEntry"];
 export type UploadPart = components["schemas"]["UploadPart"];
@@ -92,6 +93,7 @@ export async function downloadUrl(ws: string, vol: string, path: string): Promis
 export function levelOf(
   pages: readonly { files: readonly FileEntry[]; folders?: readonly string[] }[],
   prefix: string,
+  starts = "",
 ): { folders: string[]; files: FileEntry[] } {
   const folders = new Set<string>();
   const here: FileEntry[] = [];
@@ -99,13 +101,26 @@ export function levelOf(
     for (const path of page.folders ?? []) {
       if (!path.startsWith(prefix) || !path.endsWith("/")) continue;
       const name = path.slice(prefix.length, -1);
-      if (name !== "" && !name.includes("/")) folders.add(name);
+      if (name !== "" && !name.includes("/") && name.startsWith(starts)) folders.add(name);
     }
     for (const f of page.files) {
-      if (f.path.startsWith(prefix) && !f.path.slice(prefix.length).includes("/")) here.push(f);
+      if (f.path.startsWith(prefix + starts) && !f.path.slice(prefix.length).includes("/")) here.push(f);
     }
   }
   return { folders: [...folders].sort(), files: here };
+}
+
+/** The folder a listing's prefix looks in: `raw/` for `raw/` and for `raw/ord`, the names there that start so. */
+export const folderOf = (prefix: string): string => prefix.slice(0, prefix.lastIndexOf("/") + 1);
+
+/**
+ * The path a job or a query names a file or folder of the volume by (`/Volumes/<catalog>/<schema>/<volume>/<path>`).
+ * The form has no escape, so a volume with a `/` in its name has none.
+ */
+export function volumePath(fullName: string, path: string): string | undefined {
+  const parts = nameParts(fullName);
+  if (parts.some((p) => p.includes("/"))) return undefined;
+  return `/Volumes/${parts.join("/")}${path === "" ? "" : `/${path}`}`;
 }
 
 /** The prefix's parts for the breadcrumb: each with the prefix that opens it. */

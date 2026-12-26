@@ -821,4 +821,75 @@ mod tests {
         assert!(manifests().is_sorted_by(|a, b| a.kind < b.kind));
         assert_eq!(Manifest::of("mysql"), None);
     }
+
+    fn refused_fields(extra: serde_json::Value) -> Vec<String> {
+        let mut all = serde_json::json!({
+            "host": "db.example.com", "database": "orders", "user": "reader",
+        });
+        if let (Some(all), Some(extra)) = (all.as_object_mut(), extra.as_object()) {
+            all.extend(extra.clone());
+        }
+        match new("Orders", "postgres", options(all)) {
+            Ok(_) => Vec::new(),
+            refused => problems(refused).into_iter().map(|p| p.field).collect(),
+        }
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_shape_is_refused_on_its_own_field() {
+        let long = "a".repeat(MAX_PG_NAME + 1);
+        let label = "a".repeat(64);
+        let host = vec!["a".repeat(63); 4].join(".");
+        for (extra, field) in [
+            (json!({"database": long}), "options.database"),
+            (json!({"database": "or\nders"}), "options.database"),
+            (json!({"user": "   "}), "options.user"),
+            (json!({"user": 7}), "options.user"),
+            (json!({"port": "5432"}), "options.port"),
+            (json!({"port": 54.32}), "options.port"),
+            (
+                json!({"read.parallel_on_primary": "yes"}),
+                "options.read.parallel_on_primary",
+            ),
+            (json!({"host": label}), "options.host"),
+            (json!({"host": host}), "options.host"),
+            (json!({"host": "db-.example.com"}), "options.host"),
+        ] {
+            assert_eq!(refused_fields(extra.clone()), [field], "{extra}");
+        }
+        assert_eq!(
+            refused_fields(json!({
+                "tls": "verify-ca",
+                "read.read_only": true,
+                "read.large_scan_hint": "everyone",
+                "read.parallel_on_primary": true,
+            })),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_change_takes_a_new_name_only_when_it_can_be_used() {
+        let old = || {
+            new("Orders", "postgres", orders())
+                .unwrap_or_else(|_| unreachable!("a usable connection"))
+        };
+        let next =
+            changed(old(), Some("Sales"), None).unwrap_or_else(|_| unreachable!("a usable name"));
+        assert_eq!(
+            (next.name.as_str(), next.name_key.as_str()),
+            ("Sales", "sales")
+        );
+        assert_eq!(next.options, old().options);
+        let found = problems(changed(old(), Some(""), None));
+        assert_eq!(
+            found.iter().map(|p| p.field.as_str()).collect::<Vec<_>>(),
+            ["name"]
+        );
+        let found = problems(new("", "postgres", orders()));
+        assert_eq!(
+            found.iter().map(|p| p.field.as_str()).collect::<Vec<_>>(),
+            ["name"]
+        );
+    }
 }
