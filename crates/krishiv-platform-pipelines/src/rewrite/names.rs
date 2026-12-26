@@ -63,7 +63,7 @@ pub(super) fn quote(part: &str) -> String {
 /// The parts of a name as Spark's `parseMultipartIdentifier` reads it. What Spark would read in another way than this
 /// function is refused.
 pub(super) fn parts(name: &str) -> Result<Vec<String>, Refusal> {
-    let unreadable = || Refusal::new(format!("the name {name} cannot be read"));
+    let unreadable = || Refusal::new("a name in it cannot be read");
     let mut found = Vec::new();
     let mut chars = name.trim().chars().peekable();
     loop {
@@ -165,6 +165,9 @@ impl Names {
                     reason: reason.to_owned(),
                 })
             };
+            if copy.parts().iter().any(String::is_empty) {
+                return refuse("the name of its copy is not complete");
+            }
             if !self.defined.contains(&production.key()) {
                 return refuse("the definition has no such dataset");
             }
@@ -198,10 +201,7 @@ impl Names {
             [table] => Ok(TableName::new(&self.catalog, &self.schema, table)),
             [schema, table] => Ok(TableName::new(&self.catalog, schema, table)),
             [catalog, schema, table] => Ok(TableName::new(catalog, schema, table)),
-            _ => Err(Refusal::new(format!(
-                "the name {} has more than three parts",
-                parts.join(".")
-            ))),
+            _ => Err(Refusal::new("a name in it has more than three parts")),
         }
     }
 

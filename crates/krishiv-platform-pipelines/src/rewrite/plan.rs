@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::names::{Meaning, Names, TableName, parts};
 use super::shape::{Holds, Kind, reads_no_table, relation_name};
-use super::text::{self, SqlParser, TextReads};
+use super::text::{self, Parsed, SqlParser};
 use super::wire::{Field, fields, message, put_bytes, put_double, put_number};
 use super::{Refusal, SAMPLE_SEED, only, required, single};
 
@@ -301,7 +301,7 @@ impl<'a> Walk<'a> {
             return Ok(bytes.to_vec());
         }
         let changed = self.text(expression, &BTreeSet::new(), |parser, text| {
-            parser.expression(text)
+            parser.expression(text).map(Parsed::Query)
         })?;
         Ok(message(1, changed.as_bytes()))
     }
@@ -311,13 +311,19 @@ impl<'a> Walk<'a> {
         &mut self,
         text: &str,
         local: &BTreeSet<String>,
-        parse: impl Fn(&dyn SqlParser, &str) -> Result<TextReads, String>,
+        parse: impl Fn(&dyn SqlParser, &str) -> Result<Parsed, &'static str>,
     ) -> Result<String, Refusal> {
         text::no_variables(text)?;
-        let reads = parse(self.parser, text).map_err(Refusal::new)?;
+        let query = |text: &str| match parse(self.parser, text).map_err(Refusal::new)? {
+            Parsed::Query(reads) => Ok(reads),
+            Parsed::Other => Err(Refusal::new(
+                "it runs SQL that is not a query, which could change production",
+            )),
+        };
+        let reads = query(text)?;
         let (edits, meanings) = text::edits(text, &reads, local, self.names, self.fraction)?;
         let changed = text::apply(text, edits)?;
-        let again = parse(self.parser, &changed).map_err(Refusal::new)?;
+        let again = query(&changed)?;
         text::check(&again, local, &meanings)?;
         self.meanings.extend(meanings);
         Ok(changed)

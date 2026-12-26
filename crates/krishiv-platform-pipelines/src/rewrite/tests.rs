@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 
 use super::wire::{fields, message, put_number};
 use super::{
-    Ask, Copied, Defines, NoParser, Refusal, Source, SqlParser, Statement, TableName, TextRead,
-    TextReads, copy,
+    Ask, Copied, Defines, NoParser, Parsed, Refusal, Source, SqlParser, Statement, TableName,
+    TextRead, TextReads, copy,
 };
 
 /// Finds the names after `FROM` and `JOIN`, the names of a `WITH`, and `CREATE ... VIEW name AS query;`.
@@ -45,7 +45,7 @@ fn words(text: &str) -> Vec<(usize, &str)> {
     found
 }
 
-fn reads(text: &str, offset: usize) -> Result<TextReads, String> {
+fn reads(text: &str, offset: usize) -> Result<TextReads, &'static str> {
     let words = words(text);
     let is = |index: usize, word: &str| {
         words
@@ -64,7 +64,7 @@ fn reads(text: &str, offset: usize) -> Result<TextReads, String> {
         if !after_from || name == "(" || local.contains(&name.to_lowercase()) {
             continue;
         }
-        let parts = super::names::parts(name).map_err(|refusal| refusal.reason)?;
+        let parts = super::names::parts(name).map_err(|_| "a name cannot be read")?;
         let place = offset + at..offset + at + name.len();
         tables.push(TextRead {
             name: place.clone(),
@@ -80,7 +80,7 @@ fn reads(text: &str, offset: usize) -> Result<TextReads, String> {
 }
 
 impl SqlParser for Words {
-    fn script(&self, text: &str) -> Result<Vec<Statement>, String> {
+    fn script(&self, text: &str) -> Result<Vec<Statement>, &'static str> {
         let mut found = Vec::new();
         let mut start = 0;
         for statement in text.split_inclusive(';') {
@@ -96,8 +96,12 @@ impl SqlParser for Words {
                         Defines::Table
                     },
                     name: start + at..start + at + name.len(),
-                    parts: super::names::parts(name).map_err(|refusal| refusal.reason)?,
-                    properties: Vec::new(),
+                    parts: super::names::parts(name).map_err(|_| "a name cannot be read")?,
+                    properties: words
+                        .windows(3)
+                        .filter(|three| three[0].1 == "OPTIONS")
+                        .map(|three| three[2].1.to_owned())
+                        .collect(),
                     reads: reads(statement, start)?,
                 });
             } else if let Some((_, first)) = words.first() {
@@ -113,11 +117,17 @@ impl SqlParser for Words {
         Ok(found)
     }
 
-    fn query(&self, text: &str, _: &BTreeMap<String, String>) -> Result<TextReads, String> {
-        reads(text, 0)
+    fn query(&self, text: &str, _: &BTreeMap<String, String>) -> Result<Parsed, &'static str> {
+        let writes = words(text)
+            .iter()
+            .any(|(_, word)| matches!(*word, "INSERT" | "DROP" | "USE"));
+        if writes {
+            return Ok(Parsed::Other);
+        }
+        reads(text, 0).map(Parsed::Query)
     }
 
-    fn expression(&self, text: &str) -> Result<TextReads, String> {
+    fn expression(&self, text: &str) -> Result<TextReads, &'static str> {
         reads(text, 0)
     }
 }
@@ -196,6 +206,7 @@ fn ask(datasets: &[&str]) -> Ask {
             .map(|name| (production(name), copied(name)))
             .collect(),
         sample: None,
+        allow_code: false,
     }
 }
 
@@ -588,7 +599,7 @@ fn a_setting_or_place_that_leads_to_production_is_refused() {
     let commands = vec![message(1, &message(5, &entry("spark.sql.defaultCatalog")))];
     assert_eq!(
         reason(copy(&commands, &ask(&[]), &NoParser)),
-        "the setting spark.sql.defaultCatalog changes what table names mean"
+        "the setting spark.sql.defaultCatalog may change which tables or files it uses"
     );
     let mut commands = daily(&table("orders"));
     commands[3] = message(
@@ -624,7 +635,14 @@ fn the_plan_says_where_code_runs() {
         )
     };
     let python = joined(&[string(1, "f"), message(4, &string(2, "code"))]);
-    let made = copy(&daily(&mapped(python)), &ask(&["daily"]), &NoParser).expect("a copy");
+    let commands = daily(&mapped(python));
+    assert_eq!(
+        reason(copy(&commands, &ask(&["daily"]), &NoParser)),
+        "it runs code that the platform cannot look into, which may read or write production"
+    );
+    let mut allowed = ask(&["daily"]);
+    allowed.allow_code = true;
+    let made = copy(&commands, &allowed, &NoParser).expect("a copy");
     assert!(made.datasets[0].has_code);
     let made = copy(&daily(&table("orders")), &ask(&["daily"]), &NoParser).expect("a copy");
     assert!(!made.datasets[0].has_code);
@@ -676,4 +694,188 @@ fn a_plan_nested_without_end_is_refused() {
             "its plan is nested too deeply"
         );
     }
+}
+
+#[test]
+fn sql_that_is_not_a_query_is_refused() {
+    for text in [
+        "INSERT INTO sales.orders SELECT * FROM raw.events",
+        "WITH e AS (SELECT * FROM raw.events) INSERT INTO sales.orders SELECT * FROM e",
+        "DROP TABLE sales.orders",
+        "USE sales",
+    ] {
+        assert_eq!(
+            reason(copy(&daily(&sql(text)), &ask(&["daily"]), &Words)),
+            "it runs SQL that is not a query, which could change production",
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn only_harmless_settings_of_the_engine_are_copied() {
+    let entry = |key: &str| joined(&[string(1, key), string(2, "x")]);
+    let in_graph = |key: &str| {
+        let mut commands = daily(&table("orders"));
+        commands[0] = message(1, &message(5, &entry(key)));
+        commands
+    };
+    let in_flow = |key: &str| {
+        let mut commands = daily(&table("orders"));
+        commands[4] = message(
+            3,
+            &joined(&[
+                string(2, "daily"),
+                string(3, "daily"),
+                message(4, &entry(key)),
+                message(7, &message(1, &table("orders"))),
+            ]),
+        );
+        commands
+    };
+    let in_file = |key: &str| {
+        let mut commands = daily(&table("orders"));
+        commands.push(script(&format!("SET {key} = x;")));
+        commands
+    };
+    let mut wanted = ask(&["daily"]);
+    wanted.schema = "sales".to_owned();
+    for key in [
+        "spark.sql.caseSensitive",
+        "SPARK.SQL.CASESENSITIVE",
+        "spark.sql.catalog.main",
+        "spark.sql.warehouse.dir",
+        "spark.sql.streaming.checkpointLocation",
+        "krishiv.sql.defaultPath",
+        "fs.s3a.endpoint",
+    ] {
+        for commands in [in_graph(key), in_flow(key), in_file(key)] {
+            assert_eq!(
+                reason(copy(&commands, &wanted, &Words)),
+                format!("the setting {key} may change which tables or files it uses")
+            );
+        }
+    }
+    for key in [
+        "spark.sql.shuffle.partitions",
+        "spark.sql.adaptive.enabled",
+        "my.own.key",
+    ] {
+        for commands in [in_graph(key), in_flow(key), in_file(key)] {
+            copy(&commands, &wanted, &Words).expect("a copy");
+        }
+    }
+}
+
+#[test]
+fn a_place_in_the_options_of_a_sql_file_is_refused() {
+    let commands = vec![
+        create(),
+        script("CREATE MATERIALIZED VIEW daily OPTIONS (path 'x') AS SELECT * FROM raw.events;"),
+    ];
+    assert_eq!(
+        reason(copy(&commands, &ask(&["daily"]), &Words)),
+        "its table property path sets where its files are, which production's table uses"
+    );
+}
+
+#[test]
+fn a_reason_does_not_quote_the_text() {
+    for (text, expected) in [
+        (
+            "SELECT * FROM parquet.`/data/key=hidden`",
+            "it reads parquet files by their path",
+        ),
+        ("SELECT * FROM ${hidden}", "its SQL has a ${...} variable"),
+        (
+            "SELECT * FROM a.b.c.hidden",
+            "a name in it has more than three parts",
+        ),
+    ] {
+        assert_eq!(
+            reason(copy(&daily(&sql(text)), &ask(&["daily"]), &Words)),
+            expected
+        );
+    }
+    assert_eq!(
+        reason(copy(&daily(&table("`hidden")), &ask(&["daily"]), &NoParser)),
+        "a name in it cannot be read"
+    );
+}
+
+#[test]
+fn a_definition_that_leaves_a_name_open_is_refused() {
+    let mut twice = daily(&table("orders"));
+    twice.push(create());
+    assert_eq!(
+        reason(copy(&twice, &ask(&["daily"]), &NoParser)),
+        "the definition creates its graph twice"
+    );
+    let mut empty = daily(&table("orders"));
+    empty[0] = message(1, &string(2, ""));
+    assert_eq!(
+        reason(copy(&empty, &ask(&["daily"]), &NoParser)),
+        "the definition has an empty default catalog or schema"
+    );
+    let mut unnamed = ask(&["daily"]);
+    unnamed.datasets[0].1 = TableName::new("main", "", "daily");
+    assert_eq!(
+        reason(copy(&daily(&table("orders")), &unnamed, &NoParser)),
+        "the name of its copy is not complete"
+    );
+}
+
+#[test]
+fn a_plan_with_a_part_twice_or_an_unknown_one_is_refused() {
+    let name = string(1, "orders");
+    let named = message(1, &name);
+    let unknown = message(
+        4,
+        &joined(&[message(1, &table("orders")), message(2, &message(777, b""))]),
+    );
+    for (relation, expected) in [
+        (
+            message(2, &joined(&[named.clone(), named])),
+            "its registered plan gives a value twice",
+        ),
+        (
+            message(2, &message(1, &joined(&[name.clone(), name]))),
+            "its registered plan gives a value twice",
+        ),
+        (
+            joined(&[table("orders"), table("daily")]),
+            "its registered plan is not a valid message",
+        ),
+        (
+            unknown,
+            "its plan has a part that copies do not know (number 777)",
+        ),
+    ] {
+        assert_eq!(
+            reason(copy(&daily(&relation), &ask(&["daily"]), &NoParser)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn bytes_that_are_no_message_are_refused() {
+    let overlong = [&[0x08][..], &[0xff; 10], &[0x01]].concat();
+    let too_large = [&[0x08][..], &[0xff; 9], &[0x02]].concat();
+    for bytes in [
+        &[0x80][..],         // a key that does not end
+        &[0x08],             // a number that is missing
+        &[0x08, 0x80],       // a number that does not end
+        &overlong,           // more than ten bytes
+        &too_large,          // more than 64 bits
+        &[0x0a, 0x05, b'a'], // a length past the end
+        &[0x09, 0, 0],       // a fixed number that is cut off
+        &[0x0d, 0],
+        &[0x0b, 0x0c], // a group
+        &[0x02, 0x00], // the field number 0
+    ] {
+        assert!(fields(bytes).is_err(), "{bytes:?}");
+    }
+    let largest = [&[0x08][..], &[0xff; 9], &[0x01]].concat();
+    assert!(fields(&largest).is_ok_and(|found| found.len() == 1));
 }

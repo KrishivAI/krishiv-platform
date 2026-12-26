@@ -33,6 +33,15 @@ pub struct TextReads {
     pub functions: Vec<String>,
 }
 
+/// What a text given to `spark.sql` is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Parsed {
+    /// A query that only reads.
+    Query(TextReads),
+    /// Anything else: a command such as `USE`, or a statement that writes, such as `INSERT` or a `WITH` before one.
+    Other,
+}
+
 /// What a statement of a pipeline's SQL file defines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Defines {
@@ -40,7 +49,8 @@ pub enum Defines {
     Table,
     /// A temporary view.
     TemporaryView,
-    /// A flow into a dataset that another statement defines.
+    /// A flow into a dataset that another statement defines. Its name and parts are those of the dataset, which stands
+    /// after `INSERT INTO`, and not the flow's own.
     Flow,
 }
 
@@ -57,41 +67,45 @@ pub enum Statement {
         name: Range<usize>,
         /// The parts of that name, without quotes.
         parts: Vec<String>,
-        /// The keys of its table properties; `location` where it has a `LOCATION`.
+        /// The keys of its table properties and of its `OPTIONS`; `location` where it has a `LOCATION`.
         properties: Vec<String>,
         /// What its query reads. Places count from the start of the file.
         reads: TextReads,
     },
     /// `SET key = value`.
     Set {
-        /// The key.
+        /// The key, without quotes.
         key: String,
     },
-    /// Anything else, by its first words.
+    /// Anything else, by its first word.
     Other(String),
 }
 
 /// A parser of Spark's SQL. It answers for the whole text or not at all: an error is the reason, and a name that it
-/// cannot tell (such as one from a positional argument) is an error too. The reason is shown to people and logged, so it
-/// may say where in the text the fault is, but never quote the text: that may hold a secret.
+/// cannot tell (such as one from a positional argument) is an error too. The reason is shown to people and logged, and
+/// the text may hold a secret: a reason is a fixed text, so it cannot quote it.
 pub trait SqlParser: Send + Sync {
     /// The statements of a pipeline's SQL file.
     ///
     /// # Errors
     /// Why the text cannot be read.
-    fn script(&self, text: &str) -> Result<Vec<Statement>, String>;
+    fn script(&self, text: &str) -> Result<Vec<Statement>, &'static str>;
 
-    /// What a query reads, with the string values of its named arguments.
+    /// What a text reads, with the string values of its named arguments, or [`Parsed::Other`] where it does more.
     ///
     /// # Errors
     /// Why the text cannot be read.
-    fn query(&self, text: &str, arguments: &BTreeMap<String, String>) -> Result<TextReads, String>;
+    fn query(
+        &self,
+        text: &str,
+        arguments: &BTreeMap<String, String>,
+    ) -> Result<Parsed, &'static str>;
 
     /// What an expression reads in its subqueries.
     ///
     /// # Errors
-    /// Why the text cannot be read.
-    fn expression(&self, text: &str) -> Result<TextReads, String>;
+    /// Why the text cannot be read; also where it is no expression.
+    fn expression(&self, text: &str) -> Result<TextReads, &'static str>;
 }
 
 /// For an installation without a parser: every text that may read a table is refused.
@@ -101,16 +115,16 @@ pub struct NoParser;
 const NO_PARSER: &str = "copies cannot read SQL text yet";
 
 impl SqlParser for NoParser {
-    fn script(&self, _: &str) -> Result<Vec<Statement>, String> {
-        Err(NO_PARSER.to_owned())
+    fn script(&self, _: &str) -> Result<Vec<Statement>, &'static str> {
+        Err(NO_PARSER)
     }
 
-    fn query(&self, _: &str, _: &BTreeMap<String, String>) -> Result<TextReads, String> {
-        Err(NO_PARSER.to_owned())
+    fn query(&self, _: &str, _: &BTreeMap<String, String>) -> Result<Parsed, &'static str> {
+        Err(NO_PARSER)
     }
 
-    fn expression(&self, _: &str) -> Result<TextReads, String> {
-        Err(NO_PARSER.to_owned())
+    fn expression(&self, _: &str) -> Result<TextReads, &'static str> {
+        Err(NO_PARSER)
     }
 }
 

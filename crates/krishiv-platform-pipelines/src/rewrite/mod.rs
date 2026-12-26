@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub use names::TableName;
-pub use text::{Defines, NoParser, SqlParser, Statement, TextRead, TextReads};
+pub use text::{Defines, NoParser, Parsed, SqlParser, Statement, TextRead, TextReads};
 
 use names::{Meaning, Names, parts};
 use plan::Walk;
@@ -65,6 +65,9 @@ pub struct Ask {
     pub datasets: Vec<(TableName, TableName)>,
     /// The part of the rows to read from each table of production, above 0 and below 1. `None` reads them all.
     pub sample: Option<f64>,
+    /// Whether datasets may be copied that run code the platform cannot look into. That code may read or write
+    /// production, so without this they are refused.
+    pub allow_code: bool,
 }
 
 /// Where a copy reads a table.
@@ -161,6 +164,9 @@ enum Change {
 
 /// The definition of a copy, from the `PipelineCommand` messages of the pipeline's registered graph.
 ///
+/// It blocks the caller until it is done, so async code calls it in `spawn_blocking`. The work grows with the size of
+/// the messages times their depth: the caller limits the size.
+///
 /// # Errors
 /// Every dataset that cannot be copied, with the reason, or the reason why nothing can.
 pub fn copy(
@@ -212,6 +218,11 @@ fn changed(
     let mut refused = Vec::new();
     for (production, copy) in &ask.datasets {
         match inputs(&Target::Table(production.key()), &pieces) {
+            Ok((_, true)) if !ask.allow_code => refused.push(Refusal {
+                dataset: Some(production.clone()),
+                reason: "it runs code that the platform cannot look into, which may read or write production"
+                    .to_owned(),
+            }),
             Ok((inputs, has_code)) => datasets.push(CopyDataset {
                 production: production.clone(),
                 copy: copy.clone(),
@@ -309,11 +320,18 @@ impl<'a> Graph<'a> {
         let mut sinks = Vec::new();
         // First the names that the definition gives: a flow may come before what it writes to or reads.
         let mut read = Vec::new();
+        let mut created = false;
         for command in commands {
             let body = only(&fields(command)?)?;
             let content = body.bytes()?;
             match body.number {
-                1 => names.defaults(content)?,
+                1 if created => {
+                    return Err(Refusal::new("the definition creates its graph twice"));
+                }
+                1 => {
+                    created = true;
+                    names.defaults(content)?;
+                }
                 2 | 3 | 6 => {}
                 _ => {
                     return Err(Refusal::new(
@@ -331,6 +349,11 @@ impl<'a> Graph<'a> {
                 _ => Vec::new(),
             };
             read.push((body.number, content, inside, statements));
+        }
+        if names.catalog.is_empty() || names.schema.is_empty() {
+            return Err(Refusal::new(
+                "the definition has an empty default catalog or schema",
+            ));
         }
         let mut sink_names = BTreeSet::new();
         for (number, _, inside, statements) in &read {
@@ -649,9 +672,17 @@ fn script_target(statement: &Statement, names: &Names) -> Result<Option<Target>,
     match statement {
         Statement::Definition { parts, .. } => names.target(parts).map(Some),
         Statement::Set { key } => check_setting(key).map(|()| None),
-        Statement::Other(words) => Err(Refusal::new(format!(
-            "a SQL file of the pipeline has a statement that copies do not know: {words}"
-        ))),
+        Statement::Other(word) => {
+            // Only a keyword: what follows it may hold a secret.
+            let keyword: String = word
+                .chars()
+                .take_while(char::is_ascii_alphabetic)
+                .take(20)
+                .collect();
+            Err(Refusal::new(format!(
+                "a SQL file of the pipeline has a statement that copies do not know: {keyword}"
+            )))
+        }
     }
 }
 
@@ -706,12 +737,33 @@ fn check_property(key: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A setting that changes what a name means.
+/// The starts of the settings that the engine or its storage reads. Any other key is the author's own.
+const ENGINE_SETTINGS: [&str; 4] = ["spark.", "krishiv.", "hive.", "fs."];
+
+/// The engine's settings that change neither what a name means nor where files are, in lower case.
+const HARMLESS_SETTINGS: [&str; 9] = [
+    "spark.sql.ansi.enabled",
+    "spark.sql.autobroadcastjointhreshold",
+    "spark.sql.files.maxpartitionbytes",
+    "spark.sql.legacy.timeparserpolicy",
+    "spark.sql.mapkeydeduppolicy",
+    "spark.sql.session.timezone",
+    "spark.sql.shuffle.partitions",
+    "spark.sql.storeassignmentpolicy",
+    "spark.sql.timestamptype",
+];
+
+/// Refuses each setting of the engine that is not known to be harmless: some change what a name means
+/// (`spark.sql.defaultCatalog`, `spark.sql.caseSensitive`), others where files are (`spark.sql.warehouse.dir`,
+/// `spark.sql.streaming.checkpointLocation`).
 fn check_setting(key: &str) -> Result<(), Refusal> {
-    let lower = key.to_ascii_lowercase();
-    if lower == "spark.sql.defaultcatalog" || lower.starts_with("spark.sql.catalog.") {
+    let lower = key.trim().to_ascii_lowercase();
+    let of_the_engine = ENGINE_SETTINGS.iter().any(|start| lower.starts_with(start));
+    let harmless =
+        HARMLESS_SETTINGS.contains(&lower.as_str()) || lower.starts_with("spark.sql.adaptive.");
+    if of_the_engine && !harmless {
         return Err(Refusal::new(format!(
-            "the setting {key} changes what table names mean"
+            "the setting {key} may change which tables or files it uses"
         )));
     }
     Ok(())
