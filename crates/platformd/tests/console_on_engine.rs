@@ -109,6 +109,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         sandboxes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),
         jobs: JobSettings::default(),

@@ -46,8 +46,9 @@ An agent removed from a workspace keeps nothing: admitted again, it starts with 
 
 The tool call is refused with `KRISHIV_AGENT_LIMIT_EXCEEDED`, and nothing ran. The error names the limit and its value;
 for the fifth `run_query` at once that is `calls_at_once` and 4, and the client calls again when one of the four has
-answered. *(design)* It also says when the limit resets and who can raise it. A new session over the session limit is
-refused with `KRISHIV_MCP_RATE_LIMITED` and `details.limit = sessions`.
+answered. *(design)* It also says when the limit resets and who can raise it. A principal's seventeenth session on one
+replica is not refused: it ends that principal's session used longest ago. A replica that holds as many sessions as it
+may answers `initialize` with `503`, and the client tries again.
 
 ## Routes
 

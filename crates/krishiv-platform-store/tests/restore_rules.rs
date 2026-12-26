@@ -224,6 +224,15 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
         ),
         ("compute_claims", &[("compute_id", "$id")]),
         (
+            "session_grants",
+            &[
+                ("member_id", "$id"),
+                ("session_id", "repeat('s', 22)"),
+                ("id_sha256", "decode(repeat('00', 32), 'hex')"),
+                ("principal_id", "$id"),
+            ],
+        ),
+        (
             "compute_intervals",
             &[
                 ("id", "$id"),
