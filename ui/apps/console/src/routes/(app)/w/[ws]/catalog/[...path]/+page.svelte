@@ -5,11 +5,14 @@
      schema) by id. A table and a function may share a name: the first (relations come first) is
      shown, the others are links with `?kind=`. -->
 <script lang="ts">
+  import { beforeNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { readsQuery } from "#lib/access/manages.ts";
   import { kindName, queryable } from "#lib/catalog/kindnames.ts";
+  import { CERTIFIABLE, certificationsQuery } from "#lib/catalog/certification.ts";
+  import { certifiesQuery } from "#lib/catalog/certifies.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, lookupQuery } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
@@ -62,7 +65,22 @@
   ]);
   const isFolder = $derived(found?.kind === "catalog" || found?.kind === "schema");
 
+  // The object as `<kind>/<id>`, when it is of a kind that can be certified.
+  const markable = $derived(found && CERTIFIABLE.includes(found.kind) ? `${found.kind}/${found.id}` : undefined);
+  const certifies = createQuery(() => ({ ...certifiesQuery(ws), enabled: markable !== undefined }));
+  const marks = createQuery(() => ({ ...certificationsQuery(ws), enabled: markable !== undefined }));
+  let certifying = $state(false);
+  /** The object the form was opened for, and how often: each opening starts from what is said of it now. */
+  let certifyFor = $state.raw({ object: "", time: 0 });
+  let certifySaid = $state("");
   let copied = $state(false);
+  // The page stays mounted from object to object: neither the open form nor what was said belongs to the next one.
+  beforeNavigate(({ to }) => {
+    if (to?.url.pathname === page.url.pathname) return;
+    certifying = false;
+    certifySaid = "";
+    copied = false;
+  });
   async function copyName(text: string) {
     copied = false;
     await navigator.clipboard.writeText(text).then(
@@ -77,6 +95,8 @@
   const newTablePage = () => import("#lib/catalog/NewTablePage.svelte");
   const folderView = () => import("#lib/catalog/FolderView.svelte");
   const objectView = () => import("#lib/catalog/ObjectView.svelte");
+  const certifyForm = () => import("#lib/catalog/CertifyForm.svelte");
+  const certifiedBadge = () => import("#lib/catalog/CertifiedBadge.svelte");
   const readError = () => import("#lib/catalog/ReadError.svelte");
   const shareActions = () => import("#lib/share/ShareActions.svelte");
 </script>
@@ -112,7 +132,15 @@
       crumbs={segments.length < 2 ? undefined : crumbs}
     >
       {#snippet badge()}
-        {#if found}<span class="k-badge">{kindName(found.kind)}</span>{/if}
+        {#if found}
+          <span class="k-badge">{kindName(found.kind)}</span>
+          {#if CERTIFIABLE.includes(found.kind)}
+            {@const object = `${found.kind}/${found.id}`}
+            <Lazy load={certifiedBadge}>
+              {#snippet children(CertifiedBadge)}<CertifiedBadge {ws} {object} />{/snippet}
+            </Lazy>
+          {/if}
+        {/if}
       {/snippet}
       {#snippet actions()}
         {#if found}
@@ -143,6 +171,19 @@
               >
                 {m.copyName()}
               </button>
+              {#if markable && certifies.data === true && marks.data}
+                <button
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    certifySaid = "";
+                    certifyFor = { object: markable, time: certifyFor.time + 1 };
+                    certifying = true;
+                  }}
+                >
+                  {m.certify()}
+                </button>
+              {/if}
               {#if isFolder}
                 <!-- eslint-disable svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
                 <a
@@ -160,7 +201,25 @@
         {/if}
       {/snippet}
     </PageHead>
-    <span class="sr-only" role="status">{copied ? m.nameCopied() : ""}</span>
+    <span class="sr-only" role="status">{copied ? m.nameCopied() : certifySaid}</span>
+    {#if markable && certifyFor.object === markable}
+      <Lazy load={certifyForm}>
+        {#snippet children(CertifyForm)}
+          {#key certifyFor}
+            <CertifyForm
+              {ws}
+              object={markable}
+              current={marks.data?.find((c) => c.object === markable)}
+              bind:open={certifying}
+              onsaved={(said) => {
+                copied = false;
+                certifySaid = said;
+              }}
+            />
+          {/key}
+        {/snippet}
+      </Lazy>
+    {/if}
     {#if others.length > 0}
       <p>
         {m.alsoNamed()}
