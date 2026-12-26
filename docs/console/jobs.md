@@ -15,7 +15,8 @@ is in [SQL tasks](../reference/jobs/sql-tasks.md).
 ## Find a job
 
 **Jobs** lists the jobs you can see, with the last ten runs of each, the last run, the next run and the owner. The filter
-**Last run failed** keeps only the jobs whose last run failed. A job made by a project's deploy is marked **Managed by a
+**Last run failed** keeps only the jobs whose last run failed, and the search keeps the jobs whose name starts with what
+you type, in any case. A job made by a project's deploy is marked **Managed by a
 project**: change it in the project's files and deploy again, not here.
 
 The API's list, `GET /api/v1/w/{ws}/jobs`, narrows further than the page does:
@@ -100,8 +101,14 @@ Open a run to see its state, who or what started it, its times, its parameters, 
 to its queries. The page updates itself while the run is going. A run that waits says for what, for example the
 previous run, the workspace's quota or a compute.
 
-When a run failed, the page starts with what failed: the task, the attempt, its error class and a link to the query. The
-page does not show logs yet.
+When a run failed, the page starts with what failed: the task, its error, a link to the query and a link to the job's
+editor. Below it are the order of the tasks, as a graph or a table, and a timeline of when each task ran.
+
+Choose a task to see its attempts and the **log** of one of them: what each statement did, and the error that stopped it.
+The log follows the task while it runs. The page's address keeps the task and the attempt, so a copied link opens the
+same log.
+
+The job's **Runs** tab shows each task in the last 20 runs. A cell opens that run on that task.
 
 **Cancel run** stops a run that is queued, waiting or running. Its running tasks are stopped first, so the state is
 **Cancelling** until they have.

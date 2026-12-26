@@ -189,15 +189,19 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
 });
 
-test("a failed run opens on the failing task and its error; each attempt links its queries", async ({ page }) => {
+test("a failed run: the error first, then the order of its tasks, then what the failed one wrote", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("link", { name: "run_212" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats\/runs\/run_212$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run run_212");
-  // The task that broke the run is on top and open, never the task that only failed because of it.
-  const grid = page.getByRole("region", { name: "Tasks of this run" });
-  await expect(grid.getByRole("row").nth(1)).toContainText("extract");
-  await expect(grid.getByRole("row").filter({ hasText: "aggregate" })).toContainText("Upstream failed");
+  const failure = page.getByRole("region", { name: "extract failed" });
+  await expect(failure).toContainText("Division by zero in amount / units.");
+  await expect(failure).toContainText("DIVIDE_BY_ZERO");
+  await expect(failure.getByRole("link", { name: "Open the query" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
+  // The task that broke the run is chosen, never the task that only failed because of it.
+  const graph = page.getByRole("region", { name: "Order of the tasks" });
+  await expect(graph.getByRole("button", { name: /extract/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("list", { name: "When each task ran" }).getByRole("listitem")).toHaveCount(2);
   const task = page.getByRole("region", { name: "Task extract" });
   const last = task.getByRole("listitem").first();
   await expect(last).toContainText("Attempt 2");
@@ -206,11 +210,75 @@ test("a failed run opens on the failing task and its error; each attempt links i
   await expect(task.getByRole("listitem").filter({ hasText: "TABLE_OR_VIEW_NOT_FOUND" })).toContainText(
     "Took 1 min 0 s",
   );
-  await grid.getByRole("button", { name: "aggregate" }).click();
+  const log = page.getByRole("region", { name: "Log of extract" });
+  await expect(log.getByRole("listitem")).toHaveCount(3);
+  await expect(log).toContainText("Division by zero in amount / units. [DIVIDE_BY_ZERO]");
+
+  // The attempt before it: its log, kept in the address.
+  await task.getByRole("link", { name: "Log of attempt 1" }).click();
+  await expect(page).toHaveURL(/\?task=extract&attempt=/);
+  await expect(log).toContainText("The table main.ops.readings does not exist.");
+  await expect(log).not.toContainText("Division by zero");
+  await page.reload();
+  await expect(log).toContainText("The table main.ops.readings does not exist.");
+
+  await graph.getByRole("button", { name: /aggregate/ }).click();
+  await expect(page).toHaveURL(/\?task=aggregate$/);
   await expect(page.getByRole("region", { name: "Task aggregate" })).toContainText("Upstream failed");
+  await expect(page.getByText("This task has not started, so it has no log.")).toBeVisible();
   await expect(task).toHaveCount(0);
   // An ended run has no Cancel.
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
+});
+
+test("the run page with its graph, timeline and log fits every screen size, light and dark", async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212");
+  await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
+  await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("a run whose log cannot be read says so and tries again; the rest of the page stays", async ({ page }) => {
+  const key = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/logs";
+  const overrides: Overrides = { [key]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE" } } } };
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", overrides);
+  const again = page.getByRole("button", { name: /Retry|Try again/ });
+  await expect(again).toBeVisible();
+  await expect(page.getByRole("region", { name: "Order of the tasks" })).toBeVisible();
+  delete overrides[key];
+  await again.click();
+  await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
+});
+
+test("a job's tasks in its last runs: a cell opens that run on that task", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats");
+  const grid = page.getByRole("grid", { name: "Each task in the last runs" });
+  const extract = grid.getByRole("row").filter({ hasText: "extract" });
+  await expect(extract.getByRole("link")).toHaveCount(2);
+  await extract.getByRole("link", { name: /Failed/ }).click();
+  await expect(page).toHaveURL(/\/runs\/run_212\?task=extract$/);
+  await expect(page.getByRole("region", { name: "Task extract" })).toBeVisible();
+});
+
+test("jobs found by the start of their name; the address keeps the search", async ({ page }) => {
+  await open(page, "/w/acme/jobs");
+  const list = page.getByRole("region", { name: "List of jobs" });
+  const search = page.getByLabel("Job name starts with");
+  await expect(list).toContainText("Every day at 02:00");
+  await search.fill("WEEK");
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\?q=WEEK$/);
+  await expect(list.getByRole("row")).toHaveCount(2); // the header and weekly_export
+  await expect(list).toContainText("weekly_export");
+  await page.reload();
+  await expect(search).toHaveValue("WEEK");
+  await expect(list.getByRole("row")).toHaveCount(2);
+
+  await search.fill("nothing_like_it");
+  await expect(page.getByRole("heading", { name: "No job matches" })).toBeVisible();
+  await page.getByRole("button", { name: "Show all jobs" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await expect(search).toHaveValue("");
+  await expect(list).toContainText("daily_device_stats");
 });
 
 test("a run's cost: shown with its unit once the server sends one, 0 included, and left out before", async ({
