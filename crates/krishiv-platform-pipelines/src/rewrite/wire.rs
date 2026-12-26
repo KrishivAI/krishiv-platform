@@ -6,7 +6,7 @@
 use super::Refusal;
 
 /// The bytes of one field, without its key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Value<'a> {
     /// A string, a message or bytes.
     Bytes(&'a [u8]),
@@ -17,7 +17,7 @@ pub(super) enum Value<'a> {
 }
 
 /// One field of a message.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(super) struct Field<'a> {
     pub(super) number: u32,
     pub(super) value: Value<'a>,

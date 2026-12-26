@@ -290,6 +290,18 @@ fn a_built_dataset_is_read_from_the_copy_and_any_other_from_production() {
 }
 
 #[test]
+fn the_debug_output_of_a_copy_leaves_its_commands_out() {
+    let copied = copy(&daily(&table("orders")), &ask(&["daily"]), &NoParser).expect("a copy");
+    let shown = format!("{copied:?}");
+    let count = copied.commands.len();
+    assert!(count > 0);
+    assert!(
+        shown.starts_with(&format!("Copied {{ commands: {count}, datasets: [")),
+        "{shown}"
+    );
+}
+
+#[test]
 fn a_name_means_the_same_dataset_however_it_is_written() {
     for name in [
         "orders",
@@ -431,7 +443,7 @@ fn a_plan_that_does_not_show_its_tables_is_refused() {
         ),
         (
             table("parquet.`/data/x`"),
-            "it reads parquet./data/x by its path",
+            "it reads parquet files by their path",
         ),
         (
             table("orders.snapshots"),

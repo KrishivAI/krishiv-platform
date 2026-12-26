@@ -216,9 +216,10 @@ impl Names {
         let full = self.full(parts)?;
         // parquet.`/a/path` names files, not a table.
         if full.table.contains(['/', ':']) {
+            // The path itself may hold a key, so the reason names the format only.
+            let format = parts.first().map_or("", String::as_str);
             return Err(Refusal::new(format!(
-                "it reads {} by its path",
-                parts.join(".")
+                "it reads {format} files by their path"
             )));
         }
         // t.snapshots is a table's metadata where t is a table; its name alone would lead to production's.

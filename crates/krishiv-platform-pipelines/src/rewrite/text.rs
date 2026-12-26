@@ -72,7 +72,8 @@ pub enum Statement {
 }
 
 /// A parser of Spark's SQL. It answers for the whole text or not at all: an error is the reason, and a name that it
-/// cannot tell (such as one from a positional argument) is an error too.
+/// cannot tell (such as one from a positional argument) is an error too. The reason is shown to people and logged, so it
+/// may say where in the text the fault is, but never quote the text: that may hold a secret.
 pub trait SqlParser: Send + Sync {
     /// The statements of a pipeline's SQL file.
     ///

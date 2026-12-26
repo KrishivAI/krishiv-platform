@@ -20,6 +20,7 @@ mod wire;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 pub use names::TableName;
 pub use text::{Defines, NoParser, SqlParser, Statement, TextRead, TextReads};
@@ -99,14 +100,25 @@ pub struct CopyDataset {
 }
 
 /// The definition of a copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Copied {
     /// The `PipelineCommand` messages that define it, in order. They carry no graph id: who registers them adds it.
+    /// They hold the author's code and literals, so they go to the engine and nowhere else: `Debug` leaves them out.
     pub commands: Vec<Vec<u8>>,
     /// Its datasets, in the order of [`Ask::datasets`].
     pub datasets: Vec<CopyDataset>,
     /// The sinks that are left out: a copy sends nothing out.
     pub sinks: Vec<String>,
+}
+
+impl fmt::Debug for Copied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Copied")
+            .field("commands", &self.commands.len())
+            .field("datasets", &self.datasets)
+            .field("sinks", &self.sinks)
+            .finish()
+    }
 }
 
 /// What a flow writes to.
