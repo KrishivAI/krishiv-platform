@@ -64,8 +64,8 @@ test.describe("Recently deleted filters", () => {
       // A 4xx: the client does not retry it by itself.
       if (tokens.filter((t) => t === "p2").length === 1) {
         return route.fulfill({
-          status: 410,
-          json: { error: { code: "gone", message: "The page is no longer kept." } },
+          status: 400,
+          json: { error: { code: "invalid_request", message: "The page token has expired.", support_id: "stub-400" } },
         });
       }
       return route.fulfill({ json: { retention_days: 7, items: [older] } });
@@ -75,7 +75,7 @@ test.describe("Recently deleted filters", () => {
     await page.getByRole("button", { name: "Show more" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(rows).toHaveCount(1);
-    await page.getByRole("alert").getByRole("button").click();
+    await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
     await expect(rows).toHaveCount(2);
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(tokens).toEqual([null, "p2", "p2"]);

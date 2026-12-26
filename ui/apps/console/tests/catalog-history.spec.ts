@@ -207,11 +207,16 @@ test.describe("Catalog explorer and object pages", () => {
     let fail = true;
     await page.route(`**${TABLE_API}/stats?*page_token=s2*`, (route) =>
       fail
-        ? route.fulfill({ status: 410, json: { error: { code: "gone", message: "The page is no longer kept." } } })
+        ? route.fulfill({
+            status: 400,
+            json: {
+              error: { code: "invalid_request", message: "The page token has expired.", support_id: "stub-400" },
+            },
+          })
         : route.fulfill({ json: { items: [stat(11, { operation: "replace", added_records: 88 })] } }),
     );
     await facts.getByRole("button", { name: "Show older statistics" }).click();
-    await expect(facts).toContainText("The page is no longer kept.");
+    await expect(facts).toContainText("The page token has expired.");
     await expect(factOf(page, "Rows")).toHaveText("1,200,000");
     fail = false;
     await facts.getByRole("button", { name: "Try again" }).click();
