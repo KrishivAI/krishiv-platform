@@ -34,4 +34,4 @@ spec:
               app.kubernetes.io/component: platformd
       ports:
         - {protocol: TCP, port: 15002}
-        - {protocol: TCP, port: 4040}
+        - {protocol: TCP, port: 8080}

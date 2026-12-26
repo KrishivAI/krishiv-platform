@@ -2,33 +2,36 @@
 // Copyright 2026 Krishiv AI
 //! [`ComputeBackend`] over the Kubernetes API (computes.md section 5, TA2.4, TA2.5).
 //!
-//! - **The object**: one `KrishivCompute` named [`names::object`]; `create` writes the settings ConfigMap and the
-//!   three Secrets first, then the object. The operator makes the Pod from the object's first pass, so the member
-//!   starts at `create` and [`start`](ComputeBackend::start) only checks that it has not ended.
-//! - **State**: `observe` reads `status`, and only when `observedGeneration` is the object's own generation: an
-//!   older status of a live object reads as starting.
-//! - **Stop**: `spec.drainGraceSeconds`, then `spec.suspend`. The operator never un-suspends; `stop` answers `Ok`
-//!   only once the status says the member ended.
-//! - **The collector's token**: the trait hands the backend no collector token, so its Secret holds an empty one
-//!   until the collector is wired.
-//! - **Not yet**: a Python environment (the object needs the archive's hashes, which [`MemberSpec`] does not carry),
-//!   `run_as`, and the compute-internal URL (the operator does not take it yet).
+//! - **The object**: one `KrishivCluster` of the engine's operator, named [`names::object`]; `create` writes the
+//!   settings ConfigMap and the two Secrets first, then the object. The operator starts the server from the object's
+//!   first pass, so the member starts at `create` and [`start`](ComputeBackend::start) only checks that it has not
+//!   ended.
+//! - **State**: `observe` reads `status` through [`life`]. One member is one run: the operator starts a server that
+//!   ended again, without its sessions, so the first end it reports ends the member.
+//! - **Stop**: `spec.drainGraceSeconds`, then `spec.suspend`, also for an ended member, whose server may run again.
+//!   `stop` answers `Ok` only once no server runs and none will start.
+//! - **Files**: the operator mounts the ConfigMap and the Secrets as directories; the stand-ins for file paths in the
+//!   engine settings become paths in them.
+//! - **Not yet**: a Python environment, `run_as`, the compute-internal URL, a collector of the member's logs, and the
+//!   Spark version, which no backend hands to the engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use krishiv_platform_compute_backend::{
-    BackendCaps, BackendError, BackendRef, ClientEndpoints, ComputeBackend, EngineArtifact,
-    InstallId, MemberId, MemberSpec, MemberToken, Observed, ObservedState, TrustMaterial,
-    check_client_ca, check_compute_internal,
+    BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, ClientEndpoints, ComputeBackend,
+    EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec, MemberToken, Observed,
+    ObservedState, TrustMaterial, check_client_ca, check_compute_internal,
 };
 use kube::api::ObjectMeta;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::cluster::{ApiError, Cluster};
-use crate::crd::{
-    INSTALL_LABEL, KrishivCompute, KrishivComputeSpec, KrishivComputeStatus, Phase, Size, TrustRefs,
+use crate::crd::INSTALL_LABEL;
+use crate::engine_cluster::{
+    KrishivCluster, KrishivClusterSpec, Life, MEMBER_TOKEN_DIR, Resources, SETTINGS_DIR, TRUST_DIR,
+    image_version, life, stopped,
 };
 use crate::{names, settings};
 
@@ -37,32 +40,37 @@ pub const KIND: &str = "kubernetes";
 /// The member's Spark Connect port, on its Service.
 pub const CONNECT_PORT: u16 = 15002;
 /// The member's admin port (`/readyz`, the identity report), on its Service.
-pub const ADMIN_PORT: u16 = 4040;
+pub const ADMIN_PORT: u16 = crate::engine_cluster::ADMIN_PORT;
 /// The label of the organization's id.
 pub const ORG_LABEL: &str = "krishiv.ai/org";
 /// The label of the workspace's id.
 pub const WORKSPACE_LABEL: &str = "krishiv.ai/workspace";
 /// The label of the compute's id.
 pub const COMPUTE_LABEL: &str = "krishiv.ai/compute";
-/// The label of the member's id; the operator requires it to equal `spec.memberId`.
+/// The label of the member's id.
 pub const MEMBER_LABEL: &str = "krishiv.ai/member";
 /// The label holding the id of the compute's owner.
 pub const OWNER_LABEL: &str = "krishiv.ai/owner";
+/// Kueue's label for the local queue a Pod waits in.
+pub const QUEUE_LABEL: &str = "kueue.x-k8s.io/queue-name";
 
 /// The `data` keys of the trust Secret.
 const CERT_FILE: &str = "cert.pem";
 const KEY_FILE: &str = "key.pem";
 const KEYS_FILE: &str = "verification-keys.json";
 const CLIENT_CA_FILE: &str = "client-ca.pem";
-/// The `data` key of both token Secrets.
+/// The `data` key of the member token's Secret.
 const TOKEN_FILE: &str = "token";
-/// The engine settings the operator sets itself.
-const OPERATOR_KEYS: [&str; 4] = [
+/// The engine settings `platformd` writes for a member on its own host: here the operator sets them, or this backend
+/// does with a path in the container.
+const HOST_KEYS: [&str; 4] = [
     "krishiv.server.tls.certFile",
     "krishiv.server.tls.keyFile",
     "krishiv.spill.dir",
     settings::GROUPS_FILE_SETTING,
 ];
+/// The engine settings the operator refuses, besides those of authentication: a key, or a family ending in `.`.
+const REFUSED_KEYS: [&str; 2] = ["krishiv.server.tls.", "krishiv.server.shutdownTimeout"];
 /// The longest drain grace the object takes.
 const MAX_GRACE_SECS: u64 = 86_400;
 /// How often a wait looks at the object.
@@ -75,7 +83,7 @@ const END_WAIT: Duration = Duration::from_secs(30);
 pub struct KubernetesConfig {
     /// The compute namespace.
     pub namespace: String,
-    /// `spec.size.ephemeralStorageBytes` by size name.
+    /// `spec.resources.ephemeralStorage` by size name.
     pub ephemeral_storage_bytes: BTreeMap<String, u64>,
     /// The ephemeral storage of a size not in the map.
     pub default_ephemeral_storage_bytes: u64,
@@ -156,23 +164,6 @@ pub fn reference(m: MemberId) -> BackendRef {
     BackendRef::from_object(o)
 }
 
-/// The status, when it was written for the object's current spec.
-fn current_status(object: &KrishivCompute) -> Option<&KrishivComputeStatus> {
-    object
-        .status
-        .as_ref()
-        .filter(|s| s.observed_generation == object.metadata.generation)
-}
-
-fn phase(status: &KrishivComputeStatus) -> Phase {
-    status.phase.as_deref().map_or(Phase::Pending, Phase::parse)
-}
-
-/// Whether the current status says the member ended: an ended object is never made to run again.
-fn ended(object: &KrishivCompute) -> bool {
-    current_status(object).is_some_and(|s| matches!(phase(s), Phase::Exited | Phase::Refused))
-}
-
 fn labels(spec: &MemberSpec, install: InstallId) -> BTreeMap<String, String> {
     BTreeMap::from([
         (INSTALL_LABEL.to_owned(), install.0.to_string()),
@@ -197,16 +188,22 @@ fn token_data(token: &str) -> BTreeMap<String, String> {
     BTreeMap::from([(TOKEN_FILE.to_owned(), token.to_owned())])
 }
 
-/// The engine settings written to the ConfigMap: without the operator's own keys, one per line.
+/// The engine settings written to the ConfigMap, one per line: without [`HOST_KEYS`], with paths in the container for
+/// the stand-ins, and with the resource groups document when the member has one.
 fn engine_conf(spec: &MemberSpec) -> Result<String, BackendError> {
     check_client_ca(spec)?;
     check_compute_internal(spec, None)?;
-    let mut kept = Vec::with_capacity(spec.engine_config.len());
+    let client_ca = format!("{TRUST_DIR}/{CLIENT_CA_FILE}");
+    let token = format!("{MEMBER_TOKEN_DIR}/{TOKEN_FILE}");
+    let mut kept = Vec::with_capacity(spec.engine_config.len() + 1);
     for (key, value) in &spec.engine_config {
-        if OPERATOR_KEYS.contains(&key.as_str()) {
+        if HOST_KEYS.contains(&key.as_str()) {
             continue;
         }
-        if !settings::is_allowed_auth_key(key) {
+        let refused = REFUSED_KEYS
+            .iter()
+            .any(|r| key == r || (r.ends_with('.') && key.starts_with(r)));
+        if refused || !settings::is_allowed_auth_key(key) {
             return Err(invalid(format!(
                 "engine setting {key} is not allowed on a kubernetes member"
             )));
@@ -217,7 +214,21 @@ fn engine_conf(spec: &MemberSpec) -> Result<String, BackendError> {
                 "engine setting {key:?} does not fit on one line"
             )));
         }
-        kept.push((key.clone(), value.clone()));
+        let value = value
+            .replace(CLIENT_CA_PATH, &client_ca)
+            .replace(MEMBER_TOKEN_PATH, &token);
+        kept.push((key.clone(), value));
+    }
+    if spec.resource_groups.is_some() {
+        kept.push((
+            settings::GROUPS_FILE_SETTING.to_owned(),
+            format!("{SETTINGS_DIR}/{}", settings::GROUPS_KEY),
+        ));
+    }
+    // The operator refuses a key that stands twice; said here, the reason reaches the compute.
+    let mut seen = BTreeSet::new();
+    if let Some((key, _)) = kept.iter().find(|(key, _)| !seen.insert(key.as_str())) {
+        return Err(invalid(format!("engine setting {key} is given twice")));
     }
     Ok(settings::engine_conf(&kept))
 }
@@ -235,7 +246,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     }
 
     /// The object `spec` asks for.
-    fn object(&self, spec: &MemberSpec) -> Result<KrishivCompute, BackendError> {
+    fn object(&self, spec: &MemberSpec) -> Result<KrishivCluster, BackendError> {
         if spec.run_as.is_some() {
             return Err(invalid("the kubernetes backend takes no run_as user"));
         }
@@ -249,9 +260,11 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 "the kubernetes backend runs an image, not a binary",
             ));
         };
-        if !image.contains("@sha256:") {
-            return Err(invalid(format!("image {image} is not pinned by digest")));
-        }
+        let Some(version) = image_version(image) else {
+            return Err(invalid(format!(
+                "image {image} does not name both a version and a digest"
+            )));
+        };
         let ephemeral = self
             .config
             .ephemeral_storage_bytes
@@ -262,45 +275,39 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
             return Err(invalid(format!("size {} is empty", spec.size.name)));
         }
         let m = spec.member_id;
-        let mut object = KrishivCompute::new(
+        let mut object = KrishivCluster::new(
             &names::object(&m),
-            KrishivComputeSpec {
-                member_id: m.0.to_string(),
-                image: image.clone(),
-                spark_version: spec.spark_version.clone(),
-                workers: 0,
-                managed_by: None,
-                size: Size {
-                    cpu_millis: spec.size.cpu_millis,
-                    memory_bytes: spec.size.memory_bytes,
-                    ephemeral_storage_bytes: ephemeral,
-                },
-                engine_config_ref: names::config(&m),
-                trust: TrustRefs {
-                    material_ref: names::trust_material(&m),
-                    member_token_ref: names::member_token(&m),
-                    collector_token_ref: names::collector_token(&m),
-                },
-                environment_ref: None,
-                drain_grace_seconds: self.config.drain_grace_seconds,
+            KrishivClusterSpec {
+                version: version.to_owned(),
+                image: Some(image.clone()),
+                resources: Resources::new(spec.size.cpu_millis, spec.size.memory_bytes, ephemeral),
+                auth_secret: None,
+                trust_secret: Some(names::trust_material(&m)),
+                member_token_secret: Some(names::member_token(&m)),
+                settings_config_map: Some(names::config(&m)),
                 suspend: false,
                 suspend_reason: None,
-                queue_name: self.config.queue_name.clone(),
+                drain_grace_seconds: i64::from(self.config.drain_grace_seconds),
+                settings: BTreeMap::new(),
             },
         );
         object.metadata.namespace = Some(self.config.namespace.clone());
-        object.metadata.labels = Some(labels(spec, self.install));
+        let mut labels = labels(spec, self.install);
+        if let Some(queue) = &self.config.queue_name {
+            labels.insert(QUEUE_LABEL.to_owned(), queue.clone());
+        }
+        object.metadata.labels = Some(labels);
         Ok(object)
     }
 
-    fn is_ours(&self, object: &KrishivCompute, m: MemberId) -> bool {
+    fn is_ours(&self, object: &KrishivCluster, m: MemberId) -> bool {
         let label = |k: &str| object.metadata.labels.as_ref().and_then(|l| l.get(k));
         label(INSTALL_LABEL) == Some(&self.install.0.to_string())
             && label(MEMBER_LABEL) == Some(&m.0.to_string())
     }
 
     /// The member's object; one of another install or member under its name is [`BackendError::ForeignRef`].
-    async fn get(&self, m: MemberId) -> Result<Option<KrishivCompute>, BackendError> {
+    async fn get(&self, m: MemberId) -> Result<Option<KrishivCluster>, BackendError> {
         let found = self
             .cluster
             .compute(&names::object(&m))
@@ -317,13 +324,12 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     async fn write_all(
         &self,
         spec: &MemberSpec,
-        object: &KrishivCompute,
+        object: &KrishivCluster,
     ) -> Result<(), BackendError> {
         let m = spec.member_id;
         let labels = labels(spec, self.install);
         let mut conf = BTreeMap::from([(settings::ENGINE_CONF_KEY.to_owned(), engine_conf(spec)?)]);
-        // The document is not secret: it rides in the settings ConfigMap, and the operator copies it into the
-        // engine's own volume once, so the engine can replace it. A replacement Pod starts with this one.
+        // The document is not secret: it rides in the settings ConfigMap, whose directory the server reads.
         if let Some(groups) = &spec.resource_groups {
             conf.insert(settings::GROUPS_KEY.to_owned(), groups.clone());
         }
@@ -337,7 +343,6 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
                 names::member_token(&m),
                 token_data(spec.trust.member_token.expose()),
             ),
-            (names::collector_token(&m), token_data("")),
         ] {
             self.cluster
                 .apply_secret(&name, &labels, data)
@@ -351,6 +356,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
         for name in [
             names::trust_material(&m),
             names::member_token(&m),
+            // Members made for the platform's own operator had one.
             names::collector_token(&m),
         ] {
             self.cluster.delete_secret(&name).await.map_err(api_error)?;
@@ -365,7 +371,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     /// ConfigMap and Secrets.
     async fn remove(&self, m: MemberId) -> Result<(), BackendError> {
         if let Some(object) = self.get(m).await? {
-            let grace = u64::from(object.spec.drain_grace_seconds);
+            let grace = u64::try_from(object.spec.drain_grace_seconds).unwrap_or(0);
             let name = names::object(&m);
             self.cluster
                 .delete_compute(&name)
@@ -387,8 +393,8 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     /// Writes `suspend`, and the drain grace when one is given.
     async fn suspend(
         &self,
-        mut object: KrishivCompute,
-        grace_seconds: Option<u32>,
+        mut object: KrishivCluster,
+        grace_seconds: Option<i64>,
     ) -> Result<(), BackendError> {
         let grace = grace_seconds.unwrap_or(object.spec.drain_grace_seconds);
         if object.spec.suspend && object.spec.drain_grace_seconds == grace {
@@ -414,7 +420,7 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
     }
 
     /// The member's object, checked to exist.
-    async fn existing(&self, m: MemberId) -> Result<KrishivCompute, BackendError> {
+    async fn existing(&self, m: MemberId) -> Result<KrishivCluster, BackendError> {
         self.get(m).await?.ok_or(BackendError::NotFound(m))
     }
 }
@@ -465,7 +471,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     async fn start(&self, r: &BackendRef) -> Result<(), BackendError> {
         let m = member_of(r)?;
         let object = self.existing(m).await?;
-        if object.spec.suspend || ended(&object) {
+        if object.spec.suspend || matches!(life(&object), Life::Ended { .. }) {
             return Err(invalid("member_ended"));
         }
         Ok(())
@@ -474,7 +480,8 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     async fn signal_stop(&self, r: &BackendRef) -> Result<(), BackendError> {
         let m = member_of(r)?;
         let object = self.existing(m).await?;
-        if ended(&object) {
+        // A refused member has no Pod, but the operator could still start it later: it is suspended too.
+        if object.spec.suspend && stopped(&object) {
             return Ok(());
         }
         self.suspend(object, None).await
@@ -483,17 +490,17 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
     async fn stop(&self, r: &BackendRef, grace: Duration) -> Result<(), BackendError> {
         let m = member_of(r)?;
         let object = self.existing(m).await?;
-        if ended(&object) {
+        if object.spec.suspend && stopped(&object) {
             return Ok(());
         }
         let seconds = grace.as_secs().clamp(1, MAX_GRACE_SECS);
         // The maximum fits.
-        self.suspend(object, Some(u32::try_from(seconds).unwrap_or(u32::MAX)))
+        self.suspend(object, Some(i64::try_from(seconds).unwrap_or(i64::MAX)))
             .await?;
         let until = tokio::time::Instant::now() + grace + END_WAIT;
         loop {
             match self.get(m).await? {
-                Some(object) if !ended(&object) => {}
+                Some(object) if !stopped(&object) => {}
                 _ => return Ok(()),
             }
             if tokio::time::Instant::now() >= until {
@@ -530,30 +537,11 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
         let Some(object) = self.get(m).await? else {
             return Ok(seen);
         };
-        if object.status.is_none() {
-            seen.state = ObservedState::Created;
-            return Ok(seen);
-        }
-        let Some(status) = current_status(&object) else {
-            seen.state = ObservedState::Starting;
-            return Ok(seen);
-        };
-        seen.ready_at = status.ready_at.as_ref().map(|t| t.0);
-        match phase(status) {
-            Phase::Exited | Phase::Refused => {
-                seen.state = ObservedState::Exited {
-                    code: status.exit_code,
-                };
-                seen.finished_at = status.finished_at.as_ref().map(|t| t.0).or_else(|| {
-                    // A refusal ends no process: the time of the refusing condition.
-                    status
-                        .conditions
-                        .iter()
-                        .map(|c| c.last_transition_time.0)
-                        .max()
-                });
-            }
-            Phase::Running => {
+        match life(&object) {
+            Life::Created => seen.state = ObservedState::Created,
+            Life::Starting => seen.state = ObservedState::Starting,
+            Life::Ready { since } => {
+                seen.ready_at = since.map(|t| t.0);
                 let host = format!("{}.{}.svc", names::object(&m), self.config.namespace);
                 seen.address = Some(format!("{host}:{CONNECT_PORT}"));
                 match self.probe.probe(&format!("{host}:{ADMIN_PORT}"), m).await {
@@ -564,8 +552,14 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
                     None => seen.state = ObservedState::Starting,
                 }
             }
-            Phase::Pending | Phase::Queued | Phase::Starting | Phase::Unknown => {
-                seen.state = ObservedState::Starting;
+            Life::Ended {
+                code,
+                ready_at,
+                finished_at,
+            } => {
+                seen.state = ObservedState::Exited { code };
+                seen.ready_at = ready_at.map(|t| t.0);
+                seen.finished_at = finished_at.map(|t| t.0);
             }
         }
         Ok(seen)

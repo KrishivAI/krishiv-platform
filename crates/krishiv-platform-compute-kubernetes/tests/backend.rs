@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
 use krishiv_platform_compute_backend::{
     BackendError, BackendRef, ComputeBackend, EngineArtifact, InstallId, MemberId, MemberSize,
@@ -18,14 +18,14 @@ use krishiv_platform_compute_kubernetes::backend::{
     Identity, KubernetesBackend, KubernetesConfig, ReadyProbe,
 };
 use krishiv_platform_compute_kubernetes::cluster::{ApiError, Cluster};
-use krishiv_platform_compute_kubernetes::crd::{KrishivCompute, KrishivComputeStatus};
+use krishiv_platform_compute_kubernetes::engine_cluster::{Coordinator, KrishivCluster, ServerEnd};
 use uuid::Uuid;
 
 type Data = BTreeMap<String, String>;
 
 #[derive(Default)]
 struct State {
-    objects: BTreeMap<String, KrishivCompute>,
+    objects: BTreeMap<String, KrishivCluster>,
     configs: BTreeMap<String, Data>,
     secrets: BTreeMap<String, Data>,
     /// The operator does nothing.
@@ -49,37 +49,69 @@ impl Fake {
     }
 
     /// One operator pass over `object`.
-    fn reconcile(object: &mut KrishivCompute) {
+    fn reconcile(object: &mut KrishivCluster) {
+        let now = || Time(Timestamp::now());
         let mut status = object.status.clone().unwrap_or_default();
         status.observed_generation = object.metadata.generation;
-        let done = status.phase.as_deref() == Some("Exited");
-        if !done && object.spec.suspend {
-            status.phase = Some("Exited".to_owned());
-            status.finished_at = Some(Time(Timestamp::now()));
-        } else if !done {
-            status.phase = Some("Running".to_owned());
-            status
-                .ready_at
-                .get_or_insert_with(|| Time(Timestamp::now()));
+        if object.spec.suspend {
+            if let Some(server) = status.coordinators.pop() {
+                status.last_end = Some(end(server, 0));
+            }
+        } else if status.coordinators.is_empty() {
+            status.coordinators.push(server(0));
         }
+        let suspended = object.spec.suspend;
+        status.conditions = vec![Condition {
+            type_: "Ready".to_owned(),
+            status: if suspended { "False" } else { "True" }.to_owned(),
+            reason: if suspended { "Suspended" } else { "Serving" }.to_owned(),
+            message: String::new(),
+            last_transition_time: now(),
+            observed_generation: object.metadata.generation,
+        }];
         object.status = Some(status);
     }
 
+    /// The server is killed, and the operator starts it again.
     fn crash(&self, name: &str) {
-        if let Some(object) = self.state().objects.get_mut(name) {
-            object.status = Some(KrishivComputeStatus {
-                observed_generation: object.metadata.generation,
-                phase: Some("Exited".to_owned()),
-                exit_code: Some(137),
-                finished_at: Some(Time(Timestamp::now())),
-                ..KrishivComputeStatus::default()
-            });
+        if let Some(status) = self
+            .state()
+            .objects
+            .get_mut(name)
+            .and_then(|o| o.status.as_mut())
+            && let Some(killed) = status.coordinators.pop()
+        {
+            status.last_end = Some(end(killed, 137));
+            status.coordinators.push(server(1));
         }
     }
 }
 
+/// Run `n` of a server, answering.
+fn server(n: u8) -> Coordinator {
+    Coordinator {
+        process: Some(format!("u/{n}")),
+        ready: true,
+        ready_at: Some(Time(Timestamp::now())),
+    }
+}
+
+fn end(server: Coordinator, code: i32) -> ServerEnd {
+    ServerEnd {
+        process: server.process.unwrap_or_default(),
+        ready_at: server.ready_at,
+        finished_at: Some(Time(Timestamp::now())),
+        exit_code: Some(code),
+        reason: None,
+    }
+}
+
+fn label(object: &KrishivCluster, key: &str) -> Option<String> {
+    object.metadata.labels.as_ref()?.get(key).cloned()
+}
+
 impl Cluster for Fake {
-    async fn compute(&self, name: &str) -> Result<Option<KrishivCompute>, ApiError> {
+    async fn compute(&self, name: &str) -> Result<Option<KrishivCluster>, ApiError> {
         let mut state = self.state();
         let found = state.objects.get(name).cloned();
         if std::mem::take(&mut state.vanish) {
@@ -88,7 +120,7 @@ impl Cluster for Fake {
         Ok(found)
     }
 
-    async fn computes(&self, install: &str) -> Result<Vec<KrishivCompute>, ApiError> {
+    async fn computes(&self, install: &str) -> Result<Vec<KrishivCluster>, ApiError> {
         Ok(self
             .state()
             .objects
@@ -104,7 +136,7 @@ impl Cluster for Fake {
             .collect())
     }
 
-    async fn apply_compute(&self, object: &KrishivCompute) -> Result<(), ApiError> {
+    async fn apply_compute(&self, object: &KrishivCluster) -> Result<(), ApiError> {
         let mut state = self.state();
         if let Some(code) = state.refuse.take() {
             return Err(ApiError::Status {
@@ -179,7 +211,8 @@ impl ReadyProbe for Probe {
     async fn probe(&self, admin: &str, _: MemberId) -> Option<Identity> {
         let name = admin.split('.').next()?;
         let state = self.0.state();
-        let member = Uuid::parse_str(&state.objects.get(name)?.spec.member_id).ok()?;
+        let member =
+            Uuid::parse_str(&label(state.objects.get(name)?, "krishiv.ai/member")?).ok()?;
         Some(Identity {
             member: Some(MemberId(member)),
         })
@@ -214,7 +247,8 @@ impl Inspect for Seen {
         let name = object_name(r)?;
         let state = self.0.state();
         let status = state.objects.get(&name)?.status.as_ref()?;
-        (status.phase.as_deref() == Some("Running")).then_some(name)
+        let server = status.coordinators.first().filter(|c| c.ready)?;
+        Some(format!("{name}/{}", server.process.as_ref()?))
     }
 }
 
@@ -342,7 +376,7 @@ async fn a_stop_writes_its_grace_and_is_unavailable_until_the_member_ended()
     let r = b.create(&spec(11)).await?;
     fake.state()
         .objects
-        .retain(|_, o| o.spec.member_id == spec(11).member_id.0.to_string());
+        .retain(|_, o| label(o, "krishiv.ai/member") == Some(spec(11).member_id.0.to_string()));
     fake.state().stalled = true;
     let answer = b.stop(&r, Duration::from_secs(45)).await;
     assert!(
@@ -363,6 +397,36 @@ async fn a_stop_writes_its_grace_and_is_unavailable_until_the_member_ended()
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_member_the_operator_refused_is_suspended_by_a_stop() -> Result<(), BackendError> {
+    for graceful in [true, false] {
+        let fake = Fake::default();
+        let b = backend(&fake);
+        let r = b.create(&spec(10)).await?;
+        let name = object_name(&r).unwrap_or_default();
+        // No Pod, and a refusal of the current spec: a later operator setting could let the member start.
+        if let Some(status) = fake
+            .state()
+            .objects
+            .get_mut(&name)
+            .and_then(|o| o.status.as_mut())
+        {
+            status.coordinators.clear();
+            for ready in &mut status.conditions {
+                ready.status = "False".to_owned();
+                ready.reason = "ImageNotAllowed".to_owned();
+            }
+        }
+        if graceful {
+            b.signal_stop(&r).await?;
+        } else {
+            b.stop(&r, Duration::from_secs(5)).await?;
+        }
+        assert!(fake.state().objects[&name].spec.suspend, "{graceful}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_object_the_api_refuses_leaves_no_secret_behind() {
     let fake = Fake::default();
@@ -378,7 +442,7 @@ async fn an_object_the_api_refuses_leaves_no_secret_behind() {
     fake.state().refuse = Some(503);
     let made = b.create(&spec(10)).await;
     assert!(made.is_err_and(|e| e.is_retryable()));
-    assert_eq!(fake.state().secrets.len(), 3);
+    assert_eq!(fake.state().secrets.len(), 2);
 }
 
 #[tokio::test]
@@ -394,10 +458,8 @@ async fn a_refusal_is_reported_even_when_the_cleanup_fails() {
     );
 }
 
-/// Every spec of the platform carries a resource-group document; this backend does not give it to the member yet,
-/// so it still makes the member (and logs that the limits are not in force) instead of refusing every start.
 #[tokio::test]
-async fn a_spec_with_resource_groups_still_makes_the_member() -> Result<(), BackendError> {
+async fn a_resource_group_document_is_given_to_the_member() -> Result<(), BackendError> {
     let fake = Fake::default();
     let b = backend(&fake);
     let grouped = MemberSpec {
@@ -414,11 +476,17 @@ async fn a_spec_with_resource_groups_still_makes_the_member() -> Result<(), Back
         configs[0].get("resource-groups.json").map(String::as_str),
         Some("{}")
     );
-    assert!(configs[0].contains_key("engine.conf"));
+    let groups_file =
+        "krishiv.workload.resourceGroups.file=/etc/krishiv/settings/resource-groups.json";
+    let names_it = |data: &Data| {
+        data.get("engine.conf")
+            .is_some_and(|c| c.lines().any(|l| l == groups_file))
+    };
+    assert!(names_it(&configs[0]));
     let plain = Fake::default();
     backend(&plain).create(&spec(10)).await?;
     let configs = plain.state().configs.values().cloned().collect::<Vec<_>>();
-    assert!(!configs[0].contains_key("resource-groups.json"));
+    assert!(!configs[0].contains_key("resource-groups.json") && !names_it(&configs[0]));
     Ok(())
 }
 
@@ -470,7 +538,7 @@ async fn another_installs_object_of_the_same_name_is_not_touched() -> Result<(),
     assert_eq!(ours.delete_member(&spec(10).member_id).await, Ok(()));
     assert_eq!(ours.list(&INSTALL).await.map(|l| l.len()), Ok(0));
     assert_eq!(fake.state().objects.len(), 1);
-    assert_eq!(fake.state().secrets.len(), 3);
+    assert_eq!(fake.state().secrets.len(), 2);
     Ok(())
 }
 
@@ -500,7 +568,27 @@ async fn a_spec_this_backend_cannot_run_is_invalid() {
             ..base.clone()
         },
         MemberSpec {
+            engine: EngineArtifact::Image("registry.example/krishiv@sha256:00".to_owned()),
+            ..base.clone()
+        },
+        MemberSpec {
+            engine_config: vec![("krishiv.server.tls.minVersion".to_owned(), "1.3".to_owned())],
+            ..base.clone()
+        },
+        MemberSpec {
+            engine_config: vec![("krishiv.server.shutdownTimeout".to_owned(), "1s".to_owned())],
+            ..base.clone()
+        },
+        MemberSpec {
             engine_config: vec![("krishiv.a".to_owned(), "x\nkrishiv.b=y".to_owned())],
+            ..base.clone()
+        },
+        MemberSpec {
+            engine_config: vec![
+                ("krishiv.a".to_owned(), "x".to_owned()),
+                ("krishiv.b".to_owned(), "y".to_owned()),
+                ("krishiv.a".to_owned(), "z".to_owned()),
+            ],
             ..base.clone()
         },
     ] {
@@ -530,5 +618,85 @@ async fn an_object_is_labelled_with_org_workspace_and_owner() -> Result<(), Back
             Some(&Uuid::from_u128(id).to_string())
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_object_names_the_members_files_image_and_queue() -> Result<(), BackendError> {
+    let fake = Fake::default();
+    let queued = KubernetesConfig {
+        queue_name: Some("team".to_owned()),
+        ..config()
+    };
+    let b = KubernetesBackend::new(queued, INSTALL, fake.clone(), Probe(fake.clone()));
+    let mut asked = spec(10);
+    asked.engine_config.extend([
+        (
+            "krishiv.platform.accessCheck.tokenFile".to_owned(),
+            "<member-token>".to_owned(),
+        ),
+        (
+            "krishiv.server.tls.certFile".to_owned(),
+            "/host/cert.pem".to_owned(),
+        ),
+    ]);
+    b.create(&asked).await?;
+    let state = fake.state();
+    let Some((name, object)) = state.objects.first_key_value() else {
+        return Err(BackendError::NotFound(asked.member_id));
+    };
+    let made = &object.spec;
+    assert_eq!(made.version, "0.3.0");
+    assert_eq!(
+        made.image.as_deref(),
+        Some("registry.example/krishiv:0.3.0@sha256:00")
+    );
+    // Every name the object gives is one that was written.
+    let secrets = [&made.trust_secret, &made.member_token_secret];
+    assert!(
+        secrets
+            .into_iter()
+            .all(|n| n.as_ref().is_some_and(|n| state.secrets.contains_key(n)))
+    );
+    assert_eq!(made.settings_config_map, Some(format!("{name}-cfg")));
+    assert_eq!(
+        label(object, "kueue.x-k8s.io/queue-name").as_deref(),
+        Some("team")
+    );
+    // The stand-ins are paths in the container, and the host's own paths are not written.
+    let conf = &state.configs[&format!("{name}-cfg")]["engine.conf"];
+    for line in [
+        "krishiv.auth.clientCa=file:/run/krishiv/trust/client-ca.pem",
+        "krishiv.platform.accessCheck.tokenFile=/run/krishiv/member-token/token",
+    ] {
+        assert!(conf.lines().any(|l| l == line), "{conf}");
+    }
+    assert!(!conf.contains("/host/"), "{conf}");
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_whose_server_runs_again_has_ended_and_is_still_stopped()
+-> Result<(), BackendError> {
+    let fake = Fake::default();
+    let b = backend(&fake);
+    let r = b.create(&spec(10)).await?;
+    let name = object_name(&r).unwrap_or_default();
+    fake.crash(&name);
+    assert_eq!(
+        b.observe(&r).await?.state,
+        ObservedState::Exited { code: Some(137) }
+    );
+    assert!(b.start(&r).await.is_err());
+    b.stop(&r, Duration::from_secs(5)).await?;
+    let state = fake.state();
+    let object = &state.objects[&name];
+    assert!(object.spec.suspend);
+    assert!(
+        object
+            .status
+            .as_ref()
+            .is_some_and(|s| s.coordinators.is_empty())
+    );
     Ok(())
 }

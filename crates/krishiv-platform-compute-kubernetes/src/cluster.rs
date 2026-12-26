@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The Kubernetes API calls of the backend, in the one compute namespace: [`Cluster`], and [`KubeApi`] over kube-rs.
 //!
-//! `platformd` writes `KrishivCompute` specs, the member's ConfigMap and Secrets, and nothing else: never a Pod or a
+//! `platformd` writes `KrishivCluster` specs, the member's ConfigMap and Secrets, and nothing else: never a Pod or a
 //! Service (TA2.9). Every write is a server-side apply under the field manager [`FIELD_MANAGER`].
 
 use std::collections::BTreeMap;
@@ -16,7 +16,8 @@ use kube::{Api, Client};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::crd::{FIELD_MANAGER, INSTALL_LABEL, KrishivCompute};
+use crate::crd::{FIELD_MANAGER, INSTALL_LABEL};
+use crate::engine_cluster::KrishivCluster;
 
 /// The bound of one API call.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -43,16 +44,16 @@ pub trait Cluster: Send + Sync {
     fn compute(
         &self,
         name: &str,
-    ) -> impl Future<Output = Result<Option<KrishivCompute>, ApiError>> + Send;
+    ) -> impl Future<Output = Result<Option<KrishivCluster>, ApiError>> + Send;
     /// The objects with the install label `install`.
     fn computes(
         &self,
         install: &str,
-    ) -> impl Future<Output = Result<Vec<KrishivCompute>, ApiError>> + Send;
+    ) -> impl Future<Output = Result<Vec<KrishivCluster>, ApiError>> + Send;
     /// Server-side apply of the object's metadata and spec.
     fn apply_compute(
         &self,
-        object: &KrishivCompute,
+        object: &KrishivCluster,
     ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Delete the object with foreground propagation, so it is gone only once its Pod is. A 404 is success.
     fn delete_compute(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
@@ -79,7 +80,7 @@ pub trait Cluster: Send + Sync {
 /// [`Cluster`] over kube-rs.
 #[derive(Clone)]
 pub struct KubeApi {
-    computes: Api<KrishivCompute>,
+    computes: Api<KrishivCluster>,
     config_maps: Api<ConfigMap>,
     secrets: Api<Secret>,
 }
@@ -158,7 +159,7 @@ fn meta(name: &str, labels: &BTreeMap<String, String>) -> ObjectMeta {
 }
 
 impl Cluster for KubeApi {
-    async fn compute(&self, name: &str) -> Result<Option<KrishivCompute>, ApiError> {
+    async fn compute(&self, name: &str) -> Result<Option<KrishivCluster>, ApiError> {
         match call(self.computes.get(name)).await {
             Ok(object) => Ok(Some(object)),
             Err(ApiError::Status { code: 404, .. }) => Ok(None),
@@ -166,12 +167,12 @@ impl Cluster for KubeApi {
         }
     }
 
-    async fn computes(&self, install: &str) -> Result<Vec<KrishivCompute>, ApiError> {
+    async fn computes(&self, install: &str) -> Result<Vec<KrishivCluster>, ApiError> {
         let params = ListParams::default().labels(&format!("{INSTALL_LABEL}={install}"));
         call(self.computes.list(&params)).await.map(|l| l.items)
     }
 
-    async fn apply_compute(&self, object: &KrishivCompute) -> Result<(), ApiError> {
+    async fn apply_compute(&self, object: &KrishivCluster) -> Result<(), ApiError> {
         let name = object.metadata.name.as_deref().unwrap_or_default();
         apply(&self.computes, name, object).await
     }
