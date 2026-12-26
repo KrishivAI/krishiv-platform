@@ -174,6 +174,33 @@ test("a taken name is shown on the name field", async ({ page }) => {
   await expect(page.getByLabel("Name", { exact: true })).toBeFocused(); // the save's answer takes focus, not the body
 });
 
+test("a refusal of a field in the closed section opens it and takes the focus", async ({ page }) => {
+  await open(page, "/w/acme/computes/new", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
+      status: 422,
+      json: {
+        error: {
+          code: "KRISHIV_COMPUTE_ENGINE_VERSION_UNAVAILABLE",
+          message: "Version 0.3.9 is not available.",
+          support_id: "req_3",
+        },
+      },
+    },
+  });
+  await page.getByLabel("Name", { exact: true }).fill("reports-s");
+  const section = page.getByRole("heading", { name: "Engine, limits and where it runs" });
+  await section.click();
+  await page.getByRole("radio", { name: "Pin a version" }).check();
+  const version = page.getByLabel("Version", { exact: true });
+  await version.fill("0.3.9");
+  await section.click();
+  await expect(version).toBeHidden();
+  await page.getByRole("button", { name: "Create compute" }).click();
+  await expect(page.getByText("Version 0.3.9 is not available.")).toBeVisible();
+  await expect(version).toBeFocused();
+});
+
 test("a save sent with Enter in another field still moves focus to the field in error", async ({ page }) => {
   await open(page, "/w/acme/computes/new", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },

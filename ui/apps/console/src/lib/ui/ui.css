@@ -480,6 +480,9 @@ code {
   .k-page:has(.si-page) {
     max-width: calc(56rem + 2 * var(--space-6));
   }
+  .k-page:has(.k-formpage) {
+    max-width: calc(720px + 2 * var(--space-6));
+  }
   .k-page:has(.k-formpage--aside) {
     max-width: calc(1040px + 2 * var(--space-6));
   }
