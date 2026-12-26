@@ -18,6 +18,7 @@ import {
   ACCESS_REQUESTS_PAGE,
   APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
+  CAPABILITIES_BUDGETS,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
   DROPPED_PAGE,
@@ -108,7 +109,8 @@ const PAGES: Screen[] = [
     path: "/w/acme/usage/budgets",
     ready: "Budgets",
     at: NOW,
-    part: ".bu-list > li:nth-child(2) .bu-alerts",
+    part: ".bu-grid tbody:nth-of-type(2) .bu-state",
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS } },
   },
   {
     name: "compute-new",
@@ -286,7 +288,7 @@ const PAGES: Screen[] = [
   { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
   {
     name: "dashboard-history",
-    path: HISTORY_PAGE,
+    path: `${HISTORY_PAGE}&version=5`,
     ready: "Sales",
     at: NOW,
     part: "#db-history .k-diff >> nth=0",

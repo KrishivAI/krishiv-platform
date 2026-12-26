@@ -1,6 +1,5 @@
 {
   "title": "[Üšágé ·]",
-  "intro": "[Whát thé qüérîéš öf {ws} üšéd. Å qüérý çöüñtš whéñ ît éñdš. ······················]",
   "scopeWorkspace": "[Évérýöñé'š qüérîéš, béçáüšé ýöü áré áñ ádmîñ öf thîš wörkšpáçé. ························]",
   "scopeOwn": "[Öñlý ýöür öwñ qüérîéš. Åñ ádmîñ öf thîš wörkšpáçé šééš évérýöñé'š. ·························]",
   "period": "[Pérîöd ·]",
@@ -30,8 +29,6 @@
   "noneJob": "[Ñöt fröm á jöb ····]",
   "noneCompute": "[Ñö çömpüté ··]",
   "hours": "[{hours} h {minutes} mîñ ········]",
-  "shownLine": "[{shown} öf {total} ······]",
-  "showMore": "[Šhöw möré ··]",
   "truncated": "[Öñlý {shown} gröüpš áré lîštéd, áñd ñöt álwáýš thé lárgéšt. Thé tötálš çöüñt évérý qüérý. ··································]",
   "emptyTitle": "[Ñö qüérîéš éñdéd îñ thîš pérîöd ···········]",
   "emptyBody": "[Çhööšé á löñgér pérîöd, ör rüñ á qüérý: ît çöüñtš héré whéñ ît éñdš. ··························]",
@@ -58,5 +55,19 @@
   "jobHours": "[Çömpüté tîmé îš kñöwñ bý jöb för théšé kîñdš öf tášk öñlý: {kinds}. Åll öthér tîmé îš üñdér ñö jöb. ······································]",
   "jobNoHours": "[Çömpüté tîmé îš ñöt méášüréd bý jöb ýét: áll öf ît îš üñdér ñö jöb. ·························]",
   "tooOldTitle": "[Thîš pérîöd îš töö öld tö gröüp bý {group} ···············]",
-  "tooOldBody": "[Téámš áñd tágš áré kñöwñ för pérîödš thát štárt îñ thé lášt 35 dáýš. Çhööšé á šhörtér pérîöd ör áñöthér gröüp. ··········································]"
+  "tooOldBody": "[Téámš áñd tágš áré kñöwñ för pérîödš thát štárt îñ thé lášt 35 dáýš. Çhööšé á šhörtér pérîöd ör áñöthér gröüp. ··········································]",
+  "helpLabel": "[Åböüt théšé fîgüréš ······]",
+  "help": "[Å qüérý çöüñtš whéñ ît éñdš. Höürš çöüñt whîlé á çömpüté rüñš, álšö wîth ñö qüérý öñ ît. Çöšt îš îñ thé šmálléšt üñît öf ýöür öpérátör'š çürréñçý. Thé lášt höürš çáñ štîll çháñgé. Ådmîñš öf thé wörkšpáçé šéé évérýöñé'š üšé; öthérš šéé théîr öwñ. ································································································]",
+  "measure": "[Fîgüré ·]",
+  "chartTitle": "[{measure} pér dáý ·····]",
+  "chartHelp": "[{measure} pér dáý. Üšé thé léft áñd rîght árröw kéýš tö réád éáçh dáý. ··························]",
+  "chartError": "[Thé fîgüréš pér dáý çöüld ñöt bé löádéd. ··············]",
+  "showTable": "[Šhöw áš táblé ····]",
+  "showChart": "[Šhöw áš çhárt ····]",
+  "dayColumn": "[Dáý (ÜTÇ) ··]",
+  "unitHours": "[h ·]",
+  "unitMinutes": "[mîñ ·]",
+  "unitSeconds": "[š ·]",
+  "tick": "[{number} {unit} ····]",
+  "notKnown": "[Ñöt kñöwñ ··]"
 }
