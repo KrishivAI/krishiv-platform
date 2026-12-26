@@ -19,7 +19,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { principalText, runStateView, runTook, triggerKindText, waitReasonText, type Run } from "#lib/jobs/model.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { pairSearch } from "#lib/jobs/pair.ts";
   import Empty from "#lib/states/Empty.svelte";

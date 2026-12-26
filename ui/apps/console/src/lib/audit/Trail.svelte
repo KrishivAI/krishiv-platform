@@ -4,17 +4,24 @@
      It reads when a person opens it, searches, reads again or asks for more, and at no other time. -->
 <script lang="ts">
   import "./audit.css";
-  import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
+  import { goto } from "$app/navigation";
+  import { page } from "$app/state";
+  import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
+  import * as t from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import Loading from "#lib/states/Loading.svelte";
+  import LazyTable from "#lib/ui/LazyTable.svelte";
+  import type { TableColumn } from "#lib/ui/table.ts";
   import Filters from "./Filters.svelte";
-  import Record from "./Record.svelte";
+  import RecordDetail from "./Record.svelte";
   import {
+    addressOf,
     filtersOf,
+    NO_FILTERS,
     outcomeText,
     outcomeTone,
     partyName,
@@ -26,39 +33,47 @@
     type AuditEntry,
     type AuditFilters,
   } from "./model.ts";
-  import { actionsQuery, trailQuery, type ReadPage } from "./queries.ts";
+  import { actionsQuery, recordQuery, trailQuery, type ReadPage, type ReadRecord } from "./queries.ts";
 
   let {
     scope,
     read,
-    search,
+    readOne,
+    path,
+    keep = {},
     principal,
     people = [],
     me,
-    onnavigate,
   }: {
     /** The workspace, or "/org": what the cached pages belong to. */
     scope: string;
     read: ReadPage;
-    /** The address's query: the search. */
-    search: string;
+    /** Reads a record that is in the address and not in the rows. */
+    readOne: ReadRecord;
+    /** This page's resolved address, without its query: the query holds the search and the open record. */
+    path: string;
+    /** Parameters of the page's own that its address keeps, such as the open tab. */
+    keep?: Record<string, string>;
     /** On one person's page: whose records these are, whatever the address says; the form does not ask for a person. */
     principal?: string;
     people?: { id: string; name: string }[];
     me?: { id: string; name: string } | undefined;
-    /** Goes to this page with another query string. */
-    onnavigate: (search: string) => void;
   } = $props();
 
+  const params = $derived(shownUrl().searchParams);
   const filters = $derived.by(() => {
-    const asked = filtersOf(new URLSearchParams(search));
-    return principal === undefined ? asked : { ...asked, principal };
+    const typed = filtersOf(params);
+    return principal === undefined ? typed : { ...typed, principal };
   });
+  /** What the address says of a search: a person the page gives is not part of it. */
+  const asked = (f: AuditFilters) => searchOf(principal === undefined ? f : { ...f, principal: "" });
+  /** The address's search without the open record: opening or closing a record must read nothing. */
+  const own = $derived(asked(filters));
   let reads = $state(0);
   /** When the search ends, so its pages never shift. It moves in one step with the address, or with Read again: moved
       before the address, it would read the old search once more. */
   const asOf = $derived.by(() => {
-    void search;
+    void own;
     void reads;
     return Date.now();
   });
@@ -67,118 +82,154 @@
   const trail = createInfiniteQuery(() => ({
     ...trailQuery(scope, read, filters, asOf, reads),
     enabled: !problem,
+    placeholderData: keepPreviousData,
   }));
   const actions = createQuery(() => actionsQuery());
   const names = $derived(suggestions(actions.data ?? []));
-  const rows = $derived(trail.data?.pages.flatMap((p) => p.items) ?? []);
+  const rows = $derived(trail.data?.pages.flatMap((p) => p.items));
+  const refused = $derived(trail.error instanceof ApiError ? trail.error.status : 0);
 
-  let opened = $state<AuditEntry | undefined>();
+  const wanted = $derived(params.get("record") ?? "");
+  const listed = $derived(rows?.find((e) => e.id === wanted));
+  const settled = $derived(Boolean(problem) || (!trail.isPending && !trail.isPlaceholderData));
+  const one = createQuery(() => ({
+    ...recordQuery(scope, readOne, wanted),
+    enabled: wanted !== "" && settled && !listed,
+  }));
+  const opened = $derived(wanted ? (listed ?? one.data) : undefined);
+
+  const readAgain = () => (reads += 1);
+  const recordHref = (id: string) => addressOf(path, own, keep, id);
 
   function go(next: AuditFilters) {
-    const to = searchOf(next);
-    if (to === searchOf(filters)) reads += 1;
-    else onnavigate(to);
+    const to = asked(next);
+    if (to === own) {
+      if (wanted) closeRecord();
+      readAgain();
+      return;
+    }
+    // A search from a record takes the record's place, so Back returns to the list it was opened from.
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it
+    void goto(addressOf(path, to, keep), { reset: false, replace: page.state.recordOpened ?? false });
   }
 
-  const refused = $derived(trail.error instanceof ApiError ? trail.error.status : 0);
+  function openRecord(event: MouseEvent, id: string) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it
+    void goto(recordHref(id), { shallow: true, reset: false, state: { recordOpened: true } });
+  }
+
+  function closeRecord() {
+    if (page.state.recordOpened) history.back();
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it
+    else void goto(addressOf(path, own, keep), { replace: true, shallow: true, reset: false });
+  }
+
+  const columns = $derived<TableColumn<AuditEntry>[]>([
+    { id: "action", name: m.colAction(), kind: "lead", show: "always", cell: actionCell },
+    { id: "time", name: m.colTime(), cell: timeCell },
+    { id: "who", name: m.colPerson(), cell: whoCell },
+    { id: "object", name: m.colObject(), cell: objectCell },
+    { id: "outcome", name: m.colOutcome(), kind: "state", cell: outcomeCell },
+  ]);
 </script>
+
+{#snippet actionCell(e: AuditEntry)}
+  <!-- eslint-disable svelte/no-navigation-without-resolve -- the page resolved it -->
+  <a
+    class="k-row-link"
+    href={recordHref(e.id)}
+    aria-label={m.openRecord({ action: e.action, time: timeText(e.at, locale()) })}
+    onclick={(event) => openRecord(event, e.id)}
+  >
+    {#each e.action.split(/(?<=\.)/) as part, i (i)}{#if i > 0}<wbr />{/if}{part}{/each}
+  </a>
+  <!-- eslint-enable svelte/no-navigation-without-resolve -->
+{/snippet}
+
+{#snippet timeCell(e: AuditEntry)}
+  <time datetime={e.at}>{timeText(e.at, locale())}</time>
+{/snippet}
+
+{#snippet whoCell(e: AuditEntry)}
+  <span class="au-wrap">
+    {whoText(e)}
+    {#if e.actor}<span class="au-quiet">{m.through({ name: partyName(e.actor) })}</span>{/if}
+  </span>
+{/snippet}
+
+{#snippet objectCell(e: AuditEntry)}
+  {#if e.object}
+    <span class="au-wrap">
+      <span class="au-quiet">{e.object.kind}</span>
+      {e.object.name || e.object.id || ""}
+    </span>
+  {:else}
+    <span class="nul">{t.noValue()}</span>
+  {/if}
+{/snippet}
+
+{#snippet outcomeCell(e: AuditEntry)}
+  <span class="au-wrap">
+    <span class="k-badge {outcomeTone(e.outcome)}">{outcomeText(e.outcome)}</span>
+    {#if (e.repeat_count ?? 1) > 1}
+      <span class="au-quiet au-times">{m.times({ count: e.repeat_count ?? 1 })}</span>
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet again()}
+  <button type="button" class="k-btn k-btn--sm" onclick={readAgain}>{m.refresh()}</button>
+{/snippet}
+
+{#snippet empty()}
+  <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="audit" actions={again} />
+{/snippet}
 
 <Filters {filters} fixed={principal !== undefined} {people} {me} actions={names} onsearch={go} />
 
-{#if problem}
-  <p class="k-callout" role="status">{problem}</p>
-{:else if trail.isPending}
-  <Loading lines={6} />
-{:else if trail.isError && rows.length === 0}
-  {#if refused === 403 && filters.principal}
-    <Empty title={m.notYours()} body={m.notYoursBody()} icon="audit" />
+{#if wanted && !listed && one.isError}
+  {#if one.error instanceof ApiError && one.error.status === 404}
+    <p class="k-callout" role="status">{m.recordMissing()}</p>
   {:else}
-    <ErrorState
-      read
-      error={trail.error}
-      title={refused === 400 ? m.badSearch() : undefined}
-      onRetry={() => (reads += 1)}
-    />
+    <ErrorState read error={one.error} onRetry={() => void one.refetch()} />
   {/if}
-{:else if rows.length === 0}
-  <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="audit">
-    {#snippet actions()}
-      <button type="button" class="k-btn" onclick={() => (reads += 1)}>{m.refresh()}</button>
-    {/snippet}
-  </Empty>
-{:else}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel()}>
-    <table class="k-grid k-grid--rows au-grid">
-      <thead>
-        <tr>
-          <th scope="col">{m.colAction()}</th>
-          <th scope="col">{m.colTime()}</th>
-          <th scope="col">{m.colPerson()}</th>
-          <th scope="col">{m.colObject()}</th>
-          <th scope="col">{m.colOutcome()}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each rows as e (e.id)}
-          {@const at = timeText(e.at, locale())}
-          <tr>
-            <td class="lead">
-              <button
-                type="button"
-                class="au-open"
-                aria-label={m.openRecord({ action: e.action, time: at })}
-                onclick={() => (opened = e)}
-              >
-                {#each e.action.split(/(?<=\.)/) as part, i (i)}{#if i > 0}<wbr />{/if}{part}{/each}
-              </button>
-            </td>
-            <td><time datetime={e.at}>{at}</time></td>
-            <td>
-              <span class="au-wrap">
-                {whoText(e)}
-                {#if e.actor}<span class="au-quiet">{m.through({ name: partyName(e.actor) })}</span>{/if}
-              </span>
-            </td>
-            <td>
-              {#if e.object}
-                <span class="au-wrap">
-                  <span class="au-quiet">{e.object.kind}</span>
-                  {e.object.name || e.object.id || ""}
-                </span>
-              {/if}
-            </td>
-            <td class="state">
-              <span class="au-wrap">
-                <span class="k-badge {outcomeTone(e.outcome)}">{outcomeText(e.outcome)}</span>
-                {#if (e.repeat_count ?? 1) > 1}
-                  <span class="au-quiet au-times">{m.times({ count: e.repeat_count ?? 1 })}</span>
-                {/if}
-              </span>
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-  <div class="k-grid-foot">
-    <span role="status">{m.shown({ count: rows.length })}</span>
-    {#if trail.hasNextPage}
-      <button
-        type="button"
-        class="k-btn k-btn--sm"
-        disabled={trail.isFetchingNextPage}
-        onclick={() => void trail.fetchNextPage()}
-      >
-        {trail.isFetchingNextPage ? m.readingMore() : m.showMore()}
-      </button>
-    {/if}
-    <span class="au-asof">
-      <span class="au-quiet">{m.asOf({ time: timeText(new Date(asOf).toISOString(), locale(), true) })}</span>
-      <button type="button" class="k-btn k-btn--sm" onclick={() => (reads += 1)}>{m.refresh()}</button>
-    </span>
-  </div>
-  {#if trail.isFetchNextPageError}<ErrorState read error={trail.error} />{/if}
 {/if}
 
-<Record bind:entry={opened} onsearch={go} />
+{#if problem}
+  <p class="k-callout" role="status">{problem}</p>
+{:else if !rows && refused === 403 && filters.principal}
+  <Empty title={m.notYours()} body={m.notYoursBody()} icon="audit" />
+{:else if !rows && refused === 400}
+  <ErrorState read error={trail.error} title={m.badSearch()} onRetry={readAgain} />
+{:else}
+  <div class="au-list">
+    <LazyTable
+      label={m.tableLabel()}
+      list={{
+        rows,
+        complete: false,
+        loading: trail.isFetching,
+        error: trail.error,
+        retry: rows ? () => void trail.fetchNextPage() : readAgain,
+        more:
+          rows?.length && trail.hasNextPage && !trail.isPlaceholderData ? () => void trail.fetchNextPage() : undefined,
+      }}
+      key={(e) => e.id}
+      {columns}
+      {empty}
+      clearFilters={own ? () => go(NO_FILTERS) : undefined}
+    />
+  </div>
+  {#if rows && (rows.length > 0 || own)}
+    <div class="au-asof">
+      {#if !trail.isPlaceholderData}
+        <span class="au-quiet">{m.asOf({ time: timeText(new Date(asOf).toISOString(), locale(), true) })}</span>
+      {/if}
+      {@render again()}
+    </div>
+  {/if}
+{/if}
+
+<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} />

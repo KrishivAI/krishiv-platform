@@ -2,11 +2,9 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The organization's Audit: the records that belong to no workspace (K6). The address holds the search. -->
 <script lang="ts">
-  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { orgPage } from "#lib/audit/queries.ts";
+  import { orgPage, orgRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -33,14 +31,5 @@
 
 <div class="k-page">
   <PageHead title={m.title()} lead={m.orgIntro()} help={m.orgHelp()} />
-  <Trail
-    scope="/org"
-    read={orgPage}
-    search={page.url.search}
-    {people}
-    me={self}
-    onnavigate={(search) =>
-      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-      void goto(resolve("/(app)/org/audit") + search, { reset: false })}
-  />
+  <Trail scope="/org" read={orgPage} readOne={orgRecord} path={resolve("/(app)/org/audit")} {people} me={self} />
 </div>

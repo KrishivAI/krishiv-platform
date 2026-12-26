@@ -32,7 +32,7 @@ export const NO_FILTERS: AuditFilters = {
 
 export const TEXT = ["principal", "actor", "action", "object_kind", "object_id", "outcome"] as const;
 
-export function filtersOf(search: URLSearchParams): AuditFilters {
+export function filtersOf(search: Pick<URLSearchParams, "get">): AuditFilters {
   const f = { ...NO_FILTERS };
   for (const k of TEXT) f[k] = (search.get(k) ?? "").trim();
   const time = search.get("time");
@@ -55,6 +55,15 @@ export function searchOf(f: AuditFilters): string {
   }
   const s = q.toString();
   return s ? `?${s}` : "";
+}
+
+/** A search's address on a page that has parameters of its own (`keep`), with the open record if there is one. */
+export function addressOf(path: string, search: string, keep: Record<string, string>, record = ""): string {
+  const q = new URLSearchParams(keep);
+  for (const [k, v] of new URLSearchParams(search)) q.set(k, v);
+  if (record) q.set("record", record);
+  const s = q.toString();
+  return s ? `${path}?${s}` : path;
 }
 
 /** One object's history: the search any object's page may link to. */

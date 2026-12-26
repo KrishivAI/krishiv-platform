@@ -2,15 +2,15 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A workspace's trail with its read, as one part to load when it is opened (U5's budget). -->
 <script lang="ts">
-  import { workspacePage } from "./queries.ts";
+  import { workspacePage, workspaceRecord } from "./queries.ts";
   import Trail from "./Trail.svelte";
 
   let {
     ws,
-    search,
+    path,
+    keep,
     principal,
-    onnavigate,
-  }: { ws: string; search: string; principal: string; onnavigate: (search: string) => void } = $props();
+  }: { ws: string; path: string; keep: Record<string, string>; principal: string } = $props();
 </script>
 
-<Trail scope={ws} read={workspacePage(ws)} {search} {principal} {onnavigate} />
+<Trail scope={ws} read={workspacePage(ws)} readOne={workspaceRecord(ws)} {path} {keep} {principal} />

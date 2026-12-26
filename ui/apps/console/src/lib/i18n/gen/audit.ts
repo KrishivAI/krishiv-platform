@@ -50,11 +50,9 @@ export const nobody = (): string => msg("audit", "nobody", "No signed-in person"
 export const platform = (): string => msg("audit", "platform", "The platform");
 export const times = (values: { count: number }): string => plural("audit", "times", {"one":"{count} time","other":"{count} times"} as { other: string }, values);
 export const openRecord = (values: { action: string | number; time: string | number }): string => msg("audit", "openRecord", "Open the record {action}, {time}", values);
-export const shown = (values: { count: number }): string => plural("audit", "shown", {"one":"{count} record","other":"{count} records"} as { other: string }, values);
+export const recordMissing = (): string => msg("audit", "recordMissing", "This record is not here, or you may not see it.");
 export const asOf = (values: { time: string | number }): string => msg("audit", "asOf", "Read at {time}", values);
 export const refresh = (): string => msg("audit", "refresh", "Read again");
-export const showMore = (): string => msg("audit", "showMore", "Show more");
-export const readingMore = (): string => msg("audit", "readingMore", "Reading more records");
 export const emptyTitle = (): string => msg("audit", "emptyTitle", "No records");
 export const emptyBody = (): string => msg("audit", "emptyBody", "Nothing you can see matches this search in this time.");
 export const badSearch = (): string => msg("audit", "badSearch", "The server did not accept this search");

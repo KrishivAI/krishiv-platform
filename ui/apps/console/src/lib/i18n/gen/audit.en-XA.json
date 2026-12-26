@@ -46,14 +46,9 @@
     "other": "[{count} tîméš ····]"
   },
   "openRecord": "[Öpéñ thé réçörd {action}, {time} ···········]",
-  "shown": {
-    "one": "[{count} réçörd ····]",
-    "other": "[{count} réçördš ····]"
-  },
+  "recordMissing": "[Thîš réçörd îš ñöt héré, ör ýöü máý ñöt šéé ît. ·················]",
   "asOf": "[Réád át {time} ····]",
   "refresh": "[Réád ágáîñ ··]",
-  "showMore": "[Šhöw möré ··]",
-  "readingMore": "[Réádîñg möré réçördš ······]",
   "emptyTitle": "[Ñö réçördš ··]",
   "emptyBody": "[Ñöthîñg ýöü çáñ šéé mátçhéš thîš šéárçh îñ thîš tîmé. ····················]",
   "badSearch": "[Thé šérvér dîd ñöt áççépt thîš šéárçh ·············]",

@@ -93,7 +93,7 @@ test("a workspace still being made offers neither Rename nor the link into it", 
 test("Rename sends the name with the version read", async ({ page }) => {
   const stubs = await open(page, PAGE);
   await rename(page, " acme-eu ");
-  await expect(page.getByRole("status")).toHaveText("Renamed to acme-eu.");
+  await expect(page.getByRole("status").filter({ hasText: "Renamed to" })).toHaveText("Renamed to acme-eu.");
   const patch = sentTo(stubs, "PATCH", API);
   expect(patch.map((p) => p.request.postDataJSON())).toEqual([{ name: "acme-eu" }]);
   expect(await patch[0]?.request.headerValue("If-Match")).toBe('"3"');
