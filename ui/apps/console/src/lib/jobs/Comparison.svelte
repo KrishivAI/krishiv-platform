@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- What differs between two runs (Compare runs): one sentence, the runs side by side, the tasks (only those that
-     differ, unless asked) and the changed parts of the definition. -->
+<!-- What differs between two runs (Compare runs): one sentence, the runs side by side and the tasks (only what
+     differs, unless asked) and the changed parts of the definition. -->
 <script lang="ts">
   import { badgeClass } from "#lib/computes/model.ts";
   import { durationText } from "#lib/format.ts";
@@ -40,6 +40,30 @@
   const f = $derived(factsOf(c));
   const s = $derived(sentence(f));
   const shown = $derived(c.tasks.filter((t) => !onlyDiffer || taskDiffers(t, c.definition)));
+  // The rows of the runs table, those that differ first. The outcome and the time taken always show.
+  type Row = { key: string; label: string; changed: boolean; always?: boolean; values?: [string, string] };
+  const rows = $derived.by(() => {
+    const all: Row[] = [
+      ...(f.job ? [{ key: "job", label: cm.job(), changed: true, values: both((r) => r.job_name) }] : []),
+      { key: "outcome", label: cm.outcome(), changed: f.outcome, always: true },
+      {
+        key: "version",
+        label: cm.version(),
+        changed: f.version === true,
+        values: both((r) => String(r.job_version ?? cm.deleted())),
+      },
+      ...c.parameters.map((p): Row => ({
+        key: `parameter ${p.field}`,
+        label: cm.parameter({ name: p.field }),
+        changed: true,
+        values: [text(p.a), text(p.b)],
+      })),
+      { key: "took", label: cm.took(), changed: false, always: true, values: both((r) => tookText(runTook(r, now))) },
+      { key: "queued", label: cm.queued(), changed: false, values: both((r) => time(r.queued_at)) },
+    ];
+    return [...all.filter((r) => r.changed), ...all.filter((r) => !r.changed && (r.always || !onlyDiffer))];
+  });
+  const both = (of: (r: Run) => string): [string, string] => [of(c.a), of(c.b)];
   const text = (v: unknown) => (v === undefined || v === null ? cm.notSet() : String(v));
 </script>
 
@@ -81,52 +105,32 @@
 </div>
 
 <section class="jc-section" aria-labelledby="jc-runs">
-  <h2 id="jc-runs">{cm.runsTitle()}</h2>
+  <div class="jc-section-head">
+    <h2 id="jc-runs">{cm.runsTitle()}</h2>
+    <label class="c-filter jb-check">
+      <input type="checkbox" bind:checked={onlyDiffer} />
+      <span>{cm.onlyDiffer()}</span>
+    </label>
+  </div>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={cm.runsLabel()}>
     <table class="k-grid k-grid--cards">
       <thead><tr><th>{cm.colWhat()}</th><th>{cm.runA()}</th><th>{cm.runB()}</th></tr></thead>
       <tbody>
-        {#if f.job}
-          <tr class="jc-changed">
-            <td class="lead">{cm.job()} {@render changed()}</td>
-            <td data-label={cm.runA()}>{c.a.job_name}</td>
-            <td data-label={cm.runB()}>{c.b.job_name}</td>
-          </tr>
-        {/if}
-        <tr class:jc-changed={f.outcome}>
-          <td class="lead">
-            {cm.outcome()}
-            {#if f.outcome}{@render changed()}{/if}
-          </td>
-          {#each [c.a, c.b] as r, i (i)}
-            {@const v = runStateView(r.state)}
-            <td data-label={i === 0 ? cm.runA() : cm.runB()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
-          {/each}
-        </tr>
-        <tr class:jc-changed={f.version}>
-          <td class="lead">
-            {cm.version()}
-            {#if f.version}{@render changed()}{/if}
-          </td>
-          <td data-label={cm.runA()}>{c.a.job_version ?? cm.deleted()}</td>
-          <td data-label={cm.runB()}>{c.b.job_version ?? cm.deleted()}</td>
-        </tr>
-        <tr>
-          <td class="lead">{cm.queued()}</td>
-          <td data-label={cm.runA()}>{time(c.a.queued_at)}</td>
-          <td data-label={cm.runB()}>{time(c.b.queued_at)}</td>
-        </tr>
-        <tr>
-          <td class="lead">{cm.took()}</td>
-          <td data-label={cm.runA()}>{tookText(runTook(c.a, now))}</td>
-          <td data-label={cm.runB()}>{tookText(runTook(c.b, now))}</td>
-        </tr>
-        {#each c.parameters as p (p.field)}
-          <tr class="jc-changed">
-            <td class="lead">{cm.parameter({ name: p.field })} {@render changed()}</td>
-            <td class="jc-value" data-label={cm.runA()}>{text(p.a)}</td>
-            <td class="jc-value" data-label={cm.runB()}>{text(p.b)}</td>
+        {#each rows as r (r.key)}
+          <tr class:jc-changed={r.changed}>
+            <td class="lead">
+              {r.label}
+              {#if r.changed}{@render changed()}{/if}
+            </td>
+            {#each [c.a, c.b] as run, i (i)}
+              <td class:jc-value={r.values} data-label={i === 0 ? cm.runA() : cm.runB()}>
+                {#if r.values}{r.values[i]}{:else}
+                  {@const v = runStateView(run.state)}
+                  <span class={badgeClass(v.tone)}>{v.word}</span>
+                {/if}
+              </td>
+            {/each}
           </tr>
         {/each}
       </tbody>
@@ -135,15 +139,7 @@
 </section>
 
 <section class="jc-section" aria-labelledby="jc-tasks">
-  <div class="jc-section-head">
-    <h2 id="jc-tasks">{cm.tasksTitle()}</h2>
-    {#if c.tasks.length > 0}
-      <label class="c-filter jb-check">
-        <input type="checkbox" bind:checked={onlyDiffer} />
-        <span>{cm.onlyDiffer()}</span>
-      </label>
-    {/if}
-  </div>
+  <h2 id="jc-tasks">{cm.tasksTitle()}</h2>
   {#if c.tasks.length === 0}
     <p class="jb-quiet">{cm.noTasks()}</p>
   {:else}

@@ -3,7 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import { askedLevel, requestLevels, VERBS_OF } from "#lib/share/levels.ts";
-import { lengthOf } from "./queries.ts";
+import { isNewer, newest, waiting, waitingCount } from "./list.ts";
+import { lengthOf, type AccessRequest } from "./queries.ts";
 import { offerOf, readOffer, REQUESTABLE } from "./offer.ts";
 import { ACCESS_REQUESTS_SERVED } from "./served.ts";
 
@@ -68,5 +69,31 @@ describe("a request", () => {
 
   it("counts an emoji as one character", () => {
     expect(lengthOf("né 🚲")).toBe(4);
+  });
+});
+
+describe("the requests that wait for an answer", () => {
+  const request = (id: string, by: string, state = "open", created_at = "2026-11-20T09:00:00Z") =>
+    ({ id, state, created_at, requester: { kind: "person", id: by, name: by } }) as AccessRequest;
+  const items = [request("a", "ravi"), request("b", "me"), request("c", "ravi", "approved"), request("d", "asha")];
+
+  it("are the open ones of other people", () => {
+    expect(waiting(items, "me").map((r) => r.id)).toEqual(["a", "d"]);
+  });
+
+  it("are counted once every page is read, and as at least so many when the server cut the list short", () => {
+    expect(waitingCount([{ items }], true, "me")).toBeUndefined();
+    expect(waitingCount([{ items }, { items: [request("e", "ravi")] }], false, "me")).toBe(3);
+    expect(waitingCount([{ items, truncated: true }], false, "me")).toBe("2+");
+    expect(waitingCount([{ items: [], truncated: true }], false, "me")).toBe(0);
+    expect(waitingCount([], false, "me")).toBe(0);
+  });
+
+  it("are newer only when they came after the ones on screen", () => {
+    const later = request("f", "ravi", "open", "2026-11-20T09:00:01Z");
+    expect(newest([])).toBe(0);
+    expect(newest([later, ...items])).toBe(Date.parse(later.created_at));
+    expect(isNewer(later, newest(items))).toBe(true);
+    expect(isNewer(items[0]!, newest(items))).toBe(false);
   });
 });

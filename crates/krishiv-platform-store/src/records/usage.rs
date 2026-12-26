@@ -206,7 +206,7 @@ macro_rules! hours {
            AND u.hour_start < timestamptz 'epoch' + $2 * interval '1 microsecond' \
            AND ($3::text[] IS NULL OR u.principal_id = ANY ($3) OR u.actor_id = ANY ($3) \
                 OR (u.query_id IS NULL AND u.owner_team_id IN ( \
-                    SELECT m.team_id FROM team_members m WHERE m.org_id = u.org_id AND m.principal_id = $4)))"
+                    SELECT t.team_id FROM active_teams_of($4) t)))"
     };
 }
 

@@ -142,7 +142,7 @@ test.describe("register an external Postgres and browse it", () => {
     test.skip(CONNECTION_TEST_SERVED, "the connection's test is served");
     const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
     await expect(page.locator(".k-facts").first()).toHaveText(
-      /Host\s*db\.example\.com\s*Database\s*app\s*Database user\s*reader/,
+      /Host\s*db\.example\.com\s*Port\s*5432\s*Database\s*app\s*Database user\s*reader\s*Password in\s*main\.app\.crm_pw\s*Created/,
     );
     await expect(page.getByText("300 seconds")).toBeVisible();
     await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
@@ -203,7 +203,9 @@ test.describe("register an external Postgres and browse it", () => {
           },
         },
       });
-      await expect(page.locator(".k-facts").first()).toHaveText(/Host\s*db\.example\.com\s*Database\s*app\s*$/);
+      await expect(page.locator(".k-facts").first()).toHaveText(
+        /Host\s*db\.example\.com\s*Port\s*5432\s*Database\s*app\s*Created\s*\S.*$/,
+      );
       await expect(page.getByRole("heading", { name: "Read limits" })).toHaveCount(0);
       await expect(page.getByRole("main")).not.toContainText(/undefined|null|NaN/);
     });

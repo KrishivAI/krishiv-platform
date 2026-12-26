@@ -155,6 +155,7 @@ fn new_statement(k: &ComputeKey, key: &str, hash: u8, created_at: Timestamp) -> 
         idempotency_key: key.to_owned(),
         request_hash: [hash; 32],
         query_tag: None,
+        may_write: false,
         created_at,
     }
 }

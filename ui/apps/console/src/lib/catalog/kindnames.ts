@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // What the console calls each kind of catalog object, and which of them a SELECT can read.
-import * as m from "#lib/i18n/gen/share.ts";
+import * as m from "#lib/i18n/gen/kinds.ts";
 
 const NAMES: Record<string, () => string> = {
   catalog: m.kindCatalog,

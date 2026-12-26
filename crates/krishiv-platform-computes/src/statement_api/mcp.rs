@@ -344,6 +344,7 @@ impl Work {
             idempotency_key: self.id.to_string(),
             request_hash: request_hash(&self.statement),
             query_tag: None,
+            may_write: false,
             created_at: now,
         };
         match statements::insert(&api.store, &self.owner, &new).await {

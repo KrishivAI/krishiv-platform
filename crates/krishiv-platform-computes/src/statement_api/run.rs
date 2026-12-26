@@ -3,13 +3,14 @@
 //! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
 //! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
 
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
-use krishiv_platform_api::{ApiJson, Caller, HttpError};
+use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::cost_tags;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
@@ -34,11 +35,12 @@ use crate::statements::{
     StatementState, Submitting, Unsubmitted, Waiting,
 };
 
-/// `POST /api/v1/w/{ws}/statements`.
+/// `POST /api/v1/w/{ws}/statements`. With a token, only the scope `write` lets the statement write.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
     recorder: Recorder,
+    cap: Option<Extension<TokenCap>>,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<RunRequest>,
@@ -63,7 +65,8 @@ pub(super) async fn run(
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
-    let request_hash = request_hash(&request, compute.id);
+    let only_reads = cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
+    let request_hash = request_hash(&request, compute.id, only_reads);
     let row = begin(
         &api,
         &compute,
@@ -75,7 +78,7 @@ pub(super) async fn run(
             schema: request.schema,
             parameters,
             query_tag: request.query_tag,
-            only_reads: false,
+            only_reads,
         },
     )
     .await?;
@@ -206,6 +209,7 @@ pub(super) async fn begin(
         idempotency_key: run.key,
         request_hash: run.request_hash,
         query_tag: run.query_tag,
+        may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
     let row = match statements::insert(&api.store, owner, &new).await {
@@ -348,9 +352,9 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
 
 /// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
 /// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
-/// taken).
-/// The wait is not part of it (a repeat may wait another time).
-fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
+/// taken). The wait is not part of it (a repeat may wait another time). A token that only reads is: a repeat with a
+/// token of another scope is another request, never the first one run in the other mode.
+fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,
         "compute": compute_id.to_string(),
@@ -358,6 +362,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
         "schema": request.schema,
     });
     if let Some(map) = canonical.as_object_mut() {
+        if only_reads {
+            map.insert("only_reads".to_owned(), serde_json::Value::Bool(true));
+        }
         if let Some(named) = request.parameters.as_ref().filter(|p| !p.is_empty()) {
             map.insert(
                 "parameters".to_owned(),

@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A schedule's next five runs ("a cron field that shows the next five run times in the chosen
-     time zone"), from the server's own evaluator (`GET …/jobs/fires/preview`: no client evaluates cron),
-     asked once typing pauses. Each run reads in the schedule's zone, with the UTC time beside it when the zone is
-     not UTC; a time that did not exist that day says when it runs instead. The server's problem with the schedule
-     shows here as it is typed; a server without the route says the runs show once saved. -->
+<!-- A schedule's next run on one line, from the server's own evaluator (`GET …/jobs/fires/preview`: no client
+     evaluates cron), asked once typing pauses. It reads in the schedule's zone, with the UTC time beside it when the
+     zone is not UTC. When one of the next five runs asks for a time that does not exist that day, a second line says
+     when it runs instead. The server's problem with the schedule shows here as it is typed; a server without the
+     route says the runs show once saved. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
@@ -22,6 +22,8 @@
     return () => clearTimeout(timer);
   });
   const fires = createQuery(() => firePreviewQuery(ws, asked.expression, asked.zone));
+  const next = $derived(fires.data?.items[0]);
+  const moved = $derived(fires.data?.items.find((f) => f.dst === "gap_moved" && f.asked_local_time));
   const problem = $derived.by(() => {
     const e = fires.error;
     if (!(e instanceof ApiError) || e.status !== 400) return undefined;
@@ -42,7 +44,6 @@
 </script>
 
 <div class="jb-preview" aria-live="polite">
-  <p class="k-label">{em.previewTitle()}</p>
   {#if asked.expression === ""}
     <p class="help">{em.previewNone()}</p>
   {:else if fires.isPending}
@@ -51,19 +52,18 @@
     <p class="k-field-msg">{problem}</p>
   {:else if fires.isError}
     <p class="help">{em.previewLater()}</p>
-  {:else if fires.data.items.length === 0}
-    <p class="help">{em.previewNever()}</p>
+  {:else if !next}
+    <p>{em.previewNever()}</p>
   {:else}
-    <ol class="jb-fires">
-      {#each fires.data.items as f (f.fire_time)}
-        <li>
-          <span>{when(f.fire_time, asked.zone)}</span>
-          {#if asked.zone !== "UTC"}<span class="muted">{em.previewUtc({ time: when(f.fire_time, "UTC") })}</span>{/if}
-          {#if f.dst === "gap_moved" && f.asked_local_time}
-            <span class="muted">{em.previewGap({ time: f.asked_local_time.slice(11, 16) })}</span>
-          {/if}
-        </li>
-      {/each}
-    </ol>
+    <p>
+      {em.previewNext({ time: when(next.fire_time, asked.zone) })}
+      {#if asked.zone !== "UTC"}<span class="muted">{em.previewUtc({ time: when(next.fire_time, "UTC") })}</span>{/if}
+    </p>
+    {#if moved?.asked_local_time}
+      <p>
+        {when(moved.fire_time, asked.zone)}
+        <span class="muted">{em.previewGap({ time: moved.asked_local_time.slice(11, 16) })}</span>
+      </p>
+    {/if}
   {/if}
 </div>
