@@ -6,8 +6,10 @@
      first); New with CREATE COMPUTE. `compute.state` on the workspace stream refreshes it. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
+  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError } from "#lib/api/client.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
@@ -16,6 +18,8 @@
   import {
     badgeClass,
     idleCell,
+    listFilters,
+    listSearch,
     price,
     refusalText,
     rowAction,
@@ -23,7 +27,6 @@
     STATES,
     stateView,
     type Compute,
-    type ComputeState,
   } from "#lib/computes/model.ts";
   import { computeSizesQuery, computesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
@@ -33,7 +36,9 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -50,9 +55,19 @@
     return () => clearInterval(timer);
   });
 
-  let name = $state("");
-  let stateFilter = $state<ComputeState | "">("");
-  let kindFilter = $state("");
+  // The filters are in the address, so a filtered list can be linked and is still there on the way back.
+  const asked = listFilters(page.url.searchParams);
+  let name = $state(asked.name);
+  let stateFilter = $state(asked.state);
+  let kindFilter = $state(asked.kind);
+  $effect(() => {
+    const search = listSearch({ name, state: stateFilter, kind: kindFilter });
+    untrack(() => {
+      if (search === page.url.search) return;
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
+      void goto(`${page.url.pathname}${search}`, { replace: true, shallow: true });
+    });
+  });
   const items = $derived(list.data?.items ?? []);
   const kinds = $derived([...new Set(items.map((c) => c.kind))].sort());
   const shown = $derived(
@@ -109,19 +124,15 @@
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.countLine({ count: items.length, ws })}</p>{/if}
-    </div>
-    {#if canCreate}
-      <div class="actions">
+  <PageHead title={m.title()} help={m.listHelp()}>
+    {#snippet actions()}
+      {#if canCreate && items.length > 0}
         <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes/new", { ws })}>
           <Icon name="plus" />{m.newCompute()}
         </a>
-      </div>
-    {/if}
-  </div>
+      {/if}
+    {/snippet}
+  </PageHead>
 
   {#if failed}
     <ErrorState
@@ -145,26 +156,22 @@
       {/snippet}
     </Empty>
   {:else}
-    <div class="q-filters">
-      <div class="k-input-icon">
-        <Icon name="search" />
-        <input
-          class="k-input"
-          type="search"
-          bind:value={name}
-          placeholder={m.filterName()}
-          aria-label={m.filterNameLabel()}
-        />
-      </div>
-      <label class="c-filter">
+    <FilterRow
+      label={m.filtersLabel()}
+      bind:search={name}
+      searchLabel={m.filterNameLabel()}
+      placeholder={m.filterName()}
+      set={(stateFilter ? 1 : 0) + (kindFilter ? 1 : 0)}
+    >
+      <label class="k-filter">
         <span>{m.filterState()}</span>
         <select class="k-select" bind:value={stateFilter}>
           <option value="">{m.anyState()}</option>
           {#each STATES as s (s)}<option value={s}>{stateView(s).word}</option>{/each}
         </select>
       </label>
-      {#if kinds.length > 1}
-        <label class="c-filter">
+      {#if kinds.length > 1 || kindFilter}
+        <label class="k-filter">
           <span>{m.filterKind()}</span>
           <select class="k-select" bind:value={kindFilter}>
             <option value="">{m.anyKind()}</option>
@@ -172,7 +179,7 @@
           </select>
         </label>
       {/if}
-    </div>
+    </FilterRow>
 
     {#if shown.length === 0}
       <Empty title={m.noMatchTitle()} body={m.noMatchBody()} icon="search">
@@ -194,7 +201,7 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards c-list">
+        <table class="k-grid k-grid--rows k-grid--btn c-list">
           <thead>
             <tr>
               <th>{m.colCompute()}</th>
@@ -203,9 +210,9 @@
               {#if cloud}<th class="num">{m.colPrice()}</th>{/if}
               <th class="num c-opt">{m.colLoad()}</th>
               <th class="c-opt">{m.colIdle()}</th>
-              <th class="c-opt">{m.colEngine()}</th>
+              <th class="c-opt2">{m.colEngine()}</th>
               {#if monthly}<th class="num">{m.colMonth()}</th>{/if}
-              <th><span class="sr-only">{m.colActions()}</span></th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -213,30 +220,30 @@
               {@const view = stateView(c.state)}
               {@const action = rowAction(c)}
               <tr>
-                <td class="lead" data-label={m.colCompute()}>
+                <td class="lead">
                   <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: c.name })}>{c.name}</a>
                 </td>
-                <td data-label={m.colState()}>
+                <td class="state">
                   <span class={badgeClass(view.tone)}>{view.word}</span>
                   {#if c.start_refusal && (c.state === "stopped" || c.state === "failed")}
                     <span class="c-refusal">{refusalText(c.start_refusal)}</span>
                   {/if}
                 </td>
-                <td class="c-opt2" data-label={m.colSize()}>{sizeLine(c.size, sizes.data?.items, locale())}</td>
-                {#if cloud}<td class="num" data-label={m.colPrice()}>{price(sizeOf(c)) ?? "—"}</td>{/if}
-                <td class="num c-opt" data-label={m.colLoad()}>
+                <td class="c-opt2">{sizeLine(c.size, sizes.data?.items, locale())}</td>
+                {#if cloud}<td class="num wide">{price(sizeOf(c)) ?? "—"}</td>{/if}
+                <td class="num c-opt wide">
                   {c.running_queries == null
                     ? "—"
                     : m.load({ running: c.running_queries, queued: c.queued_queries ?? 0 })}
                 </td>
-                <td class="c-opt" data-label={m.colIdle()}>{idleCell(c, now)}</td>
-                <td class="c-opt" data-label={m.colEngine()}>{c.engine_version ?? c.engine_setting}</td>
+                <td class="c-opt wide">{idleCell(c, now)}</td>
+                <td class="c-opt2" data-label={m.colEngine()}>{c.engine_version ?? c.engine_setting}</td>
                 {#if monthly}
-                  <td class="num" data-label={m.colMonth()}>
+                  <td class="num wide">
                     {c.month_credits == null ? "—" : m.creditsShort({ amount: fmt.format(c.month_credits) })}
                   </td>
                 {/if}
-                <td data-label={m.colActions()}>
+                <td class="acts">
                   {#if action}
                     <button
                       class="k-btn k-btn--sm"
@@ -252,7 +259,6 @@
             {/each}
           </tbody>
         </table>
-        <div class="k-grid-foot"><span>{m.listFoot()}</span></div>
       </div>
     {/if}
   {/if}
