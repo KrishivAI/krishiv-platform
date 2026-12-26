@@ -78,6 +78,7 @@
   "colTimeout": "Time limit",
   "kindSql": "SQL",
   "kindPython": "Python",
+  "kindCondition": "Condition",
   "statementsLine": "Statements: {count}",
   "noTriggers": "No schedule: the job runs when someone starts it.",
   "cronLine": "Cron {expression} in {zone}.",

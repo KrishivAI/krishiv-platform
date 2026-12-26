@@ -9,7 +9,7 @@ use crate::{Area, TestResult, World};
 
 pub(crate) const AREA: Area = Area {
     answers: ANSWERS,
-    empty: &[],
+    empty: &[("list_tasks_of_runs", &[0, 1])],
     query,
     body,
 };
@@ -19,6 +19,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("backfill_job", [404, 404, 404, 202]),
     ("cancel_backfill", [404, 404, 404, 200]),
     ("cancel_run", [404, 404, 404, 200]),
+    ("check_job_definition", [200, 200, 404, 200]),
     ("create_job", [403, 403, 404, 201]),
     ("delete_job", [404, 404, 404, 412]),
     ("get_backfill", [404, 404, 404, 200]),
@@ -32,6 +33,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_run_events", [404, 404, 404, 200]),
     ("list_run_tasks", [404, 404, 404, 200]),
     ("list_runs", [200, 200, 404, 200]),
+    ("list_tasks_of_runs", [200, 200, 404, 200]),
     ("pause_job", [404, 404, 404, 200]),
     ("preview_job_fires", [200, 200, 404, 200]),
     ("repair_run", [404, 404, 404, 202]),
@@ -68,10 +70,11 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
 }
 
 /// See [`Area::query`].
-fn query(_: &World, operation: &str) -> Option<String> {
+fn query(w: &World, operation: &str) -> Option<String> {
     Some(match operation {
         "get_run_logs" => "?task=load".to_owned(),
         "list_job_fires" => "?from=2030-01-01T00:00:00Z&to=2030-01-02T00:00:00Z".to_owned(),
+        "list_tasks_of_runs" => format!("?runs={}", w.named.get("run")?),
         "preview_job_fires" => "?expression=0%202%20%2A%20%2A%20%2A&time_zone=UTC".to_owned(),
         _ => return None,
     })
@@ -80,6 +83,9 @@ fn query(_: &World, operation: &str) -> Option<String> {
 /// See [`Area::body`].
 fn body(_: &World, operation: &str) -> Option<Value> {
     Some(match operation {
+        "check_job_definition" => json!({
+            "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]},
+        }),
         "create_job" => json!({
             "name": "walked",
             "definition": {"tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]},

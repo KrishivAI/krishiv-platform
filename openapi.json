@@ -3217,6 +3217,20 @@
         ],
         "type": "object"
       },
+      "CheckDefinition": {
+        "additionalProperties": false,
+        "description": "`POST /job-definitions/check`.",
+        "properties": {
+          "definition": {
+            "description": "The definition to check.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "definition"
+        ],
+        "type": "object"
+      },
       "ClientConsent": {
         "description": "What the consent page shows before the person answers.",
         "properties": {
@@ -5965,6 +5979,22 @@
         "description": "What happens to the data of a changed dataset.",
         "x-krishiv-open": true
       },
+      "DefinitionProblems": {
+        "description": "The answer of [`CHECK_JOB_DEFINITION`].",
+        "properties": {
+          "problems": {
+            "description": "Every problem, each with its field's JSON pointer in the body (`/definition/tasks/0/key`). Empty when the\ndefinition can be saved.",
+            "items": {
+              "$ref": "#/components/schemas/FieldProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "problems"
+        ],
+        "type": "object"
+      },
       "DeleteAnswer": {
         "description": "The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which\nan undelete (`:restore` with `file_id`) names.",
         "properties": {
@@ -8006,6 +8036,13 @@
           "name": {
             "description": "The name.",
             "type": "string"
+          },
+          "next_run_at": {
+            "description": "When its next scheduled run is due (RFC 3339, UTC); null when it is paused or has no schedule.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "owner": {
             "$ref": "#/components/schemas/JobPrincipal",
@@ -16331,6 +16368,43 @@
         ],
         "description": "What a tag's policy does.",
         "x-krishiv-open": true
+      },
+      "TasksOfRun": {
+        "description": "The tasks of one run.",
+        "properties": {
+          "run_id": {
+            "description": "The run (`run_…`).",
+            "type": "string"
+          },
+          "tasks": {
+            "description": "The latest attempt of each task, by task key. Empty before the run's first attempt.",
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "run_id",
+          "tasks"
+        ],
+        "type": "object"
+      },
+      "TasksOfRuns": {
+        "description": "The answer of [`LIST_TASKS_OF_RUNS`].",
+        "properties": {
+          "items": {
+            "description": "One entry per run found.",
+            "items": {
+              "$ref": "#/components/schemas/TasksOfRun"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
       },
       "Team": {
         "description": "A team.",
@@ -37134,6 +37208,98 @@
         }
       }
     },
+    "/api/v1/w/{ws}/job-definitions/check": {
+      "post": {
+        "operationId": "check_job_definition",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckDefinition"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionProblems"
+                }
+              }
+            },
+            "description": "The definition's problems; none when it can be saved.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Checks a job definition as a save does, and saves nothing. The jobs and volumes it names are not looked up. A body that is not a definition, and one over a size limit, are refused as a save refuses them.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/jobs": {
       "get": {
         "operationId": "list_jobs",
@@ -37183,6 +37349,53 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only jobs whose name starts with this text, in any case.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true`: only paused jobs; `false`: only the others; absent: both.",
+            "in": "query",
+            "name": "paused",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "`with_me`: only jobs of other owners that a grant lets the caller read.",
+            "in": "query",
+            "name": "shared",
+            "required": false,
+            "schema": {
+              "enum": [
+                "with_me"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Only jobs whose latest ended run, skipped ones aside, ended in this state.",
+            "in": "query",
+            "name": "last_result",
+            "required": false,
+            "schema": {
+              "enum": [
+                "succeeded",
+                "failed",
+                "cancelled",
+                "timed_out"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
             }
           }
         ],
@@ -37243,7 +37456,7 @@
             }
           }
         },
-        "summary": "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out.",
+        "summary": "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused` and `shared` narrow the list further.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -44464,6 +44677,76 @@
           }
         },
         "summary": "The runs the caller may read, newest first; filters `job` (an id or a name), `state`, `trigger`, `backfill` (a `bf_…` id).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/tasks": {
+      "get": {
+        "operationId": "list_tasks_of_runs",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The runs, as ids with commas between them, at most 25.",
+            "in": "query",
+            "name": "runs",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TasksOfRuns"
+                }
+              }
+            },
+            "description": "The runs found, in the order asked.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The latest attempt of every task of several runs. A run that is missing, or that the caller may not read, is left out.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
