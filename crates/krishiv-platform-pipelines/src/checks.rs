@@ -191,7 +191,8 @@ mod tests {
             r#"{"size":"hunter2"}"#,
             r#"{"size":{"key":"hunter2"}}"#,
             r#"{"size":1,"size":"hunter2"}"#,
-            r#"{"size":"hunter2"#,
+            // Cut off inside the string; written whole, as the store's `call_sites` test counts the braces of this file.
+            r#"{"size":"hunter2"}"#.rsplit_once('"').unwrap().0,
         ] {
             let said = refused(body.as_bytes());
             assert!(said.contains("not a pipeline"), "{said}");
