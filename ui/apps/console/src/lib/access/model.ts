@@ -6,9 +6,10 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/access.ts";
 import { keys } from "#lib/query.ts";
-import type { Member } from "./members.ts";
+import type { Member, RoleBinding } from "./members.ts";
 
-export type RoleBinding = components["schemas"]["RoleBinding"];
+export { kindWord, membersQuery, rolesQuery, type Member, type RoleBinding } from "./members.ts";
+
 export type Grant = components["schemas"]["Grant"];
 export type ObjectGrants = components["schemas"]["ObjectGrants"];
 export type ChainLink = components["schemas"]["ChainLink"];
@@ -128,23 +129,4 @@ export const memberPagesQuery = (ws: string, who: Who, search: string) => ({
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
-});
-
-/** Every role bound in the workspace. */
-export const rolesQuery = (ws: string) => ({
-  queryKey: keys.accessRoles(ws),
-  queryFn: async () => {
-    const items: RoleBinding[] = [];
-    let page_token: string | undefined;
-    do {
-      const page = body(
-        await api.GET("/api/v1/w/{ws}/role-bindings", {
-          params: { path: { ws }, query: { page_size: 1000, page_token } },
-        }),
-      );
-      items.push(...page.items);
-      page_token = page.next_page_token;
-    } while (page_token);
-    return items;
-  },
 });

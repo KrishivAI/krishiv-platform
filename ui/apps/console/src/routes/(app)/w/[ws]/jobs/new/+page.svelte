@@ -24,6 +24,7 @@
   let values = $state<JobFormValues>(emptyJobForm());
 
   const from = $derived(page.url.searchParams.get("file"));
+  let note = $state("");
 
   const create = createMutation(() => ({
     mutationFn: async (v: JobFormValues) =>
@@ -48,8 +49,10 @@
     help={em.formRunAs()}
   />
   {#if from}
+    <!-- Here from the start: a screen reader announces only what changes in a live region it already knows. -->
+    <p role="status" class="sub">{note}</p>
     {#await import("#lib/jobs/FromFile.svelte") then file}
-      <file.default {ws} {from} bind:values />
+      <file.default {ws} {from} bind:values bind:note />
     {:catch}
       <p role="alert" class="k-callout k-callout--warn">{frame.errorBody()}</p>
     {/await}

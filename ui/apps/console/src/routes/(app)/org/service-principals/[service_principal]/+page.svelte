@@ -10,10 +10,9 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/serviceprincipals.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
@@ -35,8 +34,13 @@
   import Loading from "#lib/states/Loading.svelte";
   import { serviceTokens } from "#lib/tokens/model.ts";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const spId = $derived(page.params.service_principal ?? "");
+  const TABS = ["trust-rules", "access"];
+  const tab = $derived(TABS.find((t) => t === page.url.searchParams.get("tab")) ?? "tokens");
+  const back = { href: resolve("/(app)/org/service-principals"), label: m.title() };
   const one = createQuery(() => servicePrincipalQuery(spId));
   const client = useQueryClient();
   const id = $props.id();
@@ -49,6 +53,7 @@
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
+  const trustRules = () => import("#lib/trustrules/TrustRules.svelte");
   const access = () => import("#lib/serviceprincipals/Access.svelte");
 
   let done = $state("");
@@ -60,9 +65,9 @@
   let newName = $state("");
   let nameError = $state("");
   let stale = $state(false);
-  let nameInput: HTMLInputElement | undefined = $state();
   // Each opening of the form has its own number; a save carries the one it was sent from.
-  let opened = 0;
+  let opened = $state(0);
+  const forms = () => import("#lib/ui/forms.ts");
   type Rename = { one: ServicePrincipal; name: string; form: number };
   const rename = createMutation(() => ({
     mutationFn: async ({ one, name }: Rename) =>
@@ -99,7 +104,7 @@
 
   const renameRefused = $derived(rename.isError ? nameRefusal(rename.error, rename.variables?.name ?? "") : undefined);
 
-  async function openRename() {
+  function openRename() {
     if (!s) return;
     base = s;
     newName = s.name;
@@ -108,20 +113,14 @@
     rename.reset();
     opened += 1;
     renaming = true;
-    await tick();
-    nameInput?.select();
   }
 
-  function submitRename(e: SubmitEvent) {
-    e.preventDefault();
+  function submitRename() {
     const from = base;
     if (!from) return;
     const problem = nameProblem(newName);
     nameError = problem ?? "";
-    if (problem) {
-      nameInput?.focus();
-      return;
-    }
+    if (problem) return;
     if (newName.trim() === from.name) {
       renaming = false;
       return;
@@ -131,6 +130,9 @@
 
   // Delete asks once; a 412 (changed since read) says so and reads it again.
   let deleteOpen = $state(false);
+  // Delete or Suspend was asked once: their dialogs are loaded then.
+  let asked = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   let deleteStale = $state(false);
   const remove = createMutation(() => ({
     mutationFn: async (one: ServicePrincipal) => {
@@ -212,51 +214,84 @@
 <svelte:head>
   <title>{s?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
+{#snippet tabs()}
+  {@const here = resolve("/(app)/org/service-principals/[service_principal]", { service_principal: spId })}
+  <a class="k-tab" href={here} aria-current={tab === "tokens" ? "page" : undefined}>{m.tokens()}</a>
+  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
+  <a class="k-tab" href="{here}?tab=trust-rules" aria-current={tab === "trust-rules" ? "page" : undefined}>
+    {m.trustRules()}
+  </a>
+  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
+  <a class="k-tab" href="{here}?tab=access" aria-current={tab === "access" ? "page" : undefined}>{m.access()}</a>
+{/snippet}
+
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
-    <a href={resolve("/(app)/org/service-principals")}>{m.title()}</a><span>{s?.name ?? ""}</span>
-  </nav>
   {#if missing}
-    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="key">
+    <PageHead title={m.notFoundTitle()} {back} />
+    <Empty heading={2} title={m.notFoundTitle()} body={m.notFoundBody()} icon="key">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/service-principals")}>
           {m.backToList()}
         </a>{/snippet}
     </Empty>
   {:else if forbidden}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <PageHead title={m.title()} {back} />
+    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if one.isError && !s}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <PageHead title={m.title()} {back} />
     <ErrorState error={one.error} onRetry={() => one.refetch()} />
   {:else if !s}
+    <PageHead title={m.title()} {back} />
     <Loading lines={5} />
   {:else}
-    <div class="obj-head">
-      <span class="ic" aria-hidden="true"><Icon name="key" /></span>
-      <div>
-        <h1>{s.name}</h1>
-        <div class="meta" role="group" aria-label={m.meta()}>
-          <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
-            {s.deactivated ? m.stateDeactivated() : m.stateActive()}
-          </span>
-          <span>{m.madeOn({ date: date.format(Date.parse(s.created_at)) })}</span>
-        </div>
-      </div>
-      <div class="actions">
-        {#if !renaming}<button class="k-btn" onclick={openRename}>{m.rename()}</button>{/if}
+    <PageHead
+      title={s.name}
+      {back}
+      lead={m.madeOn({ date: date.format(Date.parse(s.created_at)) })}
+      {tabs}
+      tabsLabel={m.views()}
+    >
+      {#snippet badge()}
+        <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
+          {s.deactivated ? m.stateDeactivated() : m.stateActive()}
+        </span>
+      {/snippet}
+      {#snippet actions()}
+        <button class="k-btn" onclick={openRename}>{m.rename()}</button>
         {#if s.deactivated}
           <button class="k-btn" disabled={change.isPending} onclick={() => change.mutate({ one: s, suspend: false })}>
             {m.reactivate()}
           </button>
         {:else}
-          <button class="k-btn" disabled={change.isPending} onclick={() => (suspendOpen = true)}>{m.suspend()}</button>
+          <button
+            class="k-btn"
+            disabled={change.isPending}
+            onclick={() => {
+              asked = true;
+              suspendOpen = true;
+            }}
+          >
+            {m.suspend()}
+          </button>
         {/if}
-        <button class="k-btn" disabled={remove.isPending} onclick={() => (deleteOpen = true)}>
-          {m.deleteOne()}
-        </button>
-      </div>
-    </div>
+        <MoreMenu name={s.name}>
+          {#snippet items(close)}
+            <button
+              type="button"
+              role="menuitem"
+              class="danger"
+              disabled={remove.isPending}
+              onclick={() => {
+                close();
+                asked = true;
+                deleteOpen = true;
+              }}
+            >
+              {m.deleteOne()}
+            </button>
+          {/snippet}
+        </MoreMenu>
+      {/snippet}
+    </PageHead>
 
     <!-- A later read that fails leaves the page as it is: a secret in Tokens is shown only once. -->
     {#if one.isError}
@@ -281,51 +316,8 @@
     {#if s.deactivated}
       <div class="k-callout k-callout--warn"><Icon name="warn" />{m.suspendedNotice()}</div>
     {/if}
-    {#if renaming}
-      <form class="k-card p-form stack" onsubmit={submitRename} aria-labelledby="{id}-r" novalidate>
-        <h2 id="{id}-r">{m.rename()}</h2>
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: s.name })}
-          </div>
-        {:else if renameRefused}
-          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-        <div class="k-field" class:k-field--error={nameError}>
-          <label for="{id}-name">{m.renameLabel()}</label>
-          <input
-            id="{id}-name"
-            class="k-input"
-            bind:this={nameInput}
-            bind:value={newName}
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid={nameError ? "true" : undefined}
-            aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-          />
-          <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-          {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
-        </div>
-        <div class="p-form-actions">
-          <button class="k-btn k-btn--primary" disabled={rename.isPending}>
-            {rename.isPending ? m.saving() : m.save()}
-          </button>
-          <button type="button" class="k-btn" disabled={rename.isPending} onclick={() => (renaming = false)}>
-            {m.cancel()}
-          </button>
-        </div>
-      </form>
-    {/if}
 
-    {#key s.id}
-      <Lazy load={access}>
-        {#snippet children(Access)}<Access id={s.id} name={s.name} />{/snippet}
-      </Lazy>
-    {/key}
-
-    <section class="p-section" aria-labelledby="{id}-t">
+    <section class="p-section" aria-labelledby="{id}-t" hidden={tab !== "tokens"}>
       <!-- Loaded on its own, like the trust rules: the page keeps its size budget. -->
       {#await import("#lib/tokens/Tokens.svelte")}
         <Loading lines={3} />
@@ -357,33 +349,77 @@
       {/await}
     </section>
 
-    {#await import("#lib/trustrules/TrustRules.svelte")}
-      <Loading lines={3} />
-    {:then { default: TrustRules }}
-      {#key s.id}<TrustRules servicePrincipal={s} />{/key}
-    {:catch error}
-      <ErrorState {error} />
-    {/await}
+    <!-- Both tabs stay on the page: a secret or a rule's setup that was just made is still there on the way back. -->
+    <div hidden={tab !== "trust-rules"}>
+      <Lazy load={trustRules} loading={Loading}>
+        {#snippet children(TrustRules)}
+          {#key s.id}<TrustRules servicePrincipal={s} />{/key}
+        {/snippet}
+      </Lazy>
+    </div>
 
-    <Confirm
-      bind:open={deleteOpen}
-      title={m.deleteTitle({ name: s.name })}
-      action={m.deleteOne()}
-      danger
-      busy={remove.isPending}
-      onconfirm={() => remove.mutate(s)}
-    >
-      <p>{m.deleteBody()}</p>
-    </Confirm>
-    <Confirm
-      bind:open={suspendOpen}
-      title={m.suspendTitle({ name: s.name })}
-      action={m.suspend()}
-      danger
-      busy={change.isPending}
-      onconfirm={() => change.mutate({ one: s, suspend: true })}
-    >
-      <p>{m.suspendBody()}</p>
-    </Confirm>
+    {#if tab === "access"}
+      {#key s.id}
+        <Lazy load={access}>
+          {#snippet children(Access)}<Access id={s.id} name={s.name} />{/snippet}
+        </Lazy>
+      {/key}
+    {/if}
+
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={renaming}
+            title={m.rename()}
+            action={rename.isPending ? m.saving() : m.save()}
+            busy={rename.isPending}
+            onsubmit={submitRename}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />{m.renameStale({ name: s.name })}
+                </div>
+              {:else if renameRefused}
+                <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
+              {:else if rename.isError}
+                <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+              {/if}
+            {/snippet}
+            <ui.Field label={m.renameLabel()} help={m.nameHelp()} error={nameError}>
+              {#snippet control(at)}<input class="k-input" {...at} bind:value={newName} autocomplete="off" />{/snippet}
+            </ui.Field>
+          </ui.FormDialog>
+        {/snippet}
+      </Lazy>{/if}
+
+    {#if asked}
+      <!-- Loaded when one of them is first asked. -->
+      <Lazy load={confirm}>
+        {#snippet children(Confirm)}
+          <Confirm
+            bind:open={deleteOpen}
+            title={m.deleteTitle({ name: s.name })}
+            action={m.deleteOne()}
+            danger
+            busy={remove.isPending}
+            onconfirm={() => remove.mutate(s)}
+          >
+            <p>{m.deleteBody()}</p>
+          </Confirm>
+          <Confirm
+            bind:open={suspendOpen}
+            title={m.suspendTitle({ name: s.name })}
+            action={m.suspend()}
+            danger
+            busy={change.isPending}
+            onconfirm={() => change.mutate({ one: s, suspend: true })}
+          >
+            <p>{m.suspendBody()}</p>
+          </Confirm>
+        {/snippet}
+      </Lazy>{/if}
   {/if}
 </div>

@@ -736,6 +736,27 @@ test("Schedule takes the text as typed: the move waits for the save", async ({ p
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
 });
 
+test("the note on the file is announced: its live region is there before the text", async ({ page }) => {
+  await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  await page.addInitScript(() => {
+    // Every text a live region already held when it came into the page: a screen reader does not announce those.
+    const silent: string[] = [];
+    Object.assign(window, { silent });
+    new MutationObserver((records) => {
+      for (const node of records.flatMap((r) => [...r.addedNodes])) {
+        if (!(node instanceof Element)) continue;
+        for (const el of [node, ...node.querySelectorAll("*")])
+          if (el.getAttribute("role") === "status" && el.textContent?.trim()) silent.push(el.textContent.trim());
+      }
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/w/acme/jobs/new?file=a.sql");
+  const note = page.getByRole("status").filter({ hasText: "The statement is a copy of a.sql." });
+  await expect(note).toBeVisible();
+  const silent = await page.evaluate(() => (window as unknown as { silent: string[] }).silent);
+  expect(silent.filter((t) => t.includes("a.sql"))).toEqual([]);
+});
+
 test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
   fs.failRead.add("a.sql");
