@@ -469,11 +469,31 @@ async fn a_password_in_the_options_is_refused_and_not_repeated() -> TestResult {
             "secret_refs": secret_refs,
         }));
     }
+    // Nor as a connection string in place of the options.
+    let strings = [
+        json!("postgres://reader:hunter2@db.example.com/shop"),
+        json!(["postgres://reader:hunter2@db.example.com/shop"]),
+    ];
+    for options in &strings {
+        bodies.push(json!({
+            "name": "shop", "kind": "postgres", "options": options,
+            "secret_refs": {"password": "main.sales.pg"},
+        }));
+    }
     for body in bodies {
         let answer = w
             .send(w.maker, "POST", "connections", None, Some(body.clone()))
             .await?;
         assert_eq!(answer.status, 400, "{body}: {}", answer.body);
+        let text = answer.body.to_string();
+        assert!(!text.contains("hunter2"), "{text}");
+    }
+    let path = w.made().await?;
+    for options in strings {
+        let answer = w
+            .patch(w.maker, &path, json!({ "options": options }))
+            .await?;
+        assert_eq!(answer.status, 400, "{}", answer.body);
         let text = answer.body.to_string();
         assert!(!text.contains("hunter2"), "{text}");
     }

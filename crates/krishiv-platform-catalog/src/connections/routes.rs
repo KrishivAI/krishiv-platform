@@ -107,7 +107,7 @@ pub struct CreateConnection {
     pub kind: String,
     /// Where it connects and how it reads.
     #[schema(value_type = ConnectionOptions)]
-    pub options: Options,
+    pub options: Value,
     /// The secret of each slot of the kind, by the slot's name: the full name of a secret (`catalog.schema.secret`),
     /// never its value. The kind's manifest names the slots. The caller needs `READ` on each secret.
     #[schema(value_type = BTreeMap<String, String>)]
@@ -124,7 +124,7 @@ pub struct UpdateConnection {
     /// The options to change. `null` puts an option back to its default.
     #[serde(default)]
     #[schema(value_type = Option<ConnectionOptions>)]
-    pub options: Option<Options>,
+    pub options: Option<Value>,
     /// The slots to change: the full name of another secret, on which the caller needs `READ`, or `null` to empty a
     /// slot that the kind does not require. A slot that is not named keeps its secret.
     #[serde(default)]

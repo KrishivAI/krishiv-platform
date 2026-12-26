@@ -206,8 +206,19 @@ impl Manifest {
 
     /// `given` laid over `old`: an option that is given replaces the old one, `null` puts it back to its default, and
     /// the others stay. Every problem is reported, each on its own option.
-    fn merged(&self, old: &Options, given: Options, problems: &mut Vec<FieldProblem>) -> Options {
+    /// `given` is read here and not by the request's type, because a refusal of that type quotes what it was given,
+    /// and a person can send a connection string with the password in it.
+    fn merged(&self, old: &Options, given: Value, problems: &mut Vec<FieldProblem>) -> Options {
         let mut options = old.clone();
+        let Value::Object(given) = given else {
+            let text = format!(
+                "It must be an object with the options of the connection, not a connection string. The options are: \
+                 {}.",
+                self.names()
+            );
+            problems.push(problem("options", &text));
+            return options;
+        };
         for (name, value) in given {
             let Some(field) = self.options.iter().find(|f| f.name == name) else {
                 // The name is the client's text, so it is not quoted either.
@@ -449,7 +460,7 @@ fn named(name: &str, problems: &mut Vec<FieldProblem>) -> Option<Name> {
 pub fn new(
     name: &str,
     kind: &str,
-    options: Options,
+    options: Value,
     secret_refs: &Value,
 ) -> Result<Checked, ApiError> {
     let mut problems = Vec::new();
@@ -464,7 +475,7 @@ pub fn new(
             let kinds: Vec<&str> = MANIFESTS.iter().map(|m| m.kind).collect();
             let text = format!("It must be one of: {}.", kinds.join(", "));
             problems.push(problem("kind", &text));
-            (options, SecretNames::new())
+            (Options::new(), SecretNames::new())
         }
     };
     match (name, manifest) {
@@ -489,7 +500,7 @@ pub fn new(
 pub fn changed(
     old: Checked,
     name: Option<&str>,
-    options: Option<Options>,
+    options: Option<Value>,
     secret_refs: Option<&Value>,
 ) -> Result<Checked, ApiError> {
     let mut problems = Vec::new();
@@ -530,7 +541,12 @@ mod tests {
 
     /// A new connection with a secret in its required slot.
     fn new(name: &str, kind: &str, options: Options) -> Result<Checked, ApiError> {
-        super::new(name, kind, options, &json!({"password": "main.ops.orders"}))
+        super::new(
+            name,
+            kind,
+            Value::Object(options),
+            &json!({"password": "main.ops.orders"}),
+        )
     }
 
     fn changed(
@@ -538,7 +554,7 @@ mod tests {
         name: Option<&str>,
         options: Option<Options>,
     ) -> Result<Checked, ApiError> {
-        super::changed(old, name, options, None)
+        super::changed(old, name, options.map(Value::Object), None)
     }
 
     fn problems<T>(checked: Result<T, ApiError>) -> Vec<FieldProblem> {
@@ -692,7 +708,7 @@ mod tests {
         let made = super::new(
             "Orders",
             "postgres",
-            orders(),
+            Value::Object(orders()),
             &json!({"password": "main.ops.orders", "replication_password": "main.ops.cdc"}),
         )?;
         assert_eq!(
@@ -727,6 +743,39 @@ mod tests {
     }
 
     #[test]
+    fn a_change_refuses_a_slot_that_the_kind_does_not_have() -> Result<(), ApiError> {
+        let old = new("Orders", "postgres", orders())?;
+        let secret = "hunter2-in-the-wrong-field";
+        let found = problems(super::changed(
+            old,
+            None,
+            None,
+            Some(&json!({ secret: "main.ops.orders" })),
+        ));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].field, "secret_refs");
+        assert!(!format!("{found:?}").contains(secret), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn options_that_are_no_object_are_refused_and_not_quoted() -> Result<(), ApiError> {
+        let secret = "postgres://reader:hunter2@db.example.com/orders";
+        let refs = json!({"password": "main.ops.orders"});
+        for given in [json!(secret), json!([secret]), json!(7), json!(null)] {
+            let made = super::new("Orders", "postgres", given.clone(), &refs);
+            let old = new("Orders", "postgres", orders())?;
+            let next = super::changed(old, None, Some(given.clone()), None);
+            for found in [problems(made), problems(next)] {
+                let fields: Vec<&str> = found.iter().map(|p| p.field.as_str()).collect();
+                assert_eq!(fields, ["options"], "{given}");
+                assert!(!format!("{found:?}").contains("hunter2"), "{found:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_secret_in_the_wrong_place_is_refused_and_not_quoted() {
         let secret = "hunter2-in-the-wrong-field";
         for (given, field) in [
@@ -745,13 +794,18 @@ mod tests {
                 "secret_refs.replication_password",
             ),
         ] {
-            let found = problems(super::new("Orders", "postgres", orders(), &given));
+            let found = problems(super::new(
+                "Orders",
+                "postgres",
+                Value::Object(orders()),
+                &given,
+            ));
             let fields: Vec<&str> = found.iter().map(|p| p.field.as_str()).collect();
             assert_eq!(fields, [field], "{given}");
             assert!(!format!("{found:?}").contains(secret), "{found:?}");
         }
         // It is told together with the other problems of the request.
-        let found = problems(super::new("Orders", "postgres", Options::new(), &json!({})));
+        let found = problems(super::new("Orders", "postgres", json!({}), &json!({})));
         assert_eq!(found.len(), 4, "{found:?}");
     }
 
