@@ -234,7 +234,7 @@
           <p>{passed ? m.testPassed({ name: outcome.name }) : m.testFailed({ name: outcome.name })}</p>
           <ul class="si-checks">
             {#each outcome.checks as c, i (i)}
-              <li>{m.testCheck({ check: checkWord(c.check), outcome: outcomeWord(c.outcome) })}</li>
+              <li>{m.testCheck({ check: checkWord(c.check), outcome: outcomeWord(c) })}</li>
             {/each}
           </ul>
         </div>

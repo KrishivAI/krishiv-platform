@@ -31,14 +31,23 @@ describe("sign-in settings", () => {
     // The words of `word`, `probe_discovery`, `probe_keys` and the default `probe` in krishiv-platform-identity.
     const words =
       "not_checked bad_address unresolved address_refused unreachable tls_failed http_failed timeout too_large error_status not_json issuer_mismatch incomplete refused not_a_key_set no_usable_key";
-    for (const w of words.split(" ")) {
-      expect(outcomeWord(w)).not.toContain("_");
-      expect(outcomeWord(w)).not.toContain(`(${w})`);
+    const said = (outcome: string, check = "discovery") => outcomeWord({ check, outcome });
+    for (const w of words.split(" "))
+      for (const check of ["discovery", "key_set"]) {
+        expect(said(w, check)).not.toContain("_");
+        expect(said(w, check)).not.toContain(`(${w})`);
+      }
+    expect(said("ok")).toBe("passed");
+    expect(said("issuer_mismatch")).toContain("add the provider again");
+    expect(said("new_word")).toBe("did not pass (new_word).");
+    expect(said("constructor")).toBe("did not pass (constructor).");
+  });
+  it("sends nobody to the issuer when the address of the keys is what failed", () => {
+    for (const outcome of ["bad_address", "unresolved", "too_large", "error_status"]) {
+      expect(outcomeWord({ check: "discovery", outcome })).toContain("issuer");
+      expect(outcomeWord({ check: "key_set", outcome })).toContain("the address of the keys");
+      expect(outcomeWord({ check: "key_set", outcome })).not.toContain("issuer");
     }
-    expect(outcomeWord("ok")).toBe("passed");
-    expect(outcomeWord("issuer_mismatch")).toContain("add the provider again");
-    expect(outcomeWord("new_word")).toBe("did not pass (new_word).");
-    expect(outcomeWord("constructor")).toBe("did not pass (constructor).");
   });
   it("knows the refusal that keeps an admin's way in", () => {
     const error = (status: number, code: string) => new ApiError(status, { code, message: "", support_id: "s" });

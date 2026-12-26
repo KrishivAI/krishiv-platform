@@ -115,8 +115,14 @@ const OUTCOMES: ReadonlyMap<string, () => string> = new Map(
   }),
 );
 
+/** Outcomes whose advice is about the issuer. The key set's address comes from the provider's configuration instead. */
+const OF_THE_ADDRESS: ReadonlySet<string> = new Set(["bad_address", "unresolved", "too_large", "error_status"]);
+
 /** A check's outcome in words; one the console does not know is shown as the server wrote it. */
-export const outcomeWord = (word: string): string => OUTCOMES.get(word)?.() ?? m.outcomeOther({ word });
+export function outcomeWord({ check, outcome }: Pick<ProviderCheck, "check" | "outcome">): string {
+  if (check === "key_set" && OF_THE_ADDRESS.has(outcome)) return m.outcomeKeysAddress();
+  return OUTCOMES.get(outcome)?.() ?? m.outcomeOther({ word: outcome });
+}
 
 /** Every identity provider of the organization, by name. */
 export const providersQuery = () => ({

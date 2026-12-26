@@ -46,10 +46,11 @@ export const outcomeTooLarge = (): string => msg("signin", "outcomeTooLarge", "t
 export const outcomeErrorStatus = (): string => msg("signin", "outcomeErrorStatus", "the provider answered with an error. Check that the issuer is exactly the one in your provider's settings.");
 export const outcomeNotJson = (): string => msg("signin", "outcomeNotJson", "the answer is not a sign-in configuration. Check that the issuer is exactly the one in your provider's settings.");
 export const outcomeIssuerMismatch = (): string => msg("signin", "outcomeIssuerMismatch", "the provider gives a different issuer. Copy the issuer exactly from your provider's settings and add the provider again.");
-export const outcomeIncomplete = (): string => msg("signin", "outcomeIncomplete", "an address that sign-in needs is missing. Check that the provider supports OpenID Connect sign-in with a code.");
+export const outcomeIncomplete = (): string => msg("signin", "outcomeIncomplete", "an address that sign-in needs is missing. Check that the provider is set up for OpenID Connect sign-in.");
 export const outcomeRefused = (): string => msg("signin", "outcomeRefused", "the provider's answer cannot be used. Check that the issuer is exactly the one in your provider's settings.");
 export const outcomeNotAKeySet = (): string => msg("signin", "outcomeNotAKeySet", "the answer is not a list of keys. Check the provider's signing keys in its settings.");
 export const outcomeNoUsableKey = (): string => msg("signin", "outcomeNoUsableKey", "there is no key Krishiv can check a sign-in with. Turn on a signing key in the provider's settings, then test again.");
+export const outcomeKeysAddress = (): string => msg("signin", "outcomeKeysAddress", "the address of the keys, which the provider's own configuration gives, does not work. Check the provider's setup, then test again.");
 export const outcomeOther = (values: { word: string | number }): string => msg("signin", "outcomeOther", "did not pass ({word}).", values);
 export const turnedOn = (values: { name: string | number }): string => msg("signin", "turnedOn", "{name} is on.", values);
 export const turnedOff = (values: { name: string | number }): string => msg("signin", "turnedOff", "{name} is off.", values);
