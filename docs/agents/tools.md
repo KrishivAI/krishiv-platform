@@ -86,8 +86,8 @@ it exists or not. Neither starts a compute.
 ## `list_pipelines` and `get_pipeline`
 
 `list_pipelines` takes `limit` and `page_token`. `get_pipeline` takes `pipeline`, the name or the id, which is
-required. Both answer what the pipelines API answers to you; a pipeline you may not see is `not_found`. Neither starts or
-stops a run.
+required. Both answer what the pipelines API answers to you; a pipeline you may not see is `not_found`. `next_page_token` is
+`null` on the last page. Neither starts or stops a run.
 
 ## Context tools
 

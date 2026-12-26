@@ -154,15 +154,24 @@
             "type": "string",
             "x-since": "0.2"
           },
-          "deleted_at": {
-            "type": "string",
-            "x-since": "0.2"
-          },
           "version": {
             "type": "integer",
             "x-since": "0.2"
           }
-        }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "storage",
+          "managed_by",
+          "current_version",
+          "owner",
+          "run_as",
+          "created_at",
+          "updated_at",
+          "version"
+        ]
       }
     },
     {
@@ -409,7 +418,7 @@
         "properties": {
           "limit": {
             "type": "integer",
-            "description": "Most items to return.",
+            "description": "Most items to return. At most 1000.",
             "x-since": "0.2"
           },
           "page_token": {
@@ -498,10 +507,6 @@
                   "type": "string",
                   "x-since": "0.2"
                 },
-                "deleted_at": {
-                  "type": "string",
-                  "x-since": "0.2"
-                },
                 "version": {
                   "type": "integer",
                   "x-since": "0.2"
@@ -510,10 +515,17 @@
             }
           },
           "next_page_token": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-since": "0.2"
           }
-        }
+        },
+        "required": [
+          "pipelines",
+          "next_page_token"
+        ]
       }
     },
     {
