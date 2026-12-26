@@ -60,8 +60,9 @@ the rows read so far, for example **First 10,000 rows**, and says that there may
 | Rows the console holds | The first 100,000 |
 | One page of rows | 10,000 rows or 16 MiB, whichever comes first |
 | How long a result is kept | One hour after its last page was read |
+| How many results are kept | Your 50 most recent on each compute |
 
-A single row larger than 16 MiB is shown alone. When a result has expired, run the statement again.
+A single row larger than 16 MiB is shown alone. When a result has expired, or newer statements have replaced it, run the statement again.
 
 ### Download the result
 

@@ -82,6 +82,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/git-copies/{copy}:resolve",
   "POST /api/v1/w/{ws}/git-copies/{copy}:status",
   "POST /api/v1/w/{ws}/grants",
+  "POST /api/v1/w/{ws}/job-definitions/check",
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:backfill",
   "POST /api/v1/w/{ws}/jobs/{job}:pause",
