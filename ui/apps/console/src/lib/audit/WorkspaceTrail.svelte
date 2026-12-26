@@ -5,12 +5,8 @@
   import { workspacePage, workspaceRecord } from "./queries.ts";
   import Trail from "./Trail.svelte";
 
-  let {
-    ws,
-    path,
-    keep,
-    principal,
-  }: { ws: string; path: string; keep: Record<string, string>; principal: string } = $props();
+  let { ws, path, keep, principal }: { ws: string; path: string; keep: Record<string, string>; principal: string } =
+    $props();
 </script>
 
 <Trail scope={ws} read={workspacePage(ws)} readOne={workspaceRecord(ws)} {path} {keep} {principal} />
