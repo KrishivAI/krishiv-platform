@@ -6,6 +6,7 @@
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { WORKSPACE_MAINTENANCE, WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
@@ -413,6 +414,23 @@ export const USAGE = {
     },
   ],
   truncated: false,
+};
+
+/** The same period by day: day 12 had no query, and day 20 ran on a size without a rate, so its cost is not known. */
+export const USAGE_DAYS = {
+  ...USAGE,
+  group_by: ["day"],
+  groups: Array.from({ length: 31 }, (_, i) => ({
+    kind: "value",
+    day: new Date(Date.UTC(2026, 9, 29 + i)).toISOString(),
+    queries: 400 + ((i * 7) % 11) * 40,
+    wall_ns: (20 + ((i * 7) % 11)) * 1e12,
+    cpu_ns: (60 + ((i * 7) % 11)) * 1e12,
+    bytes_scanned: (80 + ((i * 7) % 11)) * 1024 ** 3,
+    compute_hours: 10 + ((i * 7) % 11),
+    core_hours: 160 + ((i * 7) % 11) * 16,
+    cost: i === 20 ? undefined : 20_000 + ((i * 7) % 11) * 2_000,
+  })).filter((_, i) => i !== 12),
 };
 
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
@@ -1839,6 +1857,12 @@ export const CAPABILITIES_CREATE_COMPUTE = {
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
 };
 
+/** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
+export const CAPABILITIES_BUDGETS = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, budget: ["CREATE"] },
+};
+
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
 
 /** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default, so Home stays Home. */
@@ -2668,6 +2692,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
+  if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")
@@ -2714,7 +2739,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
     return url.searchParams.get("group_by") === "person"
       ? USAGE
-      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+      : url.searchParams.get("group_by") === "day"
+        ? USAGE_DAYS
+        : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

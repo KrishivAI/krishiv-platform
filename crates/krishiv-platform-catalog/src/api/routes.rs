@@ -23,9 +23,10 @@ use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer, DroppedList,
-    LookupAnswer, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer, RenameRequest, SchemaCreate,
-    SchemaItem, SearchAnswer, TableStats, UndropAnswer, UndropRequest,
+    AlertEventItem, BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer,
+    DroppedList, LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch,
+    PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, SearchAnswer, TableHealth, TableStats,
+    UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -137,6 +138,18 @@ const DROPPED_QUERY: &[QueryParam] = &[
     ),
 ];
 
+const ALERT_EVENTS_QUERY: &[QueryParam] = &[
+    QueryParam::optional(
+        "rule",
+        "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
+    ),
+    QueryParam::one_of(
+        "state",
+        "Only events that are still open, or only resolved ones.",
+        &["open", "resolved"],
+    ),
+];
+
 const DROP_QUERY: &[QueryParam] = &[QueryParam::one_of(
     "cascade",
     "`true` drops what lies in it with it; without it a catalog or schema with a live child is refused.",
@@ -149,6 +162,10 @@ const SYSTEM_OR_DENIED: Answer = Answer::empty(
 const STALE: Answer = Answer::empty(
     412,
     "The securable changed since the version in `If-Match`.",
+);
+const BAD_MAINTENANCE: Answer = Answer::empty(
+    400,
+    "A number is under its floor or over its ceiling, or a key is not one of the settings.",
 );
 const BAD_COMMENT: Answer = Answer::empty(
     400,
@@ -430,6 +447,136 @@ pub static TABLE_STATS: RouteEntry = RouteEntry::new(
     ],
 });
 
+/// `GET /api/v1/w/{ws}/tables/{id}/health`.
+pub static TABLE_HEALTH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/health",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_table_health",
+    summary: "The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last \
+              commit and metadata. Needs `READ` on the table, as its statistics do.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's health.", schema::<TableHealth>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/tables/{id}/maintenance`.
+pub static TABLE_MAINTENANCE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_table_maintenance",
+    summary: "The table's maintenance settings as they apply, each with where it is set: on the table, on the \
+              workspace or by default. Needs `READ` on the table.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table's settings.", schema::<Maintenance>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `PUT /api/v1/w/{ws}/tables/{id}/maintenance`.
+pub static TABLE_MAINTENANCE_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    WS_USE,
+    Audit::Action("table.maintenance.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "set_table_maintenance",
+    summary: "Replaces the table's own maintenance settings; a key left out is inherited from the workspace. \
+              `If-Match` on their version. Needs `MANAGE` on the table or ownership.",
+    request: Some(schema::<MaintenanceUpdate>),
+    answers: &[
+        Answer::json(200, "The table's settings after the change.", schema::<Maintenance>),
+        BAD_MAINTENANCE,
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        Answer::empty(409, "Krishiv does not clean this table."),
+        STALE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/maintenance`.
+pub static WORKSPACE_MAINTENANCE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/maintenance",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_workspace_maintenance",
+    summary: "The maintenance settings the workspace's tables inherit, each with where it is set.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The workspace's settings.", schema::<Maintenance>),
+        Answer::empty(404, "No such workspace, or the caller cannot see it."),
+    ],
+});
+
+/// `PUT /api/v1/w/{ws}/maintenance`.
+pub static WORKSPACE_MAINTENANCE_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/maintenance",
+    WS_USE,
+    Audit::Action("workspace.maintenance.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "set_workspace_maintenance",
+    summary: "Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on \
+              their version. For an admin of the workspace.",
+    request: Some(schema::<MaintenanceUpdate>),
+    answers: &[
+        Answer::json(200, "The workspace's settings after the change.", schema::<Maintenance>),
+        BAD_MAINTENANCE,
+        Answer::empty(403, "The caller is not an admin of the workspace."),
+        Answer::empty(404, "No such workspace, or the caller cannot see it."),
+        STALE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/alert-events?rule=&state=&page_size=&page_token=`.
+pub static ALERT_EVENTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/alert-events",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["fired_at", "id"])
+.query(ALERT_EVENTS_QUERY)
+.doc(Doc {
+    operation_id: "list_alert_events",
+    summary: "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event \
+              whose subject the caller may not see is in the list without the subject and its figures, with \
+              `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask \
+              that applies to the caller.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of events.", page_of::<AlertEventItem>),
+        NOT_VISIBLE,
+    ],
+});
+
 /// `PUT /api/v1/w/{ws}/tables/{id}/stats/mute`.
 pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
     Method::Put,
@@ -440,8 +587,8 @@ pub static TABLE_MUTE: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "mute_table_stats",
-    summary: "Stores a mute on the table's statistics alerts. The setting is recorded now; the freshness and volume \
-              checks that honour it, and the closing of an open event, come later. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
+    summary: "Mutes the table's freshness and volume alerts: its open events close, and no rule looks at it until it is \
+              unmuted. Muting a muted table changes nothing. Needs ownership of the table or `MANAGE` on it.",
     request: None,
     answers: &[
         Answer::json(200, "The table's mute.", schema::<MuteAnswer>),

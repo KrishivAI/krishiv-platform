@@ -7,10 +7,13 @@ import { sveltekit } from "@sveltejs/kit/vite";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 import { thirdPartyNotices } from "./scripts/notices.js";
+import { noExamples } from "./scripts/parts.js";
 
 // playwright.git.config.ts only: a build of its own with the Git panel on, for its tests. Never a release.
 const testGit = process.env.KRISHIV_TEST_GIT_SERVED === "1";
-const out = testGit ? "build-git" : "build";
+// playwright.parts.config.ts only: the example pages of the shared parts (src/parts) in place of the console's pages.
+const testParts = process.env.KRISHIV_TEST_PARTS === "1";
+const out = testParts ? "build-parts" : testGit ? "build-git" : "build";
 
 export default defineConfig({
   plugins: [
@@ -19,7 +22,9 @@ export default defineConfig({
       enforce: "pre",
       load: (id) => (id.endsWith("/src/lib/notebooks/served.ts") ? "export const GIT_SERVED = true;" : undefined),
     },
+    !testParts && noExamples(),
     sveltekit({
+      ...(testParts && { files: { routes: "src/parts" }, outDir: ".svelte-kit-parts" }),
       preprocess: vitePreprocess(),
       adapter: adapter({ pages: out, assets: out, fallback: "fallback.html", strict: true }),
       // TA5.3: the console's version is the platform's release, so the new-release check can say "reload".

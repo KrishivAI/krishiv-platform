@@ -680,7 +680,7 @@
 
   async function openText(record: QueryRecord) {
     const w = ws;
-    const { openAgain } = await loadPart(() => import("#lib/queries/queries.ts"));
+    const { openAgain } = await loadPart(() => import("#lib/queries/again.ts"));
     const path = await openAgain(w, { id: record.query_id });
     if (!gone && w === ws) await go(w, path);
   }

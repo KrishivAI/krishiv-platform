@@ -6,7 +6,7 @@
 <script lang="ts">
   import "#lib/queries/queries.css";
   import { resolve } from "$app/paths";
-  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import {
@@ -26,7 +26,6 @@
   import { keys } from "#lib/query.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import Loading from "#lib/states/Loading.svelte";
 
   let { ws, compute }: { ws: string; compute: { id: string; name: string } } = $props();
 
@@ -43,10 +42,19 @@
   const capsFailed = $derived(caps.isError && !isNotServed(caps.error));
   const ready = $derived((caps.isSuccess || isNotServed(caps.error)) && me.isSuccess);
   const live = createQuery(() => liveQuery(ws, filters, ids, ready));
-  const finished = createInfiniteQuery(() => finishedQuery(ws, filters, ids, ready));
+  const finished = createInfiniteQuery(() => ({
+    ...finishedQuery(ws, filters, ids, ready),
+    placeholderData: keepPreviousData,
+  }));
   const row = (r: QueryRecord) => summaryOf(r, me.data?.id, (id) => (id === compute.id ? compute.name : undefined));
   const liveRows = $derived(dedupe((live.data ?? []).map(row)));
-  const finishedRows = $derived(dedupe(finished.data?.pages.flatMap((p) => p.items).map(row) ?? []));
+  const finishedRows = $derived(finished.data && dedupe(finished.data.pages.flatMap((p) => p.items).map(row)));
+
+  // Pages of live rows alone may come before the ended ones: read on until there is a row to show.
+  $effect(() => {
+    if (finishedRows?.length === 0 && finished.hasNextPage && !finished.isFetching && !finished.isError)
+      void finished.fetchNextPage();
+  });
 
   // A query that ends on its own leaves the live answer; read the ended list again so it shows there.
   let seenLive: { key: string; rows: Set<string> } | undefined;
@@ -67,12 +75,8 @@
   });
 
   let notice = $state<Notice | undefined>();
-  const failedRead = $derived(
-    (capsFailed ? caps : undefined) ??
-      (me.isError ? me : undefined) ??
-      (live.isError ? live : undefined) ??
-      (finished.isError ? finished : undefined),
-  );
+  // The lists wait on the capabilities and on `/me`; each list shows its own failed read.
+  const failedRead = $derived(capsFailed ? caps : me.isError ? me : undefined);
 </script>
 
 {#if notice}
@@ -80,14 +84,13 @@
 {/if}
 {#if failedRead}
   <ErrorState read error={failedRead.error} onRetry={() => failedRead.refetch()} />
-{:else if live.isPending || finished.isPending}
-  <Loading lines={5} />
 {:else}
   <Lists
     {ws}
     {filters}
     {liveRows}
     {finishedRows}
+    {live}
     {finished}
     {now}
     filtered={false}

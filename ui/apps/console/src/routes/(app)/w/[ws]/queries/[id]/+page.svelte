@@ -17,7 +17,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { LIVE_POLL_MS, sourceText, startedText, stateView, type QueryState } from "#lib/queries/model.ts";
   import { heat, hottest, profileRows, shareText, titleOf } from "#lib/queries/profile.ts";
-  import { openAgain } from "#lib/queries/queries.ts";
+  import { openAgain } from "#lib/queries/again.ts";
   import { detailOf, ranOn, readRecord, type QueryRecord } from "#lib/queries/record.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
   import { keys } from "#lib/query.ts";
