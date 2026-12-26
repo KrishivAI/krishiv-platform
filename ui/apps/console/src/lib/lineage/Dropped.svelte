@@ -4,7 +4,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { addressOf } from "#lib/catalog/address.ts";
-import { nameParts } from "#lib/catalog/objects.ts";
+  import { nameParts } from "#lib/catalog/objects.ts";
   import * as m from "#lib/i18n/gen/lineage.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import type { DropAnswer } from "./lineage.ts";

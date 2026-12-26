@@ -27,7 +27,16 @@
   import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab, tabHref } from "#lib/ui/tabs.ts";
   import { addressOf } from "./address.ts";
-  import { branchable, detailRows, HAS_COLUMNS, HAS_LINEAGE, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import {
+    branchable,
+    detailRows,
+    HAS_COLUMNS,
+    HAS_LINEAGE,
+    keepsVersions,
+    nameParts,
+    SAMPLED,
+    setComment,
+  } from "./objects.ts";
   import { metricDefinition, withoutDefinition } from "./metricview.ts";
   import { LINEAGE_SERVED } from "./served.ts";
   import type { DropAnswer } from "#lib/lineage/lineage.ts";
