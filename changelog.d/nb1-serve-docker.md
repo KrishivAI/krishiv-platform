@@ -1,0 +1,1 @@
+- Added: `platformd serve` can run sandboxes on Docker, set by the `KRISHIV_SANDBOXES_DOCKER_*` variables.

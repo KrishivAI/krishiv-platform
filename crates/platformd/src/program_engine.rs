@@ -37,6 +37,7 @@ use krishiv_platform_computes::statement_api::{
     ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target, TlsSource,
 };
 use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_identity::authority::{ROLE_STATEMENTS, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
@@ -271,6 +272,14 @@ impl StatementEngine for ProgramEngine {
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move { self.engine().await?.submit(submission).await })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        target: &'a Target,
+        plan: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.submit_load(target, plan).await })
     }
 
     fn progress<'a>(

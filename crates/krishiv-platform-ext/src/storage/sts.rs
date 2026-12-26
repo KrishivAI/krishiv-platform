@@ -476,6 +476,14 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         self.store.list(prefix).await
     }
 
+    async fn list_some(
+        &self,
+        prefix: &Prefix,
+        max: usize,
+    ) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.store.list_some(prefix, max).await
+    }
+
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
         self.store.read(key, max).await
     }
