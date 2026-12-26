@@ -13,6 +13,7 @@
     "check": "node scripts/check-routes.js src && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test:e2e": "playwright test",
     "test:e2e:git": "playwright test -c playwright.git.config.ts",
+    "test:e2e:parts": "playwright test -c playwright.parts.config.ts",
     "gen:api": "openapi-typescript api/openapi.stub.json -o src/lib/api/schema.gen.ts && node scripts/gen-api-header.js src/lib/api/schema.gen.ts && prettier --write --ignore-path=/dev/null src/lib/api/schema.gen.ts",
     "lint": "eslint .",
     "test:unit": "svelte-kit sync && vitest run",

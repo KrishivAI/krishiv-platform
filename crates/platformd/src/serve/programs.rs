@@ -22,6 +22,9 @@ use super::ServeError;
 use crate::mcp_proposals::StoreProposals;
 use crate::mcp_statements;
 
+/// The program-internal socket's mode: `platformd`'s user and group only.
+pub(super) const PROGRAMS_SOCKET_MODE: u32 = 0o660;
+
 /// What the router's routes need, shared by every listener that serves them.
 #[derive(Clone)]
 pub(super) struct RouterRoutes {
