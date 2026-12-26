@@ -1,12 +1,12 @@
 ---
-description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, server_status), tool classes, run_query's caps and the tools planned next."
+description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, server_status, propose_change), tool classes, run_query's caps and the tools planned next."
 ---
 
 # Tools
 
 > Tools listed as planned, and text marked *(design)*, are not served yet.
 
-The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with eight tools.
+The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with nine tools.
 
 | Tool | Class | Returns table data | What it does |
 |---|---|---|---|
@@ -18,6 +18,7 @@ The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, w
 | `list_verified_queries` | read | no | Questions with SQL that a person vouches for. |
 | `search_terms` | read | no | Business terms of the workspace and what they mean. |
 | `server_status` | read | no | The server's name and version, MCP revisions, vocabulary version and its preview and deprecated tools. |
+| `propose_change` | write | no | Files a change for a person to approve. Only an agent may call it. |
 
 Every tool but `server_status` is listed only where the platform MCP runs with the workspace's data, as on a one-machine
 install.
@@ -36,7 +37,8 @@ A larger value is cut down to the cap, and each cell is cut at 500 characters. T
 something was cut. Any other argument is refused.
 
 The statement must only read: the session it runs in refuses anything else, with
-`KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. It runs as the signed-in principal, on the compute the address names, and
+`KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. If the compute cannot confirm a read-only session, the call is
+refused with `KRISHIV_MCP_READ_ONLY_UNAVAILABLE` and nothing ran. The statement runs as the signed-in principal, on the compute the address names, and
 needs `RUN` on that compute; every grant, row filter and column mask applies. Each statement is one audit
 record, `mcp_statement.run`, which never holds the statement's text. A person or an agent can run it; a service
 principal cannot.
@@ -99,6 +101,25 @@ left out or cut.
 `query_history`, the compute tools and the context tools change nothing and are not written to the audit log. A
 person or an agent can call them, and sees only what its own role and grants show.
 
+A text argument of these tools holds at most 4,096 bytes, and `limit` is at least 1. `get_table_context` cuts the text
+of a column at 2,000 characters.
+
+## `propose_change`
+
+The one tool of class `write`. It changes nothing: it files a [proposal](approvals.md) that a person approves or
+rejects. Only an agent of the workspace may call it; a person makes the change themselves.
+
+| Argument | Type | |
+|---|---|---|
+| `kind` | string | Required. `api`; a `diff` is refused in this version. |
+| `summary` | string | Required. One line, at most 500 characters. |
+| `operation` | string | For `api`: `update_context_item` or `delete_context_item`. |
+| `arguments` | object | For `api`: the arguments of the operation. |
+| `base_version`, `file`, `diff` | | For a `diff` *(design)*. |
+
+The arguments of one call are at most 64 KiB. The answer has `proposal` (its id), `state`, `url` and `expires_at`. The
+same proposal filed again within 10 minutes answers with the one already open.
+
 ## Classes
 
 Every tool has a class, and grants and settings act on classes. The class of a query comes from the statement,
@@ -119,11 +140,11 @@ never from the tool's name.
 
 ## Planned tools *(design)*
 
-Next, in the first release: `get_query_profile`, `sql_reference`, `list_metric_views` and `propose_change` (class
-`write`). Later: browsing catalogs and tables, `explain`, jobs
+Next, in the first release: `get_query_profile`, `sql_reference` and `list_metric_views`. Later: browsing catalogs and tables, `explain`, jobs
 and runs (`trigger_run` only for an agent whose limits allow it), metric queries and agent memory.
 
 ## Versions
 
 The vocabulary is versioned `major.minor`. A minor version only adds tools. A change that is not an addition is a
-new major, served at its own address (`.../mcp/v<major>`); `server_status` lists the majors and their addresses.
+new major, which will be served at its own address (`.../mcp/v<major>`) *(design)*; `server_status` lists the majors and
+their addresses.
