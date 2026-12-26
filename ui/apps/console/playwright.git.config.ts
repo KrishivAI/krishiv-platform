@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Git panel's tests while releases keep it off (`GIT_SERVED` false): the same built-file run, on a build of its own
-// with the panel on (vite.config.ts). Remove with the switch, when the server answers the git-copies routes.
+// with the panel on (vite.config.ts). Remove with the switch, when Git works in this release.
 import { defineConfig, devices } from "@playwright/test";
 import base from "./playwright.config";
 

@@ -118,5 +118,6 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
+    entries.extend(krishiv_platform_git::routes::entries());
     entries
 }

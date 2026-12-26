@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Git while this release's server does not answer the working-copy routes (`GIT_SERVED` false): a notebook inside a
-// working copy has no Git menu item and nothing asks for the copies. When the handlers are mounted this file is skipped
-// and `notebook-git.spec.ts` runs instead.
+// Git while this release's Git does not work (`GIT_SERVED` false): a notebook inside a working copy has no Git menu
+// item and nothing asks for the copies. When it works this file is skipped and `notebook-git.spec.ts` runs instead.
 import { expect, test } from "@playwright/test";
 import { GIT_SERVED } from "../src/lib/notebooks/served";
 import { NB_FILE, relayNotebook, stubApi } from "./stubs";
 
-test.skip(GIT_SERVED, "the git-copies routes are served");
+test.skip(GIT_SERVED, "Git works in this release");
 
 test("a notebook in a working copy offers no Git, with nothing asked", async ({ page }) => {
   const stubs = await stubApi(page);

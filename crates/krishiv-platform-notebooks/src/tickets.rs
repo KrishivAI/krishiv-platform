@@ -6,15 +6,15 @@
 //! person editing gets an `edit` ticket, and it carries the presence row's generation: a save with an older one is
 //! refused.
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::{Caller, store_error, time_text};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::{Map, json};
 use uuid::Uuid;
 
-use crate::common::{Notebooks, file_field, invalid, kernel_field, principal, sql};
+use crate::common::{Notebooks, file_field, git_copy_field, invalid, kernel_field, principal, sql};
 use crate::presence::Asked;
-use crate::seams::TicketClaims;
+use crate::seams::{TicketClaims, TicketSubject};
 use crate::sessions::touch;
 use crate::shapes::{
     HandoverState, NotebookHandover, NotebookTicket, NotebookTicketRequest, TicketRight,
@@ -46,7 +46,6 @@ impl Notebooks {
     ) -> Result<TicketAnswer, ApiError> {
         let person = caller.principal_id;
         let right = request.right;
-        let file = file_field(&request.file_id)?;
         let take_over = request.take_over.unwrap_or(false);
         if take_over && right != TicketRight::Edit {
             return Err(invalid(
@@ -65,6 +64,31 @@ impl Notebooks {
         let kernel = request.kernel_id.as_deref().map(kernel_field).transpose()?;
 
         let now = self.clock.now();
+        let file = match (request.file_id.as_deref(), request.git_copy_id.as_deref()) {
+            (Some(file), None) => file_field(file)?,
+            (None, Some(copy)) => {
+                let copy = git_copy_field(copy)?;
+                if right != TicketRight::Read {
+                    return Err(invalid(
+                        "A ticket for a Git copy only reads.",
+                        "right",
+                        "needs to be `read` with `git_copy_id`",
+                    ));
+                }
+                self.may_read_conflicts(caller, workspace, copy).await?;
+                let subject = TicketSubject::GitCopy(copy);
+                return self
+                    .minted(&claims(caller, workspace, subject, right, token, now))
+                    .map(TicketAnswer::Ticket);
+            }
+            _ => {
+                return Err(invalid(
+                    "A ticket is for a notebook or for a Git copy.",
+                    "file_id",
+                    "give exactly one of `file_id` and `git_copy_id`",
+                ));
+            }
+        };
         let mut tx = self.tx(caller, workspace).await?;
         let facts = self.file(&mut tx, caller, workspace, file).await?;
         if right == TicketRight::Edit && !facts.may_write {
@@ -90,19 +114,15 @@ impl Notebooks {
         touch(&mut tx, person, file, now).await.map_err(sql)?;
         tx.commit().await.map_err(store_error)?;
 
-        let issued_at = now.as_second();
-        let mut claims = TicketClaims {
-            org: caller.org_id,
+        let mut claims = claims(
+            caller,
             workspace,
-            file,
-            person,
+            TicketSubject::File(file),
             right,
-            kernel,
-            generation: None,
             token,
-            issued_at,
-            expires_at: issued_at + TICKET_LIFE.as_secs(),
-        };
+            now,
+        );
+        claims.kernel = kernel;
         if right != TicketRight::Edit {
             return self.minted(&claims).map(TicketAnswer::Ticket);
         }
@@ -141,6 +161,26 @@ impl Notebooks {
         answer
     }
 
+    /// The copy must be the caller's, and merging: there are no sides to read otherwise.
+    async fn may_read_conflicts(
+        &self,
+        caller: &Caller,
+        workspace: Uuid,
+        copy: Uuid,
+    ) -> Result<(), ApiError> {
+        let mut tx = self.tx(caller, workspace).await?;
+        let merging = self.copies.merging(&mut tx, caller, copy).await?;
+        tx.commit().await.map_err(store_error)?;
+        match merging {
+            Some(true) => Ok(()),
+            Some(false) => Err(
+                ApiError::new(ErrorCode::Conflict, "This copy is not merging.")
+                    .with_class("KRISHIV_GIT_NOT_MERGING", None),
+            ),
+            None => Err(ApiError::not_found()),
+        }
+    }
+
     fn minted(&self, claims: &TicketClaims) -> Result<NotebookTicket, ApiError> {
         Ok(NotebookTicket {
             ticket: self.mint.mint(claims)?,
@@ -148,5 +188,29 @@ impl Notebooks {
             generation: claims.generation,
             expires_at: time_text(claims.expires_at.saturating_mul(1_000_000))?,
         })
+    }
+}
+
+/// A ticket's claims with no kernel and no generation.
+fn claims(
+    caller: &Caller,
+    workspace: Uuid,
+    subject: TicketSubject,
+    right: TicketRight,
+    token: bool,
+    now: Timestamp,
+) -> TicketClaims {
+    let issued_at = now.as_second();
+    TicketClaims {
+        org: caller.org_id,
+        workspace,
+        subject,
+        person: caller.principal_id,
+        right,
+        kernel: None,
+        generation: None,
+        token,
+        issued_at,
+        expires_at: issued_at + TICKET_LIFE.as_secs(),
     }
 }

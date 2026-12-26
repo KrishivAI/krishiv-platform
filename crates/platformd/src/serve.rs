@@ -685,6 +685,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
+    extra_work.push(Arc::new(parts::project_apply(&store)));
     Ok(Started {
         store,
         ops,

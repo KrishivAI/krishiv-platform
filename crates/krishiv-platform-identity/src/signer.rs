@@ -169,8 +169,12 @@ pub struct NotebookTicket<'a> {
     pub org_id: Uuid,
     /// The notebook's workspace.
     pub workspace_id: Uuid,
-    /// The notebook's file.
-    pub file_id: Uuid,
+    /// The notebook's file; absent from a ticket for a Git copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_id: Option<Uuid>,
+    /// The Git copy whose conflicts it lets its person read, in place of a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_copy_id: Option<Uuid>,
     /// `read`, `edit` or `run`.
     pub right: &'a str,
     /// The kernel a `run` ticket may use; absent from every other ticket.

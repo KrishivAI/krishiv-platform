@@ -47,12 +47,14 @@ impl TicketRight {
     }
 }
 
-/// Asks for a ticket.
+/// Asks for a ticket, for a notebook or for a Git copy: exactly one of `file_id` and `git_copy_id`.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NotebookTicketRequest {
     /// The notebook's catalog file id: a rename or move keeps it.
-    pub file_id: String,
+    pub file_id: Option<String>,
+    /// The caller's own Git copy while it merges, to read the sides of its conflicts: with `read` only.
+    pub git_copy_id: Option<String>,
     /// What the ticket is to allow.
     pub right: TicketRight,
     /// With `run`: the kernel the socket is for (the caller's own).

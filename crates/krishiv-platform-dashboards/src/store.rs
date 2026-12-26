@@ -58,6 +58,7 @@ struct Statements {
     list: &'static str,
     document: &'static str,
     named: &'static str,
+    lock_id: &'static str,
 }
 
 macro_rules! statements {
@@ -120,6 +121,11 @@ macro_rules! statements {
                 "SELECT id FROM ",
                 $table,
                 " WHERE name = $1 AND deleted_at IS NULL"
+            ),
+            lock_id: concat!(
+                "SELECT id FROM ",
+                $table,
+                " WHERE id = $1 AND deleted_at IS NULL FOR UPDATE"
             ),
         }
     };
@@ -446,6 +452,19 @@ pub(crate) async fn live_id(
         .bind(name)
         .fetch_optional(conn)
         .await?)
+}
+
+/// [`lock_live`] in the workspace of the transaction's row security.
+pub(crate) async fn lock_by_id(
+    conn: &mut PgConnection,
+    kind: Kind,
+    id: Uuid,
+) -> Result<(), StoreError> {
+    sqlx::query(kind.sql().lock_id)
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Replaces a live object's document under `If-Match` and keeps the version. `None` for an unknown or

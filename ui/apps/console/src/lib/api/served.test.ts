@@ -143,9 +143,10 @@ describe("the routes the console calls", () => {
     }
   });
 
-  it("open the Git panel exactly when the server answers all of it", () => {
+  it("open the Git panel only when the server answers all of it", () => {
     expect(GIT_ROUTES.filter((c) => !called.has(c))).toEqual([]);
-    expect(GIT_SERVED).toBe(GIT_ROUTES.every((c) => served.has(c)));
+    // Not "exactly when": the routes are mounted before anything can clone or run (notebooks/served.ts).
+    if (GIT_SERVED) expect(GIT_ROUTES.filter((c) => !served.has(c))).toEqual([]);
   });
 
   it("open Replay on a finished run exactly when the server answers it", () => {

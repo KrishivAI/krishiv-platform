@@ -15,6 +15,7 @@ use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
+use krishiv_platform_git::routes::mount_git;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_records::alert_routes::{AlertRules, mount_alert_rules};
@@ -27,7 +28,7 @@ use krishiv_platform_types::clock::SystemClock;
 
 use super::ServeError;
 use super::sizes::{size_cores, size_rates};
-use crate::{mounts, notebooks_mount};
+use crate::{git_mount, mounts, notebooks_mount};
 
 /// Mounts a workspace's own pages: home, setup, health, queries, alert rules, audit, usage, budgets, dashboards,
 /// alerts and notebooks.
@@ -95,5 +96,7 @@ pub(super) fn workspace_routes(
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
+    // The Git copies, their operations and conflicts.
+    let router = mount_git(router, &git_mount::git(store))?;
     Ok(router)
 }

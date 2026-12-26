@@ -1,0 +1,30 @@
+[package]
+name = "krishiv-platform-git"
+description = "The Git module: copies of a repository in a personal folder, their operations and conflicts (layer 3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+url = { workspace = true }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
+
+[dev-dependencies]
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tower = { workspace = true }

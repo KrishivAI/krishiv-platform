@@ -14,10 +14,10 @@
 use std::marker::PhantomData;
 
 use krishiv_platform_api::project_kind::{
-    KindAction, KindFuture, KindObject, ManagedFields, NeededRight, ProjectKind,
+    KindAction, KindChange, KindFuture, KindObject, ManagedFields, NeededRight, ProjectKind,
 };
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, FieldProblem};
+use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -32,6 +32,16 @@ use crate::store::{self, Document, Kind, StoreError};
 
 /// The field a problem is reported on when it belongs to no single field.
 const WHOLE: &str = "document";
+
+/// The answer to a change: a deployment does not make, change or delete these objects yet.
+fn not_applied<'a>() -> KindFuture<'a, Option<KindObject>> {
+    Box::pin(async {
+        Err(ApiError::new(
+            ErrorCode::Conflict,
+            "a deployment cannot change saved queries, dashboards or alerts yet",
+        ))
+    })
+}
 
 /// A saved query or a dashboard as a project object.
 #[derive(Debug)]
@@ -85,6 +95,18 @@ where
     fn rights(&self, ws: &str, action: KindAction, _name: &str) -> Vec<NeededRight> {
         rights(D::KIND.word(), ws, action)
     }
+
+    fn lock<'a>(&'a self, tx: &'a mut TenantTx, id: Uuid) -> KindFuture<'a, ()> {
+        Box::pin(async move { store::lock_by_id(tx, D::KIND, id).await.map_err(refused) })
+    }
+
+    fn apply<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _change: KindChange<'a>,
+    ) -> KindFuture<'a, Option<KindObject>> {
+        not_applied()
+    }
 }
 
 /// An alert as a project object.
@@ -129,6 +151,18 @@ impl ProjectKind for AlertKind {
 
     fn rights(&self, ws: &str, action: KindAction, _name: &str) -> Vec<NeededRight> {
         rights(ALERT, ws, action)
+    }
+
+    fn lock<'a>(&'a self, tx: &'a mut TenantTx, id: Uuid) -> KindFuture<'a, ()> {
+        Box::pin(async move { alert_store::lock_by_id(tx, id).await.map_err(refused) })
+    }
+
+    fn apply<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _change: KindChange<'a>,
+    ) -> KindFuture<'a, Option<KindObject>> {
+        not_applied()
     }
 }
 

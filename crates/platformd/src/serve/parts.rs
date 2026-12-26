@@ -46,6 +46,7 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_jobs::task_log::LogStore;
+use krishiv_platform_projects::apply::Apply;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
 use krishiv_platform_store::Store;
@@ -191,6 +192,16 @@ pub(super) fn job_routes(
         Limits::default(),
     );
     Ok((mount_projects(router, &projects)?, run_logs))
+}
+
+/// The loop that applies the project deployments, with the kinds of object the modules bring: none yet.
+pub(super) fn project_apply(store: &Store) -> Apply {
+    Apply::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        [],
+        Arc::new(|deployment, error| log("project_apply", &format!("{deployment}: {error:?}"))),
+    )
 }
 
 /// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.
