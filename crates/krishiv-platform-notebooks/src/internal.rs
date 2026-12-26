@@ -11,12 +11,16 @@ use krishiv_platform_api::{ApiRouter, Audit, HttpError, Listener, Method, MountE
 use crate::Notebooks;
 use crate::shapes::NotebookTicketKeys;
 
-/// The relay: the data plane over the TLS listener, and, when it runs beside `platformd` as `platformd`'s own user,
-/// over the Unix socket, whose peers carry `platformd`'s `platform-mcp` role.
+/// The relay: the data plane's `relay` role over the TLS listener, and, when it runs beside `platformd` as
+/// `platformd`'s own user, over the Unix socket, whose peers carry `platformd`'s `platform-mcp` role. No other role of
+/// the data plane is admitted.
+///
+/// The answer is the platform's whole public key set, which also verifies other tokens: the relay accepts a ticket
+/// only with the issuer `platform` and the audience `krishiv-notebook-relay`.
 const CALLERS: &[CallerKind] = &[
     CallerKind::Program {
         program: Program::Dataplane,
-        role: None,
+        role: Some("relay"),
     },
     CallerKind::Program {
         program: Program::Platformd,

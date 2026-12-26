@@ -389,8 +389,10 @@ impl InternalAuth for AsProgram {
 async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
     let world = world().await?;
     let cases = [
-        (Program::Dataplane, "default", StatusCode::OK),
+        (Program::Dataplane, "relay", StatusCode::OK),
         (Program::Platformd, "platform-mcp", StatusCode::OK),
+        (Program::Dataplane, "default", StatusCode::FORBIDDEN),
+        (Program::Dataplane, "files", StatusCode::FORBIDDEN),
         (Program::Platformd, "statements", StatusCode::FORBIDDEN),
         (Program::Router, "default", StatusCode::FORBIDDEN),
     ];

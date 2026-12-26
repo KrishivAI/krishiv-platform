@@ -1469,7 +1469,7 @@
         "summary": "The public keys notebook tickets are signed with, as a JSON Web Key Set.",
         "x-krishiv-callers": {
           "kinds": [
-            "program:krishiv-dataplane",
+            "program:krishiv-dataplane:relay",
             "program:platformd:platform-mcp"
           ],
           "object": "checked by the handler: public keys, the same for every organization"

@@ -95,7 +95,7 @@ impl Program {
     pub const fn bootstrap_roles(self) -> &'static [&'static str] {
         match self {
             Self::Platformd => &[],
-            Self::Dataplane => &["default", "files", "platform-mcp"],
+            Self::Dataplane => &["default", "files", "platform-mcp", "relay"],
             Self::Router | Self::Collector => &["default"],
         }
     }
@@ -1025,7 +1025,7 @@ pub fn every_caller(
     };
     let mut all = Vec::new();
     for program in Program::ALL {
-        for role in ["default", "platform-mcp", "files"] {
+        for role in ["default", "platform-mcp", "files", "relay"] {
             all.push(InternalCaller::Program(ProgramCaller {
                 program: *program,
                 role: role.to_owned(),
