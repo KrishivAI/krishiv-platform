@@ -85,7 +85,7 @@ test("n opens New; the arrows walk it, Escape gives the focus back, Enter opens 
 
 test("n is a letter while a person types", async ({ page }) => {
   await open(page, "/w/acme/access");
-  const find = page.getByRole("searchbox", { name: "Find a member" });
+  const find = page.getByRole("searchbox", { name: "Find by name or address" });
   await find.press("n");
   await expect(find).toHaveValue("n");
   await expect(page.getByRole("menuitem")).toHaveCount(0);
