@@ -257,7 +257,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::{Duration, SystemTime};
 
-    use krishiv_platform_api::sandboxes::SandboxState;
+    use krishiv_platform_api::sandboxes::{SandboxState, TaskAttempt};
     use krishiv_platform_computes::compute_api::ComputePrincipal;
     use krishiv_platform_computes::start::Outside;
     use krishiv_platform_identity::signer::Signer;
@@ -601,6 +601,62 @@ mod tests {
                 "{by:?}: {refused:?}"
             );
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_route_gets_a_token_and_an_ingest_gets_none() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let keys = dir.path().join("authority");
+        std::fs::create_dir(&keys)?;
+        std::fs::set_permissions(&keys, std::fs::Permissions::from_mode(0o700))?;
+        let (signer, _) = Signer::load_or_create(&keys, SystemTime::now())?;
+        let slot = SignerSlot::default();
+        slot.put(Arc::new(signer));
+        let tokens = SignerTokens(slot);
+        let now = Timestamp::now();
+        let sandbox = a_row(Some(ComputeId::from_uuid(Uuid::new_v4())), now);
+        let attempt = || TaskAttempt {
+            job: JobId::from_uuid(Uuid::new_v4()),
+            run: RunId::from_uuid(Uuid::new_v4()),
+            task: "model".to_owned(),
+            repair_pass: 1,
+            attempt: 2,
+        };
+        let route = RequestedBy::Route {
+            attempt: attempt(),
+            routes: BTreeSet::new(),
+            packages: false,
+        };
+        let token = tokens.workspace_token(&sandbox, &route, now).await?;
+        assert!(token.expires_at > now);
+
+        let ingest = RequestedBy::Ingest {
+            attempt: attempt(),
+            hosts: BTreeSet::new(),
+        };
+        let refused = tokens.workspace_token(&sandbox, &ingest, now).await;
+        assert!(
+            matches!(&refused, Err(IdentityError::Unavailable(why)) if why.contains("ingest")),
+            "{refused:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_owner_of_a_row_is_the_one_who_is_asked_about() -> TestResult {
+        let w = world().await?;
+        let owners = OwnerRights::new(&w.db.store);
+        let mut row = a_row(None, Timestamp::now());
+        row.key = w.key;
+        let by = RequestedBy::Notebook(Uuid::nil());
+        assert_eq!(
+            owners.may_run(&row, &by).await,
+            Err(IdentityError::Refused),
+            "nobody of the workspace"
+        );
+        row.owner = w.asha;
+        assert_eq!(owners.may_run(&row, &by).await, Ok(()));
         Ok(())
     }
 }
