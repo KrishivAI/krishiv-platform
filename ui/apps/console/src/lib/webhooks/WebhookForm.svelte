@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A new webhook, or the name, address and events of one. A new one's answer holds the signing secret: it goes to
-     the page, which shows it once, so the form cannot close while the call is on its way. A change is saved against
+     the page, which shows it once, so the dialog cannot close while the call is on its way. A change is saved against
      the version it was opened at; when someone else changed the webhook, the form offers to load theirs. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { onMount } from "svelte";
+  import { tick } from "svelte";
   import { SECRET } from "#lib/api/secret.ts";
   import * as m from "#lib/i18n/gen/webhooks.ts";
+  import FieldRow from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import {
     bodyOf,
@@ -49,9 +51,7 @@
   let refused = $state.raw<{ text: string; stale: boolean } | undefined>();
   /** The last "Load the current version" could not read it: the draft is kept. */
   let unread = $state(false);
-  let form: HTMLFormElement | undefined = $state();
-  const focusFirst = () => form?.querySelector<HTMLElement>("input")?.focus();
-  onMount(focusFirst);
+  let first: HTMLInputElement | undefined = $state();
 
   const failed = (error: unknown) => {
     refused = refusal(error, !base, base?.name ?? d.name.trim());
@@ -77,16 +77,11 @@
   }));
   const busy = $derived(create.isPending || change.isPending);
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    if (busy) return;
+  function submit() {
     refused = undefined;
     unread = false;
     wrong = problems(d);
-    if (Object.keys(wrong).length > 0) {
-      queueMicrotask(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
-      return;
-    }
+    if (Object.keys(wrong).length > 0) return;
     if (base) change.mutate(base);
     else create.mutate();
   }
@@ -105,45 +100,44 @@
     d = draftOf(now);
     wrong = {};
     refused = undefined;
-    focusFirst();
+    await tick();
+    first?.focus();
   }
 </script>
 
-{#snippet text(field: "name" | "url" | "other", label: string, help: string, type = "text")}
-  <div class="k-field" class:k-field--error={wrong[field]}>
-    <label for="{id}-{field}">{label}</label>
-    <input
-      id="{id}-{field}"
-      class="k-input"
-      {type}
-      bind:value={d[field]}
-      autocomplete="off"
-      spellcheck="false"
-      aria-invalid={wrong[field] ? "true" : undefined}
-      aria-describedby={wrong[field] ? `${id}-${field}-h ${id}-${field}-e` : `${id}-${field}-h`}
-    />
-    <p class="help" id="{id}-{field}-h">{help}</p>
-    {#if wrong[field]}<p class="k-field-msg" id="{id}-{field}-e">{wrong[field]}</p>{/if}
+<FormDialog
+  open
+  wide
+  title={base ? m.editTitle({ name: base.name }) : m.newTitle()}
+  action={base ? (busy ? m.saving() : m.save()) : busy ? m.creating() : m.create()}
+  {busy}
+  locked={create.isPending}
+  onsubmit={submit}
+  {onclose}
+  notice={refused ? notice : undefined}
+>
+  <div class="k-form-row">
+    <FieldRow label={m.nameLabel()} help={m.nameHelp()} error={wrong.name}>
+      {#snippet control(at)}
+        <input
+          class="k-input"
+          {...at}
+          bind:this={first}
+          bind:value={d.name}
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      {/snippet}
+    </FieldRow>
+    <FieldRow label={m.urlLabel()} help={m.urlHelp()} hint={m.urlHint()} error={wrong.url}>
+      {#snippet control(at)}
+        <input class="k-input" type="url" {...at} bind:value={d.url} autocomplete="off" spellcheck="false" />
+      {/snippet}
+    </FieldRow>
   </div>
-{/snippet}
-
-<form class="k-panel wh-form" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-  <h2 id="{id}-f">{base ? m.editTitle({ name: base.name }) : m.newTitle()}</h2>
-  {#if refused}
-    <div class="k-callout k-callout--warn" role="alert">
-      <Icon name="warn" />
-      <div>
-        <p>{refused.text}</p>
-        {#if unread}<p>{m.loadFailed({ name: base?.name ?? "" })}</p>{/if}
-        {#if refused.stale}<button type="button" class="k-btn" onclick={reload}>{m.loadCurrent()}</button>{/if}
-      </div>
-    </div>
-  {/if}
-  {@render text("name", m.nameLabel(), m.nameHelp())}
-  {@render text("url", m.urlLabel(), m.urlHelp(), "url")}
-  <fieldset aria-describedby={wrong.events ? `${id}-events-h ${id}-events-e` : `${id}-events-h`}>
+  <fieldset class="wh-choices" aria-describedby={wrong.events ? `${id}-events-e` : undefined}>
     <legend>{m.eventsLegend()}</legend>
-    <p class="help" id="{id}-events-h">{m.eventsHelp()}</p>
     {#if wrong.events}<div class="k-field--error">
         <p class="k-field-msg" id="{id}-events-e">{wrong.events}</p>
       </div>{/if}
@@ -164,11 +158,22 @@
       </div>
     {/each}
   </fieldset>
-  {@render text("other", m.otherLabel(), m.otherHelp())}
-  <div class="wh-acts">
-    <button class="k-btn k-btn--primary" type="submit" disabled={busy}>
-      {base ? (busy ? m.saving() : m.save()) : busy ? m.creating() : m.create()}
-    </button>
-    <button class="k-btn" type="button" disabled={create.isPending} onclick={onclose}>{m.cancel()}</button>
-  </div>
-</form>
+  <FieldRow label={m.otherLabel()} help={m.otherHelp()} error={wrong.other}>
+    {#snippet control(at)}
+      <input class="k-input" {...at} bind:value={d.other} autocomplete="off" spellcheck="false" />
+    {/snippet}
+  </FieldRow>
+</FormDialog>
+
+{#snippet notice()}
+  {#if refused}
+    <div class="k-callout k-callout--warn" role="alert">
+      <Icon name="warn" />
+      <div>
+        <p>{refused.text}</p>
+        {#if unread}<p>{m.loadFailed({ name: base?.name ?? "" })}</p>{/if}
+        {#if refused.stale}<button type="button" class="k-btn" onclick={reload}>{m.loadCurrent()}</button>{/if}
+      </div>
+    </div>
+  {/if}
+{/snippet}

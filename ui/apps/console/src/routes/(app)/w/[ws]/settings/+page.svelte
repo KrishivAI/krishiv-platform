@@ -25,7 +25,7 @@
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import {
-    type Field,
+    type Field as FieldName,
     parse,
     SETTING_FIELDS,
     SETTING_KEYS,
@@ -37,7 +37,10 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import SaveBar from "#lib/ui/SaveBar.svelte";
   import "#lib/settings/settings.css";
 
   const ws = $derived(page.params.ws ?? "");
@@ -57,16 +60,16 @@
 
   // What is typed, per field, with the version it is based on: a refresh from elsewhere moves the fields nobody has
   // touched and leaves these, so their Save meets the `412` the other change deserves.
-  let edits = $state<Partial<Record<Field, { text: string; version: number }>>>({});
-  let problems = $state<Partial<Record<Field, string>>>({});
+  let edits = $state<Partial<Record<FieldName, { text: string; version: number }>>>({});
+  let problems = $state<Partial<Record<FieldName, string>>>({});
   let general = $state("");
   let done = $state("");
   let saved = $state<HTMLElement>();
 
-  const base = (f: Field): string =>
+  const base = (f: FieldName): string =>
     f === "name" ? (workspace.data?.name ?? "") : textOf(f, settings.data?.[f].value);
-  const version = (f: Field): number => (f === "name" ? workspace.data?.version : settings.data?.[f].version) ?? 0;
-  const shown = (f: Field): string => edits[f]?.text ?? base(f);
+  const version = (f: FieldName): number => (f === "name" ? workspace.data?.version : settings.data?.[f].version) ?? 0;
+  const shown = (f: FieldName): string => edits[f]?.text ?? base(f);
   const changed = $derived(
     (["name", ...SETTING_FIELDS] as const).filter((f) => edits[f] !== undefined && edits[f]?.text !== base(f)),
   );
@@ -79,26 +82,28 @@
     return computes.data && c !== "" && !computeItems.some((x) => x.id === c) ? c : undefined;
   });
 
-  function type(f: Field, text: string) {
+  function type(f: FieldName, text: string) {
     edits[f] = { text, version: edits[f]?.version ?? version(f) };
     delete problems[f];
     done = "";
   }
   function discard() {
+    const first = changed[0]; // the bar goes away with its buttons: focus goes to what they were about
     edits = {};
     problems = {};
     general = "";
     done = "";
+    if (first) document.getElementById(`${id}-${first}`)?.focus();
   }
 
-  const problemOf = (f: Field): string | undefined => {
+  const problemOf = (f: FieldName): string | undefined => {
     if (f === "name") return shown("name").trim() === "" ? m.nameRequired() : undefined;
     const parsed = parse(f, shown(f));
     return parsed.ok ? undefined : parsed.problem;
   };
 
   /** What a field's base reads as, for the line that says someone else changed it. */
-  const spoken = (f: Field): string => {
+  const spoken = (f: FieldName): string => {
     const text = base(f);
     if (f === "compute") return text === "" ? m.computeNone() : computeName(text);
     if (f === "quota" && text === "") return m.noLimit();
@@ -120,7 +125,7 @@
   }
 
   /** What a refusal leaves at the field; true when there is nothing left to say or save. */
-  async function refused(f: Field, error: unknown): Promise<boolean> {
+  async function refused(f: FieldName, error: unknown): Promise<boolean> {
     if (error instanceof ApiError && error.status === 412) {
       await (f === "name" ? workspace.refetch() : settings.refetch());
       const edit = edits[f];
@@ -142,7 +147,7 @@
 
   // Each change is its own call: what saved stays saved and leaves the list, what was refused keeps its text.
   const save = createMutation(() => ({
-    mutationFn: async (fields: readonly Field[]) => {
+    mutationFn: async (fields: readonly FieldName[]) => {
       let renamed: string | undefined;
       let failures = 0;
       for (const f of fields) {
@@ -213,22 +218,19 @@
   <title>{caps.isSuccess && !allowed ? frame.notFoundTitle() : m.title()} · {frame.productName()}</title>
 </svelte:head>
 
-{#snippet input(f: Exclude<Field, "compute">, label: string, help: string, mode: "decimal" | "numeric" | undefined)}
-  <div class="k-field" class:k-field--error={problems[f]}>
-    <label for="{id}-{f}">{label}</label>
-    <input
-      id="{id}-{f}"
-      class="k-input"
-      inputmode={mode}
-      autocomplete="off"
-      value={shown(f)}
-      oninput={(e) => type(f, e.currentTarget.value)}
-      aria-invalid={problems[f] ? "true" : undefined}
-      aria-describedby={problems[f] ? `${id}-${f}-h ${id}-${f}-e` : `${id}-${f}-h`}
-    />
-    <p class="help" id="{id}-{f}-h">{help}</p>
-    {#if problems[f]}<p class="k-field-msg" id="{id}-{f}-e">{problems[f]}</p>{/if}
-  </div>
+{#snippet input(f: Exclude<FieldName, "compute">, label: string, help: string, hint?: string)}
+  <Field id="{id}-{f}" {label} {help} {hint} error={problems[f]}>
+    {#snippet control(at)}
+      <input
+        class="k-input"
+        {...at}
+        inputmode={f === "quota" ? "decimal" : undefined}
+        autocomplete="off"
+        value={shown(f)}
+        oninput={(e) => type(f, e.currentTarget.value)}
+      />
+    {/snippet}
+  </Field>
 {/snippet}
 
 <div class="k-page">
@@ -240,12 +242,8 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{m.title()}</h1>
-        <p class="sub">{m.intro({ ws })}</p>
-      </div>
-      <div class="actions">
+    <PageHead title={m.title()} lead={m.lead({ ws })} help={m.help()}>
+      {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
           <Icon name="layers" />{m.openTags()}
         </a>
@@ -264,8 +262,8 @@
             <Icon name="sliders" />{m.openPolicies()}
           </a>
         {/if}
-      </div>
-    </div>
+      {/snippet}
+    </PageHead>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />
     {:else if settings.isError || workspace.isError}
@@ -281,55 +279,51 @@
           <section class="k-panel" aria-labelledby="{id}-g">
             <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("name", m.name(), m.nameHelp(), undefined)}
-              <div class="k-field" class:k-field--error={problems.compute}>
-                <label for="{id}-compute">{m.compute()}</label>
-                <span class="k-select-wrap">
-                  <select
-                    id="{id}-compute"
-                    class="k-select"
-                    value={shown("compute")}
-                    onchange={(e) => type("compute", e.currentTarget.value)}
-                    aria-invalid={problems.compute ? "true" : undefined}
-                    aria-describedby={problems.compute ? `${id}-compute-h ${id}-compute-e` : `${id}-compute-h`}
-                  >
-                    <option value="">{m.computeNone()}</option>
-                    {#if !computes.data && shown("compute") !== ""}
-                      <option value={shown("compute")}>{shown("compute")}</option>
-                    {/if}
-                    {#if orphan}<option value={orphan}>{m.computeGone({ compute: orphan })}</option>{/if}
-                    {#each computeItems as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-                  </select>
-                  <Icon name="cd" small />
-                </span>
-                <p class="help" id="{id}-compute-h">{m.computeHelp()}</p>
-                {#if computes.isError && !computes.data}
-                  <ErrorState error={computes.error} title={m.computesFailed()} onRetry={() => computes.refetch()} />
-                {/if}
-                {#if problems.compute}<p class="k-field-msg" id="{id}-compute-e">{problems.compute}</p>{/if}
-              </div>
+              {@render input("name", m.name(), m.nameHelp(), changed.includes("name") ? m.nameLinks() : undefined)}
+              <Field id="{id}-compute" label={m.compute()} help={m.computeHelp()} error={problems.compute}>
+                {#snippet control(at)}
+                  <span class="k-select-wrap">
+                    <select
+                      class="k-select"
+                      {...at}
+                      value={shown("compute")}
+                      onchange={(e) => type("compute", e.currentTarget.value)}
+                    >
+                      <option value="">{m.computeNone()}</option>
+                      {#if !computes.data && shown("compute") !== ""}
+                        <option value={shown("compute")}>{shown("compute")}</option>
+                      {/if}
+                      {#if orphan}<option value={orphan}>{m.computeGone({ compute: orphan })}</option>{/if}
+                      {#each computeItems as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+                    </select>
+                    <Icon name="cd" small />
+                  </span>
+                  {#if computes.isError && !computes.data}
+                    <ErrorState error={computes.error} title={m.computesFailed()} onRetry={() => computes.refetch()} />
+                  {/if}
+                {/snippet}
+              </Field>
             </div>
           </section>
           <section class="k-panel" aria-labelledby="{id}-c">
             <div class="k-panel-head"><h2 id="{id}-c">{m.cost()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("quota", m.quota(), m.quotaHelp(), "decimal")}
+              {@render input("quota", m.quota(), m.quotaHelp())}
             </div>
           </section>
         </fieldset>
         {#if done}<div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={saved}>
             <Icon name="check" />{done}
           </div>{/if}
-        <div class="row">
-          {#if changed.length > 0}<span class="muted">{m.unsaved({ count: changed.length })}</span>{/if}
-          <span class="spacer"></span>
-          <button class="k-btn" type="button" disabled={changed.length === 0 || save.isPending} onclick={discard}>
-            {m.discard()}
-          </button>
-          <button class="k-btn k-btn--primary" type="submit" disabled={changed.length === 0 || save.isPending}>
-            {save.isPending ? m.saving() : m.save()}
-          </button>
-        </div>
+        {#if changed.length > 0 || save.isPending}
+          <SaveBar
+            text={m.unsaved({ count: changed.length })}
+            save={save.isPending ? m.saving() : m.save()}
+            discard={m.discard()}
+            busy={save.isPending}
+            ondiscard={discard}
+          />
+        {/if}
       </form>
       <MaintenancePanel {ws} />
     {/if}

@@ -1,9 +1,10 @@
 {
   "title": "[Téámš ·]",
-  "intro": {
-    "one": "[Gîvé á rölé tö á téám öñçé, îñštéád öf tö éáçh péršöñ. {count} téám îñ thé örgáñîzátîöñ. ··································]",
-    "other": "[Gîvé á rölé tö á téám öñçé, îñštéád öf tö éáçh péršöñ. {count} téámš îñ thé örgáñîzátîöñ. ··································]"
+  "lead": {
+    "one": "[{count} téám îñ thé örgáñîzátîöñ. ············]",
+    "other": "[{count} téámš îñ thé örgáñîzátîöñ. ············]"
   },
+  "help": "[Gîvé á rölé tö á téám öñçé, îñštéád öf tö éáçh péršöñ. Örgáñîzátîöñ ádmîñš máké áñd çháñgé téámš; á wörkšpáçé ádmîñ gîvéš á téám îtš rölé îñ thát wörkšpáçé. ·····························································]",
   "newTeam": "[Ñéw téám ··]",
   "formTitle": "[Ñéw téám ··]",
   "nameLabel": "[Ñámé ·]",
@@ -11,9 +12,7 @@
   "nameRequired": "[Éñtér á ñámé för thé téám. ·········]",
   "nameTaken": "[Théré îš álréádý á téám ñáméd {name}. Pîçk áñöthér ñámé. ·····················]",
   "create": "[Çréáté téám ···]",
-  "creating": "[Çréátîñg… ··]",
   "createFailed": "[Thé téám wáš ñöt çréátéd. {reason} ············]",
-  "cancel": "[Çáñçél ·]",
   "search": "[Fîñd á téám ···]",
   "searchPlaceholder": "[Téám ñámé ··]",
   "listLabel": "[Téámš ·]",
@@ -28,24 +27,13 @@
   "noneMatchBody": "[Trý áñöthér ñámé, ör çléár thé šéárçh. ··············]",
   "forbiddenTitle": "[Öñlý örgáñîzátîöñ ádmîñš máñágé téámš ·············]",
   "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö ádd ýöü tö á téám ör tö çháñgé öñé. ························]",
-  "crumbs": "[Bréádçrümb ··]",
   "teamMeta": "[Åböüt thîš téám ····]",
-  "memberCount": {
-    "one": "[{count} mémbér ····]",
-    "other": "[{count} mémbérš ····]"
-  },
-  "workspaceCount": {
-    "one": "[{count} wörkšpáçé ·····]",
-    "other": "[{count} wörkšpáçéš ······]"
-  },
-  "madeOn": "[Çréátéd {date} ····]",
   "rename": "[Réñámé ·]",
   "renameLabel": "[Ñéw ñámé ··]",
   "renameStale": "[Šöméöñé élšé çháñgéd {name} whîlé ýöü wéré réñámîñg ît. Héré ît îš áš ît îš ñöw; šávé ágáîñ tö réñámé ît. ········································]",
   "renameFailed": "[Thé téám wáš ñöt réñáméd. {reason} ············]",
   "renamed": "[Réñáméd tö {name}. ······]",
   "save": "[Šávé ·]",
-  "saving": "[Šávîñg… ·]",
   "deleteTeam": "[Délété ·]",
   "deleteTitle": "[Délété thé téám {name}? ········]",
   "deleteBody": {
@@ -59,7 +47,6 @@
   "membersLabel": "[Mémbérš öf {name} ·····]",
   "noMembers": "[Ñöbödý îš îñ thîš téám ýét. Ådd péöplé tö gîvé thém îtš röléš. ·······················]",
   "colName": "[Ñámé ·]",
-  "colKind": "[Kîñd ·]",
   "colState": "[Štáté ·]",
   "colAdded": "[Åddéd ·]",
   "colActions": "[Åçtîöñš ·]",
@@ -73,7 +60,6 @@
   "addHelp": "[Åçtîvé áñd îñvîtéd péöplé whö áré ñöt mémbérš ýét. ··················]",
   "addNobody": "[Évérýöñé whö çáñ bé áddéd îš álréádý á mémbér. ·················]",
   "add": "[Ådd ·]",
-  "adding": "[Åddîñg… ·]",
   "added": "[Åddéd {name} tö {team}. ········]",
   "addFailed": "[{name} wáš ñöt áddéd. {reason} ··········]",
   "addRequired": "[Çhööšé á péršöñ tö ádd. ········]",
@@ -86,7 +72,7 @@
   "removeFailed": "[{name} wáš ñöt rémövéd. {reason} ···········]",
   "workspaces": "[Wörkšpáçéš ··]",
   "noWorkspaces": "[Thé téám îš ñöt á mémbér öf áñý wörkšpáçé. ···············]",
-  "workspacesNote": "[Évérý mémbér háš théšé röléš. Å wörkšpáçé ádmîñ çháñgéš thé téám'š rölé îñ thát wörkšpáçé'š áççéšš šéttîñgš. ··········································]",
+  "workspacesNote": "[Évérý mémbér háš thé téám'š wörkšpáçé röléš. Örgáñîzátîöñ ádmîñš çháñgé thé téám; á wörkšpáçé ádmîñ çháñgéš îtš rölé îñ thát wörkšpáçé'š áççéšš šéttîñgš. ····························································]",
   "notFoundTitle": "[Ñö šüçh téám ···]",
   "notFoundBody": "[Ît máý hávé bééñ délétéd, ör thé lîñk îš wröñg. ·················]",
   "backToList": "[Åll téámš ··]"

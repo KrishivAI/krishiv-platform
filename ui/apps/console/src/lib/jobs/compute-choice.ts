@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The compute select of the job form. The value is the definition's text (`auto`, `shared:<name>`, `job:<size>`).
 import type { Compute, ComputeSize } from "#lib/computes/model.ts";
+import * as em from "#lib/i18n/gen/jobs-edit.ts";
 
 export type ComputeChoices = {
   shared: { value: string; name: string }[];
@@ -23,4 +24,12 @@ export function computeChoices(
   const offered = sizes.filter((s) => s.available).map(({ name }) => ({ value: `job:${name}`, name }));
   const known = current === "auto" || [...shared, ...offered].some((c) => c.value === current);
   return { shared, sizes: offered, other: known ? null : current };
+}
+
+/** A saved compute in words: "Automatic", the compute's name, or "small, made for each run". */
+export function computeText(value: string): string {
+  if (value === "auto") return em.computeAuto();
+  if (value.startsWith("shared:")) return value.slice("shared:".length);
+  if (value.startsWith("job:")) return em.computePerRun({ size: value.slice("job:".length) });
+  return value;
 }
