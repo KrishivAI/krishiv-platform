@@ -107,6 +107,45 @@ const CPU_PERIOD: u64 = 100_000;
 /// The smallest quota the kernel takes, in microseconds.
 const CPU_MIN_QUOTA: u64 = 1_000;
 
+/// Why a directory cannot be a delegated subtree.
+#[derive(Debug)]
+pub enum SubtreeFault {
+    /// `cgroup.controllers` cannot be read there.
+    NotCgroup2(io::Error),
+    /// No `cgroup.kill`: Linux before 5.14.
+    NoKill,
+    /// A controller every object needs is not delegated.
+    Missing {
+        /// The controller.
+        controller: &'static str,
+        /// What `cgroup.controllers` holds.
+        controllers: String,
+    },
+}
+
+/// What [`Cgroups::open`] requires of the subtree at `root`, read without changing anything. `Ok` holds whether the
+/// `cpu` controller is delegated too.
+///
+/// # Errors
+/// The first requirement `root` does not meet.
+pub fn inspect_subtree(root: &Path) -> Result<bool, SubtreeFault> {
+    let controllers =
+        fs::read_to_string(root.join("cgroup.controllers")).map_err(SubtreeFault::NotCgroup2)?;
+    if !root.join("cgroup.kill").exists() {
+        return Err(SubtreeFault::NoKill);
+    }
+    let has = |c: &str| controllers.split_ascii_whitespace().any(|w| w == c);
+    for controller in ["memory", "pids"] {
+        if !has(controller) {
+            return Err(SubtreeFault::Missing {
+                controller,
+                controllers: controllers.trim().to_owned(),
+            });
+        }
+    }
+    Ok(has("cpu"))
+}
+
 /// The delegated subtree the objects' cgroups (or, [`Cgroups::writers`], their log writers' cgroups) are made in.
 #[derive(Debug, Clone)]
 pub struct Cgroups {
@@ -128,25 +167,21 @@ fn bad(root: &Path, what: &str) -> Error {
     unusable(format!("cgroup {}: {what}", root.display()))
 }
 
-/// The controllers of the subtree at `root`, once it has what every object needs.
-fn controllers(root: &Path) -> Result<String, Error> {
-    let found = fs::read_to_string(root.join("cgroup.controllers"))
-        .map_err(|e| bad(root, &format!("not a cgroup v2 directory ({e})")))?;
-    if !root.join("cgroup.kill").exists() {
-        return Err(bad(root, "no cgroup.kill (Linux 5.14 or later is needed)"));
-    }
-    for needed in ["memory", "pids"] {
-        if !found.split_ascii_whitespace().any(|w| w == needed) {
-            return Err(bad(
-                root,
-                &format!(
-                    "the {needed} controller is not delegated (cgroup.controllers: {:?})",
-                    found.trim()
-                ),
-            ));
-        }
-    }
-    Ok(found)
+/// [`inspect_subtree`], its fault as a configuration error.
+fn required(root: &Path) -> Result<bool, Error> {
+    inspect_subtree(root).map_err(|fault| match fault {
+        SubtreeFault::NotCgroup2(e) => bad(root, &format!("not a cgroup v2 directory ({e})")),
+        SubtreeFault::NoKill => bad(root, "no cgroup.kill (Linux 5.14 or later is needed)"),
+        SubtreeFault::Missing {
+            controller,
+            controllers,
+        } => bad(
+            root,
+            &format!(
+                "the {controller} controller is not delegated (cgroup.controllers: {controllers:?})"
+            ),
+        ),
+    })
 }
 
 impl Cgroups {
@@ -156,7 +191,7 @@ impl Cgroups {
     /// # Errors
     /// What is missing.
     pub fn check(root: &Path) -> Result<(), Error> {
-        controllers(root).map(drop)
+        required(root).map(drop)
     }
 
     /// The subtree at `root`, checked as by [`Self::check`], with its controllers enabled for its children (and `cpu`
@@ -166,9 +201,7 @@ impl Cgroups {
     /// for its children.
     pub fn open(root: &Path, install: Uuid, names: Names) -> Result<Self, Error> {
         let bad = |what: String| bad(root, &what);
-        let cpu = controllers(root)?
-            .split_ascii_whitespace()
-            .any(|w| w == "cpu");
+        let cpu = required(root)?;
         let enable = if cpu {
             "+memory +pids +cpu"
         } else {

@@ -9,10 +9,12 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_catalog::trash::{BoxFuture, OPEN_EDITION_PERIOD};
+use krishiv_platform_catalog::trash::{
+    BoxFuture, OPEN_EDITION_PERIOD, due_at, release, released_through, stopped,
+};
 use krishiv_platform_catalog::{
     FolderPurge, Held, Level, Limits, Name, NameLevel, PURGE_MARGIN, PurgeHook, PurgeRefused,
-    Purger, Trash, TrashError, held_for_files, held_purges,
+    Purged, Purger, Trash, TrashError, held_for_files, held_purges,
 };
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
@@ -218,6 +220,31 @@ fn micros(t: Timestamp) -> i64 {
     t.as_microsecond()
 }
 
+/// Maintenance settings of `object`, or of the workspace itself.
+async fn maintenance(
+    conn: &mut PgConnection,
+    w: &Ws,
+    object: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), $3, CASE WHEN $3::uuid IS NULL THEN NULL ELSE 'table' END, 30)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(object)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// What the workspace has maintenance settings for: `None` is the workspace itself.
+async fn maintained(conn: &mut PgConnection) -> Result<Vec<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar("SELECT object_id FROM maintenance_policies ORDER BY object_id NULLS FIRST")
+        .fetch_all(conn)
+        .await
+}
+
 /// Runs the purge to its `Done`, each step in its own cross-organization transaction.
 async fn purge(db: &TestDb, trash: &Trash, now: Timestamp) -> Result<(), StoreError> {
     let work = trash.purge_work();
@@ -263,8 +290,9 @@ impl FolderPurge for Folders {
         _org_id: Uuid,
         _workspace_id: Uuid,
         _object_id: Uuid,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
-        Box::pin(async move { Ok(self.0) })
+    ) -> BoxFuture<'a, Result<Purged, StoreError>> {
+        let outcome = if self.0 { Purged::Done } else { Purged::Held };
+        Box::pin(async move { Ok(outcome) })
     }
 }
 
@@ -534,6 +562,8 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
         let function = object(&mut tx, w, w.schema, "function", "f").await?;
         let table = object(&mut tx, w, w.schema, "table", "t").await?;
         let fresh = object(&mut tx, w, w.schema, "view", "fresh").await?;
+        maintenance(&mut tx, w, None).await?;
+        maintenance(&mut tx, w, Some(table)).await?;
         for id in [view, function, table] {
             trash.drop_object(&mut tx, id, a.owner, now, DAY).await?;
         }
@@ -570,6 +600,7 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
     assert_eq!(kind_rows, 1);
     assert!(state(&mut tx, "objects", table).await?.is_some());
     assert!(state(&mut tx, "objects", fresh).await?.is_some());
+    assert_eq!(maintained(&mut tx).await?, [None, Some(table)]);
     // The held table can no longer be undropped.
     assert!(matches!(
         trash.undrop_object(&mut tx, table, None, due).await,
@@ -611,6 +642,8 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
     assert_eq!(state(&mut tx, "objects", table).await?, None);
     assert_eq!(state(&mut tx, "schemas", a.schema).await?, None);
     assert_eq!(state(&mut tx, "catalogs", a.catalog).await?, None);
+    // The table's maintenance settings went with it; the workspace's stay.
+    assert_eq!(maintained(&mut tx).await?, [None]);
     tx.commit().await?;
     let seen = hook.0.lock().map_err(|_| "poisoned")?.clone();
     assert!(seen.contains(&(Level::Object, table)));
@@ -633,13 +666,20 @@ async fn the_safety_stop_holds_a_run_over_fifty_tables_and_a_kept_folder_keeps_i
         trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
         tables.push(id);
     }
+    let view = object(&mut tx, &w, w.schema, "view", "v").await?;
+    trash.drop_object(&mut tx, view, w.owner, now, DAY).await?;
     tx.commit().await?;
-    let due = now.checked_add(DAY * 2)?;
-    let stopped = trash.clone().with_folder_purge(Arc::new(Folders(true)));
-    match purge(&db, &stopped, due).await {
-        Err(StoreError::Refused(m)) => assert!(m.contains("51 tables or volumes"), "{m}"),
-        other => return Err(format!("expected the safety stop, got {other:?}").into()),
+    // A view stays a week whatever the period of the tables.
+    let due = now.checked_add(OPEN_EDITION_PERIOD + PURGE_MARGIN)?;
+    let with_files = trash.clone().with_folder_purge(Arc::new(Folders(true)));
+    purge(&db, &with_files, due).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for id in &tables {
+        assert!(state(&mut tx, "objects", *id).await?.is_some());
     }
+    // Rows-only kinds go on.
+    assert_eq!(state(&mut tx, "objects", view).await?, None);
+    tx.commit().await?;
     // Under the stop: a folder that is not empty keeps the row, and the run ends.
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     sqlx::query("DELETE FROM objects WHERE id = $1")
@@ -654,6 +694,165 @@ async fn the_safety_stop_holds_a_run_over_fifty_tables_and_a_kept_folder_keeps_i
         .fetch_one(&mut *tx)
         .await?;
     assert_eq!(left, 50);
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_lets_the_purge_delete_what_was_held_and_counts_later_objects_anew() -> TestResult
+{
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default().with_folder_purge(Arc::new(Folders(true)));
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for i in 0..51 {
+        let id = object(&mut tx, &w, w.schema, "table", &format!("t{i}")).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    }
+    // Due two days after the others.
+    let mut later = Vec::new();
+    for i in 0..51 {
+        let id = object(&mut tx, &w, w.schema, "table", &format!("later{i}")).await?;
+        trash
+            .drop_object(&mut tx, id, w.owner, now, DAY * 3)
+            .await?;
+        later.push(id);
+    }
+    tx.commit().await?;
+
+    let shown = due_at(now.checked_add(DAY * 2)?)?;
+    let mut tx = db.store.cross_organization().await?;
+    let held = stopped(&mut tx, shown).await?.map(|s| s.objects);
+    assert_eq!(held, Some(51));
+    release(&mut tx, shown).await?;
+    // An earlier release does not take a later one back.
+    release(&mut tx, shown.checked_sub(DAY)?).await?;
+    assert_eq!(released_through(&mut tx).await?, Some(shown));
+    assert_eq!(stopped(&mut tx, shown).await?, None);
+    tx.commit().await?;
+
+    // At a run when the later ones are due too, only the released ones go.
+    let all_due = now.checked_add(DAY * 4)?;
+    purge(&db, &trash, all_due).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let left: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM objects ORDER BY id")
+        .fetch_all(&mut *tx)
+        .await?;
+    later.sort();
+    assert_eq!(left, later);
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let held = stopped(&mut tx, due_at(all_due)?).await?.map(|s| s.objects);
+    assert_eq!(held, Some(51));
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Only tables and volumes have files the purge can delete: fifty of them and other kinds do not reach the stop.
+#[tokio::test]
+async fn the_safety_stop_counts_tables_and_volumes_only() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for i in 0..50 {
+        let id = object(&mut tx, &w, w.schema, "table", &format!("t{i}")).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    }
+    for name in ["m1", "m2"] {
+        let id = object(&mut tx, &w, w.schema, "registered_model", name).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    }
+    tx.commit().await?;
+
+    let due = due_at(now.checked_add(DAY * 2)?)?;
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(stopped(&mut tx, due).await?, None);
+    tx.commit().await?;
+
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let id = object(&mut tx, &w, w.schema, "volume", "v").await?;
+    trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let held = stopped(&mut tx, due).await?.map(|s| s.objects);
+    assert_eq!(held, Some(51));
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A folder purge that needs `left` more calls for `slow` and one for every other object, and records its calls.
+struct InPieces {
+    slow: Uuid,
+    left: Mutex<u32>,
+    called: Mutex<Vec<Uuid>>,
+}
+
+impl FolderPurge for InPieces {
+    fn purge<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _workspace_id: Uuid,
+        object_id: Uuid,
+    ) -> BoxFuture<'a, Result<Purged, StoreError>> {
+        Box::pin(async move {
+            let poisoned = || StoreError::Refused("poisoned".into());
+            self.called.lock().map_err(|_| poisoned())?.push(object_id);
+            let mut left = self.left.lock().map_err(|_| poisoned())?;
+            if object_id != self.slow || *left == 0 {
+                return Ok(Purged::Done);
+            }
+            *left -= 1;
+            Ok(Purged::More)
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_object_whose_files_go_in_pieces_ends_the_step_and_keeps_its_row_until_they_are_gone()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let slow = object(&mut tx, &w, w.schema, "table", "a").await?;
+    let behind = object(&mut tx, &w, w.schema, "table", "b").await?;
+    trash.drop_object(&mut tx, slow, w.owner, now, DAY).await?;
+    let later = now.checked_add(SignedDuration::from_secs(1))?;
+    trash
+        .drop_object(&mut tx, behind, w.owner, later, DAY)
+        .await?;
+    tx.commit().await?;
+    let folders = Arc::new(InPieces {
+        slow,
+        left: Mutex::new(2),
+        called: Mutex::new(Vec::new()),
+    });
+    let work = trash.with_folder_purge(folders.clone()).purge_work();
+    let due = now.checked_add(DAY * 2)?;
+    for _ in 0..2 {
+        let mut tx = db.store.cross_organization().await?;
+        assert_eq!(work.run(&mut tx, due).await?, Step::More);
+        tx.commit().await?;
+        let mut tx = db.store.workspace(w.org, w.ws).await?;
+        assert!(state(&mut tx, "objects", slow).await?.is_some());
+        assert!(state(&mut tx, "objects", behind).await?.is_some());
+        tx.commit().await?;
+    }
+    let mut tx = db.store.cross_organization().await?;
+    assert_eq!(work.run(&mut tx, due).await?, Step::Done);
+    tx.commit().await?;
+    assert_eq!(
+        *folders.called.lock().map_err(|_| "poisoned")?,
+        vec![slow, slow, slow, behind]
+    );
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    assert_eq!(state(&mut tx, "objects", slow).await?, None);
+    assert_eq!(state(&mut tx, "objects", behind).await?, None);
     tx.commit().await?;
     Ok(())
 }
@@ -677,7 +876,7 @@ impl FolderPurge for UndropOnFirstCall {
         _org_id: Uuid,
         _workspace_id: Uuid,
         object_id: Uuid,
-    ) -> BoxFuture<'a, Result<bool, StoreError>> {
+    ) -> BoxFuture<'a, Result<Purged, StoreError>> {
         Box::pin(async move {
             let first = {
                 let mut called = self
@@ -695,7 +894,7 @@ impl FolderPurge for UndropOnFirstCall {
                     .map_err(|e| StoreError::Refused(e.to_string()))?;
                 tx.commit().await?;
             }
-            Ok(true)
+            Ok(Purged::Done)
         })
     }
 }
@@ -1417,6 +1616,7 @@ async fn the_stop_of_requested_purges_is_per_workspace() -> TestResult {
     let want = [
         Held {
             for_files: 50,
+            stopped: None,
             workspaces: held,
         },
         Held::default(),
@@ -1493,6 +1693,50 @@ async fn a_half_done_requested_purge_is_never_undropped_and_a_later_run_ends_it(
     purge(&db, &rest, now).await?;
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     assert_eq!(state(&mut tx, "objects", table).await?, None);
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn maintenance_settings_name_a_table_of_their_own_workspace() -> TestResult {
+    let db = TestDb::new().await?;
+    let a = workspace(&db).await?;
+    // A second workspace of A's organization, so that only the workspace tells the two apart.
+    let b = Ws {
+        ws: Uuid::new_v4(),
+        ..a
+    };
+    let mut tx = db.store.organization(a.org).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(b.ws.to_string())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w2', 'w2', $3, 'local')",
+    )
+    .bind(b.org)
+    .bind(b.ws)
+    .bind(b.ws.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    let table = object(&mut tx, &a, a.schema, "table", "t").await?;
+    let view = object(&mut tx, &a, a.schema, "view", "v").await?;
+    tx.commit().await?;
+
+    for (w, id) in [(&b, table), (&a, view)] {
+        let mut tx = db.store.workspace(w.org, w.ws).await?;
+        let refused = maintenance(&mut tx, w, Some(id)).await;
+        let code = refused
+            .err()
+            .and_then(|e| Some(e.as_database_error()?.code()?.into_owned()));
+        assert_eq!(code.as_deref(), Some("23503"), "foreign_key_violation");
+        tx.rollback().await?;
+    }
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    maintenance(&mut tx, &a, Some(table)).await?;
     tx.commit().await?;
     Ok(())
 }
