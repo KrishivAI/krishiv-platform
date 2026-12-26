@@ -1,0 +1,1 @@
+- Fixed: when the form of a new dashboard does not load, the page says so and offers a reload, as the other parts of the console do.
