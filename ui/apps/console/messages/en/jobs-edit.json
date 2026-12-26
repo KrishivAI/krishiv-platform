@@ -97,5 +97,8 @@
   "managedLink": "See the projects",
   "formOverlapSkip": "Skip this run",
   "formOverlapQueue": "Queue it",
-  "formOverlapReplace": "Cancel the old run and start"
+  "formOverlapReplace": "Cancel the old run and start",
+  "fileReading": "Reading {name}…",
+  "fileFilled": "The statement is a copy of {name}. Later edits of the file do not change the job.",
+  "fileFailed": "{name} could not be read, so nothing was filled in. Paste the SQL into the statement, or open the file again."
 }

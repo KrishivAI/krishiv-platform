@@ -219,6 +219,16 @@ export function unitColumn(lineText: string, column: number): number {
   return unit + (column - chars);
 }
 
+/** The place an address names: `line` from 1, and `column` from 1 when it is given too. */
+export function placeOf(q: Pick<URLSearchParams, "get">): { line: number; column?: number } | undefined {
+  const whole = (name: string) => {
+    const v = q.get(name) ?? "";
+    return /^[1-9]\d{0,8}$/.test(v) ? Number(v) : undefined;
+  };
+  const line = whole("line");
+  return line === undefined ? undefined : { line, column: whole("column") };
+}
+
 /**
  * The engine's position is in the text that ran, its column in characters; a selection run starts at `from` (0-based
  * line, UTF-16 column) of the editor, so the editor's line is the engine's plus that line, and on the selection's
@@ -245,7 +255,7 @@ export function costText(s: Pick<Statement, "credits">): string | null {
 export type PlanNode = components["schemas"]["PlanNode"];
 
 /** The result tabs; Profile is a link to the Query page, not a tab of its own. */
-export const RESULT_TABS = ["results", "plan", "messages"] as const;
+export const RESULT_TABS = ["results", "chart", "plan", "messages"] as const;
 export type ResultTab = (typeof RESULT_TABS)[number];
 
 /** The tab a roving-tabindex key moves to (Arrow keys wrap, Home and End go to the ends); null for any other key. */

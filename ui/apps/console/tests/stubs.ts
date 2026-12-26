@@ -2189,7 +2189,8 @@ export async function followLink(page: Page, href: string): Promise<void> {
     link.click();
     link.remove();
   }, href);
-  await page.waitForURL((url) => url.pathname === href);
+  const [path, query] = href.split("?");
+  await page.waitForURL((url) => url.pathname === path && (query === undefined || url.search === `?${query}`));
 }
 
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */

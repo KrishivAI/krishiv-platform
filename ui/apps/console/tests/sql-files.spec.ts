@@ -688,3 +688,41 @@ test("a server without files (the ticket route answers 404): no Couldn't save, a
   await expect(page).toHaveURL(/\/w\/acme\/computes$/);
   expect(dialogs).toBe(0);
 });
+
+test("an address with a line opens the file there, and another line of the open file moves to it", async ({ page }) => {
+  const text = Array.from({ length: 80 }, (_, i) => `-- line ${i + 1}`).join("\n");
+  const fs = await openEditor(page, "/w/acme/sql/a.sql?line=60", { "a.sql": { text, token: "t0" } });
+  await expect(fs.editor).toBeFocused();
+  await expect(page.locator(".cm-line", { hasText: /^-- line 60$/ })).toBeInViewport();
+  await page.keyboard.insertText("here ");
+  await expect(page.locator(".cm-line", { hasText: "here -- line 60" })).toBeVisible();
+  // Written first: the move is held until then.
+  await expect.poll(() => fs.puts.length, { timeout: 5_000 }).toBe(1);
+  await followLink(page, "/w/acme/sql/a.sql?line=3");
+  await expect(page.locator(".cm-line", { hasText: /^-- line 3$/ })).toBeInViewport();
+  await page.keyboard.insertText("there ");
+  await expect(page.locator(".cm-line", { hasText: "there -- line 3" })).toBeVisible();
+  // The same file stayed open: it was read once.
+  expect(fs.reads).toHaveLength(1);
+});
+
+test("Schedule starts a new job with the file's name and text", async ({ page }) => {
+  await openEditor(page, "/w/acme/sql/q/late%20devices.sql", {
+    "q/late devices.sql": { text: "SELECT 1;\nSELECT 2", token: "t1" },
+  });
+  await page.getByRole("button", { name: "More actions: late devices.sql" }).click();
+  await page.getByRole("menuitem", { name: "Schedule" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/new\?file=q%2Flate%20devices\.sql$/);
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("late devices");
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1;\nSELECT 2");
+  await expect(page.getByText("The statement is a copy of late devices.sql.")).toBeVisible();
+});
+
+test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  fs.failRead.add("a.sql");
+  await page.goto("/w/acme/jobs/new?file=a.sql");
+  await expect(page.getByRole("alert")).toContainText("a.sql could not be read");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Statement 1")).toHaveValue("");
+});

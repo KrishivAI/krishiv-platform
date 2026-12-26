@@ -66,6 +66,22 @@
 .k-grid-foot .qy-zone {
   margin-left: auto;
 }
+.qy-crumb {
+  display: flex;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  margin-bottom: var(--space-2);
+}
+.qy-head-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.qy-panel {
+  padding-top: var(--space-3);
+}
 .qy-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 260px;

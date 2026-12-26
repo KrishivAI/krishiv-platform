@@ -99,3 +99,6 @@ export const managedLink = (): string => msg("jobs-edit", "managedLink", "See th
 export const formOverlapSkip = (): string => msg("jobs-edit", "formOverlapSkip", "Skip this run");
 export const formOverlapQueue = (): string => msg("jobs-edit", "formOverlapQueue", "Queue it");
 export const formOverlapReplace = (): string => msg("jobs-edit", "formOverlapReplace", "Cancel the old run and start");
+export const fileReading = (values: { name: string | number }): string => msg("jobs-edit", "fileReading", "Reading {name}…", values);
+export const fileFilled = (values: { name: string | number }): string => msg("jobs-edit", "fileFilled", "The statement is a copy of {name}. Later edits of the file do not change the job.", values);
+export const fileFailed = (values: { name: string | number }): string => msg("jobs-edit", "fileFailed", "{name} could not be read, so nothing was filled in. Paste the SQL into the statement, or open the file again.", values);
