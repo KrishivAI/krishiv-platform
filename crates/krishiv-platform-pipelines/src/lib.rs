@@ -13,6 +13,7 @@ pub mod pipelines;
 mod plan;
 pub mod project;
 mod record;
+pub mod rewrite;
 mod routes;
 pub mod seams;
 mod settle;
