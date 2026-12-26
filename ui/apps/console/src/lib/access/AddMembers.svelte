@@ -13,7 +13,8 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { addable, kindWord, membersQuery, PICKER_LIMIT, ROLES, roleWord } from "./model.ts";
+  import { kindWord, membersQuery } from "./members.ts";
+  import { addable, PICKER_LIMIT, ROLES, roleWord } from "./model.ts";
 
   let {
     open = $bindable(false),

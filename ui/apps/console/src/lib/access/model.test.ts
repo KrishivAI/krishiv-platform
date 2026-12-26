@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 import { accessTab } from "#lib/access/tabs.ts";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-import { addable, kindWord, listRows, type Member, type RoleBinding, roleWord, rows, strongest } from "./model";
+import { kindWord, type Member } from "./members";
+import { addable, listRows, type RoleBinding, roleWord, rows, strongest } from "./model";
 import { chainText, objectRef, objectWord, parentRef, sourceWord, verbWord, warningText } from "./objects";
 
 const member = (id: string, name: string, kind = "person"): Member =>

@@ -43930,7 +43930,7 @@
             }
           },
           {
-            "description": "A compute's id: queries on that compute.",
+            "description": "A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on that compute.",
             "in": "query",
             "name": "compute",
             "required": false,
@@ -44064,7 +44064,7 @@
             }
           },
           {
-            "description": "The compute's id (the record's `compute_id`): only a query on that compute.",
+            "description": "The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a query on that compute.",
             "in": "query",
             "name": "compute",
             "required": false,

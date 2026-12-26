@@ -17,7 +17,8 @@
   import { ended, endText } from "./ends.ts";
   import GrantDialog from "./GrantDialog.svelte";
   import { type Change, changeBody, directRow, type Ending, writeGrant } from "./grants.ts";
-  import { type Grant, type ObjectGrants, membersQuery } from "./model.ts";
+  import { membersQuery } from "./members.ts";
+  import type { Grant, ObjectGrants } from "./model.ts";
   import { nameOf } from "./name.ts";
   import { grantsQuery, objectWord, parentRef, sourceWord, verbWord, warningText } from "./objects.ts";
 

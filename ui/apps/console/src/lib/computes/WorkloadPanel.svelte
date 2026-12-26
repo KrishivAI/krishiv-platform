@@ -20,6 +20,7 @@
     usedOf,
   } from "#lib/computes/workload.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
+  import * as wm from "#lib/i18n/gen/computes-workload.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -49,7 +50,7 @@
 </script>
 
 <section class="k-panel k-panel--flush" aria-labelledby="workload-h">
-  <div class="k-panel-head"><h2 id="workload-h">{m.workloadLabel()}</h2></div>
+  <div class="k-panel-head"><h2 id="workload-h">{wm.workloadLabel()}</h2></div>
   {#if view && !view.available}
     <div class="k-panel-body">
       <p>
@@ -63,7 +64,7 @@
     <div class="k-panel-body">
       <p>
         {computeState === "stopped" || running
-          ? m.workloadStopped()
+          ? wm.workloadStopped()
           : m.viewNotRunning({ state: stateView(computeState).word })}
       </p>
     </div>
@@ -72,22 +73,22 @@
   {:else if q.isError}
     <div class="k-panel-body"><ErrorState read error={q.error} onRetry={() => q.refetch()} /></div>
   {:else if groups.length === 0}
-    <Empty title={m.workloadEmptyTitle()} body={m.workloadEmptyBody()} icon="sliders" />
+    <Empty title={wm.workloadEmptyTitle()} body={wm.workloadEmptyBody()} icon="sliders" />
   {:else}
-    <p class="muted c-note">{m.workloadIntro()}</p>
+    <p class="muted c-note">{wm.workloadIntro()}</p>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.workloadLabel()}>
+    <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={wm.workloadLabel()}>
       <table class="k-grid k-grid--cards c-list">
         <thead>
           <tr>
-            <th>{m.colGroup()}</th>
-            <th class="c-opt">{m.colClass()}</th>
-            <th class="c-opt">{m.colScheduling()}</th>
-            <th class="num">{m.colRunning()}</th>
-            <th class="num">{m.colQueued()}</th>
-            <th class="num">{m.colMemoryInUse()}</th>
-            <th class="num c-opt2">{m.colPerQuery()}</th>
-            <th class="num c-opt2">{m.colScanned()}</th>
+            <th>{wm.colGroup()}</th>
+            <th class="c-opt">{wm.colClass()}</th>
+            <th class="c-opt">{wm.colScheduling()}</th>
+            <th class="num">{wm.colRunning()}</th>
+            <th class="num">{wm.colQueued()}</th>
+            <th class="num">{wm.colMemoryInUse()}</th>
+            <th class="num c-opt2">{wm.colPerQuery()}</th>
+            <th class="num c-opt2">{wm.colScanned()}</th>
           </tr>
         </thead>
         <tbody>
@@ -95,49 +96,49 @@
             {@const runFull = atLimit(g.running, g.hard_concurrency_limit)}
             {@const queueFull = atLimit(g.queued, g.max_queued, true)}
             <tr>
-              <td class="lead" data-label={m.colGroup()}>
+              <td class="lead" data-label={wm.colGroup()}>
                 <span class="mono c-depth c-depth-{Math.min(depth.get(g.group_id) ?? 0, 6)}" title={g.group_id}>
                   {ownName(g)}
                 </span>
-                {#if g.state !== "active"}<span class="k-badge">{m.groupRemoved()}</span>{/if}
+                {#if g.state !== "active"}<span class="k-badge">{wm.groupRemoved()}</span>{/if}
               </td>
-              <td class="c-opt" data-label={m.colClass()}>{g.workload_class}</td>
-              <td class="c-opt" data-label={m.colScheduling()}>{policyText(g)}</td>
-              <td class="num" data-label={m.colRunning()}>
+              <td class="c-opt" data-label={wm.colClass()}>{g.workload_class}</td>
+              <td class="c-opt" data-label={wm.colScheduling()}>{policyText(g)}</td>
+              <td class="num" data-label={wm.colRunning()}>
                 <span class={[runFull && "c-full"]}>
                   {usedOf(g.running, g.hard_concurrency_limit, count, [
                     isClamped(g, "running"),
                     isClamped(g, "hard_concurrency_limit"),
                   ])}
                 </span>
-                {#if runFull}<span class="sr-only">{m.atLimit()}</span>{/if}
+                {#if runFull}<span class="sr-only">{wm.atLimit()}</span>{/if}
               </td>
-              <td class="num" data-label={m.colQueued()}>
+              <td class="num" data-label={wm.colQueued()}>
                 <span class={[queueFull && "c-full"]}>
                   {usedOf(g.queued, g.max_queued, count, [isClamped(g, "queued"), isClamped(g, "max_queued")])}
                 </span>
-                {#if queueFull}<span class="sr-only">{m.atLimit()}</span>{/if}
+                {#if queueFull}<span class="sr-only">{wm.atLimit()}</span>{/if}
               </td>
-              <td class="num" data-label={m.colMemoryInUse()}>
+              <td class="num" data-label={wm.colMemoryInUse()}>
                 {usedOf(g.memory_reserved_bytes, g.soft_memory_limit_bytes, size, [
                   isClamped(g, "memory_reserved_bytes"),
                   isClamped(g, "soft_memory_limit_bytes"),
                 ])}
               </td>
-              <td class="num c-opt2" data-label={m.colPerQuery()}>
+              <td class="num c-opt2" data-label={wm.colPerQuery()}>
                 {orMore(
                   bytesOrDash(g.per_query_memory_limit_bytes, locale()),
                   isClamped(g, "per_query_memory_limit_bytes"),
                 )}
               </td>
-              <td class="num c-opt2" data-label={m.colScanned()}>
+              <td class="num c-opt2" data-label={wm.colScanned()}>
                 {#if g.scan_quota_bytes == null}—{:else}
                   {usedOf(g.scan_bytes_in_window ?? 0, g.scan_quota_bytes, size, [
                     isClamped(g, "scan_bytes_in_window"),
                     isClamped(g, "scan_quota_bytes"),
                   ])}
                   {#if g.scan_window_resets_at}<span class="sub">
-                      {m.scanUntil({ time: until(g.scan_window_resets_at) })}
+                      {wm.scanUntil({ time: until(g.scan_window_resets_at) })}
                     </span>{/if}
                 {/if}
               </td>
@@ -146,6 +147,6 @@
         </tbody>
       </table>
     </div>
-    <p class="muted c-note">{m.workloadNote()}</p>
+    <p class="muted c-note">{wm.workloadNote()}</p>
   {/if}
 </section>

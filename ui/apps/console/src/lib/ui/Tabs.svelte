@@ -40,8 +40,7 @@
       href={tabHref(page.url, t.id, tabs[0]?.id ?? t.id, drops)}
       aria-current={t.id === current ? "page" : undefined}
       data-sveltekit-replacestate
-      data-sveltekit-noscroll
-      data-sveltekit-keepfocus
+      data-sveltekit-reset="false"
     >
       {t.label}{#if t.count !== undefined}<span class="count">{t.count}</span>{/if}
     </a>

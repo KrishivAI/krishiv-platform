@@ -2,9 +2,9 @@
 // Copyright 2026 Krishiv AI
 // Queries and Query against the served `GET …/queries` (`QueryRecord`): the tasks of queries.notes.html (name
 // a failure's error class; the Source filter; a shareable address; a phone) and the Query page's (what it took,
-// its text), with its states (no profile recorded, failed, not found). Cancel only for my own console statement's
+// its text, its job run), with its states (failed, not found). Cancel only for my own console statement's
 // query, through that statement (someone else's has no cancel route yet); the plan, profile and error message wait
-// for the engine's GetQuery route (the page says profiles are not shown yet).
+// for the engine's GetQuery route (the page leaves them out until the record holds them).
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
 
@@ -28,6 +28,10 @@ const listCalls = (stubs: Awaited<ReturnType<typeof stubApi>>) =>
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queries");
+  // No introduction: whose queries these are and what the columns count is in the help.
+  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await expect(page.getByText("You see your own queries. Data read is what a query read from storage.")).toBeVisible();
+  await page.keyboard.press("Escape");
   // No Monitor: no Person filter, and every read asks for the caller's own id.
   await expect(page.getByLabel("Person")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("1");
@@ -356,18 +360,33 @@ test.describe("the Query page", () => {
   test("names what the query took, where it ran and its text", async ({ page }) => {
     await open(page, "/w/acme/queries/q_7f3a91");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which devices reported late yesterday?");
-    const stats = page.getByLabel("What the query took");
-    await expect(stats).toContainText(/Data read\s*312 MiB/);
-    await expect(stats).toContainText(/Wall time\s*1\.4 s/);
-    await expect(stats).toContainText(/CPU time\s*9\.8 s/);
-    await expect(stats).toContainText(/Rows read\s*24/);
-    const where = page.getByRole("complementary");
-    await expect(where.getByRole("link", { name: "default" })).toHaveAttribute("href", "/w/acme/computes/default");
-    // The engine's profile and plan have no served route yet: the record says it holds none.
-    await expect(page.getByText("Query profiles are not shown here yet.")).toBeVisible();
-    await page.getByRole("tab", { name: "Profile" }).focus();
-    await page.keyboard.press("End");
-    await expect(page.getByRole("tabpanel")).toContainText("USING (device_id)");
+    await expect(page.getByRole("region", { name: "SQL of the query" })).toContainText("USING (device_id)");
+    const main = page.getByRole("main");
+    await expect(main).toContainText(/Duration\s*1\.4 s/);
+    const fact = (label: string) =>
+      page.locator(".k-facts > div", { has: page.locator("dt", { hasText: label }) }).locator("dd");
+    await expect(fact("Data read")).toHaveText("312 MiB");
+    await expect(fact("Rows read")).toHaveText("24");
+    await expect(main).toContainText(/CPU time\s*9\.8 s/);
+    // What a reader of the link gets is said before it is copied.
+    await expect(page.getByText("People you send the link to see the query, not its result.")).toBeVisible();
+    const connected = page.getByRole("complementary", { name: "Connected" });
+    await expect(connected.getByRole("link", { name: "default" })).toHaveAttribute("href", "/w/acme/computes/default");
+    await expect(connected.getByRole("link")).toHaveCount(1);
+    // The engine's profile and plan have no served route yet: nothing stands in for them.
+    await expect(page.getByRole("heading", { name: "Profile" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Plan" })).toHaveCount(0);
+  });
+
+  test("a job's query links the run it belongs to", async ({ page }) => {
+    await open(page, "/w/acme/queries/q_7f3a91", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
+        json: { ...QUERY_RECORD, job_id: "job_daily_device_stats", job_run_id: "run_7" },
+      },
+    });
+    await expect(
+      page.getByRole("complementary", { name: "Connected" }).getByRole("link", { name: "Job run" }),
+    ).toHaveAttribute("href", "/w/acme/jobs/job_daily_device_stats/runs/run_7");
   });
 
   test("a failed query shows its error class", async ({ page }) => {

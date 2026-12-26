@@ -7,7 +7,8 @@
   import "./alerts.css";
   import { createQuery } from "@tanstack/svelte-query";
   import { minutesText } from "#lib/computes/model.ts";
-  import { computeSizesQuery, computesQuery } from "#lib/computes/queries.ts";
+  import { computesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { price } from "#lib/computes/state.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
 

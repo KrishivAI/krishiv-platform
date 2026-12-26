@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { type QueryRecord, ranOn } from "./record.ts";
+import { detailOf, type QueryRecord, ranOn } from "./record.ts";
 
 const computes = [
   { id: "cmp_01jde6x3rgf8xsrbaebxn7q37a", name: "default" },
@@ -19,5 +19,13 @@ describe("the compute a record ran on (rc.1 audit: 'compute gone' while running)
     expect(ranOn(computes, record("0193b1c2-0000-7000-8000-000000000001", "gone"))).toBeUndefined();
     expect(ranOn(computes, record("0193b1c2-0000-7000-8000-000000000001", null))).toBeUndefined();
     expect(ranOn(computes, undefined)).toBeUndefined();
+  });
+});
+
+describe("the job run a record belongs to", () => {
+  it("is carried with the time the query waited, and null for a query of no job", () => {
+    const run = { ...record("cmp_1", "default"), job_id: "job_1", job_run_id: "run_1", queued_ns: 1_500_000_000 };
+    expect(detailOf(run)).toMatchObject({ job_id: "job_1", job_run_id: "run_1", queued_ms: 1500 });
+    expect(detailOf(record("cmp_1"))).toMatchObject({ job_id: null, job_run_id: null, queued_ms: null });
   });
 });

@@ -6,7 +6,8 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import { kindWord, PICKER_LIMIT } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { PICKER_LIMIT } from "#lib/access/model.ts";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/share.ts";

@@ -9,7 +9,8 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import "#lib/access/access.css";
-  import { kindWord, membersQuery, roleWord, rolesQuery, rows, VERBS } from "#lib/access/model.ts";
+  import { kindWord, membersQuery } from "#lib/access/members.ts";
+  import { roleWord, rolesQuery, rows, VERBS } from "#lib/access/model.ts";
   import { api, ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { NO_FILTERS } from "#lib/audit/search.ts";

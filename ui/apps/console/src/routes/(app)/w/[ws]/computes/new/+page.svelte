@@ -12,8 +12,9 @@
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import ComputeForm from "#lib/computes/ComputeForm.svelte";
   import { createBody, emptyForm, type FormValues } from "#lib/computes/form.ts";
-  import { computeSizesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
+  import * as fm from "#lib/i18n/gen/computes-form.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -46,21 +47,21 @@
   }));
 </script>
 
-<svelte:head><title>{m.formNewTitle()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{fm.formNewTitle()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
+  <nav class="k-crumbs" aria-label={fm.crumbs()}>
     <a href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.title()}</a><span>
-      {m.formNewTitle()}
+      {fm.formNewTitle()}
     </span>
   </nav>
   <div class="k-page-head">
     <div>
-      <h1>{m.formNewTitle()}</h1>
-      <p class="sub">{m.formNewSub()}</p>
+      <h1>{fm.formNewTitle()}</h1>
+      <p class="sub">{fm.formNewSub()}</p>
     </div>
   </div>
   {#if caps.isSuccess && !allowed}
-    <Empty title={m.formNewTitle()} body={m.noRightCreate()} icon="lock" />
+    <Empty title={fm.formNewTitle()} body={fm.noRightCreate()} icon="lock" />
   {:else if sizes.isPending}
     <Loading lines={5} />
   {:else if sizes.isError}
@@ -75,7 +76,7 @@
       error={create.error}
       onsubmit={() => create.mutateAsync($state.snapshot(values))}
     >
-      {#snippet cancel()}<a class="k-btn" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.cancel()}</a>{/snippet}
+      {#snippet cancel()}<a class="k-btn" href={resolve("/(app)/w/[ws]/computes", { ws })}>{fm.cancel()}</a>{/snippet}
     </ComputeForm>
   {/if}
 </div>

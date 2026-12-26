@@ -18,7 +18,8 @@
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import { kindWord, listRows, memberPagesQuery, ROLES, roleWord, type Row, rolesQuery, type Who } from "./model.ts";
+  import { kindWord } from "./members.ts";
+  import { listRows, memberPagesQuery, ROLES, roleWord, type Row, rolesQuery, type Who } from "./model.ts";
 
   let { ws, who }: { ws: string; who: Who } = $props();
   const client = useQueryClient();

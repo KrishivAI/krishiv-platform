@@ -13,7 +13,9 @@
      finished result has tabs: Results (the grid), Plan (the query record's plan, read
      when the tab opens) and Messages (the statement's steps and figures). File tabs over the editor hold the open
      files (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
-     opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. -->
+     opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. `?line=` (and `column=`) puts
+     the cursor there once the file is open. "…" shares the text of the query and starts a job with a saved file. Under
+     1024 px the catalog is a drawer. -->
 <script module lang="ts">
   // The new query's autosave per workspace while it has no file yet, kept beside `drafts`: a first save still in
   // flight when the person leaves the page (or the workspace) and comes back must not be followed by a second
@@ -28,6 +30,7 @@
 <script lang="ts">
   import "#lib/sql/sql.css";
   import { tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -39,8 +42,8 @@
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import StoppedRun from "#lib/computes/StoppedRun.svelte";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -60,6 +63,7 @@
     EMPTY_PAGE_PAUSE_MS,
     HOLD_ROWS,
     nextPageRead,
+    placeOf,
     resultProblem,
     isTerminal,
     progressText,
@@ -82,7 +86,10 @@
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -97,10 +104,24 @@
   const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
 
   let editor = $state<SqlEditor>();
-  // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 768 px it stacks
-  // above the editor (sql.css) and starts closed until the person opens it.
+  // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 1024 px it is a
+  // drawer over the page, which only its button opens.
   const starter = () => (touch() ? m.starterTouch() : m.starter());
-  let side = $state(sqlSideOpen(window.matchMedia("(max-width: 767px)").matches));
+  const narrow = new MediaQuery("(max-width: 1023px)");
+  let side = $state(sqlSideOpen(false));
+  let drawerOpen = $state(false);
+  let drawer = $state<HTMLDialogElement>();
+  $effect(() => {
+    if (drawerOpen) drawer?.showModal();
+  });
+  $effect(() => {
+    if (!narrow.current) drawerOpen = false;
+  });
+  // Closed first: the closing gives the focus back to the button, and the editor takes it from there.
+  function insertFromDrawer(text: string): void {
+    drawer?.close();
+    editor?.insert(text);
+  }
   let showSide = $state<HTMLButtonElement>();
   let hideSide = $state<HTMLButtonElement>();
   // The button pressed goes away with the side it toggled: the focus moves to the one that replaces it.
@@ -111,6 +132,24 @@
     (side ? hideSide : showSide)?.focus();
   }
   let hasSelection = $state(false);
+
+  // Sharing gives the text alone: a result is read from its compute, and a query's record is its runner's.
+  let sharing = $state(false);
+  let shareText = $state("");
+  let shared = $state<"copied" | "failed">();
+  function share(): void {
+    shareText = editor?.read().doc ?? "";
+    shared = undefined;
+    sharing = true;
+  }
+  async function copyShared(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(shareText);
+      shared = "copied";
+    } catch {
+      shared = "failed";
+    }
+  }
 
   // The tab's file: `file` is the route's path in My files, "" for a new query.
   const file = $derived(page.params.file ?? "");
@@ -134,6 +173,11 @@
   // The file tabs: paths of My files in order, `DRAFT` for the new query. A workspace's first address
   // without a file opens the tab that showed last time, unless it names a table to start from (`?from=`).
   const given = $derived(file === DRAFT ? startText(page.url.searchParams.get("from") ?? "") : undefined);
+  // The line an address names: a link from a failed task or a check.
+  const place = $derived(placeOf(page.url.searchParams));
+  function toPlace(): void {
+    if (place) editor?.mark(place.line, place.column, true);
+  }
   let tabs = $state<string[]>([]);
   let closed = $state<string[]>([]);
   let tabsWs: string | undefined;
@@ -295,6 +339,12 @@
       if (token !== openToken) return;
       save.opened(f, r.text, r.token);
       editor.replace(r.text);
+      if (place) {
+        // The editor takes the cursor only once it may be written in.
+        opening = false;
+        await tick();
+        if (token === openToken) toPlace();
+      }
     } catch (e) {
       if (token !== openToken) return;
       if (e instanceof ApiError && e.status === 404) missing = true;
@@ -310,6 +360,16 @@
     openedKey = key;
     const [w, f] = [ws, file];
     untrack(() => void open(w, f));
+  });
+
+  // Another line of the file that is open already. A file still opening goes to its line itself.
+  // Read as text: another change of the address (a tab, a panel) is not another line, and must not move the cursor.
+  const placeKey = $derived(place && `${place.line}:${place.column ?? ""}`);
+  $effect(() => {
+    if (!placeKey) return;
+    untrack(() => {
+      if (!opening && file !== "" && save?.path === file) toPlace();
+    });
   });
 
   // Run again from Queries may add to this workspace's new query while it shows here: the editor read `drafts`
@@ -478,6 +538,8 @@
         ? failureBody(s.error)
         : undefined,
   );
+  // Loaded when a run meets a stopped compute: the page stays inside its size budget (U5).
+  const stoppedRunPart = () => import("#lib/computes/StoppedRun.svelte");
   const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
   // The listed state may be older than the refusal.
   $effect(() => {
@@ -712,7 +774,7 @@
 <div class="k-page k-page--full">
   <h1 class="sr-only">{m.title()}</h1>
   <div class="sqlx">
-    {#if side}
+    {#if side && !narrow.current}
       <aside class="sqlx-side" aria-label={m.catalogTreeLabel()}>
         <div class="sqlx-side-h">
           <span>{m.catalogTreeLabel()}</span>
@@ -729,6 +791,27 @@
         <CatalogTree {ws} onInsert={(text) => editor?.insert(text)} />
       </aside>
     {/if}
+    {#if drawerOpen}
+      <dialog
+        bind:this={drawer}
+        class="sqlx-drawer"
+        aria-label={m.catalogTreeLabel()}
+        onclose={() => (drawerOpen = false)}
+      >
+        <header>
+          <h2>{m.catalogTreeLabel()}</h2>
+          <button
+            type="button"
+            class="k-btn k-btn--icon k-btn--ghost"
+            aria-label={m.closeCatalog()}
+            onclick={() => drawer?.close()}
+          >
+            <Icon name="x" />
+          </button>
+        </header>
+        <CatalogTree {ws} onInsert={insertFromDrawer} />
+      </dialog>
+    {/if}
     <section class="sqlx-work" aria-label={m.title()}>
       <FileTabs
         {tabs}
@@ -739,7 +822,16 @@
         onReopen={reopenFile}
       />
       <div class="sqlx-bar" role="toolbar" aria-label={m.toolbar()}>
-        {#if !side}
+        {#if narrow.current}
+          <button
+            type="button"
+            class="k-btn k-btn--sm k-btn--ghost"
+            aria-haspopup="dialog"
+            onclick={() => (drawerOpen = true)}
+          >
+            {m.showCatalog()}
+          </button>
+        {:else if !side}
           <button
             type="button"
             class="k-btn k-btn--sm k-btn--ghost"
@@ -787,6 +879,26 @@
             <button class="k-btn k-btn--sm" onclick={() => void save?.flush()}>{m.saveAgain()}</button>
           {/if}
         </span>
+        {#if !fileBlocked}
+          <MoreMenu name={file === "" ? m.newQuery() : tabName(file)}>
+            {#snippet items(close)}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  share();
+                }}
+              >
+                {m.shareQuery()}
+              </button>
+              {#if file !== ""}
+                <a role="menuitem" href="{resolve('/(app)/w/[ws]/jobs/new', { ws })}?file={encodeURIComponent(file)}">
+                  {m.schedule()}
+                </a>
+              {/if}
+            {/snippet}
+          </MoreMenu>
+        {/if}
       </div>
       {#if stuck}
         <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-stuck-t">
@@ -839,7 +951,13 @@
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if stopped && runError}
-            <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
+            {@const compute = stopped}
+            {@const failure = runError}
+            <Lazy load={stoppedRunPart}>
+              {#snippet children(StoppedRun)}
+                <StoppedRun {ws} {compute} {failure} onStarted={() => void run(lastRun)} />
+              {/snippet}
+            </Lazy>
           {:else if callError}
             <SqlError error={callError} onRetry={reopened ? undefined : run} />
           {:else if early && usable.isError}
@@ -911,7 +1029,13 @@
                 <span>{doneLine}</span>
               </p>
             {/if}
-            <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
+            <ResultTabs
+              {ws}
+              statement={s}
+              truncated={held.truncated}
+              {oversized}
+              rows={{ columns, rows: held.rows, more: held.truncated || result.hasNextPage }}
+            >
               {#snippet results()}
                 {#if held.truncated}
                   <p class="sqlx-note">
@@ -986,6 +1110,14 @@
     <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
   </p>
 {/snippet}
+
+<FormDialog bind:open={sharing} title={m.shareQuery()} action={m.shareCopy()} onsubmit={() => void copyShared()}>
+  <p>{m.shareBody()}</p>
+  <textarea class="k-textarea sqlx-share" rows="8" readonly aria-label={m.shareText()} value={shareText}></textarea>
+  <p role="status">
+    {#if shared === "copied"}{m.shareCopied()}{:else if shared === "failed"}{m.shareCopyFailed()}{/if}
+  </p>
+</FormDialog>
 
 {#snippet runAgain()}
   {#if reopened}

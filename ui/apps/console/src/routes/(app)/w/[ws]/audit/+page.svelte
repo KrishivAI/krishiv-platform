@@ -5,7 +5,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { membersQuery } from "#lib/access/model.ts";
+  import { membersQuery } from "#lib/access/members.ts";
   import { workspacePage, workspaceRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";

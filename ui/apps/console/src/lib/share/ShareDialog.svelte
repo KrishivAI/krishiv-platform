@@ -7,7 +7,8 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { onMount } from "svelte";
   import { endText } from "#lib/access/ends.ts";
-  import { kindWord, roleWord } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { roleWord } from "#lib/access/model.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { grantsQuery } from "#lib/access/objects.ts";
   import { ApiError } from "#lib/api/client.ts";

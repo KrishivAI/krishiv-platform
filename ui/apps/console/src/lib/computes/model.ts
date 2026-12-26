@@ -61,15 +61,44 @@ export function takesSessions(state: ComputeState): boolean {
 export function detailTabs(
   c: Pick<Compute, "backend"> | undefined,
   served: Readonly<Record<ServedPart, boolean>> = SERVED,
-): readonly DetailTab[] {
-  return DETAIL_TABS.filter((t) => {
-    if (t === "overview" || t === "settings") return true;
+): readonly [DetailTab, ...DetailTab[]] {
+  const rest = DETAIL_TABS.filter((t) => {
+    if (t === "overview") return false;
+    if (t === "queries" || t === "settings") return true;
     return served[t] && !(t === "workload" && c?.backend === "registered");
   });
+  return ["overview", ...rest];
 }
 
-export type DetailTab = "overview" | "sessions" | "workload" | "events" | "settings";
-export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "events", "settings"];
+/** What the list of computes is narrowed to; "" is any. */
+export interface ListFilters {
+  name: string;
+  state: ComputeState | "";
+  kind: string;
+}
+
+/** The list's filters from its address. A state that does not exist narrows nothing. */
+export function listFilters(params: { get(name: string): string | null }): ListFilters {
+  const state = params.get("state");
+  return {
+    name: params.get("name") ?? "",
+    state: STATES.find((s) => s === state) ?? "",
+    kind: params.get("kind") ?? "",
+  };
+}
+
+/** The address's query string for `f`, "" when nothing is narrowed. */
+export function listSearch(f: ListFilters): string {
+  const params = new URLSearchParams();
+  if (f.name.trim()) params.set("name", f.name.trim());
+  if (f.state) params.set("state", f.state);
+  if (f.kind) params.set("kind", f.kind);
+  const query = params.toString();
+  return query && `?${query}`;
+}
+
+export type DetailTab = "overview" | "queries" | "sessions" | "workload" | "events" | "settings";
+export const DETAIL_TABS: readonly DetailTab[] = ["overview", "queries", "sessions", "workload", "events", "settings"];
 
 /** The badge's classes for a tone (`plain` is the bare badge). */
 export function badgeClass(tone: Tone): string {

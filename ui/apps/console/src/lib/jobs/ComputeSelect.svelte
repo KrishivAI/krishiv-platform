@@ -4,7 +4,8 @@
      stays chosen when the lists do not have it or cannot be read. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { computeChoices } from "#lib/jobs/compute-choice.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
 
