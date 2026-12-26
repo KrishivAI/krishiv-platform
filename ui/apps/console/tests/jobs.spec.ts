@@ -264,7 +264,7 @@ test("jobs found by the start of their name; the address keeps the search", asyn
   await open(page, "/w/acme/jobs");
   const list = page.getByRole("region", { name: "List of jobs" });
   const search = page.getByLabel("Job name starts with");
-  await expect(list).toContainText("Every day at 02:00");
+  await expect(list).toContainText("Every day, 02:00");
   await search.fill("WEEK");
   await expect(page).toHaveURL(/\/w\/acme\/jobs\?q=WEEK$/);
   await expect(list.getByRole("row")).toHaveCount(2); // the header and weekly_export

@@ -2607,8 +2607,19 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return logFor(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211/tasks":
         return RUN_211_TASKS;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats/versions/3":
-        return { number: 3, definition: DAILY.definition, created_at: "2026-11-27T10:00:00Z", created_by: ASHA };
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats/versions":
+        return {
+          items: [
+            {
+              id: "jv_3",
+              number: 3,
+              source: "ui",
+              definition: DAILY.definition,
+              created_at: "2026-11-27T10:00:00Z",
+              created_by: ASHA,
+            },
+          ],
+        };
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
