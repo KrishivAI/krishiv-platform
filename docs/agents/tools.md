@@ -119,7 +119,7 @@ of a column at 2,000 characters.
 
 It files a [proposal](approvals.md) and changes nothing else. The answer has the proposal's id (`proposal`), `state`,
 `url` and `expires_at`. The arguments take at most 64 KiB, and any other argument is refused. Only an agent principal
-can call it, since a person makes the change themselves. An agent cannot sign in yet ([Agents](index.md)).
+can call it, since a person makes the change themselves.
 
 ## Classes
 
