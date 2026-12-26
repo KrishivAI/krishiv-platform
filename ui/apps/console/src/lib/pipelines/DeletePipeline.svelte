@@ -3,6 +3,7 @@
 <!-- The question before a pipeline is deleted: what stays, what stops and how it comes back. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as l from "#lib/i18n/gen/pipelines-list.ts";
@@ -31,7 +32,8 @@
   const stale = $derived(remove.error instanceof ApiError && remove.error.status === 412);
 
   $effect(() => {
-    if (open) remove.reset();
+    // Its state changes while it runs, and would start this again.
+    if (open) untrack(() => remove.reset());
   });
 </script>
 

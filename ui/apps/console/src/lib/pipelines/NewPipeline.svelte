@@ -5,6 +5,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import * as l from "#lib/i18n/gen/pipelines-list.ts";
   import * as m from "#lib/i18n/gen/pipelines.ts";
@@ -43,7 +44,8 @@
     if (!open) return;
     opened += 1;
     name = description = "";
-    create.reset();
+    // Its state changes while it runs, and would start this again.
+    untrack(() => create.reset());
   });
 </script>
 

@@ -10,6 +10,7 @@ import { WORKSPACE_MAINTENANCE, WORKSPACE_MAINTENANCE_PATH } from "./maintenance
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
+import { pipelineAnswer } from "./stubs-pipelines";
 import { projectAnswer } from "./stubs-projects";
 import { proposalAnswer, type Decisions } from "./stubs-proposals";
 
@@ -2528,6 +2529,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;
+    const pipeline = pipelineAnswer(path, url.searchParams);
+    if (pipeline) return pipeline;
     const audit = auditAnswer(path, url.searchParams);
     if (audit) return audit;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).

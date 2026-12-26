@@ -4,6 +4,7 @@
      No choice is made for the person, and Deploy waits until each has one. Closing does not stop a deploy. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -86,7 +87,7 @@
     seen = plan.fingerprint;
     decisions = {};
     overDiverged = false;
-    send.reset();
+    untrack(() => send.reset());
   });
 
   $effect(() => {
@@ -126,8 +127,10 @@
             <li>
               <div class="what">
                 <code>{d.name}</code>
-                <span class="k-badge">{changeText(d.change)}</span>
-                <span class="muted">{kindText(d.kind)}</span>
+                <div class="kind">
+                  <span class="k-badge">{changeText(d.change)}</span>
+                  <span class="muted">{kindText(d.kind)}</span>
+                </div>
                 {#each [...d.reasons, ...d.warnings] as line, at (at)}<p>{line}</p>{/each}
                 {#if d.user_code}<p>{m.deployUserCode()}</p>{/if}
               </div>
@@ -242,6 +245,13 @@
   code,
   p {
     overflow-wrap: anywhere;
+  }
+  .kind {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    margin-top: var(--space-1);
   }
   .what p {
     margin-top: var(--space-1);

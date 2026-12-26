@@ -279,6 +279,9 @@ const PAGES: Screen[] = [
     overrides: EXTERNAL,
   },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
+  { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
+  { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
+  { name: "pipeline-edit", path: "/w/acme/pipelines/pl_orders/edit", ready: "orders_daily", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
   {

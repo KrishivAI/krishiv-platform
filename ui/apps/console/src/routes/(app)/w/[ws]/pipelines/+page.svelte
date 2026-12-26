@@ -103,7 +103,6 @@
       show: "always",
       text: (p) => p.name,
       cell: nameCell,
-      href: (p) => resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: p.id }),
     },
     { id: "owner", name: m.colOwner(), text: (p) => principalText(p.owner, me.data?.id) },
     deleted
@@ -122,7 +121,9 @@
 </script>
 
 {#snippet nameCell(p: Pipeline)}
-  <span class="pl-name">{p.name}</span>
+  <a class="k-row-link pl-name" href={resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: p.id })}>
+    {p.name}
+  </a>
   {#if p.description}<span class="pl-about">{p.description}</span>{/if}
 {/snippet}
 

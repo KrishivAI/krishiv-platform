@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// Pipelines: the list, a pipeline with its versions and settings, and the editor with its dry run and deploy.
+import { expect, test, type Page } from "@playwright/test";
+import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
+import { FILES, GONE, MANAGED, ORDERS, PIPELINES, PLAN, VERSIONS, version } from "./stubs-pipelines";
+import { fitsEverywhere } from "./widths";
+
+const LIST = "/w/acme/pipelines";
+const PAGE = `${LIST}/pl_orders`;
+const EDIT = `${PAGE}/edit`;
+const ONE = `${PIPELINES}/pl_orders`;
+
+async function open(page: Page, path: string, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  return stubs;
+}
+
+/** An error body of the server. */
+const refusal = (status: number, errorClass: string, message: string, details: unknown = {}) => ({
+  status,
+  json: { error: { code: "refused", class: errorClass, message, details, support_id: "stub-1" } },
+});
+
+const MAY_CREATE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, pipeline: ["CREATE"] } },
+  },
+};
+
+const files = (page: Page) => page.getByRole("region", { name: "Files", exact: true });
+const editorText = (page: Page, path: string) => page.getByRole("textbox", { name: `Text of ${path}` });
+
+async function type(page: Page, path: string, text: string) {
+  await editorText(page, path).click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(text);
+}
+
+test.describe("the list", () => {
+  test("shows the pipelines, and the address holds the filters", async ({ page }) => {
+    const stubs = await open(page, LIST);
+    const table = page.getByRole("table", { name: "List of pipelines" });
+    await expect(table.getByRole("link", { name: "orders_daily" })).toHaveAttribute("href", PAGE);
+    await expect(table.getByRole("link", { name: "device_events" })).toBeVisible();
+
+    await page.getByRole("combobox", { name: "Owner" }).selectOption({ label: "You" });
+    await expect(page).toHaveURL(/owner=me/);
+    await expect(table.getByRole("link", { name: "device_events" })).toHaveCount(0);
+
+    await page.getByRole("combobox", { name: "Show" }).selectOption({ label: "Deleted" });
+    await expect(page).toHaveURL(/show=deleted/);
+    await expect(table.getByText("orders_old")).toBeVisible();
+    expect(stubs.sent.some((s) => s.request.url().includes("deleted=true"))).toBe(true);
+  });
+
+  test("a name search with no match can be cleared", async ({ page }) => {
+    await open(page, LIST);
+    await page.getByRole("searchbox", { name: "Search by name" }).fill("zzz");
+    await expect(page.getByText("No match", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page.getByRole("link", { name: "orders_daily" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${LIST}$`));
+  });
+
+  test("offers a new pipeline only where the server can make one", async ({ page }) => {
+    await open(page, LIST);
+    await expect(page.getByRole("link", { name: "orders_daily" })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("button", { name: "New pipeline" })).toHaveCount(0);
+  });
+
+  test("makes a pipeline and opens its editor", async ({ page }) => {
+    const stubs = await open(page, LIST, { ...MAY_CREATE, [`POST ${PIPELINES}`]: { status: 201, json: ORDERS } });
+    await page.getByRole("main").getByRole("button", { name: "New pipeline" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill("orders_daily");
+    await dialog.getByRole("button", { name: /^Create/ }).click();
+    await expect(page).toHaveURL(new RegExp(`${EDIT}$`));
+    const made = stubs.sent.find((s) => s.method === "POST" && s.path === PIPELINES);
+    expect(made?.request.postDataJSON()).toEqual({ name: "orders_daily" });
+  });
+
+  test("restores a deleted pipeline, and says when it could not", async ({ page }) => {
+    const stubs = await open(page, `${LIST}?show=deleted`, {
+      [`POST ${PIPELINES}/pl_old:undelete`]: [
+        refusal(409, "KRISHIV_PIPELINE_NAME_TAKEN", "The name is in use."),
+        { json: { ...GONE, deleted_at: null } },
+      ],
+    });
+    const restore = async () => {
+      await page.getByRole("button", { name: /orders_old/ }).click();
+      await page.getByRole("menuitem", { name: "Restore" }).click();
+    };
+    await restore();
+    await expect(page.getByText("“orders_old” could not be restored.")).toBeVisible();
+    await restore();
+    await expect(page.getByText("“orders_old” could not be restored.")).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.path.endsWith(":undelete"))).toHaveLength(2);
+  });
+
+  test("an empty workspace says so", async ({ page }) => {
+    await open(page, LIST, { [`GET ${PIPELINES}`]: { json: { items: [] } } });
+    await expect(page.getByText("No pipelines yet.")).toBeVisible();
+  });
+
+  test("fits every size", async ({ page }) => {
+    await open(page, LIST);
+    await expect(page.getByRole("link", { name: "orders_daily" })).toBeVisible();
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+});
+
+test.describe("a pipeline", () => {
+  test("shows its facts and the version that runs", async ({ page }) => {
+    await open(page, PAGE);
+    await expect(page.getByRole("heading", { level: 1, name: "orders_daily" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", EDIT);
+    const main = page.getByRole("main");
+    await expect(main.getByText("Deployed version")).toBeVisible();
+    await expect(main.getByText("Deployed", { exact: true })).toBeVisible();
+    await expect(main.getByText("Replaced", { exact: true })).toBeVisible();
+  });
+
+  test("a version shows its files, and what changed since the one before", async ({ page }) => {
+    await open(page, `${PAGE}?version=3`);
+    await expect(page.getByRole("heading", { name: "Version 3" })).toBeVisible();
+    await page.getByRole("combobox", { name: "What to show" }).selectOption({ label: "Compare with version 2" });
+    const diff = page.getByRole("region", { name: "Changes in sql/orders.sql" });
+    await expect(diff).toContainText("count(*)");
+    await expect(diff).toContainText("sum(amount)");
+    await expect(page.getByRole("link", { name: "Edit from this version" })).toHaveAttribute("href", `${EDIT}?from=3`);
+  });
+
+  test("a version that is not there says so", async ({ page }) => {
+    await open(page, `${PAGE}?version=9`, {
+      [`GET ${ONE}/versions/9`]: refusal(404, "KRISHIV_NOT_FOUND", "Not found."),
+    });
+    await expect(page.getByText("No such version")).toBeVisible();
+  });
+
+  test("a pipeline that is not there says so", async ({ page }) => {
+    await open(page, `${LIST}/pl_none`, {
+      [`GET ${PIPELINES}/pl_none`]: refusal(404, "KRISHIV_NOT_FOUND", "Not found."),
+    });
+    await expect(page.getByText("No such pipeline")).toBeVisible();
+  });
+
+  test("one that a project manages can only be read", async ({ page }) => {
+    await open(page, `${LIST}/pl_devices`);
+    await expect(page.getByText("Managed by a project")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open editor" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    await expect(page.getByText("prj_devices")).toBeVisible();
+  });
+
+  test("the settings rename it with the version they read", async ({ page }) => {
+    const stubs = await open(page, `${PAGE}?tab=settings`, {
+      [`PATCH ${ONE}`]: { json: { ...ORDERS, name: "orders", version: 8 } },
+      [`GET ${ONE}`]: [{ json: ORDERS }, { json: { ...ORDERS, name: "orders", version: 8 } }],
+    });
+    await page.getByRole("textbox", { name: "Name" }).fill("orders");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    const sent = stubs.sent.find((s) => s.method === "PATCH");
+    expect(sent?.request.postDataJSON()).toEqual({ name: "orders", description: ORDERS.description });
+    expect(sent?.request.headers()["if-match"]).toContain("7");
+  });
+
+  test("a deleted pipeline offers Restore in place of Edit", async ({ page }) => {
+    const stubs = await open(page, PAGE, {
+      [`DELETE ${ONE}`]: { status: 204 },
+      [`GET ${ONE}`]: [{ json: ORDERS }, { json: { ...ORDERS, deleted_at: NOW } }],
+    });
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: /^More actions/ })
+      .first()
+      .click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Its tables and their data stay");
+    await dialog.getByRole("button", { name: /^Delete/ }).click();
+    await expect(page.getByRole("button", { name: "Restore" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
+  });
+
+  for (const [what, path] of [
+    ["the versions", PAGE],
+    ["a version", `${PAGE}?version=3`],
+    ["the settings", `${PAGE}?tab=settings`],
+    ["a managed one", `${LIST}/pl_devices`],
+  ] as const) {
+    test(`${what}: fits every size`, async ({ page }) => {
+      await open(page, path);
+      await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+      await fitsEverywhere(page, page.getByRole("main"));
+    });
+  }
+});
+
+test.describe("the editor", () => {
+  test("saves the files as a new version", async ({ page }) => {
+    const stubs = await open(page, EDIT, {
+      [`PATCH ${ONE}`]: { json: { ...ORDERS, current_version: 4, version: 8 } },
+    });
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- checked");
+    await expect(page.getByText("Unsaved changes")).toBeVisible();
+    await page.keyboard.press("Control+s");
+    await expect(page.getByText("Saved as version 4.")).toBeVisible();
+    const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as { files: typeof FILES };
+    expect(sent.files.map((f) => f.path)).toEqual(FILES.map((f) => f.path));
+    expect(sent.files[1]?.content).toBe(`${FILES[1]?.content ?? ""}-- checked`);
+  });
+
+  test("the keys of the frame are text in a file", async ({ page }) => {
+    await open(page, EDIT);
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- n / n");
+    await expect(editorText(page, "sql/orders.sql")).toContainText("-- n / n");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("a version someone else saved keeps the typed text", async ({ page }) => {
+    const newer = { ...ORDERS, current_version: 4, version: 8 };
+    const stubs = await open(page, EDIT, {
+      [`PATCH ${ONE}`]: [
+        refusal(412, "KRISHIV_PRECONDITION_FAILED", "The pipeline changed."),
+        { json: { ...newer, current_version: 5, version: 9 } },
+      ],
+      [`GET ${ONE}`]: [{ json: ORDERS }, { json: newer }],
+      [`GET ${ONE}/versions/4`]: { json: { ...version(4, "saved"), files: FILES } },
+    });
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const alert = page.getByRole("alert").filter({ hasText: "Someone saved version 4 while you were editing." });
+    await expect(alert.getByRole("link", { name: "See version 4" })).toHaveAttribute("href", `${PAGE}?version=4`);
+    await alert.getByRole("button", { name: "Keep my text" }).click();
+    await expect(editorText(page, "sql/orders.sql")).toContainText("-- mine");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved as version 5.")).toBeVisible();
+    const last = stubs.sent.filter((s) => s.method === "PATCH").at(-1);
+    expect(last?.request.headers()["if-match"]).toContain("8");
+  });
+
+  test("a dry run names the problems, and a problem opens its line", async ({ page }) => {
+    await open(page, EDIT, {
+      [`POST ${ONE}:validate`]: refusal(422, "KRISHIV_PIPELINE_GRAPH_INVALID", "The files have a problem.", {
+        problems: [{ message: "The column amount does not exist.", file: "sql/orders.sql", line: 2, column: 13 }],
+      }),
+    });
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    const problems = page.getByRole("region", { name: "Problems", exact: true });
+    await problems.getByRole("button", { name: /sql\/orders\.sql, line 2/ }).click();
+    await expect(editorText(page, "sql/orders.sql")).toBeFocused();
+    await expect(page.getByText("Line 2: The column amount does not exist.")).toBeVisible();
+  });
+
+  test("a clean dry run fills the datasets", async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await open(page, EDIT, { [`POST ${ONE}:validate`]: { json: PLAN } });
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "No problems found." })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Datasets" })).toContainText("main.sales.orders_by_day");
+  });
+
+  test("the wait for a dry run can be stopped", async ({ page }) => {
+    await open(page, EDIT);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route(`**${ONE}:validate`, async (route) => {
+      await held;
+      await route.fulfill({ json: PLAN }).catch(() => undefined);
+    });
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await expect(page.getByText("Dry run in progress…")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(page.getByText("You stopped waiting for the dry run.")).toBeVisible();
+    release();
+  });
+
+  test("a new file needs a path that the server takes", async ({ page }) => {
+    await open(page, EDIT);
+    await files(page).getByRole("button", { name: "New file" }).click();
+    const dialog = page.getByRole("dialog", { name: "New file" });
+    const path = dialog.getByRole("textbox", { name: "Path" });
+    await path.fill("sql/orders.sql");
+    await path.press("Enter");
+    await expect(path).toHaveAttribute("aria-invalid", "true");
+    await path.fill("sql/refunds.sql");
+    await path.press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(editorText(page, "sql/refunds.sql")).toBeVisible();
+    await expect(page.getByText("Unsaved changes")).toBeVisible();
+  });
+
+  test("asks before unsaved text is left", async ({ page }) => {
+    await open(page, EDIT);
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    const back = page
+      .getByRole("main")
+      .getByRole("link", { name: /pipeline/i })
+      .first();
+    await back.click();
+    const dialog = page.getByRole("dialog", { name: "Leave without saving?" });
+    await dialog.getByRole("button", { name: "Stay" }).click();
+    await expect(page).toHaveURL(new RegExp(`${EDIT}$`));
+    await back.click();
+    await dialog.getByRole("button", { name: "Leave" }).click();
+    await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
+  });
+
+  test("starts from an older version, not saved yet", async ({ page }) => {
+    await open(page, `${EDIT}?from=2`);
+    await expect(page.getByText("The files of version 2, not saved yet.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  });
+
+  test("a managed pipeline is read only", async ({ page }) => {
+    await open(page, `${LIST}/pl_devices/edit`);
+    await expect(page.getByText("Read only", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Deploy", exact: true })).toHaveCount(0);
+    expect(MANAGED.managed_by).toBe("project:prj_devices");
+  });
+
+  test("on a phone the file fills the page and the files open over it", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await open(page, EDIT);
+    await expect(files(page)).toBeHidden();
+    await page.getByRole("button", { name: "Files", exact: true }).click();
+    await files(page).getByText("orders.sql").click();
+    await expect(files(page)).toBeHidden();
+    await expect(editorText(page, "sql/orders.sql")).toBeVisible();
+  });
+
+  test("fits every size", async ({ page }) => {
+    await open(page, EDIT);
+    await expect(editorText(page, "sql/orders.sql")).toBeVisible();
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+});
+
+test.describe("the deploy", () => {
+  const start = async (page: Page, overrides: Overrides = {}) => {
+    const stubs = await open(page, EDIT, { [`POST ${ONE}:validate`]: { json: PLAN }, ...overrides });
+    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Deploy orders_daily" });
+    await expect(dialog).toBeVisible();
+    return { stubs, dialog, go: dialog.getByRole("button", { name: "Deploy", exact: true }) };
+  };
+
+  test("waits for a choice, none made for the person, and sends it with the plan", async ({ page }) => {
+    const { stubs, dialog, go } = await start(page, { [`POST ${ONE}:deploy`]: { json: version(3, "live") } });
+    await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(dialog.getByText("Datasets that still need a choice: 1")).toBeVisible();
+    await expect(go).toBeDisabled();
+    await dialog
+      .getByRole("radiogroup", { name: "What happens to the data of main.sales.orders_by_day" })
+      .getByRole("radio", { name: /Keep the data/ })
+      .check();
+    await go.click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    const sent = stubs.sent.find((s) => s.path.endsWith(":deploy"));
+    expect(sent?.request.postDataJSON()).toEqual({
+      decisions: { "main.sales.orders_by_day": "keep" },
+      fingerprint: "fp-1",
+    });
+    expect(sent?.request.headers()["idempotency-key"]).toBeTruthy();
+  });
+
+  test("follows a deploy until it ends", async ({ page }) => {
+    const { dialog, go } = await start(page, {
+      [`POST ${ONE}:deploy`]: { json: version(3, "pending") },
+      [`GET ${ONE}/versions`]: [
+        { json: { items: [version(3, "pending"), ...VERSIONS.slice(1)] } },
+        { json: { items: [version(3, "failed"), ...VERSIONS.slice(1)] } },
+      ],
+    });
+    await dialog.getByRole("radio", { name: /Rebuild from the start/ }).check();
+    await go.click();
+    await expect(dialog.getByText("The deploy ended. State: Deploy failed.")).toBeVisible({ timeout: 10_000 });
+  });
+
+  test("a check that is out of date is made again, and the choice with it", async ({ page }) => {
+    const { dialog, go } = await start(page, {
+      [`POST ${ONE}:validate`]: [{ json: PLAN }, { json: { ...PLAN, fingerprint: "fp-2" } }],
+      [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PIPELINE_STATE_DECISION_REQUIRED", "The plan changed."),
+    });
+    await dialog.getByRole("radio", { name: /Keep the data/ }).check();
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("The pipeline changed after this check");
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+    await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(go).toBeDisabled();
+  });
+
+  test("goes over changes made in the engine only when told to", async ({ page }) => {
+    const { stubs, dialog, go } = await start(page, {
+      [`POST ${ONE}:deploy`]: [
+        refusal(409, "KRISHIV_PIPELINE_VERSION_DIVERGED", "The engine holds other files."),
+        { json: version(3, "live") },
+      ],
+    });
+    await dialog.getByRole("radio", { name: /Keep the data/ }).check();
+    await go.click();
+    await expect(go).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "Deploy over those changes" }).check();
+    await go.click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    const last = stubs.sent.filter((s) => s.path.endsWith(":deploy")).at(-1);
+    expect(last?.request.postDataJSON()).toMatchObject({ accept_diverged: true });
+  });
+
+  test("a deploy that stopped half-way is resumed", async ({ page }) => {
+    const { stubs, dialog, go } = await start(page, {
+      [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PIPELINE_DEPLOY_INTERRUPTED", "A deploy stopped."),
+      [`POST ${ONE}:resume-deploy`]: { json: version(3, "live") },
+    });
+    await dialog.getByRole("radio", { name: /Keep the data/ }).check();
+    await go.click();
+    await dialog.getByRole("button", { name: "Resume" }).click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    expect(stubs.sent.filter((s) => s.path.endsWith(":resume-deploy"))).toHaveLength(1);
+  });
+
+  test("a server that cannot deploy yet says so", async ({ page }) => {
+    await open(page, EDIT, {
+      [`POST ${ONE}:validate`]: refusal(
+        409,
+        "KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE",
+        "This server cannot deploy pipelines yet.",
+      ),
+    });
+    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    await expect(page.getByText("This server cannot deploy pipelines yet.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test("fits every size", async ({ page }) => {
+    const { dialog } = await start(page);
+    await fitsEverywhere(page, dialog, { modal: true });
+  });
+});
