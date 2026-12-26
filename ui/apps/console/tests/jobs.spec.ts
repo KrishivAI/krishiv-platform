@@ -4,7 +4,7 @@
 // with the last 10 runs the console proposes: the task "find jobs failing twice this week" and the states (none yet,
 // none failing, paused).
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES, DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, CAPABILITIES_CREATE_JOB, DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "../src/lib/jobs/served";
 import { fitsEverywhere } from "./widths";
 
@@ -77,7 +77,10 @@ test("a server that sends no recent runs: the list does not claim there were non
 });
 
 test("no jobs yet", async ({ page }) => {
-  await open(page, "/w/acme/jobs", { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: { items: [] } } });
+  await open(page, "/w/acme/jobs", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: { items: [] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+  });
   await expect(page.getByRole("heading", { name: "No jobs yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "New job" }).first()).toBeVisible();
 });
