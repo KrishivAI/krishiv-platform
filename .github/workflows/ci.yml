@@ -476,7 +476,7 @@ jobs:
       - name: zizmor
         # Offline: no token, so no online audits on vps2; the weekly run in security.yml has them.
         # renovate: datasource=pypi depName=zizmor
-        run: uvx zizmor@1.33.1 --offline --min-severity low --config .github/zizmor.yml .github/workflows .github/actions
+        run: uvx zizmor@1.33.1 --offline --strict-collection --min-severity low --config .github/zizmor.yml .github/workflows .github/actions
 
   semgrep:
     needs: changes

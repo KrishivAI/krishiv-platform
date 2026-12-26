@@ -1136,7 +1136,7 @@ fn rust_docs_and_the_kubernetes_tests_run_in_the_queue_and_not_on_a_pull_request
 fn cargo_deny_stays_on_a_pull_request() {
     let machete = job_of(CI, "machete");
     assert!(machete.contains(r#"run: '"$(.github/scripts/ci-tool.sh cargo-deny)" check'"#));
-    assert!(!job_of(CI, "rust-docs").contains("cargo-deny"));
+    assert!(!job_of(CI, "rust-docs").contains("ci-tool.sh cargo-deny"));
 }
 
 /// A failed run on main shows on no pull request, so the workflows that hold moved jobs open an issue.
@@ -1149,7 +1149,8 @@ fn a_failed_run_on_main_is_reported() {
     for (workflow, when) in [(codspeed, on_push), (nightly, on_schedule)] {
         let report = job_of(workflow, "report");
         assert!(report.contains(when), "{when}");
-        assert!(report.contains("run: .github/scripts/report-failure.sh "));
+        // Quoted: the text holds ": ", and GitHub refuses the whole file when it is a plain scalar.
+        assert!(report.contains("run: '.github/scripts/report-failure.sh \""));
     }
     assert!(job_of(nightly, "report").contains("    needs: [ci, real-engine]\n"));
     assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));

@@ -25,9 +25,9 @@ jobs:
     secrets:
       PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
       SCRUB_TERMS: ${{ secrets.SCRUB_TERMS }}
-    # What ci.yml's jobs ask for. `security-review` (pull-requests), `private-terms` (statuses) and `pr-policy-result` (checks) run on pull requests
-    # or in the merge queue only, but GitHub checks a called workflow's job permissions at load time, even for jobs that `if:` skips, so
-    # the caller grants them too.
+    # What ci.yml's jobs ask for. `security-review` (pull-requests), `private-terms` (statuses) and `pr-policy-result`
+    # (checks) run on pull requests or in the merge queue only, but GitHub checks a called workflow's job permissions
+    # at load time, even for jobs that `if:` skips, so the caller grants them too.
     permissions:
       checks: read
       contents: read
@@ -110,4 +110,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .github/scripts/report-failure.sh "nightly: failed on main"
+        run: '.github/scripts/report-failure.sh "nightly: failed on main"'

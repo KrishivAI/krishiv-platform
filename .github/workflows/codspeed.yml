@@ -96,4 +96,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: .github/scripts/report-failure.sh "codspeed: failed on main"
+        run: '.github/scripts/report-failure.sh "codspeed: failed on main"'
