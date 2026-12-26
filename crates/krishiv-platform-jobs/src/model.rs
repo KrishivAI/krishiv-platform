@@ -195,6 +195,8 @@ text_enum! {
         Sql => "sql",
         /// A Python file in a sandbox of profile `task` (in this bundle if it fits).
         Python => "python",
+        /// An expression the control plane decides; tasks after it branch on the result with `when`. No executor.
+        Condition => "condition",
     }
 }
 

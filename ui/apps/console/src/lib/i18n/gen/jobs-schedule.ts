@@ -7,10 +7,14 @@ import { msg, plural, register } from "../runtime.svelte";
 register("jobs-schedule", { "en-XA": () => import("./jobs-schedule.en-XA.json") });
 
 export const title = (): string => msg("jobs-schedule", "title", "Schedule");
-export const intro = (values: { ws: string | number; zone: string | number }): string => msg("jobs-schedule", "intro", "Scheduled runs of the jobs in {ws} that you can see, for the next 7 days. Times are in {zone}.", values);
+export const range = (values: { zone: string | number }): string => msg("jobs-schedule", "range", "Next 7 days, times in {zone}", values);
 export const calendarLabel = (): string => msg("jobs-schedule", "calendarLabel", "Scheduled runs by day and hour");
 export const colHour = (): string => msg("jobs-schedule", "colHour", "Hour");
 export const today = (): string => msg("jobs-schedule", "today", "Today");
+export const day = (): string => msg("jobs-schedule", "day", "Day");
+export const dayToday = (values: { day: string | number }): string => msg("jobs-schedule", "dayToday", "{day}, today", values);
+export const dayRuns = (values: { count: number }): string => msg("jobs-schedule", "dayRuns", "Runs: {count}", values);
+export const dayRunsLeast = (values: { count: number }): string => msg("jobs-schedule", "dayRunsLeast", "Runs: at least {count}", values);
 export const clocksForward = (): string => msg("jobs-schedule", "clocksForward", "Clocks go forward");
 export const clocksBack = (): string => msg("jobs-schedule", "clocksBack", "Clocks go back");
 export const times = (values: { count: number; time: string | number }): string => msg("jobs-schedule", "times", "{count} times, from {time}", values);

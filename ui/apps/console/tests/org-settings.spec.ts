@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The organization's settings: its name saved with If-Match, Discard, a name refused at the field, a 412 that says what
-// someone else set, a save that fails. Product analytics, a form of its own: each setting its own PUT, a 412
+// someone else set, a save that fails. Product analytics, in the same form: each setting its own PUT, a 412
 // that brings the same number, and a read begun before a save that must not undo it.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
@@ -21,18 +21,19 @@ const patches = (stubs: Awaited<ReturnType<typeof open>>) =>
   stubs.sent.filter((s) => s.method === "PATCH" && s.path === API);
 const field = (page: Page) => page.getByRole("textbox", { name: "Organization name" });
 const save = (page: Page) => page.getByRole("button", { name: "Save changes" });
+const discard = (page: Page) => page.getByRole("button", { name: "Discard" });
 
 test("the name is saved with the version read, and the result takes the focus", async ({ page }) => {
   const stubs = await open(page);
   await expect(field(page)).toHaveValue("Acme Data");
-  await expect(save(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0); // the save bar is there only for a change
   await field(page).fill(" Acme Group ");
-  await expect(page.getByText("Unsaved changes")).toBeVisible();
+  await expect(page.getByText("Unsaved changes: 1")).toBeVisible();
   await save(page).click();
   const status = page.getByRole("status").filter({ hasText: "Saved." });
   await expect(status).toBeFocused();
   await expect(field(page)).toHaveValue("Acme Group");
-  await expect(save(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0);
   expect(patches(stubs).map((p) => p.request.postDataJSON())).toEqual([{ name: "Acme Group" }]);
   expect(await patches(stubs)[0]?.request.headerValue("If-Match")).toBe(`"${ORGANIZATION.version}"`);
 });
@@ -40,8 +41,10 @@ test("the name is saved with the version read, and the result takes the focus", 
 test("Discard brings back the name served", async ({ page }) => {
   const stubs = await open(page);
   await field(page).fill("Other");
-  await page.getByRole("form", { name: "Organization settings" }).getByRole("button", { name: "Discard" }).click();
+  await discard(page).click();
   await expect(field(page)).toHaveValue("Acme Data");
+  await expect(field(page)).toBeFocused();
+  await expect(discard(page)).toHaveCount(0);
   expect(patches(stubs)).toHaveLength(0);
 });
 
@@ -50,10 +53,10 @@ test("an empty or too long name is refused at the field, and nothing is sent", a
   await field(page).fill("  ");
   await save(page).click();
   await expect(field(page)).toBeFocused();
-  await expect(field(page)).toHaveAccessibleDescription(/^Enter a name\./);
+  await expect(field(page)).toHaveAccessibleDescription(/Enter a name\./);
   await field(page).fill("a".repeat(101));
   await save(page).click();
-  await expect(field(page)).toHaveAccessibleDescription(/^Use at most 100 characters\./);
+  await expect(field(page)).toHaveAccessibleDescription(/Use at most 100 characters\./);
   expect(patches(stubs)).toHaveLength(0);
 });
 
@@ -64,7 +67,7 @@ test("a save over someone else's change says what they set; the next one replace
   overrides[`GET ${API}`] = { json: { ...ORGANIZATION, name: "Acme Holdings", version: 5 } };
   await field(page).fill("Acme Group");
   await save(page).click();
-  await expect(field(page)).toHaveAccessibleDescription(/^Someone else changed this to Acme Holdings/);
+  await expect(field(page)).toHaveAccessibleDescription(/Someone else changed this to Acme Holdings/);
   await expect(field(page)).toHaveValue("Acme Group");
   delete overrides[key];
   await save(page).click();
@@ -83,22 +86,23 @@ test("a save that fails keeps what was typed and says why", async ({ page }) => 
 
 const EVENTS = "/api/v1/org/settings/analytics.events";
 const DAYS = "/api/v1/org/settings/analytics.retention_days";
-const analytics = (page: Page) => page.getByRole("form", { name: "Product analytics settings" });
+const analytics = (page: Page) => page.getByRole("region", { name: "Product analytics" });
 const days = (page: Page) => analytics(page).getByRole("textbox", { name: "Keep events for (days)" });
-const choice = (page: Page, name: "On" | "Off") => analytics(page).getByRole("radio", { name, exact: true });
-const saveAnalytics = (page: Page) => analytics(page).getByRole("button", { name: "Save analytics settings" });
+const events = (page: Page) => analytics(page).getByRole("switch", { name: "Record events" });
 const puts = (stubs: Awaited<ReturnType<typeof open>>) => stubs.sent.filter((s) => s.method === "PUT");
 
 test("product analytics are off until an admin turns them on; only what changed is sent", async ({ page }) => {
   const stubs = await open(page);
-  await expect(choice(page, "Off")).toBeChecked();
-  await expect(analytics(page)).toContainText("The open-source edition sends nothing anywhere.");
-  await expect(saveAnalytics(page)).toBeDisabled();
-  await choice(page, "On").check();
-  await saveAnalytics(page).click();
-  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
-  await expect(choice(page, "On")).toBeChecked();
-  await expect(saveAnalytics(page)).toBeDisabled();
+  await expect(events(page)).not.toBeChecked();
+  await expect(analytics(page)).toContainText(
+    "Records calls and flag changes. The open-source edition keeps them in this installation's storage.",
+  );
+  await expect(save(page)).toHaveCount(0);
+  await events(page).check();
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  await expect(events(page)).toBeChecked();
+  await expect(save(page)).toHaveCount(0);
   expect(puts(stubs).map((p) => [p.path, p.request.postDataJSON()])).toEqual([[EVENTS, { value: "on" }]]);
   expect(await puts(stubs)[0]?.request.headerValue("If-Match")).toBe('"0"');
 });
@@ -106,13 +110,13 @@ test("product analytics are off until an admin turns them on; only what changed 
 test("the days events are kept are a whole number from 7 to 395", async ({ page }) => {
   const stubs = await open(page);
   await days(page).fill("396");
-  await saveAnalytics(page).click();
+  await save(page).click();
   await expect(days(page)).toBeFocused();
-  await expect(days(page)).toHaveAccessibleDescription(/^Enter a whole number from 7 to 395\./);
+  await expect(days(page)).toHaveAccessibleDescription(/Enter a whole number from 7 to 395\./);
   expect(puts(stubs)).toHaveLength(0);
   await days(page).fill("30");
-  await saveAnalytics(page).click();
-  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
   expect(puts(stubs).map((p) => [p.path, p.request.postDataJSON()])).toEqual([[DAYS, { value: 30 }]]);
   expect(await puts(stubs)[0]?.request.headerValue("If-Match")).toBe('"2"');
 });
@@ -125,27 +129,50 @@ test("days another admin set meanwhile are named; what saved beside them stays s
   const setting = (key: string, value: unknown, version: number) => ({ json: { key, value, version, set_at: NOW } });
   overrides[`GET ${DAYS}`] = setting("analytics.retention_days", 60, 3);
   overrides[`GET ${EVENTS}`] = setting("analytics.events", "on", 1);
-  await choice(page, "On").check();
+  await events(page).check();
   await days(page).fill("30");
-  await saveAnalytics(page).click();
+  await save(page).click();
   await expect(days(page)).toBeFocused();
-  await expect(days(page)).toHaveAccessibleDescription(/^Someone else changed this to 60/);
+  await expect(days(page)).toHaveAccessibleDescription(/Someone else changed this to 60/);
   await expect(days(page)).toHaveValue("30");
-  await expect(choice(page, "On")).toBeChecked();
+  await expect(events(page)).toBeChecked();
   delete overrides[key];
-  await saveAnalytics(page).click();
-  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
   expect(puts(stubs).map((p) => p.path)).toEqual([EVENTS, DAYS, DAYS]);
   expect(await puts(stubs)[2]?.request.headerValue("If-Match")).toBe('"3"');
 });
 
-test("Discard in product analytics leaves the name being typed", async ({ page }) => {
-  await open(page);
+test("one Save saves the name and analytics; Discard gives both back", async ({ page }) => {
+  const stubs = await open(page);
+  await events(page).check();
+  await discard(page).click();
+  await expect(events(page)).not.toBeChecked();
+  await expect(events(page)).toBeFocused();
   await field(page).fill("Acme Group");
-  await choice(page, "On").check();
-  await analytics(page).getByRole("button", { name: "Discard" }).click();
-  await expect(choice(page, "Off")).toBeChecked();
+  await events(page).check();
+  await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
+  await discard(page).click();
+  await expect(field(page)).toHaveValue("Acme Data");
+  await expect(events(page)).not.toBeChecked();
+  await field(page).fill("Acme Group");
+  await events(page).check();
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  expect(patches(stubs)).toHaveLength(1);
+  expect(puts(stubs).map((p) => p.path)).toEqual([EVENTS]);
+});
+
+test("a name that is refused does not hold back analytics, and only the name is left to save", async ({ page }) => {
+  const stubs = await open(page, { [`PATCH ${API}`]: { status: 500, json: ERROR("internal") } });
+  await field(page).fill("Acme Group");
+  await events(page).check();
+  await save(page).click();
+  await expect(page.getByRole("alert")).toHaveText("The settings were not saved. refused");
+  await expect(page.getByText("Unsaved changes: 1")).toBeVisible();
   await expect(field(page)).toHaveValue("Acme Group");
+  await expect(events(page)).toBeChecked();
+  expect(puts(stubs).map((p) => p.path)).toEqual([EVENTS]);
 });
 
 test("the same number set by another admin, typed differently, is no conflict", async ({ page }) => {
@@ -154,10 +181,10 @@ test("the same number set by another admin, typed differently, is no conflict", 
   await expect(days(page)).toHaveValue("90"); // read before the other admin's change
   overrides[`GET ${DAYS}`] = { json: { key: "analytics.retention_days", value: 30, version: 3, set_at: NOW } };
   await days(page).fill(" 030 ");
-  await saveAnalytics(page).click();
-  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
   await expect(days(page)).toHaveValue("30");
-  await expect(saveAnalytics(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0);
   expect(puts(stubs)).toHaveLength(1);
 });
 
@@ -166,7 +193,7 @@ test("a read begun before a save does not bring the old value back", async ({ pa
   const stubs = await stubApi(page);
   await page.goto("/org/settings");
   await stubs.settled();
-  await choice(page, "On").check();
+  await events(page).check();
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
   let answered = () => {};
@@ -184,13 +211,12 @@ test("a read begun before a save does not bring the old value back", async ({ pa
   });
   await page.clock.runFor(31_000);
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
-  await saveAnalytics(page).click();
-  await expect(analytics(page).getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  await save(page).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
   release();
   await late;
   await page.clock.runFor(1_000);
-  await expect(choice(page, "On")).toBeChecked();
-  await expect(choice(page, "Off")).not.toBeChecked();
+  await expect(events(page)).toBeChecked();
 });
 
 test("product analytics that cannot be read say so, and the name can still be changed", async ({ page }) => {

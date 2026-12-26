@@ -6,7 +6,7 @@
   /* eslint-disable svelte/no-navigation-without-resolve -- the menu's paths go through consolePath (nav.ts), which applies the base as resolve() does */
   import type { Snippet } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
-  import { ACCESS_TABS } from "#lib/access/tabs.ts";
+  import { ACCESS_TABS, type AccessTab } from "#lib/access/tabs.ts";
   import { waitingQuery } from "#lib/approvals/queries.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { menuLabel } from "#lib/frame/labels.ts";
@@ -23,6 +23,7 @@
     title,
     lead,
     help,
+    counts = {},
     actions,
   }: {
     ws: string;
@@ -33,6 +34,8 @@
     title: string;
     lead?: string;
     help?: string;
+    /** How many each view of the access page lists, where that is known; "12+" where there may be more. */
+    counts?: Partial<Record<AccessTab, number | string | undefined>>;
     actions?: Snippet;
   } = $props();
 
@@ -46,13 +49,19 @@
     ...waitingQuery(ws),
     enabled: entry === "access" && pages.some((p) => p.id === "approvals"),
   }));
-  const VIEW = { members: f.viewMembers, grants: f.viewGrants, explain: f.viewExplain };
+  const VIEW = { people: f.viewPeople, groups: f.viewGroups, requests: f.viewRequests, reach: f.viewReach };
+  type Tab = { id: string; href: string; label: string; count: number | string };
   const tabs = $derived(
-    pages.flatMap((p) => {
+    pages.flatMap((p): Tab[] => {
       const href = consolePath(workspaceBase(ws)) + p.path;
       if (p.id !== "access")
         return [{ id: p.id, href, label: menuLabel(p.id), count: p.id === "approvals" ? (waiting.data ?? 0) : 0 }];
-      return ACCESS_TABS.map((t, i) => ({ id: t, href: i ? `${href}?tab=${t}` : href, label: VIEW[t](), count: 0 }));
+      return ACCESS_TABS.map((t, i) => ({
+        id: t,
+        href: i ? `${href}?tab=${t}` : href,
+        label: VIEW[t](),
+        count: counts[t] ?? 0,
+      }));
     }),
   );
   // Until the report is read the entry's name stands: most people see more than one page. A page opened by its

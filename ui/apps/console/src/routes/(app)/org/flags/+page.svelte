@@ -25,6 +25,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => flagsQuery());
   $effect(() => getLive()?.watch(FLAG_EVENTS));
@@ -39,21 +40,16 @@
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.intro()}</p>{/if}
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={list.data ? m.intro() : undefined} help={m.rulesHelp()} />
 
   {#if list.isPending}
     <Loading lines={4} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" heading={2} />
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if all.length === 0}
-    <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="code" />
+    <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="code" heading={2} />
   {:else}
     <div class="p-filters">
       <div class="p-chips" role="group" aria-label={m.filterLabel()}>
@@ -81,11 +77,11 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th>{m.colFlag()}</th>
-              <th>{m.description()}</th>
+              <th class="wide">{m.description()}</th>
               <th>{m.colState()}</th>
               <th>{m.colDefault()}</th>
               <th>{m.colRules()}</th>
@@ -96,17 +92,17 @@
               {@const state = stateOf(f)}
               {@const value = defaultOf(f)}
               <tr>
-                <td class="lead" data-label={m.colFlag()}>
+                <td class="lead">
                   <a href={resolve("/(app)/org/flags/[flag]", { flag: f.key })}>{f.key}</a>
                 </td>
-                <td data-label={m.description()}>{f.description ?? ""}</td>
-                <td data-label={m.colState()}>
+                <td class="wide">{f.description ?? ""}</td>
+                <td class="state">
                   <span class="k-badge {state === 'active' ? 'k-badge--ok' : 'k-badge--nodot'}">
                     {stateWord(state)}
                   </span>
                 </td>
                 <td data-label={m.colDefault()}>{value === null ? "" : valueWord(value)}</td>
-                <td data-label={m.colRules()}>{f.rules.length > 0 ? m.ruleCount({ count: f.rules.length }) : ""}</td>
+                <td>{f.rules.length > 0 ? m.ruleCount({ count: f.rules.length }) : ""}</td>
               </tr>
             {/each}
           </tbody>

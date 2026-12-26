@@ -1,9 +1,9 @@
 {
   "title": "Changes outside the project",
-  "intro": "Where the workspace differs from what was last deployed to {project}, target {target}.",
+  "help": "The server compares what was last deployed with what is in the workspace now, each time you check.",
   "checkAgain": "Check again",
-  "checked": "Checked {time}",
-  "against": "Current deployment: {version}",
+  "checked": "Checked",
+  "against": "Compared with",
   "notDeployed": "Nothing is deployed here yet, so there is nothing to compare with.",
   "applying": "A deployment is being applied. This page checks again until it ends.",
   "partial": "The last deployment ended partly applied. Each object is compared with what was last applied to it.",

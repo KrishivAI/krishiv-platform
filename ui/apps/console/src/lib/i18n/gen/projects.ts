@@ -7,7 +7,10 @@ import { msg, plural, register } from "../runtime.svelte";
 register("projects", { "en-XA": () => import("./projects.en-XA.json") });
 
 export const title = (): string => msg("projects", "title", "Projects");
-export const intro = (values: { ws: string | number }): string => msg("projects", "intro", "What projects deployed to {ws}, one row for each target you may use.", values);
+export const listHelp = (): string => msg("projects", "listHelp", "One row for each target you may use. On some targets each person has a deployment of their own: the row then shows yours.");
+export const perPersonHelp = (): string => msg("projects", "perPersonHelp", "Each person has their own deployment of this target. Deploying it changes only yours.");
+export const views = (values: { target: string | number }): string => msg("projects", "views", "Parts of {target}", values);
+export const runAs = (): string => msg("projects", "runAs", "Jobs run as");
 export const listLabel = (): string => msg("projects", "listLabel", "List of projects and their targets");
 export const colTarget = (): string => msg("projects", "colTarget", "Target");
 export const colOwner = (): string => msg("projects", "colOwner", "Owner");
@@ -28,7 +31,6 @@ export const targetTitle = (values: { project: string | number; target: string |
 export const notFoundTitle = (): string => msg("projects", "notFoundTitle", "No such target");
 export const notFoundBody = (): string => msg("projects", "notFoundBody", "It does not exist, or you cannot use it.");
 export const backToList = (): string => msg("projects", "backToList", "All projects");
-export const headOwner = (values: { who: string | number }): string => msg("projects", "headOwner", "Owner: {who}", values);
 export const personRow = (values: { who: string | number }): string => msg("projects", "personRow", "You are looking at {who}'s deployments of this target.", values);
 export const personOwn = (): string => msg("projects", "personOwn", "Show yours");
 export const notOwn = (): string => msg("projects", "notOwn", "You have not deployed this target yet. Each person has their own.");
@@ -37,7 +39,6 @@ export const currentTitle = (): string => msg("projects", "currentTitle", "Curre
 export const inactive = (values: { who: string | number }): string => msg("projects", "inactive", "{who} is no longer active: the runs of these jobs may fail. Deploy again as someone who is.", values);
 export const historyTitle = (): string => msg("projects", "historyTitle", "Deployments");
 export const historyLabel = (): string => msg("projects", "historyLabel", "Deployments of this target, newest first");
-export const historyEmpty = (): string => msg("projects", "historyEmpty", "No deployments yet.");
 export const historyShown = (values: { count: number }): string => plural("projects", "historyShown", {"one":"{count} deployment shown","other":"{count} deployments shown"} as { other: string }, values);
 export const colDeployment = (): string => msg("projects", "colDeployment", "Version");
 export const colState = (): string => msg("projects", "colState", "State");
@@ -46,7 +47,6 @@ export const colStarted = (): string => msg("projects", "colStarted", "Started")
 export const colTook = (): string => msg("projects", "colTook", "Took");
 export const isCurrent = (): string => msg("projects", "isCurrent", "Current");
 export const isRollback = (): string => msg("projects", "isRollback", "Rollback");
-export const peopleTitle = (): string => msg("projects", "peopleTitle", "People with their own deployment");
 export const peopleLabel = (): string => msg("projects", "peopleLabel", "People who have deployed this target");
 export const peopleMore = (values: { shown: string | number }): string => msg("projects", "peopleMore", "Only the first {shown} people are listed.", values);
 export const colPerson = (): string => msg("projects", "colPerson", "Person");
@@ -60,6 +60,4 @@ export const stateSuperseded = (): string => msg("projects", "stateSuperseded", 
 export const stateUnknown = (): string => msg("projects", "stateUnknown", "Unknown");
 export const crumbJobs = (): string => msg("projects", "crumbJobs", "Jobs");
 export const notDeployedByYou = (): string => msg("projects", "notDeployedByYou", "You have not deployed it");
-export const currentBy = (values: { who: string | number; time: string | number }): string => msg("projects", "currentBy", "Deployed by {who}, {time}", values);
-export const currentRunAs = (values: { who: string | number }): string => msg("projects", "currentRunAs", "Jobs run as {who}", values);
 export const seeDrift = (): string => msg("projects", "seeDrift", "Changes outside the project");

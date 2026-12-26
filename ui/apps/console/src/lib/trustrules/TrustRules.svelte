@@ -29,6 +29,7 @@
   } from "#lib/trustrules/model.ts";
   import TrustRuleForm from "#lib/trustrules/TrustRuleForm.svelte";
   import TrustRuleUse from "#lib/trustrules/TrustRuleUse.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { servicePrincipal }: { servicePrincipal: components["schemas"]["ServicePrincipal"] } = $props();
@@ -109,12 +110,11 @@
 
 <section class="p-section stack" aria-labelledby="{id}-h">
   <div class="t-head">
-    <h2 id="{id}-h">{m.title()}</h2>
+    <h2 class="t-title"><span id="{id}-h">{m.title()}</span><HelpTip topic={m.title()} help={m.intro()} /></h2>
     {#if !formOpen && !servicePrincipal.deactivated}
       <button class="k-btn k-btn--sm" onclick={openForm}><Icon name="plus" />{m.newRule()}</button>
     {/if}
   </div>
-  <p class="sub">{m.intro()}</p>
   {#if servicePrincipal.deactivated}<p class="sub">{m.deactivated()}</p>{/if}
 
   {#if created}

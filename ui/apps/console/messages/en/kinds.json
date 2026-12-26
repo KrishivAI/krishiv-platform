@@ -1,0 +1,20 @@
+{
+  "kindFile": "File",
+  "kindNotebook": "Notebook",
+  "kindDashboard": "Dashboard",
+  "kindSavedQuery": "Saved query",
+  "kindJob": "Job",
+  "kindWorkspace": "Workspace",
+  "kindTag": "Tag",
+  "kindCatalog": "Catalog",
+  "kindForeignCatalog": "Foreign catalog",
+  "kindSchema": "Schema",
+  "kindTable": "Table",
+  "kindView": "View",
+  "kindMetricView": "Metric view",
+  "kindMaterializedView": "Materialized view",
+  "kindStreamingTable": "Streaming table",
+  "kindFunction": "Function",
+  "kindVolume": "Volume",
+  "kindSecret": "Secret"
+}

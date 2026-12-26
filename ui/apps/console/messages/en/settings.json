@@ -1,6 +1,7 @@
 {
   "title": "Settings",
-  "intro": "How {ws} works for everyone in it. Only workspace admins see this page.",
+  "lead": "How {ws} works for everyone in it.",
+  "help": "Only workspace admins see this page. A change applies to everyone in the workspace.",
   "openSecrets": "Secrets",
   "openTags": "Tags",
   "openPolicies": "Compute policies",
@@ -9,6 +10,7 @@
   "general": "General",
   "name": "Workspace name",
   "nameHelp": "The name is part of the workspace's links. A new name breaks links people have saved.",
+  "nameLinks": "Links to this workspace change.",
   "nameRequired": "Enter a name.",
   "nameTaken": "Another workspace is called {name}. Choose another name.",
   "compute": "Default compute",
