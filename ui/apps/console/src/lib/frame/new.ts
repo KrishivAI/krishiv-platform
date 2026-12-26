@@ -26,7 +26,7 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "catalog", path: "/catalog?new=catalog", group: "data" },
   { create: "connection", path: "/catalog/__connect", group: "data" },
   { create: "job", path: "/jobs/new", group: "run", takes: "from" },
-  { create: "pipeline", path: "/pipelines/new", group: "run", takes: "from" },
+  { create: "pipeline", path: "/pipelines?new=pipeline", group: "run", takes: "from" },
   { create: "alert", path: "/alerts/new", group: "run", takes: "from" },
   { create: "compute", path: "/computes/new", group: "run" },
 ];
