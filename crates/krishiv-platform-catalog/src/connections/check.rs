@@ -46,6 +46,9 @@ pub struct SecretSlot {
     pub name: &'static str,
     /// Whether a connection must have a secret here.
     pub required: bool,
+    /// Whether it signs in as the role that follows changes, which only an update that follows changes may have (see
+    /// [`super::binding`]).
+    pub follows_changes: bool,
 }
 
 /// One option of a kind.
@@ -168,12 +171,14 @@ pub static POSTGRES: Manifest = Manifest {
         SecretSlot {
             name: "password",
             required: true,
+            follows_changes: false,
         },
         // The password of the role that follows changes. That role may drop any replication slot of the server, so it
         // is never the one that queries and batch loads sign in with.
         SecretSlot {
             name: "replication_password",
             required: false,
+            follows_changes: true,
         },
     ],
     modes: &["full", "append", "merge", "cdc"],
