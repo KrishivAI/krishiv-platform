@@ -62,6 +62,10 @@ impl Work for InstallDenialSweep {
         SignedDuration::from_mins(1)
     }
 
+    fn runs_while_held(&self) -> bool {
+        true
+    }
+
     fn run<'a>(
         &'a self,
         tx: &'a mut CrossOrgTx,
@@ -97,6 +101,10 @@ impl Work for DenialSweep {
 
     fn period(&self) -> SignedDuration {
         SignedDuration::from_mins(1)
+    }
+
+    fn runs_while_held(&self) -> bool {
+        true
     }
 
     fn run<'a>(
