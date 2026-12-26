@@ -19,8 +19,8 @@ use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Targ
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
-    Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
-    caller, internal, invalid, store_internal, wait, workspace,
+    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RunDecision, RunRequest, StatementApi,
+    StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
 };
 use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
@@ -449,6 +449,8 @@ impl Task {
                         engine_handle: self.row.engine_handle.clone(),
                         act_as: ActAs::on(act_as_statement, self.row.id, self.row.created_at),
                     };
+                    // Before `mode`, which opens the new statement's session.
+                    self.make_room(&target, act_as_statement).await;
                     if let Some(mode) = self.mode(&target).await {
                         target.mode = mode;
                         self.submit(target).await;
@@ -473,6 +475,39 @@ impl Task {
                     }
                 }
             }
+        }
+    }
+
+    /// Releases the sessions of the owner's older results on the member ([`KEPT_RESULTS`]). A store error releases
+    /// nothing: the engine then refuses the statement only if the person is at its cap.
+    async fn make_room(&self, new: &Target, act_as_statement: bool) {
+        let api = &self.api;
+        let Ok(taken) = statements::take_sessions_beyond(
+            &api.store,
+            &self.owner,
+            new.member_id,
+            KEPT_RESULTS - 1,
+        )
+        .await
+        else {
+            return;
+        };
+        for old in taken {
+            let created =
+                Timestamp::from_microsecond(old.created_us).unwrap_or(self.row.created_at);
+            let target = Target {
+                session_id: old.session_id,
+                operation_id: old.operation_id,
+                mode: if old.writes {
+                    SessionMode::Write
+                } else {
+                    SessionMode::Read
+                },
+                engine_handle: old.engine_handle,
+                act_as: ActAs::on(act_as_statement, old.id, created),
+                ..new.clone()
+            };
+            release(api, &target).await;
         }
     }
 

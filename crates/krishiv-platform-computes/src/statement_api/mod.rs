@@ -125,6 +125,15 @@ pub const START_POLL: Duration = Duration::from_secs(1);
 /// The longest page token taken (a token is the engine's cursor, as the last page answered it).
 pub const MAX_PAGE_TOKEN: usize = 1024;
 
+/// The ended statements of one person on one compute whose sessions are kept, so their results can be read again.
+///
+/// A result exists only in its engine session, so a session cannot be released when the result was read and still
+/// serve a second read (a reload, a dashboard, a notebook). The engine allows 100 sessions a person
+/// (`krishiv.connect.maxSessionsPerPrincipal`), so the last used results are kept and older ones, read or not, are
+/// released before the next statement is submitted. The rest of the 100 is for running statements and job tasks,
+/// whose sessions end with their task ([`ConnectSessions`]).
+pub const KEPT_RESULTS: i64 = 50;
+
 /// The caller's `RUN` on a compute, as the access checker answers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunDecision {

@@ -850,6 +850,79 @@ pub(crate) async fn finish_in(
     Ok(ended)
 }
 
+/// Takes their sessions from the person's ended statements on `member_id`, all but the `keep` last used (by the
+/// result's life, which a page read extends): the rows lose their member, so a later read of such a result answers
+/// that it is no longer kept, and the caller releases the sessions returned.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn take_sessions_beyond(
+    store: &Store,
+    owner: &Owner,
+    member_id: Uuid,
+    keep: i64,
+) -> Result<Vec<TakenSession>, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let taken = sqlx::query_as::<_, TakenSession>(
+        "UPDATE console_statements SET member_id = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND id IN ( \
+             SELECT id FROM console_statements \
+             WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND member_id = $4 \
+               AND state IN ('succeeded', 'failed') \
+             ORDER BY expires_at DESC, id DESC OFFSET $5) \
+         RETURNING id, session_id, operation_id, writes, engine_handle, \
+             (extract(epoch FROM created_at) * 1000000)::bigint AS created_us",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(owner.principal)
+    .bind(member_id)
+    .bind(keep)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(taken)
+}
+
+/// A statement whose session [`take_sessions_beyond`] took from it.
+#[derive(sqlx::FromRow)]
+pub(crate) struct TakenSession {
+    pub(crate) id: Uuid,
+    pub(crate) session_id: Uuid,
+    pub(crate) operation_id: Uuid,
+    pub(crate) writes: bool,
+    pub(crate) engine_handle: Option<String>,
+    pub(crate) created_us: i64,
+}
+
+/// A page is about to be read: the row lives [`RESULT_LIFE`] past `at` at least, which also makes its result the
+/// most recent for [`take_sessions_beyond`].
+///
+/// # Errors
+/// The database.
+pub(crate) async fn reading(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    at: Timestamp,
+) -> Result<(), StoreError> {
+    let expires = later(at, RESULT_LIFE)?;
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    sqlx::query(
+        "UPDATE console_statements SET expires_at = greatest(expires_at, to_timestamp($5::bigint / 1000000.0)) \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'succeeded'",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(id)
+    .bind(owner.principal)
+    .bind(expires.as_microsecond())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// A page was read: the next page's cursor (`None` after the last page), the result's types when this page read
 /// them (`None` keeps the stored ones), and the row lives [`RESULT_LIFE`] past `at` at least. `false` when the row
 /// is not the owner's.

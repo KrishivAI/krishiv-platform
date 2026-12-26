@@ -52,7 +52,12 @@ pub const PAGE_GONE: &str = "KRISHIV_STATEMENT_PAGE_GONE";
 pub const TYPE_NOT_SHOWN: &str = "KRISHIV_STATEMENT_TYPE_NOT_SHOWN";
 
 fn expired() -> HttpError {
-    HttpError(ApiError::gone("The statement's result is no longer kept.").with_class(EXPIRED, None))
+    HttpError(
+        ApiError::gone(
+            "The statement's result is no longer kept. Run the statement again to see it.",
+        )
+        .with_class(EXPIRED, None),
+    )
 }
 
 /// The caller's own console row `id`, as the routes may read it.
@@ -438,6 +443,10 @@ pub(super) async fn page_of(
     }
     let (_, target) = place(api, owner, &row, row.member_id).await?;
     let target = target.ok_or_else(expired)?;
+    // Before the engine is asked: a result being read is the most recent, so a new statement releases others first.
+    statements::reading(&api.store, owner, id, api.clock.now())
+        .await
+        .map_err(store_internal)?;
     // The result's types: the first page reads them from the result's schema, later pages from the row.
     let known = token
         .as_ref()

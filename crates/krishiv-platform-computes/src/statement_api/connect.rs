@@ -419,6 +419,10 @@ pub(super) fn session_unknown(e: &EngineError) -> bool {
         .is_some_and(|c| c.starts_with("INVALID_HANDLE.SESSION_"))
 }
 
+/// The engine's own message names a session release and an engine key, neither usable from the console.
+const SESSION_LIMIT_MESSAGE: &str = "This compute holds as many sessions of yours as it allows: wait for your \
+    running statements and job tasks to end, or cancel some, then run this again.";
+
 /// How many times one page read attaches again after a stream ended early or was taken over.
 const PAGE_ATTACHES: u32 = 4;
 
@@ -460,6 +464,8 @@ impl ConnectEngine {
         } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
             NOT_BY_NAME.clone_into(&mut failure.class);
             NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
+        } else if failure.class == "KRISHIV_SESSION_LIMIT" {
+            SESSION_LIMIT_MESSAGE.clone_into(&mut failure.message);
         } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
             && failure.message.contains(" on path '")
         {

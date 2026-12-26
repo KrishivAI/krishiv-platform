@@ -5,7 +5,7 @@
 //! refusals, the state's follow of an operation, the result page and its refusals, cancel, and that no row data
 //! and no engine message is kept.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,18 +26,20 @@ use krishiv_platform_api::statement_read::{
 use krishiv_platform_api::statement_start::{
     StartStatement, StartStatements, StatementStarts as _,
 };
+use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
-    self, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead,
-    Progress, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
-    Submitted, TYPE_NOT_SHOWN, Target,
+    self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
+    NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress, ResultTypes, RunDecision,
+    StatementAccess, StatementApi, StatementEngine, Submission, Submitted, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
     ROW_TOO_LARGE, Sqlstate, Submitting,
 };
+use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -595,6 +597,10 @@ async fn starting(w: &World) -> TestResult {
 }
 
 async fn member(w: &World, state: &str) -> Result<Uuid, Box<dyn Error>> {
+    member_at(w, state, "127.0.0.1:15003").await
+}
+
+async fn member_at(w: &World, state: &str, address: &str) -> Result<Uuid, Box<dyn Error>> {
     let id = Uuid::now_v7();
     let mut tx =
         w.db.store
@@ -603,13 +609,14 @@ async fn member(w: &World, state: &str) -> Result<Uuid, Box<dyn Error>> {
     sqlx::query(
         "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new, \
                                       address) \
-         VALUES ($1, $2, $3, $4, 'small', $5, 'start', true, '127.0.0.1:15003')",
+         VALUES ($1, $2, $3, $4, 'small', $5, 'start', true, $6)",
     )
     .bind(w.key.org_id)
     .bind(w.key.workspace_id)
     .bind(id)
     .bind(w.key.compute_id)
     .bind(state)
+    .bind(address)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -2418,5 +2425,81 @@ async fn a_read_on_a_stopped_compute_is_refused() -> TestResult {
     let refused = read(&w, LONG).await;
     let class = refused.err().and_then(|e| e.class().map(str::to_owned));
     assert_eq!(class.as_deref(), Some("KRISHIV_COMPUTE_STOPPED"));
+    Ok(())
+}
+
+/// The routes over the engine client and the fake engine, which allows `limit` sessions.
+async fn on_fake(label: &str, limit: usize) -> Result<(World, Fake), Box<dyn Error>> {
+    let mut w = World::new(label).await?;
+    let (fake, address) = fake::serve().await?;
+    fake.lock().session_limit = Some(limit);
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        Arc::new(ConnectEngine::plain(KEEP_EVERY)),
+        w.clock.clone(),
+    );
+    let denials = Denials::new(w.db.store.clone(), w.clock.clone());
+    w.app = replica(api, Duration::from_millis(20), w.gate.clone(), denials)?;
+    starting(&w).await?;
+    member_at(&w, "running", &address.to_string()).await?;
+    Ok((w, fake))
+}
+
+#[tokio::test]
+async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_again() -> TestResult
+{
+    // Room for the 50 results (the running statement's among them) and one job task.
+    let (w, fake) = on_fake("stmtapicap", 51).await?;
+    let mut ids = Vec::new();
+    for n in 0..53 {
+        let (status, body) = w.run(select("SELECT 1"), Some(&format!("k{n}"))).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let id = id_of(&body)?;
+        let body = w.state_until(&id, |b| b["state"] != "running").await?;
+        assert_eq!(body["state"], "succeeded", "statement {n}: {body}");
+        ids.push(id);
+        w.clock.advance(SignedDuration::from_secs(1));
+        if n == 50 {
+            // The 51st result releases the first one, and only that one.
+            assert_eq!(fake.lock().released_sessions.len(), 1);
+            let (status, body) = w.result(&ids[0], None).await?;
+            assert_eq!(status, StatusCode::GONE, "{body}");
+            assert_eq!(class_of(&body), Some("KRISHIV_STATEMENT_EXPIRED"), "{body}");
+            assert!(
+                body["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Run the statement again")),
+                "{body}"
+            );
+            for _ in 0..2 {
+                let (status, body) = w.result(&ids[1], None).await?;
+                assert_eq!(status, StatusCode::OK, "{body}");
+            }
+        }
+    }
+    // Read just now, the second result outlives the newer third one.
+    let (status, body) = w.result(&ids[1], None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = w.result(&ids[2], None).await?;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+
+    // A job task's session is no statement's: it still opens under the cap, and ends with its task.
+    let sessions = ConnectSessions::new(
+        w.db.store.clone(),
+        ConnectEngine::plain(KEEP_EVERY),
+        w.access.clone(),
+    );
+    let task = TaskSession {
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        compute_id: w.key.compute_id,
+        session_id: Uuid::now_v7(),
+        engine: None,
+        run_as: Uuid::new_v4(),
+        tags: BTreeMap::new(),
+    };
+    let opened = sessions.open(&task).await;
+    assert!(matches!(opened, OpenAnswer::Open(_)), "{opened:?}");
     Ok(())
 }
