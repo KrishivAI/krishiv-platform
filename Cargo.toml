@@ -44,7 +44,7 @@ arrow-ipc = { version = "60.2.0", default-features = false }
 arrow-schema = { version = "60.2.0", default-features = false }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 axum = { version = "0.8.9", default-features = false }
-base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 getrandom = { version = "0.4.3", default-features = false }
 http-body = { version = "1.0", default-features = false }
