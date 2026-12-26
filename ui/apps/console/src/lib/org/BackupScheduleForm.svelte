@@ -9,7 +9,9 @@
   import * as m from "#lib/i18n/gen/backups.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { zoneChoices } from "#lib/zones.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import SaveBar from "#lib/ui/SaveBar.svelte";
   import BackupRefusal from "./BackupRefusal.svelte";
   import {
     editOf,
@@ -31,6 +33,9 @@
   const id = $props.id();
   const browserZones = Intl.supportedValuesOf("timeZone");
 
+  /** In the order they stand on the page. */
+  const FIELDS = ["enabled", "cron", "timezone", "keep", "target"] as const;
+
   let edit = $state<{ value: ScheduleEdit; version: number } | undefined>();
   let problems = $state<Partial<Record<ScheduleField, string>>>({});
   let general = $state<{ text: string; hint?: string } | undefined>();
@@ -51,11 +56,14 @@
     for (const field of Object.keys(change)) delete problems[field as ScheduleField];
     done = false;
   }
-  function discard() {
+  async function discard() {
+    const first = FIELDS.find((f) => shown[f] !== editOf(schedule)[f]);
     edit = undefined;
     problems = {};
     general = undefined;
     done = false;
+    await tick(); // the bar with the button that was pressed is gone
+    if (first) document.getElementById(`${id}-${first}`)?.focus();
   }
 
   const save = createMutation(() => ({
@@ -131,18 +139,11 @@
       form?.querySelector<HTMLElement>("button.k-btn--primary")?.focus();
     } else {
       done = true;
-      await tick(); // the Save button is disabled now: focus goes to what it did
+      await tick(); // the bar with the Save button is gone: focus goes to what it did
       saved?.focus();
     }
   }
-
-  const described = (field: ScheduleField, help: boolean) =>
-    [problems[field] && `${id}-${field}-e`, help && `${id}-${field}-h`].filter(Boolean).join(" ") || undefined;
 </script>
-
-{#snippet problem(field: ScheduleField)}
-  {#if problems[field]}<p class="k-field-msg" id="{id}-{field}-e">{problems[field]}</p>{/if}
-{/snippet}
 
 <form class="stack s-form" aria-label={m.scheduleForm()} novalidate onsubmit={submit} bind:this={form}>
   {#if general}<BackupRefusal text={general.text} hint={general.hint} />{/if}
@@ -153,6 +154,7 @@
         <div>
           <label class="k-check bk-on">
             <input
+              id="{id}-enabled"
               type="checkbox"
               checked={shown.enabled}
               onchange={(e) => set({ enabled: e.currentTarget.checked })}
@@ -166,70 +168,62 @@
             <p class="help">{late ? m.nextLate({ time }) : m.nextAt({ time })}</p>
           {/if}
         </div>
-        <div class="k-field" class:k-field--error={problems.cron}>
-          <label for="{id}-cron">{m.cron()}</label>
-          <input
-            id="{id}-cron"
-            class="k-input mono"
-            value={shown.cron}
-            oninput={(e) => set({ cron: e.currentTarget.value })}
-            maxlength="200"
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid={problems.cron ? "true" : undefined}
-            aria-describedby={described("cron", true)}
-          />
-          <p class="help" id="{id}-cron-h">{m.cronHelp()}</p>
-          {@render problem("cron")}
-        </div>
-        <div class="k-field" class:k-field--error={problems.timezone}>
-          <label for="{id}-timezone">{m.zone()}</label>
-          <select
-            id="{id}-timezone"
-            class="k-select"
-            value={shown.timezone}
-            onchange={(e) => set({ timezone: e.currentTarget.value })}
-            aria-invalid={problems.timezone ? "true" : undefined}
-            aria-describedby={described("timezone", false)}
-          >
-            {#each zones as zone (zone)}<option value={zone}>{zone}</option>{/each}
-          </select>
-          {@render problem("timezone")}
-        </div>
-        <div class="k-field" class:k-field--error={problems.keep}>
-          <label for="{id}-keep">{m.keep()}</label>
-          <input
-            id="{id}-keep"
-            class="k-input"
-            value={shown.keep}
-            oninput={(e) => set({ keep: e.currentTarget.value })}
-            inputmode="numeric"
-            autocomplete="off"
-            aria-invalid={problems.keep ? "true" : undefined}
-            aria-describedby={described("keep", true)}
-          />
-          <p class="help" id="{id}-keep-h">{m.keepHelp()}</p>
-          {@render problem("keep")}
-        </div>
-        <div class="k-field" class:k-field--error={problems.target}>
-          <label for="{id}-target">{m.target()}</label>
-          <select
-            id="{id}-target"
-            class="k-select"
-            value={shown.target}
-            onchange={(e) => set({ target: e.currentTarget.value })}
-            aria-invalid={problems.target ? "true" : undefined}
-            aria-describedby={described("target", true)}
-          >
-            {#if !target}<option value={shown.target}>{m.targetGone({ name: targetText(shown.target) })}</option>{/if}
-            {#each schedule.targets as t (t.name)}<option value={t.name}>{targetText(t.name)}</option>{/each}
-          </select>
-          <p class="help" id="{id}-target-h">
-            {#if target?.same_machine}{m.sameMachine()}{/if}
-            {m.targetHelp()}
-          </p>
-          {@render problem("target")}
-        </div>
+        <Field id="{id}-cron" label={m.cron()} help={m.cronHelp()} error={problems.cron}>
+          {#snippet control(at)}
+            <input
+              class="k-input mono"
+              {...at}
+              value={shown.cron}
+              oninput={(e) => set({ cron: e.currentTarget.value })}
+              maxlength="200"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          {/snippet}
+        </Field>
+        <Field id="{id}-timezone" label={m.zone()} error={problems.timezone}>
+          {#snippet control(at)}
+            <select
+              class="k-select"
+              {...at}
+              value={shown.timezone}
+              onchange={(e) => set({ timezone: e.currentTarget.value })}
+            >
+              {#each zones as zone (zone)}<option value={zone}>{zone}</option>{/each}
+            </select>
+          {/snippet}
+        </Field>
+        <Field id="{id}-keep" label={m.keep()} help={m.keepHelp()} error={problems.keep}>
+          {#snippet control(at)}
+            <input
+              class="k-input"
+              {...at}
+              value={shown.keep}
+              oninput={(e) => set({ keep: e.currentTarget.value })}
+              inputmode="numeric"
+              autocomplete="off"
+            />
+          {/snippet}
+        </Field>
+        <Field
+          id="{id}-target"
+          label={m.target()}
+          help={m.targetHelp()}
+          hint={target?.same_machine ? m.sameMachine() : undefined}
+          error={problems.target}
+        >
+          {#snippet control(at)}
+            <select
+              class="k-select"
+              {...at}
+              value={shown.target}
+              onchange={(e) => set({ target: e.currentTarget.value })}
+            >
+              {#if !target}<option value={shown.target}>{m.targetGone({ name: targetText(shown.target) })}</option>{/if}
+              {#each schedule.targets as t (t.name)}<option value={t.name}>{targetText(t.name)}</option>{/each}
+            </select>
+          {/snippet}
+        </Field>
       </div>
     </section>
   </fieldset>
@@ -238,10 +232,13 @@
       <Icon name="check" />{m.saved()}
     </div>
   {/if}
-  <div class="row">
-    {#if changed}<span class="muted">{m.unsaved()}</span>{/if}
-    <span class="spacer"></span>
-    <button type="button" class="k-btn" disabled={!changed || busy} onclick={discard}>{m.discard()}</button>
-    <button class="k-btn k-btn--primary" disabled={!changed || busy}>{busy ? m.saving() : m.save()}</button>
-  </div>
+  {#if changed || busy}
+    <SaveBar
+      text={m.unsaved()}
+      save={busy ? m.saving() : m.save()}
+      discard={m.discard()}
+      {busy}
+      ondiscard={() => void discard()}
+    />
+  {/if}
 </form>

@@ -168,7 +168,7 @@
       <Loading lines={3} />
     {:else}
       {#if choice}
-        <fieldset class="k-field jb-pick">
+        <fieldset class="k-field jb-rerun-from">
           <legend class="k-label">{m.repairVersionLegend()}</legend>
           <div class="c-radios">
             <label class="k-check">
