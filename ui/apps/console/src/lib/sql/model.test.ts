@@ -14,8 +14,6 @@ import {
   cellText,
   columnWidth,
   dataBytes,
-  downloadHref,
-  downloadName,
   durationText,
   editorPosition,
   elapsedMs,
@@ -30,6 +28,7 @@ import {
   shouldReadMore,
   type Statement,
 } from "./model.ts";
+import { downloadHref, downloadName } from "./downloads.ts";
 
 const base: Statement = { id: "st1", state: "running", compute: "default", submitted_at: "2026-11-29T10:00:00Z" };
 

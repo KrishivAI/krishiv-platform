@@ -87,11 +87,19 @@ const OPENERS: &[(&str, To)] = &[
         To::Row("Kubernetes API"),
     ),
     (
+        "crates/krishiv-platform-collector/src/post.rs",
+        To::Row("The platform's own programs"),
+    ),
+    (
         "crates/krishiv-platform-compute-docker/src/client.rs",
         To::Local("the Docker socket"),
     ),
     (
         "crates/krishiv-platform-compute-kubernetes/src/cluster.rs",
+        To::Row("Kubernetes API"),
+    ),
+    (
+        "crates/krishiv-platform-compute-kubernetes/src/doctor.rs",
         To::Row("Kubernetes API"),
     ),
     (
@@ -101,6 +109,10 @@ const OPENERS: &[(&str, To)] = &[
     (
         "crates/krishiv-platform-engine-client/src/client.rs",
         To::Row("Computes"),
+    ),
+    (
+        "crates/krishiv-platform-external-postgres/src/egress.rs",
+        To::Row("A customer's PostgreSQL server"),
     ),
     (
         "crates/krishiv-platform-identity/src/exchange_keys.rs",
@@ -132,6 +144,10 @@ const OPENERS: &[(&str, To)] = &[
         To::Local("a Unix socket"),
     ),
     (
+        "crates/krishiv-platform-sandboxes/src/agents.rs",
+        To::Row("The platform's own programs"),
+    ),
+    (
         "crates/krishiv-platform-store/src/listen.rs",
         To::Row("Database"),
     ),
@@ -144,6 +160,10 @@ const OPENERS: &[(&str, To)] = &[
         To::Row("Database"),
     ),
     ("crates/krishiv-router/src/conn.rs", To::Row("Computes")),
+    (
+        "crates/krishiv-router/src/tls.rs",
+        To::Row("The platform's own programs"),
+    ),
     (
         "crates/krishiv-sandboxd/src/dial.rs",
         To::Local("the sandbox's own check that a port is closed to it; it sends nothing"),

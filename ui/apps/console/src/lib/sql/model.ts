@@ -43,31 +43,6 @@ export function canRun(text: string, compute: string | null, busy: boolean): boo
   return compute !== null && !busy && text.trim() !== "";
 }
 
-/** The files a whole result downloads as. */
-export const DOWNLOAD_FORMATS = ["csv", "parquet"] as const;
-export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
-
-/**
- * The whole result as one file: the rows path with `download`. A plain same-origin link while the rows go
- * through `platformd` (BP4, the cookie's `/api/` path), so the browser writes the file to disk as it arrives and the
- * tab never holds the result; `platformd` audits `result.download`. The server answers it for a succeeded statement
- * only. `workspace` is the id (`workspaceIdQuery`); no link until it is known.
- */
-export function downloadHref(
-  workspace: string | undefined,
-  statement: string,
-  format: DownloadFormat,
-): string | undefined {
-  if (workspace === undefined) return undefined;
-  return `/api/v1/w/${encodeURIComponent(workspace)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
-}
-
-/** The download's file name: the query file's name with the format's extension, or "result" for a new query. */
-export function downloadName(file: string | undefined, format: DownloadFormat): string {
-  const name = file ? file.slice(file.lastIndexOf("/") + 1).replace(/\.sql$/i, "") : "";
-  return `${name.trim() === "" ? "result" : name}.${format}`;
-}
-
 /** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
 export function columnWidth(column: ResultColumn): number {
   const CH = 8; // 13 px mono is about 8 px a character
