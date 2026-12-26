@@ -714,3 +714,39 @@ async fn an_upgrade_gets_its_backup_after_the_one_that_was_asked_for_before() ->
     assert_eq!(trigger, "upgrade");
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn while_the_install_is_held_only_an_asked_for_backup_is_made_and_none_goes() -> TestResult {
+    let mut install = Install::new().await?;
+    let leftover = made_ago(25)?;
+    install.leave_a_part(install.place(leftover)).await?;
+    sqlx::query(
+        "UPDATE backup_schedule SET keep = 1, enabled = true, next_at = now() - interval '1 day'",
+    )
+    .execute(&mut install.admin)
+    .await?;
+    install.remembers(1, None)?;
+    install.db.hold(Timestamp::now()).await?;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let id = install.queue("schedule").await?;
+        let worker = install.worker(&format!("printf '{DUMP}'"))?;
+        install.run_until(worker, id, "complete").await?;
+        ids.push(id);
+    }
+    for id in &ids {
+        assert!(install.row(*id).await?.is_some(), "one was expired");
+    }
+    assert_eq!(install.files_of(leftover).await?, 1);
+    let made: i64 = sqlx::query_scalar("SELECT count(*) FROM backups")
+        .fetch_one(&mut install.admin)
+        .await?;
+    assert_eq!(made, 2, "the schedule waits for the release");
+
+    install.db.release(Timestamp::now()).await?;
+    let id = install.queue("schedule").await?;
+    let worker = install.worker(&format!("printf '{DUMP}'"))?;
+    install.run_until(worker, id, "complete").await?;
+    assert_eq!(install.files_of(leftover).await?, 0);
+    Ok(())
+}

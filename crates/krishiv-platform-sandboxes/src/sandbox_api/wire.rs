@@ -85,7 +85,7 @@ pub struct SandboxFor {
 /// What went wrong with a sandbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SandboxTrouble {
-    /// The problem's stable class, `KRISHIV_SANDBOX_…`.
+    /// The problem's stable class, `KRISHIV_…`.
     pub class: String,
     /// The problem in words.
     pub message: String,
