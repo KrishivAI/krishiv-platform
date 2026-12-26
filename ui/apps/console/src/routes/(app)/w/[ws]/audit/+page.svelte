@@ -11,7 +11,7 @@
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { meQuery } from "#lib/session.ts";
-  import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const me = createQuery(() => meQuery());
@@ -30,15 +30,7 @@
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <div class="k-page-head">
-    <h1>{m.title()}</h1>
-    <div class="actions">
-      <details class="k-help">
-        <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
-        <p>{m.help()}</p>
-      </details>
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={m.intro({ ws })} help={m.help()} />
   {#key ws}
     <Trail
       scope={ws}

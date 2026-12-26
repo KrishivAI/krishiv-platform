@@ -1,8 +1,8 @@
 {
   "title": "[Šérvîçé prîñçîpálš ······]",
   "intro": {
-    "one": "[För prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. {count} šérvîçé prîñçîpál îñ thé örgáñîzátîöñ. ······································]",
-    "other": "[För prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. {count} šérvîçé prîñçîpálš îñ thé örgáñîzátîöñ. ······································]"
+    "one": "[{count} šérvîçé prîñçîpál, för prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. ······························]",
+    "other": "[{count} šérvîçé prîñçîpálš, för prögrámš, jöbš áñd töölš thát áçt öñ théîr öwñ. ······························]"
   },
   "newOne": "[Ñéw šérvîçé prîñçîpál ·······]",
   "formTitle": "[Ñéw šérvîçé prîñçîpál ·······]",
@@ -13,7 +13,6 @@
   "create": "[Çréáté šérvîçé prîñçîpál ········]",
   "creating": "[Çréátîñg… ··]",
   "createFailed": "[Thé šérvîçé prîñçîpál wáš ñöt çréátéd. {reason} ·················]",
-  "cancel": "[Çáñçél ·]",
   "search": "[Fîñd á šérvîçé prîñçîpál ········]",
   "searchPlaceholder": "[Šérvîçé prîñçîpál ñámé ·······]",
   "listLabel": "[Šérvîçé prîñçîpálš ······]",
@@ -28,8 +27,6 @@
   "noneMatchBody": "[Trý áñöthér ñámé, ör çléár thé šéárçh. ··············]",
   "forbiddenTitle": "[Öñlý örgáñîzátîöñ ádmîñš máñágé šérvîçé prîñçîpálš ··················]",
   "forbiddenBody": "[Åšk áñ örgáñîzátîöñ ádmîñ tö çréáté ör çháñgé öñé. ··················]",
-  "crumbs": "[Bréádçrümb ··]",
-  "meta": "[Åböüt thîš šérvîçé prîñçîpál ··········]",
   "madeOn": "[Çréátéd {date} ····]",
   "rename": "[Réñámé ·]",
   "renameLabel": "[Ñéw ñámé ··]",
@@ -70,5 +67,7 @@
   "accessWorkspace": "[Wörkšpáçé ··]",
   "accessRole": "[Rölé ·]",
   "accessNone": "[Ît háš ñö rölé îñ áñý wörkšpáçé. Gîvé ît öñé öñ á wörkšpáçé’š Åççéšš págé. ····························]",
-  "accessNote": "[Çháñgé á rölé öñ thé wörkšpáçé’š Åççéšš págé. Gráñtš öñ šîñglé öbjéçtš áré lîštéd théré töö. ···································]"
+  "accessNote": "[Çháñgé á rölé öñ thé wörkšpáçé’š Åççéšš págé. Gráñtš öñ šîñglé öbjéçtš áré lîštéd théré töö. ···································]",
+  "views": "[Vîéwš öf thé šérvîçé prîñçîpál ··········]",
+  "trustRules": "[Trüšt rüléš ···]"
 }

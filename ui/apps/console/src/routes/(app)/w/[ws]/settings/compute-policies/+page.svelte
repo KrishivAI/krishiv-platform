@@ -9,7 +9,7 @@
   import "#lib/compute-policies/compute-policies.css";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
-  import { kindWord, membersQuery } from "#lib/access/model.ts";
+  import { kindWord, membersQuery } from "#lib/access/members.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { breakWord, notDone, type Policy, rules } from "#lib/compute-policies/model.ts";
@@ -26,6 +26,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -52,8 +54,9 @@
   let opener: HTMLElement | undefined;
   let newButton: HTMLButtonElement | undefined = $state();
 
-  function show(e: MouseEvent, next: Open) {
-    opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  // From a menu, which has given the focus back to its button: that is where the focus returns.
+  function show(next: Open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     said = refused = "";
     open = next;
   }
@@ -120,24 +123,23 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{m.title()}</h1>
-        <p class="sub">{m.intro()}</p>
-      </div>
-      <div class="actions">
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings", { ws })}>{m.backToSettings()}</a>
+    <PageHead
+      title={m.title()}
+      help={m.help()}
+      back={{ href: resolve("/(app)/w/[ws]/settings", { ws }), label: m.backToSettings() }}
+    >
+      {#snippet actions()}
         <button
           class="k-btn k-btn--primary"
           type="button"
           bind:this={newButton}
-          onclick={(e) => show(e, { form: "create" })}
+          onclick={() => show({ form: "create" })}
         >
           <Icon name="plus" />
           {m.newPolicy()}
         </button>
-      </div>
-    </div>
+      {/snippet}
+    </PageHead>
 
     <div role="status">
       {#if said}<div class="k-callout k-callout--ok">
@@ -187,31 +189,52 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards cp-table cp-table--policies">
+        <table class="k-grid k-grid--rows cp-table cp-table--policies">
           <thead>
             <tr>
               <th>{m.colSubject()}</th>
               <th>{m.colAllows()}</th>
-              <th>{m.colActions()}</th>
+              <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each policies as p (p.id)}
               {@const kind = memberOf(p.subject)?.principal.kind}
               <tr>
-                <td class="lead" data-label={m.colSubject()}>
+                <td class="lead">
                   {nameOf(p)}{#if kind}<span class="cp-kind">{kindWord(kind)}</span>{/if}
                 </td>
-                <td data-label={m.colAllows()}>
+                <td>
                   <ul class="cp-rules">
                     {#each rules(p, order, locale()) as line (line)}<li>{line}</li>{/each}
                   </ul>
                 </td>
-                <td data-label={m.colActions()}>
-                  <div class="cp-acts">
-                    {@render act(m.edit(), p, (e) => show(e, { form: "edit", policy: p }))}
-                    {@render act(m.remove(), p, () => ask(p))}
-                  </div>
+                <td class="acts">
+                  <MoreMenu name={nameOf(p)}>
+                    {#snippet items(close)}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ form: "edit", policy: p });
+                        }}
+                      >
+                        {m.edit()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          ask(p);
+                        }}
+                      >
+                        {m.remove()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </td>
               </tr>
             {/each}
@@ -258,12 +281,6 @@
     {/if}
   {/if}
 </div>
-
-{#snippet act(text: string, p: Policy, onclick: (e: MouseEvent) => void)}
-  <button class="k-btn k-btn--sm" type="button" aria-label={m.actionOn({ action: text, name: nameOf(p) })} {onclick}>
-    {text}
-  </button>
-{/snippet}
 
 {#if doomed}
   {@const which = doomed}

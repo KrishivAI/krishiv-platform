@@ -7,9 +7,10 @@ import { msg, plural, register } from "../runtime.svelte";
 register("system", { "en-XA": () => import("./system.en-XA.json") });
 
 export const title = (): string => msg("system", "title", "System health");
-export const intro = (): string => msg("system", "intro", "Whether this install is healthy, and what to do when a part is not.");
-export const processNote = (): string => msg("system", "processNote", "The database connections, the signing key and the records collector are as the server process that answered sees them. The database's own disk is not checked.");
-export const tableLabel = (): string => msg("system", "tableLabel", "Parts of this install");
+export const help = (): string => msg("system", "help", "Read again every 30 seconds while this page is open. The database connections, the signing key and the records collector are as the server process that answered sees them. The database's own disk is not checked. This page does not look for updates.");
+export const tableLabel = (): string => msg("system", "tableLabel", "Checks to look at");
+export const passed = (values: { count: number }): string => plural("system", "passed", {"one":"{count} check passed","other":"{count} checks passed"} as { other: string }, values);
+export const passedLabel = (): string => msg("system", "passedLabel", "Checks that passed");
 export const colPart = (): string => msg("system", "colPart", "Part");
 export const colState = (): string => msg("system", "colState", "State");
 export const colFigures = (): string => msg("system", "colFigures", "Figures");
@@ -60,6 +61,5 @@ export const versionRelease = (): string => msg("system", "versionRelease", "Rel
 export const versionSchema = (): string => msg("system", "versionSchema", "Database schema made by");
 export const versionOldest = (): string => msg("system", "versionOldest", "Oldest release the schema serves");
 export const versionNotRead = (): string => msg("system", "versionNotRead", "Could not be read");
-export const versionNote = (): string => msg("system", "versionNote", "This page does not look for updates.");
 export const unreachableTitle = (): string => msg("system", "unreachableTitle", "Krishiv cannot reach its database");
 export const unreachableBody = (): string => msg("system", "unreachableBody", "No part can be checked until it can. On the machine that runs Krishiv, in the install folder, this command says whether the install is ready, and prints the cause when the database cannot be read:");

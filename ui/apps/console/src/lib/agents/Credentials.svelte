@@ -3,7 +3,6 @@
 <!-- An agent's credentials: two at most, each with a secret that is shown once. Mount it anew for each agent. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { tick } from "svelte";
   import {
     type Agent,
     type AgentCredential,
@@ -25,11 +24,13 @@
   import Loading from "#lib/states/Loading.svelte";
   import { defaultLifetime, expiry, lifetimeChoices } from "#lib/tokens/model.ts";
   import "#lib/tokens/tokens.css";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   let { agent }: { agent: Agent } = $props();
 
-  const id = $props.id();
   const client = useQueryClient();
   const me = createQuery(meQuery);
   const list = createQuery(() => agentCredentialsQuery(agent.id));
@@ -54,7 +55,6 @@
 
   let formOpen = $state(false);
   let days = $state<number | null>(null);
-  let lifetime: HTMLSelectElement | undefined = $state();
   let made = $state<NewCredential | undefined>();
   let copied = $state<"id" | "secret" | "">("");
 
@@ -85,14 +85,12 @@
     if (formOpen && !choices.includes(days)) days = defaultLifetime(max);
   });
 
-  async function openForm() {
+  function openForm() {
     made = undefined;
     deleted = "";
     create.reset();
     days = defaultLifetime(max);
     formOpen = true;
-    await tick();
-    lifetime?.focus();
   }
 
   async function copy(what: "id" | "secret", text: string) {
@@ -128,15 +126,14 @@
 </script>
 
 <div class="t-head">
-  <h2 id="{id}-t">{m.credentials()}</h2>
-  {#if !formOpen && !full}
+  <h2 class="t-title">{m.credentials()}<HelpTip topic={m.credentials()} help={m.credentialsIntro()} /></h2>
+  {#if !full}
     <button class="k-btn k-btn--sm" disabled={!list.data || !me.data} onclick={openForm}>
       <Icon name="plus" />{m.newCredential()}
     </button>
   {/if}
 </div>
 <div class="stack">
-  <p class="sub">{m.credentialsIntro()}</p>
   {#if full}<p class="sub">{m.credentialLimit({ count: items.length })}</p>{/if}
 
   {#if made}
@@ -180,41 +177,6 @@
   {/if}
   {#if remove.isError}
     <ErrorState error={remove.error} title={m.credentialDeleteFailed({ reason: refusalText(remove.error) })} />
-  {/if}
-
-  {#if formOpen}
-    <form
-      class="k-card t-form stack"
-      aria-labelledby="{id}-f"
-      novalidate
-      onsubmit={(e) => {
-        e.preventDefault();
-        create.mutate(days);
-      }}
-    >
-      <h3 id="{id}-f">{m.newCredential()}</h3>
-      {#if create.isError}
-        <ErrorState error={create.error} title={m.credentialFailed({ reason: refusalText(create.error) })} />
-      {/if}
-      <div class="k-field">
-        <label for="{id}-d">{m.credentialLifetime()}</label>
-        <div class="k-select-wrap">
-          <select id="{id}-d" class="k-select" bind:this={lifetime} bind:value={days} aria-describedby="{id}-dh">
-            {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
-          </select>
-          <Icon name="cd" small />
-        </div>
-        <p class="help" id="{id}-dh">{m.credentialMax({ count: max })}</p>
-      </div>
-      <div class="t-form-actions">
-        <button class="k-btn k-btn--primary" disabled={create.isPending}>
-          {create.isPending ? m.creating() : m.credentialCreate()}
-        </button>
-        <button type="button" class="k-btn" disabled={create.isPending} onclick={() => (formOpen = false)}>
-          {m.cancel()}
-        </button>
-      </div>
-    </form>
   {/if}
 
   {#if list.isPending}
@@ -272,6 +234,30 @@
     </div>
   {/if}
 </div>
+
+<FormDialog
+  bind:open={formOpen}
+  title={m.newCredential()}
+  action={create.isPending ? m.creating() : m.credentialCreate()}
+  busy={create.isPending}
+  onsubmit={() => create.mutate(days)}
+>
+  {#snippet notice()}
+    {#if create.isError}
+      <ErrorState error={create.error} title={m.credentialFailed({ reason: refusalText(create.error) })} />
+    {/if}
+  {/snippet}
+  <Field label={m.credentialLifetime()} help={m.credentialMax({ count: max })}>
+    {#snippet control(at)}
+      <div class="k-select-wrap">
+        <select {...at} class="k-select" bind:value={days}>
+          {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </div>
+    {/snippet}
+  </Field>
+</FormDialog>
 
 <Confirm
   bind:open={deleteOpen}

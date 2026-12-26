@@ -38,10 +38,6 @@ export const noneMatchBody = (): string => msg("access", "noneMatchBody", "Try a
 export const clearFilters = (): string => msg("access", "clearFilters", "Clear filters");
 export const noGroups = (): string => msg("access", "noGroups", "No groups here yet.");
 export const groupsLabel = (values: { ws: string | number }): string => msg("access", "groupsLabel", "Groups of {ws}", values);
-export const kindPerson = (): string => msg("access", "kindPerson", "Person");
-export const kindTeam = (): string => msg("access", "kindTeam", "Team");
-export const kindServicePrincipal = (): string => msg("access", "kindServicePrincipal", "Service principal");
-export const kindAgent = (): string => msg("access", "kindAgent", "Agent");
 export const roleOf = (values: { name: string | number }): string => msg("access", "roleOf", "Role of {name}", values);
 export const roleNone = (): string => msg("access", "roleNone", "Member, no role");
 export const roleViewer = (): string => msg("access", "roleViewer", "Viewer");

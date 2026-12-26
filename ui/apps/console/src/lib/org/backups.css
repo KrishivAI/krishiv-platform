@@ -11,6 +11,7 @@
   overflow-wrap: anywhere;
 }
 .bk-refusal p,
+.bk-warn p,
 .k-page .bk-list td p {
   margin: 0;
 }
@@ -28,8 +29,4 @@
 }
 .bk-on {
   min-height: 44px;
-}
-.bk-not-held {
-  margin: 0;
-  padding-inline-start: 1.25rem;
 }

@@ -1,8 +1,8 @@
 {
   "title": "Service principals",
   "intro": {
-    "one": "For programs, jobs and tools that act on their own. {count} service principal in the organization.",
-    "other": "For programs, jobs and tools that act on their own. {count} service principals in the organization."
+    "one": "{count} service principal, for programs, jobs and tools that act on their own.",
+    "other": "{count} service principals, for programs, jobs and tools that act on their own."
   },
   "newOne": "New service principal",
   "formTitle": "New service principal",
@@ -13,7 +13,6 @@
   "create": "Create service principal",
   "creating": "Creating…",
   "createFailed": "The service principal was not created. {reason}",
-  "cancel": "Cancel",
   "search": "Find a service principal",
   "searchPlaceholder": "Service principal name",
   "listLabel": "Service principals",
@@ -28,8 +27,6 @@
   "noneMatchBody": "Try another name, or clear the search.",
   "forbiddenTitle": "Only organization admins manage service principals",
   "forbiddenBody": "Ask an organization admin to create or change one.",
-  "crumbs": "Breadcrumb",
-  "meta": "About this service principal",
   "madeOn": "Created {date}",
   "rename": "Rename",
   "renameLabel": "New name",
@@ -70,5 +67,7 @@
   "accessWorkspace": "Workspace",
   "accessRole": "Role",
   "accessNone": "It has no role in any workspace. Give it one on a workspace’s Access page.",
-  "accessNote": "Change a role on the workspace’s Access page. Grants on single objects are listed there too."
+  "accessNote": "Change a role on the workspace’s Access page. Grants on single objects are listed there too.",
+  "views": "Views of the service principal",
+  "trustRules": "Trust rules"
 }

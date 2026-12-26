@@ -14,7 +14,10 @@
   import "#lib/settings/settings.css";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import SaveBar from "#lib/ui/SaveBar.svelte";
 
   const quotas = createQuery(() => quotasQuery());
   $effect(() => getLive()?.watch(["organization_quota.set"]));
@@ -39,11 +42,13 @@
     problem = "";
     done = "";
   }
-  function discard() {
+  async function discard() {
     edit = undefined;
     problem = "";
     general = "";
     done = "";
+    await tick(); // the save bar is gone: focus goes back to the field
+    input?.focus();
   }
 
   const save = createMutation(() => ({
@@ -101,7 +106,7 @@
       input?.focus();
     } else {
       done = m.saved();
-      await tick(); // the Save button is disabled now: focus goes to what it did
+      await tick(); // the save bar is gone: focus goes to what it did
       saved?.focus();
     }
   }
@@ -111,12 +116,7 @@
   <title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={m.lead()} help={m.help()} />
   {#if quotas.isPending}
     <Loading lines={4} />
   {:else if !quotas.data}
@@ -130,23 +130,20 @@
         <section class="k-panel" aria-labelledby="{id}-c">
           <div class="k-panel-head"><h2 id="{id}-c">{m.compute()}</h2></div>
           <div class="k-panel-body stack">
-            <div class="k-field" class:k-field--error={problem}>
-              <label for="{id}-vcpus">{m.vcpus()}</label>
-              <input
-                id="{id}-vcpus"
-                class="k-input"
-                bind:this={input}
-                value={shown}
-                oninput={(e) => type(e.currentTarget.value)}
-                inputmode="numeric"
-                placeholder={m.none()}
-                autocomplete="off"
-                aria-invalid={problem ? "true" : undefined}
-                aria-describedby={problem ? `${id}-vcpus-e ${id}-vcpus-h` : `${id}-vcpus-h`}
-              />
-              <p class="help" id="{id}-vcpus-h">{m.vcpusHelp()}</p>
-              {#if problem}<p class="k-field-msg" id="{id}-vcpus-e">{problem}</p>{/if}
-            </div>
+            <Field id="{id}-vcpus" label={m.vcpus()} help={m.vcpusHelp()} error={problem}>
+              {#snippet control(at)}
+                <input
+                  class="k-input"
+                  {...at}
+                  bind:this={input}
+                  value={shown}
+                  oninput={(e) => type(e.currentTarget.value)}
+                  inputmode="numeric"
+                  placeholder={m.none()}
+                  autocomplete="off"
+                />
+              {/snippet}
+            </Field>
           </div>
         </section>
       </fieldset>
@@ -155,16 +152,15 @@
           <Icon name="check" />{done}
         </div>
       {/if}
-      <div class="row">
-        {#if changed}<span class="muted">{m.unsaved()}</span>{/if}
-        <span class="spacer"></span>
-        <button type="button" class="k-btn" disabled={!changed || busy} onclick={discard}>
-          {m.discard()}
-        </button>
-        <button class="k-btn k-btn--primary" disabled={!changed || busy}>
-          {busy ? m.saving() : m.save()}
-        </button>
-      </div>
+      {#if changed || busy}
+        <SaveBar
+          text={m.unsaved()}
+          save={busy ? m.saving() : m.save()}
+          discard={m.discard()}
+          {busy}
+          ondiscard={discard}
+        />
+      {/if}
     </form>
   {/if}
 </div>

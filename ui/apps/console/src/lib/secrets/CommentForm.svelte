@@ -4,8 +4,9 @@
      not overwritten, the form offers to load it. -->
 <script lang="ts">
   import { createMutation } from "@tanstack/svelte-query";
-  import { onMount } from "svelte";
   import * as m from "#lib/i18n/gen/secrets.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { commentProblem, refusal, type Secret } from "./model.ts";
   import { saveComment } from "./queries.ts";
@@ -25,7 +26,6 @@
     onsaved: (said: string) => void;
   } = $props();
 
-  const id = $props.id();
   // svelte-ignore state_referenced_locally
   let base = $state.raw(secret);
   // svelte-ignore state_referenced_locally
@@ -34,7 +34,6 @@
   /** The last "Load current version" could not read the secret: the draft is kept. */
   let unread = $state(false);
   let input: HTMLInputElement | undefined = $state();
-  onMount(() => input?.focus());
 
   const save = createMutation(() => ({
     mutationFn: () => saveComment(ws, base, comment),
@@ -42,12 +41,9 @@
   }));
   const refused = $derived(save.isError ? refusal(save.error, "comment", base.name) : undefined);
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    if (save.isPending) return;
+  function submit() {
     wrong = commentProblem(comment) ?? "";
-    if (wrong) input?.focus();
-    else save.mutate();
+    if (!wrong) save.mutate();
   }
 
   async function reload() {
@@ -68,36 +64,29 @@
   }
 </script>
 
-<form class="k-panel se-form" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-  <h2 id="{id}-f">{m.commentTitle({ name: base.name })}</h2>
-  {#if refused}
-    <div class="k-callout k-callout--warn" role="alert">
-      <Icon name="warn" />
-      <div>
-        <p>{refused.text}</p>
-        {#if unread}<p>{m.loadFailed({ name: base.name })}</p>{/if}
-        {#if refused.stale}<button type="button" class="k-btn" onclick={reload}>{m.loadCurrent()}</button>{/if}
-      </div>
+<FormDialog
+  open
+  title={m.commentTitle({ name: base.name })}
+  action={save.isPending ? m.saving() : m.save()}
+  busy={save.isPending}
+  onsubmit={submit}
+  {onclose}
+  notice={refused ? notice : undefined}
+>
+  <Field label={m.commentLabel()} help={m.commentHelp()} hint={m.commentHint()} error={wrong || undefined}>
+    {#snippet control(at)}
+      <input class="k-input" {...at} bind:this={input} bind:value={comment} autocomplete="off" />
+    {/snippet}
+  </Field>
+</FormDialog>
+
+{#snippet notice()}
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />
+    <div>
+      <p>{refused?.text}</p>
+      {#if unread}<p>{m.loadFailed({ name: base.name })}</p>{/if}
+      {#if refused?.stale}<button type="button" class="k-btn" onclick={reload}>{m.loadCurrent()}</button>{/if}
     </div>
-  {/if}
-  <div class="k-field" class:k-field--error={wrong}>
-    <label for="{id}-c">{m.commentLabel()}</label>
-    <input
-      id="{id}-c"
-      class="k-input"
-      bind:this={input}
-      bind:value={comment}
-      autocomplete="off"
-      aria-invalid={wrong ? "true" : undefined}
-      aria-describedby={wrong ? `${id}-h ${id}-e` : `${id}-h`}
-    />
-    <p class="help" id="{id}-h">{m.commentHelp()}</p>
-    {#if wrong}<p class="k-field-msg" id="{id}-e">{wrong}</p>{/if}
   </div>
-  <div class="se-acts">
-    <button class="k-btn k-btn--primary" type="submit" disabled={save.isPending}>
-      {save.isPending ? m.saving() : m.save()}
-    </button>
-    <button class="k-btn" type="button" onclick={onclose}>{m.cancel()}</button>
-  </div>
-</form>
+{/snippet}

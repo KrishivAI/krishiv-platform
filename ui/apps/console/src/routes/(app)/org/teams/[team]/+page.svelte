@@ -12,7 +12,6 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -35,7 +34,11 @@
     teamQuery,
     workspaceRoles,
   } from "#lib/teams/model.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const teamId = $derived(page.params.team ?? "");
   const one = createQuery(() => teamQuery(teamId));
@@ -49,6 +52,7 @@
   const t = $derived(one.data);
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
   const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
+  const back = { href: resolve("/(app)/org/teams"), label: m.title() };
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
   const personById = $derived(new Map((people.data ?? []).map((p) => [p.id, p])));
   const candidates = $derived(addable(people.data ?? [], members.data ?? []));
@@ -70,7 +74,6 @@
   let newName = $state("");
   let nameError = $state("");
   let stale = $state(false);
-  let nameInput: HTMLInputElement | undefined = $state();
   // Each opening of the form has its own number; a save carries the one it was sent from.
   let opened = 0;
   type Rename = { team: Team; name: string; form: number };
@@ -113,7 +116,11 @@
       ]),
   }));
 
-  // Another team's page (same route, no remount): a rename draft never carries over to it.
+  // Another team's page (same route, no remount): neither the Add dialog nor a rename draft carries over to it.
+  $effect(() => {
+    void teamId;
+    adding = false;
+  });
   $effect(() => {
     if (base !== undefined && base.id !== teamId) {
       renaming = false;
@@ -123,7 +130,7 @@
   });
   const renameRefused = $derived(rename.isError ? nameRefusal(rename.error, rename.variables?.name ?? "") : undefined);
 
-  async function openRename() {
+  function openRename() {
     if (!t) return;
     base = t;
     newName = t.name;
@@ -132,20 +139,14 @@
     rename.reset();
     opened += 1;
     renaming = true;
-    await tick();
-    nameInput?.select();
   }
 
-  function submitRename(e: SubmitEvent) {
-    e.preventDefault();
+  function submitRename() {
     const from = base;
     if (!from) return;
     const problem = nameProblem(newName);
     nameError = problem ?? "";
-    if (problem) {
-      nameInput?.focus();
-      return;
-    }
+    if (problem) return;
     if (newName.trim() === from.name) {
       renaming = false;
       return;
@@ -184,11 +185,10 @@
       ]),
   }));
 
-  // Add people: one person at a time from the ones not yet in the team; the box stays open for the next.
+  // Add people: one person at a time from the ones not yet in the team; the dialog closes when they are in.
   let adding = $state(false);
   let chosen = $state("");
   let addError = $state("");
-  let addSelect: HTMLSelectElement | undefined = $state();
   type Added = { team: Team; principal: string; name: string };
   const add = createMutation(() => ({
     mutationFn: async ({ team, principal }: Added) =>
@@ -202,7 +202,9 @@
       done = "";
     },
     onSuccess: (_: Member, { team, name }: Added) => {
-      chosen = "";
+      // Another team's page by now: that page's own dialog and message stay as they are.
+      if (teamId !== team.id) return;
+      adding = false;
       done = m.added({ name, team: team.name });
     },
     onSettled: (_: Member | undefined, __: unknown, { team }: Added) => refreshAfterMembers(team.id),
@@ -215,22 +217,22 @@
     return { error: add.error, title: m.addFailed({ name, reason: reason(add.error) }) };
   });
 
-  async function openAdd() {
+  function openAdd() {
     chosen = "";
     addError = "";
     add.reset();
     adding = true;
-    await tick();
-    addSelect?.focus();
   }
 
-  function submitAdd(e: SubmitEvent) {
-    e.preventDefault();
+  function submitAdd() {
     if (!t) return;
+    if (people.isSuccess && candidates.length === 0) {
+      adding = false;
+      return;
+    }
     const person = personById.get(chosen);
     if (!person) {
       addError = m.addRequired();
-      addSelect?.focus();
       return;
     }
     addError = "";
@@ -272,37 +274,41 @@
   <title>{t?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
-    <a href={resolve("/(app)/org/teams")}>{m.title()}</a><span>{t?.name ?? ""}</span>
-  </nav>
   {#if missing}
-    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="users">
+    <PageHead title={m.notFoundTitle()} {back} />
+    <Empty heading={2} title={m.notFoundTitle()} body={m.notFoundBody()} icon="users">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/teams")}>{m.backToList()}</a>{/snippet}
     </Empty>
   {:else if one.isError}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <PageHead title={m.title()} {back} />
     <ErrorState error={one.error} onRetry={() => one.refetch()} />
   {:else if !t}
+    <PageHead title={m.title()} {back} />
     <Loading lines={5} />
   {:else}
-    <div class="obj-head">
-      <span class="ic" aria-hidden="true"><Icon name="users" /></span>
-      <div>
-        <h1>{t.name}</h1>
-        <div class="meta" role="group" aria-label={m.teamMeta()}>
-          <span>{m.memberCount({ count: t.member_count })}</span>
-          <span>{m.workspaceCount({ count: t.workspaces.length })}</span>
-          <span>{m.madeOn({ date: date.format(Date.parse(t.created_at)) })}</span>
-        </div>
-      </div>
-      <div class="actions">
-        {#if !renaming}<button class="k-btn" onclick={openRename}>{m.rename()}</button>{/if}
-        <button class="k-btn" disabled={remove.isPending} onclick={() => (deleteOpen = true)}>
-          {m.deleteTeam()}
-        </button>
-      </div>
-    </div>
+    <PageHead title={t.name} {back} help={m.workspacesNote()}>
+      {#snippet actions()}
+        <button class="k-btn k-btn--primary" onclick={openAdd}><Icon name="plus" />{m.addPeople()}</button>
+        <MoreMenu name={t.name}>
+          {#snippet items(close)}
+            {@const item = (run: () => void) => () => {
+              close();
+              run();
+            }}
+            <button type="button" role="menuitem" onclick={item(openRename)}>{m.rename()}</button>
+            <button
+              type="button"
+              role="menuitem"
+              class="danger"
+              disabled={remove.isPending}
+              onclick={item(() => (deleteOpen = true))}
+            >
+              {m.deleteTeam()}
+            </button>
+          {/snippet}
+        </MoreMenu>
+      {/snippet}
+    </PageHead>
 
     {#if done}
       <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
@@ -319,95 +325,27 @@
       />
     {/if}
 
-    {#if renaming}
-      <form class="k-card p-form stack" onsubmit={submitRename} aria-labelledby="{id}-r" novalidate>
-        <h2 id="{id}-r">{m.rename()}</h2>
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: t.name })}
-          </div>
-        {:else if renameRefused}
-          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-        <div class="k-field" class:k-field--error={nameError}>
-          <label for="{id}-name">{m.renameLabel()}</label>
-          <input
-            id="{id}-name"
-            class="k-input"
-            bind:this={nameInput}
-            bind:value={newName}
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid={nameError ? "true" : undefined}
-            aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-          />
-          <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-          {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
+    <div role="group" aria-label={m.teamMeta()}>
+      <dl class="k-facts">
+        <div>
+          <dt>{m.members()}</dt>
+          <dd>{t.member_count}</dd>
         </div>
-        <div class="p-form-actions">
-          <button class="k-btn k-btn--primary" disabled={rename.isPending}>
-            {rename.isPending ? m.saving() : m.save()}
-          </button>
-          <button type="button" class="k-btn" disabled={rename.isPending} onclick={() => (renaming = false)}>
-            {m.cancel()}
-          </button>
+        <div>
+          <dt>{m.workspaces()}</dt>
+          <dd>{t.workspaces.length}</dd>
         </div>
-      </form>
-    {/if}
+        <div>
+          <dt>{m.colCreated()}</dt>
+          <dd>{date.format(Date.parse(t.created_at))}</dd>
+        </div>
+      </dl>
+    </div>
 
     <section class="k-panel p-section" aria-labelledby="{id}-m">
       <div class="k-panel-head">
         <h2 id="{id}-m">{m.members()}</h2>
-        {#if !adding}
-          <button class="k-btn k-btn--sm" onclick={openAdd}><Icon name="plus" />{m.addPeople()}</button>
-        {/if}
       </div>
-      {#if adding}
-        <form class="k-panel-body p-form stack" onsubmit={submitAdd} aria-labelledby="{id}-a" novalidate>
-          <h3 id="{id}-a" class="sr-only">{m.addPeople()}</h3>
-          {#if addFailure?.taken}
-            <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{addFailure.taken}</div>
-          {:else if addFailure}
-            <ErrorState error={addFailure.error} title={addFailure.title} />
-          {/if}
-          {#if people.isPending}
-            <Loading lines={1} />
-          {:else if people.isError}
-            <ErrorState error={people.error} onRetry={() => people.refetch()} />
-          {:else if candidates.length === 0}
-            <p class="muted">{m.addNobody()}</p>
-          {:else}
-            <div class="k-field" class:k-field--error={addError}>
-              <label for="{id}-who">{m.addLabel()}</label>
-              <select
-                id="{id}-who"
-                class="k-select"
-                bind:this={addSelect}
-                bind:value={chosen}
-                aria-invalid={addError ? "true" : undefined}
-                aria-describedby={addError ? `${id}-who-e ${id}-who-h` : `${id}-who-h`}
-              >
-                <option value="">{m.addChoose()}</option>
-                {#each candidates as p (p.id)}<option value={p.id}>{p.name} ({p.email})</option>{/each}
-              </select>
-              <p class="help" id="{id}-who-h">{m.addHelp()}</p>
-              {#if addError}<p class="k-field-msg" id="{id}-who-e">{addError}</p>{/if}
-            </div>
-          {/if}
-          <div class="p-form-actions">
-            {#if candidates.length > 0}
-              <button class="k-btn k-btn--primary" disabled={add.isPending}>
-                {add.isPending ? m.adding() : m.add()}
-              </button>
-            {/if}
-            <button type="button" class="k-btn" disabled={add.isPending} onclick={() => (adding = false)}>
-              {m.cancel()}
-            </button>
-          </div>
-        </form>
-      {/if}
       {#if members.isPending}
         <div class="k-panel-body"><Loading lines={3} /></div>
       {:else if members.isError}
@@ -426,7 +364,6 @@
             <thead>
               <tr>
                 <th>{m.colName()}</th>
-                <th>{m.colKind()}</th>
                 <th>{m.colState()}</th>
                 <th>{m.colAdded()}</th>
                 <th><span class="sr-only">{m.colActions()}</span></th>
@@ -451,10 +388,9 @@
                       {:else}
                         <span>{mb.name}</span>
                       {/if}
-                      {#if mb.email}<span class="p-email">{mb.email}</span>{/if}
+                      <span class="p-email">{mb.email ?? kindWord(mb.principal.kind)}</span>
                     </span>
                   </td>
-                  <td data-label={m.colKind()}>{kindWord(mb.principal.kind)}</td>
                   <td data-label={m.colState()}>
                     {#if person}
                       {@const tone = stateTone(person.state)}
@@ -493,10 +429,60 @@
           <ul class="p-roles" aria-label={m.workspaces()}>
             {#each workspaceRoles(t) as w (w)}<li>{w}</li>{/each}
           </ul>
-          <p class="muted">{m.workspacesNote()}</p>
         {/if}
       </div>
     </section>
+
+    <FormDialog
+      bind:open={renaming}
+      title={m.rename()}
+      action={m.save()}
+      busy={rename.isPending}
+      onsubmit={submitRename}
+    >
+      {#snippet notice()}
+        {#if stale}
+          <div class="k-callout k-callout--warn" role="alert">
+            <Icon name="warn" />{m.renameStale({ name: t.name })}
+          </div>
+        {:else if renameRefused}
+          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
+        {:else if rename.isError}
+          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+        {/if}
+      {/snippet}
+      <Field label={m.renameLabel()} help={m.nameHelp()} error={nameError}>
+        {#snippet control(at)}
+          <input class="k-input" {...at} bind:value={newName} autocomplete="off" spellcheck="false" />
+        {/snippet}
+      </Field>
+    </FormDialog>
+
+    <FormDialog bind:open={adding} title={m.addPeople()} action={m.add()} busy={add.isPending} onsubmit={submitAdd}>
+      {#snippet notice()}
+        {#if addFailure?.taken}
+          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{addFailure.taken}</div>
+        {:else if addFailure}
+          <ErrorState error={addFailure.error} title={addFailure.title} />
+        {/if}
+      {/snippet}
+      {#if people.isPending}
+        <Loading lines={1} />
+      {:else if people.isError}
+        <ErrorState error={people.error} onRetry={() => people.refetch()} />
+      {:else if candidates.length === 0}
+        <p class="muted">{m.addNobody()}</p>
+      {:else}
+        <Field label={m.addLabel()} help={m.addHelp()} error={addError}>
+          {#snippet control(at)}
+            <select class="k-select" {...at} bind:value={chosen}>
+              <option value="">{m.addChoose()}</option>
+              {#each candidates as p (p.id)}<option value={p.id}>{p.name} ({p.email})</option>{/each}
+            </select>
+          {/snippet}
+        </Field>
+      {/if}
+    </FormDialog>
 
     <Confirm
       bind:open={deleteOpen}
