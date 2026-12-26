@@ -997,7 +997,7 @@ code {
     margin-top: 0;
   }
   /* With its button below, a field takes the line, so the two read as one. */
-  .k-form-row:has(> .k-btn) > .k-field {
+  .k-formpage .k-form-row:has(> .k-btn) > .k-field {
     flex-basis: 100%;
     max-width: none;
   }
@@ -1034,6 +1034,19 @@ code {
   flex-wrap: wrap;
   min-height: 44px;
   gap: 4px 12px;
+  position: relative;
+  padding-right: 44px;
+}
+/* The arrow says that the section opens; it points up while it is open. */
+.k-formpage-more > summary > svg {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.k-formpage-more[open] > summary > svg {
+  transform: translateY(-50%) rotate(180deg);
 }
 .k-formpage-more:not([open]) > summary {
   border-bottom: 0;
@@ -1049,9 +1062,9 @@ code {
   background: var(--bg);
   border-top: 1px solid var(--border);
 }
-/* A field that takes the focus stops clear of the top bar and of the buttons. */
+/* A field that takes the focus stops clear of the top bar and of the buttons, also when these take two lines. */
 .k-formpage-cols :is(input, select, textarea, button, summary) {
-  scroll-margin: calc(var(--topbar-h) + 40px) 0 88px;
+  scroll-margin: calc(var(--topbar-h) + 40px) 0 136px;
 }
 .k-radios {
   display: flex;

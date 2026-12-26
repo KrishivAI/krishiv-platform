@@ -486,11 +486,17 @@ async function layoutProblems(page: Page): Promise<string[]> {
         out.push(`clipped text: ${el.tagName} "${el.textContent?.slice(0, 40)}"`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) texts.push({ el, r });
     }
+    // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
+    // parts.spec.ts checks that the end of the form comes clear of them.
+    const pinned = (el: Element) => {
+      const bar = el.closest(".k-formpage-actions");
+      return bar !== null && bar.getBoundingClientRect().bottom >= window.innerHeight - 1;
+    };
     for (let i = 0; i < texts.length; i++) {
       for (let j = i + 1; j < texts.length; j++) {
         const a = texts[i];
         const b = texts[j];
-        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el) || pinned(a.el) !== pinned(b.el)) continue;
         const overlap =
           a.r.left < b.r.right - 0.5 &&
           b.r.left < a.r.right - 0.5 &&

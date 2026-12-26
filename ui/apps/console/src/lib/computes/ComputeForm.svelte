@@ -15,6 +15,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormPage from "#lib/ui/FormPage.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import Radios from "#lib/ui/Radios.svelte";
 
   let {
@@ -122,13 +123,15 @@
         error={usable.length === 0 ? m.noSizes() : errors.size}
       >
         {#snippet control(at)}
-          <select class="k-select" {...at} bind:value={values.size} disabled={editing || usable.length === 0}>
-            {#each usable as s (s.name)}
-              {@const line = sizeLine(s.name, sizes, locale())}
-              {@const p = price(s)}
-              <option value={s.name}>{p ? m.sizeOptionPrice({ line, price: p }) : m.sizeOption({ line })}</option>
-            {/each}
-          </select>
+          <span class="k-select-wrap">
+            <select class="k-select" {...at} bind:value={values.size} disabled={editing || usable.length === 0}>
+              {#each usable as s (s.name)}
+                {@const line = sizeLine(s.name, sizes, locale())}
+                {@const p = price(s)}
+                <option value={s.name}>{p ? m.sizeOptionPrice({ line, price: p }) : m.sizeOption({ line })}</option>
+              {/each}
+            </select><Icon name="cd" small />
+          </span>
         {/snippet}
       </Field>
       <Radios

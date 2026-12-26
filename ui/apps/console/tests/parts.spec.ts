@@ -106,5 +106,13 @@ test("a form's buttons stay in the window, and the page fits every screen", asyn
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.getByRole("button", { name: "Create compute" })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("link", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
+  // The form scrolls under its buttons; at the end of the page nothing is left under them.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const under = async () => {
+    const cols = await page.locator(".k-formpage-cols").boundingBox();
+    const bar = await page.locator(".k-formpage-actions").boundingBox();
+    return cols && bar ? cols.y + cols.height - bar.y : Infinity;
+  };
+  await expect.poll(under).toBeLessThanOrEqual(0);
   await fitsEverywhere(page, page.locator("form.k-formpage"));
 });

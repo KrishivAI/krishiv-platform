@@ -16,6 +16,7 @@
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
 
   const id = $props.id();
   let {
@@ -124,6 +125,7 @@
           <summary class="k-panel-head">
             <h2>{moreTitle}</h2>
             {#if moreSummary}<span class="muted">{moreSummary}</span>{/if}
+            <Icon name="cd" small />
           </summary>
           <div class="k-panel-body stack">{@render more()}</div>
         </details>
