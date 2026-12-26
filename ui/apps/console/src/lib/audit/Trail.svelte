@@ -8,7 +8,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { isOnlyWorkspace } from "#lib/frame/several.svelte.ts";
+  import { namesWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as t from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -165,7 +165,7 @@
     <span class="au-wrap">
       <span class="au-quiet">{e.object.kind}</span>
       <!-- The one workspace is not named; the opened record still holds what was written. -->
-      {e.object.kind === "workspace" && isOnlyWorkspace(e.object.name) ? "" : e.object.name || e.object.id || ""}
+      {e.object.kind === "workspace" && !namesWorkspace(e.object) ? "" : e.object.name || e.object.id || ""}
     </span>
   {:else}
     <span class="nul">{t.noValue()}</span>

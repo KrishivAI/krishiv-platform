@@ -110,6 +110,14 @@ test.describe("/ and workspaces that cannot be opened yet", () => {
     await expect(page.getByText("Ask your Krishiv admin to add you to one.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Open Workspaces" })).toHaveCount(0);
   });
+
+  test("with only a deleted one, an organization admin can open Workspaces to make another", async ({ page }) => {
+    await stubApi(page, { [LIST]: { json: { items: [{ ...acme, state: "deleted" }] } } });
+    await page.goto("/");
+    await page.getByRole("link", { name: "Open Workspaces" }).click();
+    await expect(page).toHaveURL(/\/org\/workspaces$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workspaces");
+  });
 });
 
 test("a workspace the person cannot see is not found", async ({ page }) => {
@@ -585,10 +593,14 @@ test.describe("one workspace or several", () => {
   const PAGE = `/org/workspaces/${WORKSPACE.id}`;
   const admin = (page: Page) => page.getByRole("navigation", { name: "Admin" });
 
-  test("with one, Admin has no Workspaces, its pages are not found and the address still opens it", async ({ page }) => {
-    await stubApi(page, { [LIST]: ONE });
+  test("with one, Admin has no Workspaces, its pages are not found and the address still opens it", async ({
+    page,
+  }) => {
+    const stubs = await stubApi(page, { [LIST]: ONE });
     await page.goto("/org/people");
     await expect(admin(page).getByRole("link", { name: "People" })).toBeVisible();
+    // The list is answered: what is absent below is absent because of it.
+    await stubs.idle();
     await expect(page.getByRole("link", { name: "Back to the workspace" })).toHaveAttribute("href", "/w/acme");
     await expect(page.getByRole("link", { name: "Workspaces" })).toHaveCount(0);
     for (const path of ["/org/workspaces", PAGE]) {
@@ -597,6 +609,7 @@ test.describe("one workspace or several", () => {
     }
     await page.goto("/w/acme/catalog");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Catalog");
+    await stubs.idle();
     await expect(page).toHaveTitle("Catalog · Krishiv Console");
     await expect(page.getByRole("banner").getByText("acme")).toHaveCount(0);
     await expect(page.locator("#k-nav").getByText("acme")).toHaveCount(0);
@@ -624,6 +637,7 @@ test.describe("one workspace or several", () => {
     overrides[LIST] = { status: 403, json: {} };
     await page.reload();
     await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Workspaces" })).toBeVisible();
   });
 });
 

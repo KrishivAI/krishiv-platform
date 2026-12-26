@@ -36,6 +36,7 @@
   "creates": "may create: {kinds}",
   "otherAccess": "Access from elsewhere",
   "fromParent": "from {parent}",
+  "fromOnlyWorkspace": "from the workspace",
   "fromRole": "as {role} of the workspace",
   "fromOther": "from elsewhere",
   "selfTitle": "Change your own access?",

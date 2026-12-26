@@ -108,7 +108,7 @@
   // What is chosen under "More options" is named beside it, closed or open: it stays for the next people invited.
   const joinSet = $derived([
     ...(teamList.data ?? []).filter((t) => joinTeams.includes(t.id)).map((t) => t.name),
-    ...wsChoices.filter((w) => w.id === joinWs).map((w) => w.name),
+    ...wsChoices.filter((w) => w.id === joinWs).map((w) => (several ? w.name : m.addWorkspaceOnly())),
   ]);
   let joinFailed = $state<{ person: NewPerson; what: string; reason: string }[]>([]);
   let copied = $state<string | undefined>();

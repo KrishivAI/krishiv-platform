@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { expect, test } from "vitest";
-import { inWorkspace, isOnlyWorkspace, setWorkspaceRead, severalWorkspaces, workspacesShown } from "./several.svelte.ts";
+import { inWorkspace, namesWorkspace, setWorkspaceRead, severalWorkspaces, workspacesShown } from "./several.svelte.ts";
 
 const list = (n: number, next?: string) => ({
-  data: { items: Array.from({ length: n }, (_, i) => ({ name: `w${i}` })), next_page_token: next ?? null },
+  data: {
+    items: Array.from({ length: n }, (_, i) => ({ id: `id${i}`, name: `w${i}` })),
+    next_page_token: next ?? null,
+  },
 });
 
 test("one workspace is hidden; none, several and a list with a next page are not", () => {
@@ -12,6 +15,13 @@ test("one workspace is hidden; none, several and a list with a next page are not
   expect(workspacesShown(list(0))).toBe(true);
   expect(workspacesShown(list(2))).toBe(true);
   expect(workspacesShown(list(1, "more"))).toBe(true);
+});
+
+test("a lone workspace that is deleted hides nothing; one still being created does", () => {
+  const lone = (state: string) => ({ data: { items: [{ name: "w0", state }] } });
+  expect(workspacesShown(lone("deleted"))).toBe(true);
+  expect(workspacesShown(lone("creating"))).toBe(false);
+  expect(workspacesShown(lone("active"))).toBe(false);
 });
 
 test("nothing is decided before the list is read, and a failed read hides nothing", () => {
@@ -28,26 +38,29 @@ test("an edition for several workspaces shows them with only one", () => {
 });
 
 test("a title names the workspace only where there are several", () => {
+  setWorkspaceRead({});
   expect(inWorkspace("acme")).toBe("");
   setWorkspaceRead(list(2));
   expect(inWorkspace("acme")).toBe("acme · ");
   expect(inWorkspace(undefined)).toBe("");
+  // The reads were emptied by a sign-out: the last person's answer is gone.
   setWorkspaceRead({});
-  expect(severalWorkspaces()).toBe(true);
+  expect(severalWorkspaces()).toBeUndefined();
+  expect(inWorkspace("acme")).toBe("");
   setWorkspaceRead(list(1));
   expect(inWorkspace("acme")).toBe("");
 });
 
-test("the one workspace is known by its name, and no other is", () => {
+test("past events leave out the one workspace, also under an earlier name, and name any other", () => {
   setWorkspaceRead(list(1));
-  expect(isOnlyWorkspace("w0")).toBe(true);
-  expect(isOnlyWorkspace("gone")).toBe(false);
-  expect(isOnlyWorkspace(undefined)).toBe(false);
-  // Kept while the list is read again.
-  setWorkspaceRead({});
-  expect(isOnlyWorkspace("w0")).toBe(true);
+  expect(namesWorkspace({ id: "id0", name: "w0" })).toBe(false);
+  expect(namesWorkspace({ id: "id0", name: "earlier" })).toBe(false);
+  expect(namesWorkspace({ name: "w0" })).toBe(false);
+  expect(namesWorkspace({ id: "id9", name: "gone" })).toBe(true);
   setWorkspaceRead(list(2));
-  expect(isOnlyWorkspace("w0")).toBe(false);
+  expect(namesWorkspace({ id: "id0", name: "w0" })).toBe(true);
+  setWorkspaceRead({});
+  expect(namesWorkspace({ id: "id0", name: "w0" })).toBe(false);
 });
 
 test("no page title writes the workspace itself", () => {

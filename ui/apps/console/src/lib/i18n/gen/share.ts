@@ -43,6 +43,7 @@ export const until = (values: { when: string | number }): string => msg("share",
 export const creates = (values: { kinds: string | number }): string => msg("share", "creates", "may create: {kinds}", values);
 export const otherAccess = (): string => msg("share", "otherAccess", "Access from elsewhere");
 export const fromParent = (values: { parent: string | number }): string => msg("share", "fromParent", "from {parent}", values);
+export const fromOnlyWorkspace = (): string => msg("share", "fromOnlyWorkspace", "from the workspace");
 export const fromRole = (values: { role: string | number }): string => msg("share", "fromRole", "as {role} of the workspace", values);
 export const fromOther = (): string => msg("share", "fromOther", "from elsewhere");
 export const selfTitle = (): string => msg("share", "selfTitle", "Change your own access?");

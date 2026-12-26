@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The Admin area: the frame around every `/org` page, with the organization's stream. Only an organization
-     administrator has it; for anyone else the area is "not found", and none of its pages is mounted or read. The pages of the workspaces are there only with several. Until
-     `/me` answers there is no frame either, so nobody sees Admin for a moment who must not see it. -->
+     administrator has it; for anyone else the area is "not found", and none of its pages is mounted or read. The
+     pages of the workspaces are there only with several. Until `/me` answers there is no frame either, so nobody sees
+     Admin for a moment who must not see it. -->
 <script lang="ts">
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
