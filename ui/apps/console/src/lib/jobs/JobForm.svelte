@@ -1,22 +1,20 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The job editor, on the jobs API's shapes: name; tasks with
-     their type (SQL statements or a Python file), the tasks each runs after, retries, the wait before a retry and a
-     time limit; schedules (cron in a time zone, what happens when the last run is still going, and the next five
-     runs from the server's evaluator); then the compute, the job's time limit and parameters. Problems sit at the
-     server's JSON pointers (`form.ts`), so this form's checks and the server's land on the same field. The YAML
-     side, more task types and triggers, run-if, notifications and "Run once with these changes" come
-     with their shapes. -->
+     their type (SQL statements or a Python file), the tasks each runs after and, under More options, retries, the
+     wait before a retry and a time limit; schedules (`ScheduleFields`); then the compute and, under More options,
+     the job's time limit and parameters. Problems sit at the server's JSON pointers (`form.ts`), so this form's
+     checks and the server's land on the same field, and one under More options opens it. From
+     1280 px a summary stands beside the form, and the buttons stay in view at every width. -->
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import {
     afterChoices,
     check,
+    DEFAULT_BACKOFF,
     emptyTask,
     emptyTrigger,
-    MAX_RETRIES,
-    OVERLAPS,
     problemsUnder,
     removeTask,
     settleKeys,
@@ -24,12 +22,16 @@
     TASK_KINDS,
     type JobFormValues,
     type Problems,
+    type TaskValues,
     unclaimed,
   } from "#lib/jobs/form.ts";
   import { zoneChoices, zoneName } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import FirePreview from "./FirePreview.svelte";
+  import ComputeSelect from "./ComputeSelect.svelte";
+  import MoreOptions from "./MoreOptions.svelte";
+  import JobSummary from "./JobSummary.svelte";
+  import ScheduleFields from "./ScheduleFields.svelte";
 
   let {
     values = $bindable(),
@@ -78,6 +80,23 @@
       .filter(Boolean)
       .join(" ") || undefined;
   const invalid = (pointer: string) => (problemsUnder(problems, pointer).length > 0 ? "true" : undefined);
+
+  /** What a task's closed More options hold, beyond the defaults. */
+  const taskSet = (t: TaskValues) => [
+    ...(t.retries.trim() !== "0" ? [em.formSet({ label: em.formRetries(), value: t.retries.trim() })] : []),
+    ...(!["", String(DEFAULT_BACKOFF)].includes(t.backoff.trim())
+      ? [em.formSet({ label: em.formBackoff(), value: t.backoff.trim() })]
+      : []),
+    ...(t.timeoutMin.trim() !== "" ? [em.formSet({ label: em.formTimeLimit(), value: t.timeoutMin.trim() })] : []),
+  ];
+  const jobSet = $derived([
+    ...(values.timeoutMin.trim() !== ""
+      ? [em.formSet({ label: em.formJobTimeLimit(), value: values.timeoutMin.trim() })]
+      : []),
+    ...(values.parameters.length > 0
+      ? [em.formSet({ label: em.formParameters(), value: String(values.parameters.length) })]
+      : []),
+  ]);
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -137,338 +156,301 @@
       {#each unplaced as [pointer, problem] (pointer)}<p><span class="mono">{pointer}</span>: {problem}</p>{/each}
     </div>
   {/if}
-  <!-- Disabled while a save is pending: a value typed then would be lost to the answer. -->
-  <fieldset class="stack" disabled={busy}>
-    <section class="k-panel" aria-labelledby="{id}-basics">
-      <div class="k-panel-head"><h2 id="{id}-basics">{em.formBasics()}</h2></div>
-      <div class="k-panel-body stack">
-        <div class="k-field" class:k-field--error={invalid("/name")}>
-          <label for="{id}-name">{em.colName()}</label>
-          <input
-            id="{id}-name"
-            class="k-input mono"
-            bind:value={values.name}
-            autocomplete="off"
-            spellcheck="false"
-            maxlength="128"
-            aria-invalid={invalid("/name")}
-            aria-describedby={described("name", "/name", true)}
-          />
-          <p class="help" id="{id}-name-h">{editing ? em.formNameHelpEdit() : em.formNameHelp()}</p>
-          {#if invalid("/name")}<p class="k-field-msg" id="{id}-name-e">{problems["/name"]}</p>{/if}
-        </div>
-      </div>
-    </section>
-
-    <section class="k-panel" aria-labelledby="{id}-tasks">
-      <div class="k-panel-head">
-        <h2 id="{id}-tasks">{em.formTasks({ count: values.tasks.length })}</h2>
-      </div>
-      <div class="k-panel-body stack">
-        {#if problems["/definition/tasks"]}<p class="k-field-msg">{problems["/definition/tasks"]}</p>{/if}
-        {#each values.tasks as task, i (i)}
-          {@const at = `/definition/tasks/${i}`}
-          {@const choices = afterChoices(values, i)}
-          {@const ap = `${at}/after`}
-          <fieldset class="jb-task stack" aria-labelledby="{id}-t{i}-legend">
-            <div class="jb-task-head">
-              <h3 id="{id}-t{i}-legend">{em.formTask({ n: i + 1, key: task.key.trim() || em.formTaskUnnamed() })}</h3>
-              {#if values.tasks.length > 1}
-                <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => dropTask(i)}>
-                  {em.formRemoveTask({ key: task.key.trim() || String(i + 1) })}
-                </button>
-              {/if}
-            </div>
-            <div class="jb-grid">
-              <div class="k-field" class:k-field--error={invalid(`${at}/key`)}>
-                <label for="{id}-t{i}-key">{em.formKey()}</label>
-                <input
-                  id="{id}-t{i}-key"
-                  class="k-input mono"
-                  bind:value={task.key}
-                  onchange={() => settleKeys(values)}
-                  autocomplete="off"
-                  spellcheck="false"
-                  maxlength="64"
-                  aria-invalid={invalid(`${at}/key`)}
-                  aria-describedby={described(`t${i}-key`, `${at}/key`)}
-                />
-                {#if invalid(`${at}/key`)}
-                  <p class="k-field-msg" id="{id}-t{i}-key-e">{problems[`${at}/key`]}</p>
-                {/if}
-              </div>
-              <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
-                <label for="{id}-t{i}-kind">{em.formKind()}</label>
-                <!-- The server does not run Python tasks yet: only a task saved as one (it has a file) shows the type. -->
-                <select
-                  id="{id}-t{i}-kind"
-                  class="k-select"
-                  bind:value={task.kind}
-                  aria-invalid={invalid(`${at}/kind`)}
-                  aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
-                >
-                  {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || task.file !== "") as k (k)}
-                    <option value={k}>{k === "sql" ? em.kindSql() : em.kindPython()}</option>
-                  {/each}
-                </select>
-                {#if invalid(`${at}/kind`)}
-                  <p class="k-field-msg" id="{id}-t{i}-kind-e">{problems[`${at}/kind`]}</p>
-                {/if}
-              </div>
-            </div>
-            {#if task.kind === "sql"}
-              {@const sp = `${at}/statements`}
-              <div class="k-field" class:k-field--error={invalid(sp)}>
-                {#each task.statements.keys() as s (s)}
-                  <div class="jb-statement">
-                    <label for="{id}-t{i}-s{s}">{em.formStatement({ n: s + 1 })}</label>
-                    <textarea
-                      id="{id}-t{i}-s{s}"
-                      class="k-textarea mono"
-                      rows="3"
-                      spellcheck="false"
-                      bind:value={task.statements[s]}
-                      aria-invalid={invalid(sp)}
-                      aria-describedby={described(`t${i}-st`, sp)}></textarea>
-                    {#if task.statements.length > 1}
-                      <button
-                        type="button"
-                        class="k-btn k-btn--ghost k-btn--sm"
-                        onclick={() => task.statements.splice(s, 1)}
-                      >
-                        {em.formRemoveStatement({ n: s + 1 })}
-                      </button>
-                    {/if}
-                  </div>
-                {/each}
-                <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => task.statements.push("")}>
-                  {em.formAddStatement()}
-                </button>
-                {#if invalid(sp)}
-                  <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
-                {/if}
-              </div>
-            {:else}
-              {@const fp = `${at}/file`}
-              <div class="k-field" class:k-field--error={invalid(fp)}>
-                <label for="{id}-t{i}-file">{em.formFile()}</label>
-                <input
-                  id="{id}-t{i}-file"
-                  class="k-input mono"
-                  bind:value={task.file}
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-invalid={invalid(fp)}
-                  aria-describedby={described(`t${i}-file`, fp, true)}
-                />
-                <p class="help" id="{id}-t{i}-file-h">{em.formFileHelp()}</p>
-                {#if invalid(fp)}<p class="k-field-msg" id="{id}-t{i}-file-e">{problems[fp]}</p>{/if}
-              </div>
-            {/if}
-            <fieldset
-              class="k-field"
-              class:k-field--error={invalid(ap)}
-              aria-describedby={described(`t${i}-after`, ap)}
-            >
-              <legend class="k-label">{em.formAfter()}</legend>
-              {#if choices.length === 0 && task.after.length === 0}
-                <p class="help">{em.formAfterNone()}</p>
-              {:else}
-                <div class="jb-checks">
-                  {#each [...new Set([...choices, ...task.after])] as key (key)}
-                    <label class="k-check jb-check">
-                      <input
-                        type="checkbox"
-                        checked={task.after.includes(key)}
-                        onchange={(e) => toggleAfter(i, key, e.currentTarget.checked)}
-                      />
-                      <span class="mono">{key}</span>
-                    </label>
-                  {/each}
-                </div>
-              {/if}
-              {#if invalid(ap)}
-                <p class="k-field-msg" id="{id}-t{i}-after-e">{problemsUnder(problems, ap).join(" ")}</p>
-              {/if}
-            </fieldset>
-            <div class="jb-grid jb-grid--3">
-              {#each [["retries", "retries", em.formRetries(), em.formRetriesHelp( { max: MAX_RETRIES } )], ["backoff", "retry_backoff_seconds", em.formBackoff(), em.formBackoffHelp()], ["timeoutMin", "timeout_seconds", em.formTimeLimit(), em.formTimeLimitHelp()]] as const as [field, name, label, help] (field)}
-                {@const p = `${at}/${name}`}
-                <div class="k-field" class:k-field--error={invalid(p)}>
-                  <label for="{id}-t{i}-{field}">{label}</label>
-                  <input
-                    id="{id}-t{i}-{field}"
-                    class="k-input jb-num"
-                    inputmode={field === "timeoutMin" ? "decimal" : "numeric"}
-                    bind:value={task[field]}
-                    aria-invalid={invalid(p)}
-                    aria-describedby={described(`t${i}-${field}`, p, true)}
-                  />
-                  <p class="help" id="{id}-t{i}-{field}-h">{help}</p>
-                  {#if invalid(p)}<p class="k-field-msg" id="{id}-t{i}-{field}-e">{problems[p]}</p>{/if}
-                </div>
-              {/each}
-            </div>
-          </fieldset>
-        {/each}
-        <div>
-          <button type="button" id="{id}-add-task" class="k-btn" onclick={addTask}>{em.formAddTask()}</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="k-panel" aria-labelledby="{id}-when">
-      <div class="k-panel-head"><h2 id="{id}-when">{em.formWhen()}</h2></div>
-      <div class="k-panel-body stack">
-        {#if problems["/definition/triggers"]}<p class="k-field-msg">{problems["/definition/triggers"]}</p>{/if}
-        {#if values.triggers.length === 0}<p class="help">{em.formManualOnly()}</p>{/if}
-        {#each values.triggers as trigger, i (i)}
-          {@const at = `/definition/triggers/${i}`}
-          <fieldset class="jb-task stack" aria-labelledby="{id}-g{i}-legend">
-            <div class="jb-task-head">
-              <h3 id="{id}-g{i}-legend">{em.formSchedule({ n: i + 1 })}</h3>
-              <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => values.triggers.splice(i, 1)}>
-                {em.formRemoveSchedule({ n: i + 1 })}
-              </button>
-            </div>
-            <div class="jb-grid">
-              <div class="k-field" class:k-field--error={invalid(`${at}/expression`)}>
-                <label for="{id}-g{i}-cron">{em.formCron()}</label>
-                <input
-                  id="{id}-g{i}-cron"
-                  class="k-input mono"
-                  bind:value={trigger.expression}
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-invalid={invalid(`${at}/expression`)}
-                  aria-describedby={described(`g${i}-cron`, `${at}/expression`, true)}
-                />
-                <p class="help" id="{id}-g{i}-cron-h">{em.formCronHelp()}</p>
-                {#if invalid(`${at}/expression`)}
-                  <p class="k-field-msg" id="{id}-g{i}-cron-e">{problems[`${at}/expression`]}</p>
-                {/if}
-              </div>
-              <div class="k-field" class:k-field--error={invalid(`${at}/time_zone`)}>
-                <label for="{id}-g{i}-tz">{em.formZone()}</label>
-                <select
-                  id="{id}-g{i}-tz"
-                  class="k-select"
-                  bind:value={trigger.timeZone}
-                  aria-invalid={invalid(`${at}/time_zone`)}
-                  aria-describedby={described(`g${i}-tz`, `${at}/time_zone`)}
-                >
-                  {#each zones as z (z)}<option value={z}>{z}</option>{/each}
-                </select>
-                {#if invalid(`${at}/time_zone`)}
-                  <p class="k-field-msg" id="{id}-g{i}-tz-e">{problems[`${at}/time_zone`]}</p>
-                {/if}
-              </div>
-            </div>
-            <div class="k-field">
-              <label for="{id}-g{i}-overlap">{em.formOverlap()}</label>
-              <select id="{id}-g{i}-overlap" class="k-select" bind:value={trigger.overlap}>
-                {#each OVERLAPS as o (o)}
-                  <option value={o}>
-                    {o === "skip"
-                      ? em.formOverlapSkip()
-                      : o === "queue"
-                        ? em.formOverlapQueue()
-                        : em.formOverlapReplace()}
-                  </option>
-                {/each}
-              </select>
-            </div>
-            <FirePreview {ws} expression={trigger.expression} zone={trigger.timeZone} />
-          </fieldset>
-        {/each}
-        <div>
-          <button type="button" class="k-btn" onclick={() => values.triggers.push(emptyTrigger(here))}>
-            {em.formAddSchedule()}
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <section class="k-panel" aria-labelledby="{id}-settings">
-      <div class="k-panel-head"><h2 id="{id}-settings">{em.formSettings()}</h2></div>
-      <div class="k-panel-body stack">
-        <div class="jb-grid">
-          <div class="k-field" class:k-field--error={invalid("/definition/compute")}>
-            <label for="{id}-compute">{em.formCompute()}</label>
+  <div class="k-cols">
+    <!-- Disabled while a save is pending: a value typed then would be lost to the answer. -->
+    <fieldset class="stack" disabled={busy}>
+      <section class="k-panel" aria-labelledby="{id}-basics">
+        <div class="k-panel-head"><h2 id="{id}-basics">{em.formBasics()}</h2></div>
+        <div class="k-panel-body stack">
+          <div class="k-field" class:k-field--error={invalid("/name")}>
+            <label for="{id}-name">{em.colName()}</label>
             <input
-              id="{id}-compute"
+              id="{id}-name"
               class="k-input mono"
-              bind:value={values.compute}
+              bind:value={values.name}
               autocomplete="off"
               spellcheck="false"
-              aria-invalid={invalid("/definition/compute")}
-              aria-describedby={described("compute", "/definition/compute", true)}
+              maxlength="128"
+              aria-invalid={invalid("/name")}
+              aria-describedby={described("name", "/name")}
             />
-            <p class="help" id="{id}-compute-h">{em.formComputeHelp()}</p>
-            {#if invalid("/definition/compute")}
-              <p class="k-field-msg" id="{id}-compute-e">{problems["/definition/compute"]}</p>
-            {/if}
-          </div>
-          <div class="k-field" class:k-field--error={invalid("/definition/timeout_seconds")}>
-            <label for="{id}-timeout">{em.formJobTimeLimit()}</label>
-            <input
-              id="{id}-timeout"
-              class="k-input jb-num"
-              inputmode="decimal"
-              bind:value={values.timeoutMin}
-              aria-invalid={invalid("/definition/timeout_seconds")}
-              aria-describedby={described("timeout", "/definition/timeout_seconds", true)}
-            />
-            <p class="help" id="{id}-timeout-h">{em.formTimeLimitHelp()}</p>
-            {#if invalid("/definition/timeout_seconds")}
-              <p class="k-field-msg" id="{id}-timeout-e">{problems["/definition/timeout_seconds"]}</p>
-            {/if}
+            {#if invalid("/name")}<p class="k-field-msg" id="{id}-name-e">{problems["/name"]}</p>{/if}
           </div>
         </div>
-        <fieldset class="k-field stack">
-          <legend class="k-label">{em.formParameters()}</legend>
-          {#if values.parameters.length === 0}<p class="help">{em.formNoParameters()}</p>{/if}
-          {#each values.parameters as param, i (i)}
-            {@const p = `/definition/parameters/${i}`}
-            <div class="jb-param" class:k-field--error={invalid(p)}>
-              <div class="k-field">
-                <label for="{id}-p{i}-name">{em.formParameterName({ n: i + 1 })}</label>
-                <input
-                  id="{id}-p{i}-name"
-                  class="k-input mono"
-                  bind:value={param.name}
-                  autocomplete="off"
-                  spellcheck="false"
-                  aria-invalid={invalid(p)}
-                  aria-describedby={described(`p${i}`, p)}
-                />
+      </section>
+
+      <section class="k-panel" aria-labelledby="{id}-tasks">
+        <div class="k-panel-head">
+          <h2 id="{id}-tasks">{em.formTasks({ count: values.tasks.length })}</h2>
+        </div>
+        <div class="k-panel-body stack">
+          {#if problems["/definition/tasks"]}<p class="k-field-msg">{problems["/definition/tasks"]}</p>{/if}
+          {#each values.tasks as task, i (i)}
+            {@const at = `/definition/tasks/${i}`}
+            {@const choices = afterChoices(values, i)}
+            {@const ap = `${at}/after`}
+            <fieldset class="jb-form-task stack" aria-labelledby="{id}-t{i}-legend">
+              <div class="jb-task-head">
+                <h3 id="{id}-t{i}-legend">{em.formTask({ n: i + 1, key: task.key.trim() || em.formTaskUnnamed() })}</h3>
+                {#if values.tasks.length > 1}
+                  <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => dropTask(i)}>
+                    {em.formRemoveTask({ key: task.key.trim() || String(i + 1) })}
+                  </button>
+                {/if}
               </div>
-              <div class="k-field">
-                <label for="{id}-p{i}-value">{em.formParameterValue({ n: i + 1 })}</label>
-                <input id="{id}-p{i}-value" class="k-input mono" bind:value={param.value} autocomplete="off" />
+              <div class="jb-grid">
+                <div class="k-field" class:k-field--error={invalid(`${at}/key`)}>
+                  <label for="{id}-t{i}-key">{em.formKey()}</label>
+                  <input
+                    id="{id}-t{i}-key"
+                    class="k-input mono"
+                    bind:value={task.key}
+                    onchange={() => settleKeys(values)}
+                    autocomplete="off"
+                    spellcheck="false"
+                    maxlength="64"
+                    aria-invalid={invalid(`${at}/key`)}
+                    aria-describedby={described(`t${i}-key`, `${at}/key`)}
+                  />
+                  {#if invalid(`${at}/key`)}
+                    <p class="k-field-msg" id="{id}-t{i}-key-e">{problems[`${at}/key`]}</p>
+                  {/if}
+                </div>
+                <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
+                  <label for="{id}-t{i}-kind">{em.formKind()}</label>
+                  <!-- The server does not run Python tasks yet: only a task saved as one (it has a file) shows the type. -->
+                  <select
+                    id="{id}-t{i}-kind"
+                    class="k-select"
+                    bind:value={task.kind}
+                    aria-invalid={invalid(`${at}/kind`)}
+                    aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
+                  >
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || task.file !== "") as k (k)}
+                      <option value={k}>{k === "sql" ? em.kindSql() : em.kindPython()}</option>
+                    {/each}
+                  </select>
+                  {#if invalid(`${at}/kind`)}
+                    <p class="k-field-msg" id="{id}-t{i}-kind-e">{problems[`${at}/kind`]}</p>
+                  {/if}
+                </div>
               </div>
-              <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => values.parameters.splice(i, 1)}>
-                {em.formRemoveParameter({ n: i + 1 })}
-              </button>
-              {#if invalid(p)}<p class="k-field-msg" id="{id}-p{i}-e">{problems[p]}</p>{/if}
-            </div>
+              {#if task.kind === "sql"}
+                {@const sp = `${at}/statements`}
+                <div class="k-field" class:k-field--error={invalid(sp)}>
+                  {#each task.statements.keys() as s (s)}
+                    <div class="jb-statement">
+                      <label for="{id}-t{i}-s{s}">{em.formStatement({ n: s + 1 })}</label>
+                      <textarea
+                        id="{id}-t{i}-s{s}"
+                        class="k-textarea mono"
+                        rows="3"
+                        spellcheck="false"
+                        bind:value={task.statements[s]}
+                        aria-invalid={invalid(sp)}
+                        aria-describedby={described(`t${i}-st`, sp)}></textarea>
+                      {#if task.statements.length > 1}
+                        <button
+                          type="button"
+                          class="k-btn k-btn--ghost k-btn--sm"
+                          onclick={() => task.statements.splice(s, 1)}
+                        >
+                          {em.formRemoveStatement({ n: s + 1 })}
+                        </button>
+                      {/if}
+                    </div>
+                  {/each}
+                  <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => task.statements.push("")}>
+                    {em.formAddStatement()}
+                  </button>
+                  {#if invalid(sp)}
+                    <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
+                  {/if}
+                </div>
+              {:else}
+                {@const fp = `${at}/file`}
+                <div class="k-field" class:k-field--error={invalid(fp)}>
+                  <label for="{id}-t{i}-file">{em.formFile()}</label>
+                  <input
+                    id="{id}-t{i}-file"
+                    class="k-input mono"
+                    bind:value={task.file}
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-invalid={invalid(fp)}
+                    aria-describedby={described(`t${i}-file`, fp, true)}
+                  />
+                  <p class="help" id="{id}-t{i}-file-h">{em.formFileHelp()}</p>
+                  {#if invalid(fp)}<p class="k-field-msg" id="{id}-t{i}-file-e">{problems[fp]}</p>{/if}
+                </div>
+              {/if}
+              {#if choices.length > 0 || task.after.length > 0}
+                <fieldset
+                  class="k-field"
+                  class:k-field--error={invalid(ap)}
+                  aria-describedby={described(`t${i}-after`, ap)}
+                >
+                  <legend class="k-label">{em.formAfter()}</legend>
+                  <div class="jb-checks">
+                    {#each [...new Set([...choices, ...task.after])] as key (key)}
+                      <label class="k-check jb-check">
+                        <input
+                          type="checkbox"
+                          checked={task.after.includes(key)}
+                          onchange={(e) => toggleAfter(i, key, e.currentTarget.checked)}
+                        />
+                        <span class="mono">{key}</span>
+                      </label>
+                    {/each}
+                  </div>
+                  {#if invalid(ap)}
+                    <p class="k-field-msg" id="{id}-t{i}-after-e">{problemsUnder(problems, ap).join(" ")}</p>
+                  {/if}
+                </fieldset>
+              {/if}
+              <MoreOptions
+                set={taskSet(task)}
+                problem={["retries", "retry_backoff_seconds", "timeout_seconds"].some((f) => invalid(`${at}/${f}`))}
+              >
+                <div class="jb-grid jb-grid--3">
+                  {#each [["retries", "retries", em.formRetries(), ""], ["backoff", "retry_backoff_seconds", em.formBackoff(), em.formBackoffHelp()], ["timeoutMin", "timeout_seconds", em.formTimeLimit(), em.formTimeLimitHelp()]] as const as [field, name, label, help] (field)}
+                    {@const p = `${at}/${name}`}
+                    <div class="k-field" class:k-field--error={invalid(p)}>
+                      <label for="{id}-t{i}-{field}">{label}</label>
+                      <input
+                        id="{id}-t{i}-{field}"
+                        class="k-input jb-num"
+                        inputmode={field === "timeoutMin" ? "decimal" : "numeric"}
+                        bind:value={task[field]}
+                        aria-invalid={invalid(p)}
+                        aria-describedby={described(`t${i}-${field}`, p, help !== "")}
+                      />
+                      {#if help}<p class="help" id="{id}-t{i}-{field}-h">{help}</p>{/if}
+                      {#if invalid(p)}<p class="k-field-msg" id="{id}-t{i}-{field}-e">{problems[p]}</p>{/if}
+                    </div>
+                  {/each}
+                </div>
+              </MoreOptions>
+            </fieldset>
           {/each}
           <div>
-            <button
-              type="button"
-              class="k-btn k-btn--sm"
-              onclick={() => values.parameters.push({ name: "", value: "" })}
-            >
-              {em.formAddParameter()}
+            <button type="button" id="{id}-add-task" class="k-btn" onclick={addTask}>{em.formAddTask()}</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="k-panel" aria-labelledby="{id}-when">
+        <div class="k-panel-head"><h2 id="{id}-when">{em.formWhen()}</h2></div>
+        <div class="k-panel-body stack">
+          {#if problems["/definition/triggers"]}<p class="k-field-msg">{problems["/definition/triggers"]}</p>{/if}
+          {#if values.triggers.length === 0}<p class="help">{em.formManualOnly()}</p>{/if}
+          {#each values.triggers as trigger, i (trigger)}
+            {@const at = `/definition/triggers/${i}`}
+            <fieldset class="jb-form-task stack" aria-labelledby="{id}-g{i}-legend">
+              <div class="jb-task-head">
+                <h3 id="{id}-g{i}-legend">{em.formSchedule({ n: i + 1 })}</h3>
+                <button type="button" class="k-btn k-btn--ghost k-btn--sm" onclick={() => values.triggers.splice(i, 1)}>
+                  {em.formRemoveSchedule({ n: i + 1 })}
+                </button>
+              </div>
+              <ScheduleFields
+                {ws}
+                id="{id}-g{i}"
+                {trigger}
+                {zones}
+                problem={problems[`${at}/expression`]}
+                zoneProblem={problems[`${at}/time_zone`]}
+                onchange={(change) => Object.assign(trigger, change)}
+              />
+            </fieldset>
+          {/each}
+          <div>
+            <button type="button" class="k-btn" onclick={() => values.triggers.push(emptyTrigger(here))}>
+              {em.formAddSchedule()}
             </button>
           </div>
-        </fieldset>
-        <p class="help">{em.formRunAs()}</p>
-      </div>
-    </section>
-  </fieldset>
+        </div>
+      </section>
 
-  <div class="row">
+      <section class="k-panel" aria-labelledby="{id}-settings">
+        <div class="k-panel-head"><h2 id="{id}-settings">{em.formSettings()}</h2></div>
+        <div class="k-panel-body stack">
+          <ComputeSelect
+            {ws}
+            id="{id}-compute"
+            value={values.compute}
+            problem={problems["/definition/compute"]}
+            onchange={(compute) => (values.compute = compute)}
+          />
+          <MoreOptions
+            set={jobSet}
+            problem={invalid("/definition/timeout_seconds") !== undefined ||
+              problemsUnder(problems, "/definition/parameters").length > 0}
+          >
+            <div class="k-field" class:k-field--error={invalid("/definition/timeout_seconds")}>
+              <label for="{id}-timeout">{em.formJobTimeLimit()}</label>
+              <input
+                id="{id}-timeout"
+                class="k-input jb-num"
+                inputmode="decimal"
+                bind:value={values.timeoutMin}
+                aria-invalid={invalid("/definition/timeout_seconds")}
+                aria-describedby={described("timeout", "/definition/timeout_seconds", true)}
+              />
+              <p class="help" id="{id}-timeout-h">{em.formTimeLimitHelp()}</p>
+              {#if invalid("/definition/timeout_seconds")}
+                <p class="k-field-msg" id="{id}-timeout-e">{problems["/definition/timeout_seconds"]}</p>
+              {/if}
+            </div>
+            <fieldset class="k-field stack">
+              <legend class="k-label">{em.formParameters()}</legend>
+              {#each values.parameters as param, i (i)}
+                {@const p = `/definition/parameters/${i}`}
+                <div class="jb-param" class:k-field--error={invalid(p)}>
+                  <div class="k-field">
+                    <label for="{id}-p{i}-name">{em.formParameterName({ n: i + 1 })}</label>
+                    <input
+                      id="{id}-p{i}-name"
+                      class="k-input mono"
+                      bind:value={param.name}
+                      autocomplete="off"
+                      spellcheck="false"
+                      aria-invalid={invalid(p)}
+                      aria-describedby={described(`p${i}`, p)}
+                    />
+                  </div>
+                  <div class="k-field">
+                    <label for="{id}-p{i}-value">{em.formParameterValue({ n: i + 1 })}</label>
+                    <input id="{id}-p{i}-value" class="k-input mono" bind:value={param.value} autocomplete="off" />
+                  </div>
+                  <button
+                    type="button"
+                    class="k-btn k-btn--ghost k-btn--sm"
+                    onclick={() => values.parameters.splice(i, 1)}
+                  >
+                    {em.formRemoveParameter({ n: i + 1 })}
+                  </button>
+                  {#if invalid(p)}<p class="k-field-msg" id="{id}-p{i}-e">{problems[p]}</p>{/if}
+                </div>
+              {/each}
+              <div>
+                <button
+                  type="button"
+                  class="k-btn k-btn--sm"
+                  onclick={() => values.parameters.push({ name: "", value: "" })}
+                >
+                  {em.formAddParameter()}
+                </button>
+              </div>
+            </fieldset>
+          </MoreOptions>
+        </div>
+      </section>
+    </fieldset>
+    <JobSummary {values} />
+  </div>
+
+  <div class="row jb-actions">
     {@render cancel()}
     <button class="k-btn k-btn--primary" disabled={busy}>
       {busy ? em.formSaving() : editing ? em.formSave() : em.formCreate()}

@@ -4,7 +4,6 @@
      more. The list leaves out data this person may not see. A listed name is only the last part of the full name, so
      it is no link. -->
 <script lang="ts">
-  import "#lib/queries/queries.css";
   import "#lib/tags/tags.css";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -26,9 +25,12 @@
   import { isReserved, ownerText } from "#lib/tags/model.ts";
   import { assignmentsQuery, tagPageKeys, tagQuery, unassignTag } from "#lib/tags/queries.ts";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.tag ?? "");
+  const back = $derived({ href: resolve("/(app)/w/[ws]/settings/tags", { ws }), label: tags.title() });
   const client = useQueryClient();
   $effect(() => getLive()?.watch(["tag.create", "tag.update", "tag.delete", "tag.assign", "tag.unassign"]));
 
@@ -52,8 +54,9 @@
     open?.at !== undefined && !list.hasNextPage && !truncated && !places.some((a) => a.id === open?.at?.id),
   );
 
-  function show(e: MouseEvent, next: Open) {
-    opener = e.currentTarget instanceof HTMLElement ? e.currentTarget : undefined;
+  // From a menu, which has given the focus back to its button: that is where the focus returns.
+  function show(next: Open) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     said = refused = "";
     open = next;
   }
@@ -100,9 +103,7 @@
 
 <svelte:head><title>{tag?.key ?? tags.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>{tags.title()}</a>
-  </nav>
+  {#if !tag}<PageHead title={tags.title()} {back} />{/if}
   {#if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" />
   {:else if one.isError && !tag}
@@ -110,21 +111,9 @@
   {:else if !tag}
     <Loading lines={6} />
   {:else}
-    <div class="k-page-head">
-      <div>
-        <h1>{tag.key}</h1>
-        {#if tag.description}<p class="sub">{tag.description}</p>{/if}
-      </div>
-      {#if !reserved}
-        <div class="actions">
-          <button class="k-btn k-btn--primary" type="button" bind:this={assignButton} onclick={(e) => show(e, {})}>
-            <Icon name="plus" />
-            {m.assign()}
-          </button>
-        </div>
-      {/if}
-    </div>
+    <PageHead title={tag.key} {back} actions={reserved ? undefined : actions} />
     <div class="tg-head">
+      {#if tag.description}<p>{tag.description}</p>{/if}
       <p>{m.ownedBy({ who: ownerText(tag) })}</p>
       {#if reserved}<p>{m.reserved()}</p>{/if}
       {#if tag.allowed_values.length === 0}
@@ -178,6 +167,13 @@
   {/if}
 </div>
 
+{#snippet actions()}
+  <button class="k-btn k-btn--primary" type="button" bind:this={assignButton} onclick={() => show({})}>
+    <Icon name="plus" />
+    {m.assign()}
+  </button>
+{/snippet}
+
 {#snippet table(withValues: boolean)}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
@@ -206,10 +202,33 @@
             <td data-label={m.colAt()}>{date.format(Date.parse(a.assigned_at))}</td>
             {#if !reserved}
               <td data-label={m.colActions()}>
-                <div class="tg-acts">
-                  {#if withValues}{@render act(m.change(), a, (e) => show(e, { at: a }))}{/if}
-                  {@render act(m.remove(), a, () => ask(a))}
-                </div>
+                <MoreMenu name={placeOf(a)}>
+                  {#snippet items(close)}
+                    {#if withValues}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          show({ at: a });
+                        }}
+                      >
+                        {m.change()}
+                      </button>
+                    {/if}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      class="danger"
+                      onclick={() => {
+                        close();
+                        ask(a);
+                      }}
+                    >
+                      {m.remove()}
+                    </button>
+                  {/snippet}
+                </MoreMenu>
               </td>
             {/if}
           </tr>
@@ -217,12 +236,6 @@
       </tbody>
     </table>
   </div>
-{/snippet}
-
-{#snippet act(text: string, a: TagAssignment, onclick: (e: MouseEvent) => void)}
-  <button class="k-btn k-btn--sm" type="button" aria-label={m.actionOn({ action: text, place: placeOf(a) })} {onclick}>
-    {text}
-  </button>
 {/snippet}
 
 <Confirm

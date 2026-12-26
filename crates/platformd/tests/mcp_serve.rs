@@ -150,6 +150,7 @@ fn config(
         })),
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: Some(base.join("mcp-spool")),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -688,6 +689,25 @@ async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_o
         .mcp("/w/default/mcp", &token, Some(&session), list)
         .await?;
     assert_eq!(answer.status, 401, "{}", answer.body);
+
+    // The statement's call reaches the activity table through the spool.
+    let tools: Vec<(String,)> = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT tool FROM agent_activity WHERE org_id = $1 AND workspace_id = $2",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .fetch_all(&mut admin)
+            .await?;
+            if !rows.is_empty() {
+                return Ok::<_, sqlx::Error>(rows);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    assert_eq!(tools, [("run_query".to_owned(),)]);
     w.stop().await
 }
 

@@ -20,6 +20,15 @@ async function open(page: Page, id: string = PRIYA?.id ?? "", overrides: Overrid
   return stubs;
 }
 
+/** Opens the page's menu and chooses `item`. */
+async function choose(page: Page, person: string, item: string) {
+  await page.getByRole("button", { name: `More actions: ${person}` }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
+const tab = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "Workspaces, teams and owned things" }).getByRole("link", { name }).click();
+
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
@@ -27,16 +36,19 @@ test("the page shows the person's state, email, dates, teams, workspaces and wha
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
   const meta = page.getByRole("group", { name: "About this person" });
-  await expect(meta).toContainText("Active");
-  await expect(meta).toContainText("Needs a new sign-in");
+  await expect(page.getByText("Active", { exact: true })).toBeVisible();
+  await expect(page.getByText("Needs a new sign-in", { exact: true })).toBeVisible();
   await expect(meta).toContainText("priya.shah@example.com");
-  await expect(meta).toContainText("Added Oct 3, 2026");
-  await expect(meta).toContainText("Last sign-in: Yesterday");
+  await expect(meta).toContainText(/Added\s*Oct 3, 2026/);
+  await expect(meta).toContainText(/Last sign-in\s*Yesterday/);
+  await expect(page.getByText("Not a member of any workspace in their own right.")).toBeVisible();
+  await tab(page, "Teams");
   await expect(page.getByRole("list", { name: "Teams of Priya Shah" }).getByRole("listitem")).toHaveText([
     "analytics",
     "data-eng",
   ]);
-  await expect(page.getByText("Not a member of any workspace in their own right.")).toBeVisible();
+  await tab(page, "Owned");
+  await expect(page).toHaveURL(/[?]tab=owned$/);
   await expect(page.getByText("3 things")).toBeVisible();
   const rows = page.getByRole("region", { name: "Owned by Priya Shah" }).getByRole("row");
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["nightly-stats", "Job", "acme"]);
@@ -52,10 +64,10 @@ test("the last sign-in moves from Yesterday to its date past midnight while the 
   await page.goto(`/org/people/${PRIYA?.id ?? ""}`);
   await stubs.settled();
   const meta = page.getByRole("group", { name: "About this person" });
-  await expect(meta).toContainText("Last sign-in: Yesterday");
+  await expect(meta).toContainText(/Last sign-in\s*Yesterday/);
   // 17:41 UTC to 00:01 the next day: the minute tick reads the new day.
   await page.clock.fastForward("06:20:00");
-  await expect(meta).toContainText("Last sign-in: Nov 27, 2026");
+  await expect(meta).toContainText(/Last sign-in\s*Nov 27, 2026/);
 });
 
 test("a name in the people list opens the person's page", async ({ page }) => {
@@ -70,7 +82,7 @@ test("a name in the people list opens the person's page", async ({ page }) => {
 
 test("Rename sends the name with the version read, as a quoted ETag", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Priya Shah", "Rename");
   const name = page.getByRole("textbox", { name: "Name" });
   await expect(name).toBeFocused();
   await name.fill("  ");
@@ -91,7 +103,7 @@ test("a rename someone else's change made stale says so and reads the person aga
   });
   const reads = () => sentTo(stubs, "GET", `/api/v1/org/people/${PRIYA?.id}`).length;
   const before = reads();
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Priya Shah", "Rename");
   await page.getByRole("textbox", { name: "Name" }).fill("Priya S. Shah");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("Priya Shah was changed by someone else");
@@ -103,7 +115,7 @@ test("after a stale rename the next save sends the version read again, with the 
   const key = `PATCH /api/v1/org/people/${PRIYA?.id}`;
   const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, PRIYA?.id, overrides);
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Priya Shah", "Rename");
   await page.getByRole("textbox", { name: "Name" }).fill("Priya S. Shah");
   // Someone else's rename lands while the form is open: the person now reads at version 5.
   overrides[`GET /api/v1/org/people/${PRIYA?.id}`] = { json: { ...PRIYA, name: "Priya K. Shah", version: 5 } };
@@ -121,7 +133,7 @@ test("Suspend waits for what the person owns: an unread list offers Try again, n
   const owned = `GET /api/v1/org/people/${PRIYA?.id}/owned`;
   const overrides: Overrides = { [owned]: { status: 500, json: ERROR("internal") } };
   await open(page, PRIYA?.id, overrides);
-  await page.getByRole("button", { name: "Suspend" }).click();
+  await choose(page, "Priya Shah", "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   await expect(dialog.getByRole("button", { name: "Suspend" })).toBeDisabled();
   await expect(dialog.getByRole("button", { name: "Try again" })).toBeVisible();
@@ -135,7 +147,7 @@ test("Suspend asks who takes over what they own, keeping the owner by default, a
   page,
 }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Suspend" }).click();
+  await choose(page, "Priya Shah", "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   const owner = dialog.getByRole("combobox", { name: "New owner of what they own" });
   await expect(owner).toHaveValue("");
@@ -159,7 +171,7 @@ test("a new owner who is not in every owning workspace is said in the page's wor
       json: ERROR("reassign_not_member", { workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37c", "ws_unknown"] }),
     },
   });
-  await page.getByRole("button", { name: "Suspend" }).click();
+  await choose(page, "Priya Shah", "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   await dialog
     .getByRole("combobox", { name: "New owner of what they own" })
@@ -172,7 +184,7 @@ test("a new owner who is not in every owning workspace is said in the page's wor
 
 test("Reset sign-in asks first and shows the reset link once", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Reset sign-in" }).click();
+  await choose(page, "Priya Shah", "Reset sign-in");
   const dialog = page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("every session and token of theirs ends");
@@ -190,14 +202,14 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
   await open(page, PRIYA?.id, {
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-credentials`]: { status: 409, json: ERROR("reset_oidc_only") },
   });
-  await page.getByRole("button", { name: "Reset sign-in" }).click();
+  await choose(page, "Priya Shah", "Reset sign-in");
   await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
   await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
 });
 
 test("Sign out everywhere asks first and ends their sessions and tokens", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Sign out everywhere" }).click();
+  await choose(page, "Priya Shah", "Sign out everywhere");
   const dialog = page.getByRole("dialog", { name: "Sign Priya Shah out everywhere?" });
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await expect(page.getByRole("status")).toHaveText("Priya Shah is signed out everywhere.");
@@ -209,16 +221,19 @@ test("Sign out everywhere asks first and ends their sessions and tokens", async 
 test("on their own page an admin can rename themself but not suspend, reset or sign themself out", async ({ page }) => {
   await open(page, ASHA?.id);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Asha Rao (you)");
-  await expect(page.getByRole("button", { name: "Rename" })).toBeVisible();
-  for (const name of ["Suspend", "Reset sign-in", "Sign out everywhere"])
-    await expect(page.getByRole("button", { name })).toHaveCount(0);
-  await expect(page.getByText("acme: Admin")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Workspaces of Asha Rao" })).toContainText("acme: Admin");
+  await page.getByRole("button", { name: "More actions: Asha Rao" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Rename"]);
+  await page.keyboard.press("Escape");
+  await tab(page, "Owned");
   await expect(page.getByText("Owns nothing.")).toBeVisible();
 });
 
 test("an invited person gets Resend, with the new link once, and no Reset sign-in", async ({ page }) => {
   await open(page, MEERA?.id);
-  await expect(page.getByRole("button", { name: "Reset sign-in" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More actions: Meera Kapoor" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Sign out everywhere", "Suspend"]);
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Resend" }).click();
   await expect(page.getByRole("textbox", { name: /Meera Kapoor/ })).toHaveValue(
     "https://console.example.com/invite/inv-again",
@@ -246,7 +261,7 @@ test("a rename that answers after its page went to another person leaves that pe
   await page.getByRole("link", { name: "People" }).first().click();
   await page.getByRole("link", { name: "Priya Shah" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Priya Shah", "Rename");
   await page.getByRole("textbox", { name: "Name" }).fill("Priya S. Shah");
   const renaming = page.waitForRequest((r) => r.method() === "PATCH");
   await page.getByRole("button", { name: "Save" }).click();
@@ -254,7 +269,7 @@ test("a rename that answers after its page went to another person leaves that pe
   // Straight to the other's page, which is cached: the same page instance, without the list between.
   await page.evaluate(() => history.go(-2));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Meera Kapoor");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Meera Kapoor", "Rename");
   const name = page.getByRole("textbox", { name: "Name" });
   await name.fill("Meera K.");
   release();
@@ -279,12 +294,12 @@ test("a stale rename refused after its page went to another person says nothing 
   await page.getByRole("link", { name: "People" }).first().click();
   await page.getByRole("link", { name: "Priya Shah" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Priya Shah", "Rename");
   await page.getByRole("textbox", { name: "Name" }).fill("Priya S. Shah");
   await page.getByRole("button", { name: "Save" }).click();
   await page.evaluate(() => history.go(-2));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Meera Kapoor");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "Meera Kapoor", "Rename");
   // onSettled reads the open page's holder again; the 412's onError has run before it.
   const reads = () => sentTo(stubs, "GET", `/api/v1/org/people/${MEERA?.id}`).length;
   const before = reads();

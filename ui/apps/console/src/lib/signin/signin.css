@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* Sign-in settings (wireframe signin-settings.html): one column of panels, the providers' actions on one line. */
+/* Sign-in settings (wireframe signin-settings.html): one column of panels. */
 .si-page {
   max-width: 56rem;
 }
@@ -16,22 +16,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.si-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
 .si-checks {
   margin: 0;
   padding-inline-start: var(--space-4);
 }
-.si-method {
+.si-methods {
   display: grid;
 }
-.si-method .k-check {
+.si-methods .k-check {
   min-height: 44px;
-}
-.si-method p {
-  margin: 0;
-  padding-inline-start: 26px; /* under the label's text, past the 18 px control and its 8 px gap */
 }

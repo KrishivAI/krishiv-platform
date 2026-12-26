@@ -19,7 +19,8 @@
 //! accepting and drains its open requests; the ops listener stops only after that, so `/readyz` answers `503`
 //! for the whole drain; the housekeeping loop ends after its current pass. A listener that ends early stops the
 //! process the same way and is reported. The volumes' copy worker ([`crate::volume_files`]) stops with the
-//! first stage; a copy it was in the middle of is finished by the next run.
+//! first stage; a copy it was in the middle of is finished by the next run. The MCP's spooled tool calls are
+//! sent once more after the listeners drained.
 //!
 //! **Outbox relay** ([`Relay`](krishiv_platform_store::outbox::relay::Relay)): every process runs one, and the one holding the lease gives the rows of the outbox
 //! and of the record tables their positions; the others wait for the lease. Housekeeping removes only rows with a
@@ -49,10 +50,10 @@
 //! ([`crate::catalog_objects::with_catalog_objects`]), connections
 //! ([`crate::connection_access::with_connections`]), storage credentials and external locations
 //! ([`crate::storage_access::with_storage`]); a kind without a resolver is `404`). **The gate honours less
-//! than these routes write:** they write and explain by the full decision, the gate reads memberships and the roles bound to the caller
-//! itself. So a role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace
-//! given by a grant have no effect on the gate until it decides with the full decision, although `access:explain` says
-//! they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
+//! than these routes write:** they write and explain by the full decision, the gate reads memberships and roles, the
+//! caller's own and those of the active teams it is in. So `USE` granted to a person who is not a member, and
+//! `MANAGE` on the workspace given by a grant, have no effect on the gate until it decides with the full decision,
+//! although `access:explain` says they hold. Volumes' files, the catalog's own routes and the Iceberg REST catalog decide each object by its
 //! grants. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
@@ -101,6 +102,7 @@ use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_mcp::internal::MCP_ROLE;
 use krishiv_platform_mcp::reads::McpReads;
+use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
@@ -167,9 +169,9 @@ pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, INSTALL_ROOT_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS,
     LISTEN_NOT_IP, LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES,
-    LISTEN_PUBLIC, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS, PUBLIC_FORWARDED_HEADER,
-    PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR, ServeConfig, XORG_URL_FILE,
-    check_compute_internal, database_url,
+    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS,
+    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR,
+    ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
@@ -248,6 +250,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The MCP's spooled tool calls and the router their delivery goes through.
+    activity: Option<(Arc<Spool>, Router)>,
     /// Deletes the files of purged tables and volumes; `None` without a store for either.
     purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
@@ -592,7 +596,22 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         mcp_reads,
         Arc::clone(&metrics),
         Arc::new(peers),
+        true,
     )?;
+    let spool = match &config.mcp_spool_dir {
+        Some(dir) => {
+            Some(Arc::new(Spool::open(dir, DEFAULT_SHARE).map_err(|e| {
+                ServeError::Config(format!("{MCP_SPOOL_DIR}: {e}"))
+            })?))
+        }
+        None => {
+            log(
+                "mcp",
+                &format!("tool calls are not recorded ({MCP_SPOOL_DIR} unset)"),
+            );
+            None
+        }
+    };
     let public_router = match mcp_mount::router(
         &config.console_url,
         keys.clone(),
@@ -600,6 +619,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         clock,
         program_routes.clone(),
         frame,
+        spool.clone(),
     ) {
         Some(mcp) => public_router.merge(mcp),
         None => public_router,
@@ -613,6 +633,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             tls_reads,
             tls_metrics,
             Arc::new(CertPrograms::new(authority.install_id())),
+            false,
         )?),
         (Some(_), None) => {
             return Err(ServeError::Config(format!(
@@ -670,7 +691,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, program_routes, path.clone()))
+            Some((listener, program_routes.clone(), path.clone()))
         }
         None => None,
     };
@@ -697,6 +718,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),
+        activity: spool.map(|spool| (spool, program_routes)),
         storage_folder: config
             .storage_root
             .as_ref()

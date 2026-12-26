@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cut AS (\n                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,\n                          NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free\n               ), bound AS (\n                   SELECT a.event_time FROM agent_activity a, cut\n                   WHERE cut.free AND a.org_id = $1 AND a.workspace_id = $2 AND a.event_time < cut.uncapped\n                   ORDER BY a.event_time OFFSET $4::bigint - 1 LIMIT 1\n               ), gone AS (\n                   DELETE FROM agent_activity a USING cut\n                   WHERE cut.free AND a.org_id = $1 AND a.workspace_id = $2 AND a.event_time < cut.uncapped\n                     AND a.event_time <= coalesce((SELECT b.event_time FROM bound b), 'infinity')\n                   RETURNING 1\n               )\n               SELECT count(*) AS \"deleted!\" FROM gone",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "8daea371d1d595af2208dcbc3ff6265a92f8ec96242d80d4cf58de1b179434d3"
+}

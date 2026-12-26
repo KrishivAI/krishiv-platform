@@ -231,6 +231,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, accepts_new) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000009a1'', ''small'', ''start'', '
          'true)', 'address = ''x''', false, NULL, false, NULL),
+        ('session_grants', 'org_id', 'workspace',
+         'INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000aa1'', '
+         'replace(gen_random_uuid()::text, ''-'', ''''), decode(repeat(''00'', 32), ''hex''), gen_random_uuid())',
+         'acting_app = ''x''', false, NULL, false, NULL),
         ('compute_intervals', 'org_id', 'workspace',
          'INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, '
          'started_at, billable, bill_reason) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', '
@@ -777,6 +782,12 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'subject_id, figures) VALUES ({org}, {ws}, ''alr_00000000000000000000000001'', ''r'', ''queue_wait'', '
          'now(), ''workspace'', gen_random_uuid()::text, ''{}'')',
          'notified_at = now()', false, NULL, false, NULL),
+        ('agent_activity', 'org_id', 'workspace',
+         'INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, '
+         'surface, tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id) '
+         'VALUES ({org}, {ws}, now(), gen_random_uuid()::text, ''p'', ''agent'', ''platform_mcp'', ''server_status'', '
+         '''read'', ''v1'', ''{}'', ''ok'', 1, ''s'')',
+         'tool = ''renamed''', false, NULL, true, 'tool'),
         ('audit_records', 'org_id', 'workspace',
          'INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) '
          'VALUES ({org}, {ws}, now(), gen_random_uuid(), ''platform'', ''job.create'', ''allowed'')',
@@ -949,6 +960,10 @@ BEGIN
     INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, accepts_new)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mb_' || w), tap_tests.id('cm_' || w), 'small', 'start',
            true
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('mb_' || w), repeat('s', 22),
+           decode(repeat('00', 32), 'hex'), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, started_at,
                                    billable, bill_reason, start_kind, start_path)
@@ -1390,6 +1405,11 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
                               figures)
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long', now(), 'query',
            'cmp-1/ses-1/q-1', '{}'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, surface,
+                                tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), now(), 'c-1', 'p', 'agent', 'platform_mcp', 'server_status', 'read', 'v1',
+           '{}', 'ok', 1, 's'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), gen_random_uuid(), 'platform', 'job.create', 'allowed'

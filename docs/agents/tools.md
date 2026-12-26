@@ -1,12 +1,12 @@
 ---
-description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, server_status), tool classes, run_query's caps and the tools planned next."
+description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, get_table_context, list_verified_queries, search_terms, propose_change, server_status), tool classes, run_query's caps and the tools planned next."
 ---
 
 # Tools
 
 > Tools listed as planned, and text marked *(design)*, are not served yet.
 
-The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with eight tools.
+The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, with nine tools.
 
 | Tool | Class | Returns table data | What it does |
 |---|---|---|---|
@@ -17,6 +17,7 @@ The platform MCP's tools are its vocabulary. This version is vocabulary `0.2`, w
 | `get_table_context` | read | no | One table's description and columns, its relationships to other tables and the terms about it. |
 | `list_verified_queries` | read | no | Questions with SQL that a person vouches for. |
 | `search_terms` | read | no | Business terms of the workspace and what they mean. |
+| `propose_change` | write | no | Asks a person to make a change. Preview. |
 | `server_status` | read | no | The server's name and version, MCP revisions, vocabulary version and its preview and deprecated tools. |
 
 Every tool but `server_status` is listed only where the platform MCP runs with the workspace's data, as on a one-machine
@@ -103,6 +104,19 @@ left out or cut.
 `query_history`, the compute tools and the context tools change nothing and are not written to the audit log. A
 person or an agent can call them, and sees only what its own role and grants show.
 
+## `propose_change`
+
+| Argument | Type | |
+|---|---|---|
+| `kind` | string | Required. `api`: one API operation. |
+| `summary` | string | Required. One line, at most 500 characters, for the person who decides. |
+| `operation` | string | The operation's id. |
+| `arguments` | object | The operation's path parameters and its body. |
+
+It files a [proposal](approvals.md) and changes nothing else. The answer has the proposal's id (`proposal`), `state`,
+`url` and `expires_at`. The arguments take at most 64 KiB, and any other argument is refused. Only an agent principal
+can call it, since a person makes the change themselves. An agent cannot sign in yet ([Agents](index.md)).
+
 ## Classes
 
 Every tool has a class, and grants and settings act on classes. The class of a query comes from the statement,
@@ -117,14 +131,24 @@ never from the tool's name.
 
 ## Data tools setting
 
-*(design)* A workspace setting, `mcp_data_tools`, decides what callers from outside may get: `on` (the default),
-`metadata_only` (tools that return table data are refused) or `off` (no data tools). A refused tool answers
-`KRISHIV_MCP_TOOL_DISABLED`.
+A workspace setting, `mcp_data_tools`, decides what callers over the platform MCP may get:
+
+| Value | What is served |
+|---|---|
+| `on` (the default) | Every tool. |
+| `metadata_only` | No tool that returns table data. Today that leaves out `run_query`. |
+| `off` | No data tools. Today that leaves out `run_query` and `query_history`. |
+
+A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
+without running anything. A change applies from the next request.
+
+When the value is not `on`, the SQL of a verified query is answered with every quoted string and number as `?` and
+without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote or comment), the
+whole statement is `?`. The question of a verified query is answered as written, so keep row values out of it.
 
 ## Planned tools *(design)*
 
-Next, in the first release: `get_query_profile`, `sql_reference`, `list_metric_views` and `propose_change` (class
-`write`). Later: browsing catalogs and tables, `explain`, jobs
+Next, in the first release: `get_query_profile`, `sql_reference`, `list_metric_views`. Later: browsing catalogs and tables, `explain`, jobs
 and runs (`trigger_run` only for an agent whose limits allow it), metric queries and agent memory.
 
 ## Versions

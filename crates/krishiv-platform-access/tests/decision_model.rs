@@ -82,8 +82,8 @@ fn is_holder(s: &Subject, who: Uuid) -> bool {
 }
 
 /// Rule 8: an agent holds no `MANAGE`, no `WRITE` and no `READ` of a secret, and of everything else only what
-/// its own rows (of the other verbs), its own `viewer` role and membership give: the reference of a person given
-/// only those sources, on the path with no owner.
+/// its own rows (of the other verbs), its own `viewer` role and its own membership give: the reference of a person
+/// given only those sources, on the path with no owner.
 fn ref_holds(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: usize) -> bool {
     if !s.agent {
         return ref_holds_any(s, path, rows, v, d);
@@ -95,6 +95,8 @@ fn ref_holds(s: &Subject, path: &[Node], rows: &[GrantRow], v: Verb, d: usize) -
     let own = Subject {
         teams: Vec::new(),
         org_admin: false,
+        // Its own membership only, as a team gives it nothing.
+        member: s.own_member,
         roles: s
             .roles
             .iter()
@@ -189,10 +191,10 @@ fn every_verb() -> Vec<Verb> {
     verbs
 }
 
-/// Rule 3: a person's own role counts only while it is a member.
+/// Rule 3: a person's own role counts only while it is a member itself.
 fn effective(s: &Subject) -> Subject {
     let mut s = s.clone();
-    if s.person && !s.member {
+    if s.person && !s.own_member {
         let id = s.id;
         s.roles.retain(|r| r.1 != id);
     }
@@ -245,7 +247,12 @@ fn link_is_true(s: &Subject, path: &[Node], rows: &[GrantRow], link: &Link) -> b
         }
         How::Owner => path[link.at].owner == Some(s.id) && link.verb == Verb::Manage,
         How::OrganizationAdmin => s.org_admin && matches!(link.verb, Verb::Use | Verb::Manage),
-        How::Member => s.member && link.on == 0 && link.at == 0 && link.verb == Verb::Use,
+        How::Member => {
+            (if s.agent { s.own_member } else { s.member })
+                && link.on == 0
+                && link.at == 0
+                && link.verb == Verb::Use
+        }
         How::Missing => false,
     };
     // Rule 8: an agent's link names its own row, its own `viewer` role or membership, never `MANAGE`.
@@ -405,7 +412,8 @@ fn arb_subject() -> impl Strategy<Value = Subject> {
         prop::bool::ANY,
         prop::bool::ANY,
         prop::bool::weighted(0.15),
-        prop::bool::ANY,
+        // Not a member, a member through a team only, a member itself.
+        0..3u8,
         roles,
         prop::bool::weighted(0.25),
         prop::bool::ANY,
@@ -429,7 +437,8 @@ fn arb_subject() -> impl Strategy<Value = Subject> {
                     state,
                     teams,
                     org_admin,
-                    member,
+                    member: member > 0,
+                    own_member: member > 1,
                     roles,
                     agent,
                     // A kind: never both.
@@ -464,6 +473,7 @@ fn subject() -> Subject {
         teams: vec![T1],
         org_admin: false,
         member: true,
+        own_member: true,
         roles: Vec::new(),
         agent: false,
         person: false,
@@ -652,6 +662,7 @@ fn run_code_is_granted_by_name_only() {
 fn the_organization_admin_manages_and_reads_nothing() {
     let mut s = subject();
     s.member = false;
+    s.own_member = false;
     s.org_admin = true;
     let path = data_path(Kind::Catalog);
     let d = decide(&s, &path, &[], Verb::Manage);
@@ -835,6 +846,7 @@ fn an_agent_holds_no_manage_write_secret_read_operator_admin_or_team_right() {
     // The organization admin's `USE` gives an agent nothing: without membership the workspace is hidden.
     let outside = Subject {
         member: false,
+        own_member: false,
         roles: Vec::new(),
         ..agent
     };
@@ -850,6 +862,7 @@ fn a_persons_own_role_counts_only_while_it_is_a_member() {
     let person = Subject {
         person: true,
         member: false,
+        own_member: false,
         roles: vec![(Role::Admin, P), (Role::Viewer, P)],
         ..subject()
     };
@@ -863,6 +876,7 @@ fn a_persons_own_role_counts_only_while_it_is_a_member() {
     // A member holds its own roles; a team's role is held without membership.
     let member = Subject {
         member: true,
+        own_member: true,
         ..person.clone()
     };
     assert_eq!(
@@ -885,5 +899,39 @@ fn a_persons_own_role_counts_only_while_it_is_a_member() {
     assert_eq!(
         decide(&service, &path[..1], &[], Verb::Manage).outcome,
         Outcome::Allowed
+    );
+}
+
+/// A team that is a member lets its people enter the workspace and gives nothing more: not their own roles there, and
+/// nothing to an agent.
+#[test]
+fn a_member_through_a_team_enters_the_workspace_and_no_more() {
+    let path = [node(Kind::Workspace, "w"), node(Kind::Catalog, "c")];
+    let person = Subject {
+        person: true,
+        own_member: false,
+        roles: vec![(Role::Admin, P)],
+        ..subject()
+    };
+    let entered = decide(&person, &path[..1], &[], Verb::Use);
+    assert_eq!(entered.outcome, Outcome::Allowed);
+    assert_eq!(entered.chain[0].how, How::Member);
+    assert_eq!(
+        decide(&person, &path[..1], &[], Verb::Manage).outcome,
+        Outcome::Denied
+    );
+    assert_eq!(
+        decide(&person, &path, &[], Verb::Use).outcome,
+        Outcome::Hidden
+    );
+    let agent = Subject {
+        person: false,
+        agent: true,
+        roles: Vec::new(),
+        ..person
+    };
+    assert_eq!(
+        decide(&agent, &path[..1], &[], Verb::Use).outcome,
+        Outcome::Hidden
     );
 }

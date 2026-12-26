@@ -6,8 +6,9 @@
 //! deletes ([`retention`], AU-T8) as `records.retention`; what the last two count is in [`counters`]; the one
 //! record an action writes is [`audit`]; the periods and legal holds a tenant sets are [`settings`]; the
 //! workspace's phase-1 usage read (`GET /api/v1/w/{ws}/usage`) is [`usage`]; the query of a job's
-//! statement, before its engine has it, is [`job_query`].
+//! statement, before its engine has it, is [`job_query`]; the rows of agent tool calls are written by [`activity`].
 
+pub mod activity;
 pub mod audit;
 pub mod counters;
 pub mod denials;

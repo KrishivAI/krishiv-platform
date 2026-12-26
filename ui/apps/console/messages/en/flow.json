@@ -1,0 +1,20 @@
+{
+  "viewLabel": "Show as",
+  "viewGraph": "Graph",
+  "viewTable": "Table",
+  "colState": "State",
+  "colAfter": "Runs after",
+  "colThen": "Followed by",
+  "noRuns": "No runs yet",
+  "newestFirst": "Newest run first",
+  "ofRun": "{run}: {state}",
+  "ofTask": "{task}, {run}: {state}",
+  "notInRun": "{task}, {run}: not in this run",
+  "sinceStart": "Time since the start",
+  "took": "Took",
+  "attempt": "{title}: {state}, started after {at}, took {took}",
+  "days": "{value} d",
+  "hours": "{value} h",
+  "minutes": "{value} min",
+  "seconds": "{value} s"
+}
