@@ -214,7 +214,7 @@ impl AccessReason {
     }
 
     /// The reason as the answer writes it, for the counter's label.
-    const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::NoRun => "no_run",
             Self::UnknownSubject => "unknown_subject",
@@ -307,9 +307,18 @@ impl AccessAnswer {
 #[derive(Clone)]
 pub(crate) struct SessionAccess {
     store: Store,
-    decisions: DecisionStatements,
+    pub(crate) decisions: DecisionStatements,
     authority: Option<Arc<InstallAuthority>>,
     metrics: Arc<Metrics>,
+}
+
+impl SessionAccess {
+    /// Counts `answer` if it refuses, for a check and for a renewal.
+    pub(crate) fn count_refusal(&self, answer: &AccessAnswer) {
+        if let Some(reason) = answer.reason {
+            self.metrics.access_check_refused(reason.as_str());
+        }
+    }
 }
 
 impl SessionAccess {
@@ -519,9 +528,7 @@ pub(crate) async fn check_access(
         .check(&caller, &recorder, &request)
         .await
         .map_err(HttpError)?;
-    if let Some(reason) = answer.reason {
-        state.metrics.access_check_refused(reason.as_str());
-    }
+    state.count_refusal(&answer);
     Ok(ApiJson(answer))
 }
 
