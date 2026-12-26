@@ -143,9 +143,12 @@
   {:else}
     <div class="k-field">
       <label for="{id}-kind">{m.scope()}</label>
-      <select id="{id}-kind" class="k-select" bind:value={d.kind} aria-describedby="{id}-kind-h">
-        {#each SCOPES as k (k)}<option value={k}>{names[k]()}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select id="{id}-kind" class="k-select" bind:value={d.kind} aria-describedby="{id}-kind-h">
+          {#each SCOPES as k (k)}<option value={k}>{names[k]()}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
       <p class="help" id="{id}-kind-h">{m.scopeHelp()}</p>
     </div>
     {#if listError}
@@ -154,47 +157,56 @@
     {#if d.kind === "team"}
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-team">{m.team()}</label>
-        <select
-          id="{id}-team"
-          class="k-select"
-          bind:value={d.team}
-          aria-invalid={wrong.scope ? "true" : undefined}
-          aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
-        >
-          <option value="">{m.choose()}</option>
-          {#each teams.data ?? [] as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{id}-team"
+            class="k-select"
+            bind:value={d.team}
+            aria-invalid={wrong.scope ? "true" : undefined}
+            aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
+          >
+            <option value="">{m.choose()}</option>
+            {#each teams.data ?? [] as t (t.id)}<option value={t.id}>{t.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
         {@render problem("scope")}
       </div>
     {:else if d.kind === "compute"}
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-compute">{m.compute()}</label>
-        <select
-          id="{id}-compute"
-          class="k-select"
-          bind:value={d.compute}
-          aria-invalid={wrong.scope ? "true" : undefined}
-          aria-describedby={wrong.scope ? `${id}-scope-e ${id}-compute-h` : `${id}-compute-h`}
-        >
-          <option value="">{m.choose()}</option>
-          {#each metered as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{id}-compute"
+            class="k-select"
+            bind:value={d.compute}
+            aria-invalid={wrong.scope ? "true" : undefined}
+            aria-describedby={wrong.scope ? `${id}-scope-e ${id}-compute-h` : `${id}-compute-h`}
+          >
+            <option value="">{m.choose()}</option>
+            {#each metered as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
         <p class="help" id="{id}-compute-h">{m.computeHelp()}</p>
         {@render problem("scope")}
       </div>
     {:else if d.kind === "tag"}
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-key">{m.tagKey()}</label>
-        <select
-          id="{id}-key"
-          class="k-select"
-          bind:value={d.tagKey}
-          aria-invalid={wrong.scope && !d.tagKey ? "true" : undefined}
-          aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
-        >
-          <option value="">{m.choose()}</option>
-          {#each tagKeys as k (k)}<option value={k}>{k}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{id}-key"
+            class="k-select"
+            bind:value={d.tagKey}
+            aria-invalid={wrong.scope && !d.tagKey ? "true" : undefined}
+            aria-describedby={wrong.scope ? `${id}-scope-e` : undefined}
+          >
+            <option value="">{m.choose()}</option>
+            {#each tagKeys as k (k)}<option value={k}>{k}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
       </div>
       <div class={["k-field", wrong.scope && "k-field--error"]}>
         <label for="{id}-value">{m.tagValue()}</label>
@@ -212,15 +224,18 @@
     {/if}
     <div class="k-field">
       <label for="{id}-unit">{m.unit()}</label>
-      <select
-        id="{id}-unit"
-        class="k-select"
-        bind:value={d.unit}
-        aria-describedby={d.unit === "cost" ? `${id}-unit-h` : undefined}
-      >
-        <option value="core_hours">{m.unitCoreHours()}</option>
-        <option value="cost">{m.unitCost()}</option>
-      </select>
+      <span class="k-select-wrap">
+        <select
+          id="{id}-unit"
+          class="k-select"
+          bind:value={d.unit}
+          aria-describedby={d.unit === "cost" ? `${id}-unit-h` : undefined}
+        >
+          <option value="core_hours">{m.unitCoreHours()}</option>
+          <option value="cost">{m.unitCost()}</option>
+        </select>
+        <Icon name="cd" small />
+      </span>
       {#if d.unit === "cost"}<p class="help" id="{id}-unit-h">{m.unitCostHelp()}</p>{/if}
     </div>
   {/if}

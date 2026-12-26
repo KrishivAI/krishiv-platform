@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { readAlert, readQuery } from "./document.ts";
+import { readAlert } from "./document.ts";
+import { readQuery } from "./query.ts";
 
 const THRESHOLD = { type: "threshold", column: "n", reduce: "max", operator: "gte", threshold: 5 };
 

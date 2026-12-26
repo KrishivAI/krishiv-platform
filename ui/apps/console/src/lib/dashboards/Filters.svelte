@@ -5,6 +5,7 @@
 <script lang="ts">
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import Icon from "#lib/ui/Icon.svelte";
   import { instantOf, localOf, offeredRanges, readRange, type Choices } from "./choices.ts";
   import type { Dashboard, Variable } from "./document.ts";
   import { rangeText } from "./text.ts";
@@ -70,20 +71,26 @@
       <!-- The same choice as one list: the buttons do not fit a phone. Only one of the two is shown. -->
       <label class="db-chip db-range-pick">
         <span class="sr-only">{m.rangeLabel()}</span>
-        <select class="k-select" value={picked} onchange={(e) => pick(e.currentTarget.value)}>
-          {#each offered as r (r)}<option value={r}>{rangeText(r, locale())}</option>{/each}
-          <option value="custom">{own && range ? rangeText(range, locale()) : m.custom()}</option>
-        </select>
+        <span class="k-select-wrap">
+          <select class="k-select" value={picked} onchange={(e) => pick(e.currentTarget.value)}>
+            {#each offered as r (r)}<option value={r}>{rangeText(r, locale())}</option>{/each}
+            <option value="custom">{own && range ? rangeText(range, locale()) : m.custom()}</option>
+          </select>
+          <Icon name="cd" small />
+        </span>
       </label>
     {/if}
     {#each d.variables as v (v.name)}
       <label class="db-chip">
         <span>{v.label}</span>
         {#if v.kind.type === "list"}
-          <select class="k-select" value={valueOf(v)} onchange={(e) => set(v, e.currentTarget.value)}>
-            {#if v.default === null}<option value="">{m.all()}</option>{/if}
-            {#each v.kind.values as value (value)}<option {value}>{value}</option>{/each}
-          </select>
+          <span class="k-select-wrap">
+            <select class="k-select" value={valueOf(v)} onchange={(e) => set(v, e.currentTarget.value)}>
+              {#if v.default === null}<option value="">{m.all()}</option>{/if}
+              {#each v.kind.values as value (value)}<option {value}>{value}</option>{/each}
+            </select>
+            <Icon name="cd" small />
+          </span>
         {:else}
           <input
             class="k-input"

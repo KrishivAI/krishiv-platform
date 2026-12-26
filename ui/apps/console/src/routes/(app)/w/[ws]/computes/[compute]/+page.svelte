@@ -487,7 +487,7 @@
       {/if}
 
       {#if tab === "workload"}
-        <Lazy load={workloadPanel}>
+        <Lazy load={workloadPanel} loading={Loading}>
           {#snippet children(WorkloadPanel)}
             <WorkloadPanel {ws} compute={name} computeState={c.state} view={caps.data?.views.workload} />
           {/snippet}

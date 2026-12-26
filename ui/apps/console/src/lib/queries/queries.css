@@ -8,6 +8,9 @@
   margin: var(--space-4) 0 var(--space-2);
   font-size: 16px;
 }
+.qy-new:not(:empty) {
+  margin: 0 0 8px;
+}
 .qy-live-list {
   list-style: none;
   margin: 0;

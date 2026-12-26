@@ -27,6 +27,7 @@
     type QuerySummary,
   } from "#lib/queries/model.ts";
   import { cancelQuery } from "#lib/queries/queries.ts";
+  import { NewRows } from "#lib/queries/waiting.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -72,6 +73,21 @@
   const nf = $derived(new Intl.NumberFormat(locale()));
   const loc = $derived(locale());
 
+  const list = $derived(JSON.stringify([ws, filters]));
+  const liveList = new NewRows<Row>(() => ({ list, rows: liveRows, current: live.isSuccess }));
+  const finishedList = new NewRows<Row>(() => ({
+    list,
+    rows: finishedRows ?? [],
+    current: finishedRows !== undefined && !finished.isPlaceholderData,
+  }));
+  let liveHead = $state<HTMLElement>();
+  let finishedHead = $state<HTMLElement>();
+  /** The button leaves with its rows, so the focus goes to the list's heading. */
+  function showNew(of: NewRows<Row>, head: HTMLElement | undefined) {
+    of.show(of.waiting);
+    head?.focus();
+  }
+
   const elapsed = (q: QuerySummary) => {
     const since = Date.parse(q.started_at ?? q.submitted_at ?? "");
     return Number.isFinite(since) ? durationText(Math.max(0, now - since), loc) : m.noValue();
@@ -85,7 +101,9 @@
   const cancel = createMutation(() => ({
     mutationFn: (q: QuerySummary) => cancelQuery(ws, q.cancel_by ?? ""),
     onMutate: () => onfailed(undefined),
-    onSuccess: (stopped: boolean) => {
+    onSuccess: (stopped: boolean, q: QuerySummary) => {
+      // The person's own action moves it to the finished list, so it does not wait there.
+      finishedList.show([q]);
       if (!stopped) onfailed({ title: m.cancelFinished() });
     },
     onError: (error: unknown) =>
@@ -166,11 +184,21 @@
   {/if}
 {/snippet}
 
+{#snippet newRows(of: NewRows<Row>, head: HTMLElement | undefined)}
+  <div class="qy-new" role="status">
+    {#if of.waiting.length}
+      <button class="k-btn k-btn--sm" onclick={() => showNew(of, head)}>
+        {m.newRows({ count: of.waiting.length })}
+      </button>
+    {/if}
+  </div>
+{/snippet}
+
 {#if showsLive(filters)}
   <section class="qy-live" aria-labelledby="qy-live-title">
-    <h2 id="qy-live-title">
+    <h2 id="qy-live-title" tabindex="-1" bind:this={liveHead}>
       {m.liveTitle()}
-      {#if live.isSuccess}<span class="k-badge">{nf.format(liveRows.length)}</span>{/if}
+      {#if live.isSuccess}<span class="k-badge">{nf.format(liveList.shown.length)}</span>{/if}
     </h2>
     {#if live.isError}
       <ErrorState read error={live.error} onRetry={() => live.refetch()} />
@@ -179,8 +207,9 @@
     {:else if liveRows.length === 0}
       <p class="qy-quiet">{m.liveEmpty()}</p>
     {:else}
+      {@render newRows(liveList, liveHead)}
       <ul class="qy-live-list">
-        {#each liveRows as q (q.key)}
+        {#each liveList.shown as q (q.key)}
           {@const view = stateView(q.state)}
           <li class="qy-live-row">
             <span class={badgeClass(view.tone)}>{view.word}</span>
@@ -214,7 +243,8 @@
 
 {#if showsFinished(filters)}
   <section class="qy-finished" aria-labelledby="qy-finished-title">
-    <h2 id="qy-finished-title">{m.finishedTitle()}</h2>
+    <h2 id="qy-finished-title" tabindex="-1" bind:this={finishedHead}>{m.finishedTitle()}</h2>
+    {@render newRows(finishedList, finishedHead)}
     <DataTable
       label={m.listLabel()}
       id="activity-queries"
@@ -222,7 +252,7 @@
       {columns}
       acts={rowActs}
       list={{
-        rows: finishedRows,
+        rows: finishedRows && finishedList.shown,
         complete: false,
         loading: finished.isFetchingNextPage || finished.isPlaceholderData,
         error: finished.error ?? undefined,

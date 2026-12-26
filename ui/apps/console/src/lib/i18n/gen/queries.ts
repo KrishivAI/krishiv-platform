@@ -47,6 +47,7 @@ export const runAgainName = (values: { query: string | number }): string => msg(
 export const runAgainFailed = (values: { reason: string | number }): string => msg("queries", "runAgainFailed", "Could not open the query in the SQL editor. {reason}", values);
 export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "Its record holds no text.");
 export const againMasked = (): string => msg("queries", "againMasked", "The text as the query's record keeps it: its values are masked. Check them before you run it.");
+export const newRows = (values: { count: number }): string => plural("queries", "newRows", {"one":"{count} new query","other":"{count} new queries"} as { other: string }, values);
 export const finishedTitle = (): string => msg("queries", "finishedTitle", "Finished queries");
 export const listLabel = (): string => msg("queries", "listLabel", "List of finished queries");
 export const colStatus = (): string => msg("queries", "colStatus", "Status");

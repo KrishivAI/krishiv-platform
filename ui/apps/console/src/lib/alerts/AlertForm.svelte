@@ -21,8 +21,9 @@
   import * as d from "#lib/i18n/gen/alerts-detail.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import Cost from "./Cost.svelte";
-  import { readQuery, type Condition, type Reduce } from "./document.ts";
+  import type { Condition, Reduce } from "./document.ts";
   import {
     check,
     documentOf,
@@ -34,6 +35,7 @@
     type Problem,
   } from "./form.ts";
   import { queryVersionQuery } from "./queries.ts";
+  import { readQuery } from "./query.ts";
   import SqlDiff from "./SqlDiff.svelte";
   import { conditionText, everyText, holdText, noDataText } from "./text.ts";
 
@@ -181,17 +183,20 @@
           {:else}
             <div class="k-field" class:k-field--error={bad("query")}>
               <label class="k-label" for="{id}-query">{m.queryLabel()}</label>
-              <select
-                class="k-select"
-                id="{id}-query"
-                bind:value={values.query}
-                aria-invalid={bad("query")}
-                aria-describedby="{id}-query-help{bad('query') ? ` ${id}-query-msg` : ''}"
-              >
-                <option value="">{m.queryChoose()}</option>
-                {#if lost}<option value={values.query}>{values.query}</option>{/if}
-                {#each names as q (q.name)}<option value={q.name}>{q.title}</option>{/each}
-              </select>
+              <span class="k-select-wrap">
+                <select
+                  class="k-select"
+                  id="{id}-query"
+                  bind:value={values.query}
+                  aria-invalid={bad("query")}
+                  aria-describedby="{id}-query-help{bad('query') ? ` ${id}-query-msg` : ''}"
+                >
+                  <option value="">{m.queryChoose()}</option>
+                  {#if lost}<option value={values.query}>{values.query}</option>{/if}
+                  {#each names as q (q.name)}<option value={q.name}>{q.title}</option>{/each}
+                </select>
+                <Icon name="cd" small />
+              </span>
               <p class="help" id="{id}-query-help">{names.length === 0 ? m.queryNone() : m.queryHelp()}</p>
               {#if bad("query")}{@render wrong("query", m.queryMissing())}{/if}
             </div>
@@ -265,10 +270,13 @@
           <div class="al-when">
             <div class="k-field">
               <label class="k-label" for="{id}-kind">{m.kindLabel()}</label>
-              <select class="k-select" id="{id}-kind" value={what} onchange={(e) => take(e.currentTarget.value)}>
-                {#each Object.entries(WHAT) as [value, label] (value)}<option {value}>{label()}</option>{/each}
-                <option value="any_rows">{m.kindAnyRows()}</option>
-              </select>
+              <span class="k-select-wrap">
+                <select class="k-select" id="{id}-kind" value={what} onchange={(e) => take(e.currentTarget.value)}>
+                  {#each Object.entries(WHAT) as [value, label] (value)}<option {value}>{label()}</option>{/each}
+                  <option value="any_rows">{m.kindAnyRows()}</option>
+                </select>
+                <Icon name="cd" small />
+              </span>
             </div>
             {#if values.kind === "threshold"}
               <div class="k-field" class:k-field--error={bad("column")}>
@@ -286,14 +294,17 @@
               </div>
               <div class="k-field">
                 <label class="k-label" for="{id}-operator">{m.operatorLabel()}</label>
-                <select class="k-select" id="{id}-operator" bind:value={values.operator}>
-                  <option value="gt">{m.opGt()}</option>
-                  <option value="gte">{m.opGte()}</option>
-                  <option value="lt">{m.opLt()}</option>
-                  <option value="lte">{m.opLte()}</option>
-                  <option value="eq">{m.opEq()}</option>
-                  <option value="ne">{m.opNe()}</option>
-                </select>
+                <span class="k-select-wrap">
+                  <select class="k-select" id="{id}-operator" bind:value={values.operator}>
+                    <option value="gt">{m.opGt()}</option>
+                    <option value="gte">{m.opGte()}</option>
+                    <option value="lt">{m.opLt()}</option>
+                    <option value="lte">{m.opLte()}</option>
+                    <option value="eq">{m.opEq()}</option>
+                    <option value="ne">{m.opNe()}</option>
+                  </select>
+                  <Icon name="cd" small />
+                </span>
               </div>
               <div class="k-field" class:k-field--error={bad("threshold")}>
                 <label class="k-label" for="{id}-threshold">{m.thresholdLabel()}</label>
@@ -380,16 +391,19 @@
             {#if values.kind === "threshold"}
               <div class="k-field">
                 <label class="k-label" for="{id}-nodata">{m.noDataLabel()}</label>
-                <select
-                  class="k-select"
-                  id="{id}-nodata"
-                  bind:value={values.onNoData}
-                  aria-describedby="{id}-nodata-help"
-                >
-                  <option value="no_data">{m.noDataStays()}</option>
-                  <option value="ok">{m.noDataOk()}</option>
-                  <option value="triggered">{m.noDataTriggered()}</option>
-                </select>
+                <span class="k-select-wrap">
+                  <select
+                    class="k-select"
+                    id="{id}-nodata"
+                    bind:value={values.onNoData}
+                    aria-describedby="{id}-nodata-help"
+                  >
+                    <option value="no_data">{m.noDataStays()}</option>
+                    <option value="ok">{m.noDataOk()}</option>
+                    <option value="triggered">{m.noDataTriggered()}</option>
+                  </select>
+                  <Icon name="cd" small />
+                </span>
                 <p class="help" id="{id}-nodata-help">{m.noDataHelp()}</p>
               </div>
             {/if}

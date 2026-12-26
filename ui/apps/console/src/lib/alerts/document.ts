@@ -31,10 +31,8 @@ export type AlertDocument = {
   dashboard: string | null;
 };
 
-export type QueryParameter = { name: string; type: string; default: string | null };
-
-const isRaw = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
-const text = (v: unknown): string => (typeof v === "string" ? v : "");
+export const isRaw = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
+export const text = (v: unknown): string => (typeof v === "string" ? v : "");
 const number = (v: unknown, otherwise: number): number => (typeof v === "number" && Number.isFinite(v) ? v : otherwise);
 const oneOf = <T extends string>(all: readonly T[], v: unknown): T | undefined => all.find((x) => x === v);
 
@@ -61,30 +59,5 @@ export function readAlert(document: unknown): AlertDocument {
     forSeconds: number(d.for_seconds, 0),
     onNoData: oneOf(NO_DATA, d.on_no_data) ?? "no_data",
     dashboard: isRaw(d.panel) ? text(d.panel.dashboard) || null : null,
-  };
-}
-
-/** What an alert needs of a saved query's document: its text, the compute it names and what it declares. */
-export interface QueryText {
-  title: string;
-  sql: string;
-  compute: string | null;
-  parameters: QueryParameter[];
-}
-
-export function readQuery(document: unknown): QueryText {
-  const d = isRaw(document) ? document : {};
-  const declared = Array.isArray(d.parameters) ? d.parameters.filter(isRaw) : [];
-  return {
-    title: text(d.title),
-    sql: text(d.sql),
-    compute: text(d.compute) || null,
-    parameters: declared
-      .filter((p) => text(p.name) !== "")
-      .map((p) => ({
-        name: text(p.name),
-        type: text(p.type),
-        default: typeof p.default === "string" ? p.default : null,
-      })),
   };
 }
