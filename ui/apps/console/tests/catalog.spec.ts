@@ -6,6 +6,7 @@
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
+import type { components } from "../src/lib/api/schema.gen";
 import { TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { HEALTH, TABLE_HEALTH, TABLE_HEALTH_API } from "./table-health";
@@ -2459,7 +2460,20 @@ test.describe("Load data", () => {
     `${i + 1}.50`,
   ]);
   const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
-  const RUN = { kind: "table.load", state: "succeeded", created_at: NOW };
+  const RUN = {
+    kind: "table.load",
+    state: "succeeded",
+    target: { type: "volume", id: "vol_landing" },
+    created_at: NOW,
+  };
+  type ResultPage = components["schemas"]["ResultPage"];
+  /** A page of a result as the server answers it, from each column's name and type. */
+  const resultPage = (columns: [string, string][], rows: string[][], next?: string): ResultPage => ({
+    columns: columns.map(([name, type]) => ({ name, type, nullable: true })),
+    rows,
+    limits: { rows: 1000, bytes: 1 << 20 },
+    ...(next === undefined ? {} : { next_page_token: next }),
+  });
   const VERSIONS = `GET ${W}/volumes/vol_landing/files/incoming%2Forders.csv/versions` as const;
   const version = (v: string) => ({ json: { versions: [{ version: v, size: 9, current: true, modified_at: NOW }] } });
   const SOURCE = { volume: "vol_landing", path: "incoming/orders.csv", version: "v7" };
@@ -2468,11 +2482,11 @@ test.describe("Load data", () => {
     [VERSIONS]: version("v7"),
     [`GET ${W}/operations/op_read`]: { json: { ...RUN, id: "op_read" } },
     [`GET ${W}/table-loads/op_read/preview`]: {
-      json: {
-        // A CSV file is read as text: every other type is the page's proposal.
-        columns: ["order_id", "placed_on", "amount"].map((name) => ({ name, type: "string" })),
-        rows: ROWS,
-      },
+      // A CSV file is read as text: every other type is the page's proposal.
+      json: resultPage(
+        ["order_id", "placed_on", "amount"].map((name) => [name, "string"]),
+        ROWS,
+      ),
     },
     [`GET ${W}/operations/op_read_2`]: { json: { ...RUN, id: "op_read_2" } },
     [`GET ${W}/operations/op_write`]: { json: { ...RUN, id: "op_write" } },
@@ -2489,7 +2503,7 @@ test.describe("Load data", () => {
         runs.push(route.request());
         const preview = (route.request().postDataJSON() as { mode: string }).mode === "preview";
         const id = !preview ? "op_write" : runs.length === 1 ? "op_read" : "op_read_2";
-        return route.fulfill({ status: 202, json: { ...RUN, state: "queued", id } });
+        return route.fulfill({ status: 202, json: { ...RUN, state: "pending", id } });
       },
     );
     await page.route(
@@ -2597,7 +2611,7 @@ test.describe("Load data", () => {
   test("reading again with other options shows the new columns, not the first read's", async ({ page }) => {
     const { runs } = await openPage(page, {
       [`GET ${W}/table-loads/op_read_2/preview`]: {
-        json: { columns: [{ name: "only", type: "string" }], rows: [["  "], ["12"], ["13"]] },
+        json: resultPage([["only", "string"]], [["  "], ["12"], ["13"]]),
       },
     });
     await readFile(page);
@@ -2628,12 +2642,11 @@ test.describe("Load data", () => {
 
   test("a result page that fails is asked for once, and Retry asks for it again", async ({ page }) => {
     await openPage(page);
-    const columns = [{ name: "n", type: "string" }];
     let gone = true;
     const tokens = await resultPages(page, (token) => {
-      if (token === null) return { json: { columns, rows: [["1"]], next_page_token: "p2" } };
+      if (token === null) return { json: resultPage([["n", "string"]], [["1"]], "p2") };
       if (gone) return { status: 410, json: { error: { code: "gone", message: "The result is no longer kept." } } };
-      return { json: { columns, rows: [["2"]] } };
+      return { json: resultPage([["n", "string"]], [["2"]]) };
     });
     await readFile(page);
     const failed = page.getByRole("alert").filter({ hasText: "The result is no longer kept." });
@@ -2777,7 +2790,7 @@ test.describe("Load data", () => {
     await openPage(page);
     const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);
     const tokens = await resultPages(page, () => ({
-      json: { columns: [{ name: "n", type: "string" }], rows, next_page_token: "p2" },
+      json: resultPage([["n", "string"]], rows, "p2"),
     }));
     await readFile(page);
     await change(page);
@@ -3012,13 +3025,13 @@ test.describe("Load data", () => {
   test("a column of a type a load cannot write is shown, named as left out, and not sent", async ({ page }) => {
     const { runs } = await openPage(page, {
       [`GET ${W}/table-loads/op_read/preview`]: {
-        json: {
-          columns: [
-            { name: "id", type: "bigint" },
-            { name: "photo", type: "binary" },
+        json: resultPage(
+          [
+            ["id", "bigint"],
+            ["photo", "binary"],
           ],
-          rows: [["1", "AAE="]],
-        },
+          [["1", "AAE="]],
+        ),
       },
     });
     await readFile(page);

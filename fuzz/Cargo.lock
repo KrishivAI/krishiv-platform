@@ -1501,20 +1501,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-agent"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "utoipa",
+]
+
+[[package]]
 name = "krishiv-platform-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-ext",
  "krishiv-platform-http",
+ "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
  "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tower",
+ "tracing",
  "utoipa",
  "uuid",
 ]
@@ -1527,9 +1546,11 @@ dependencies = [
  "flate2",
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-ext",
  "krishiv-platform-store",
+ "krishiv-platform-telemetry",
  "krishiv-platform-types",
  "serde",
  "serde_json",
@@ -1539,6 +1560,18 @@ dependencies = [
  "tokio",
  "tracing",
  "unicode-normalization",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
+name = "krishiv-platform-compute-backend"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -1548,11 +1581,14 @@ version = "0.1.0"
 dependencies = [
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-types",
  "rustix",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1562,6 +1598,7 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-catalog",
  "krishiv-platform-identity",
+ "krishiv-platform-jobs",
  "libfuzzer-sys",
  "serde_json",
  "uuid",
@@ -1572,6 +1609,7 @@ name = "krishiv-platform-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jiff 0.2.46",
  "krishiv-platform-telemetry",
  "krishiv-platform-types",
  "serde",
@@ -1594,6 +1632,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-outbound",
  "krishiv-platform-store",
@@ -1615,20 +1654,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-jobs"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-sandbox-backend",
+ "krishiv-platform-store",
+ "krishiv-platform-telemetry",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-outbound"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "hmac",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
  "rustls",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "krishiv-platform-sandbox-backend"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-compute-backend",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1639,11 +1717,14 @@ dependencies = [
  "getrandom 0.4.3",
  "jiff 0.2.46",
  "krishiv-platform-types",
+ "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -1671,6 +1752,15 @@ dependencies = [
  "unicode-normalization",
  "utoipa",
  "uuid",
+]
+
+[[package]]
+name = "krishiv-sandbox-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
