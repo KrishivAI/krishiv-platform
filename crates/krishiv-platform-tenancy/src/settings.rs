@@ -40,9 +40,10 @@
 //! guarded by the version read, so a conditional `PUT` that a second writer overtook is `412`; one without
 //! `If-Match` reads again and writes once more (the last write wins).
 //!
-//! **Who.** Reading: whoever sees the workspace (an organization admin, or a member of a live one or a principal
-//! with a role bound to it), else `404`. Writing: an organization admin, or the workspace's admin
-//! (`role_bindings`; `403` for any other member), on a live workspace that is not `creating` (`409 not_ready`).
+//! **Who.** Reading: whoever sees the workspace (an organization admin, or of a live one a member, itself or through
+//! an active team, or a principal with a role bound to it or to such a team), else `404`. Writing: an organization
+//! admin, or the workspace's admin (`role_bindings`; `403` for any other member), on a live workspace that is not
+//! `creating` (`409 not_ready`).
 //! A write appends `workspace_setting.set`, its subject the setting's row id (`workspace_settings.id`), its
 //! `seq` the version, its data `{key, value}`.
 

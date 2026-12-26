@@ -159,7 +159,7 @@ impl OutboundOidcClient {
     /// [`Limits::default`], the system resolver and the webpki roots, client secrets from `secrets`.
     ///
     /// # Errors
-    /// As [`Client::new`] (the TLS configuration).
+    /// As [`Client::with_tls12`] (the TLS configuration).
     pub fn for_install(
         egress: Egress,
         secrets: EnvOrFile,
@@ -169,7 +169,8 @@ impl OutboundOidcClient {
             egress,
             allow_http: false,
         };
-        let client = Client::new(rules, Limits::default())?;
+        // A customer's identity provider may have nothing newer than TLS 1.2.
+        let client = Client::with_tls12(rules, Limits::default())?;
         Ok(Self::new(Arc::new(client), Arc::new(secrets), clock))
     }
 

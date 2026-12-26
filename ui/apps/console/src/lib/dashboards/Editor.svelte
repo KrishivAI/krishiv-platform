@@ -10,7 +10,8 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
-  import { pickCompute, storedChoice } from "#lib/computes/ComputePicker.svelte";
+  import { storedChoice } from "#lib/computes/current.svelte.ts";
+  import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";

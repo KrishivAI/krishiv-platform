@@ -1208,7 +1208,8 @@ async fn a_program_session_ends_with_the_sign_in_to_its_client() -> TestResult {
         );
     }
     // Each refused renewal is recorded too: it names no token and no program.
-    let renewals = asked("token_not_live", None, None);
+    let mut renewals = asked("token_not_live", None, None);
+    renewals.2 = Some(SESSION.to_owned());
     let recorded = w.sessions().await?;
     assert_eq!(recorded.iter().filter(|r| **r == renewals).count(), 4);
     Ok(())

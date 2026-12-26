@@ -203,13 +203,6 @@ export function waitReasonText(reason: string): string {
   return words[reason]?.() ?? reason;
 }
 
-/** Attempts in the order the page lists them: the newest repair pass first, then by task, then by attempt. */
-export function orderedAttempts(attempts: readonly Attempt[]): Attempt[] {
-  return [...attempts].sort(
-    (a, b) => b.repair_pass - a.repair_pass || a.task_key.localeCompare(b.task_key) || a.attempt - b.attempt,
-  );
-}
-
 /**
  * The failure to show first ("failure first"): in the run's newest repair pass, the last
  * attempt of the first task whose last attempt failed, timed out or was lost. An upstream-failed task is a
