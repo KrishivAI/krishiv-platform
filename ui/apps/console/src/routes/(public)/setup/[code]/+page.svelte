@@ -30,7 +30,7 @@
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import { stageOf, type Stage } from "#lib/auth/flow.ts";
-  import { ONE_TIME_CODES_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -56,9 +56,9 @@
   // kind read before it went).
   const recover = $derived(link.data?.kind === "recover");
   const usable = $derived(link.data?.kind === "setup" || recover);
-  // Without one-time codes the second step is a passkey: a browser that cannot add one stops here, for a setup
+  // Without the authenticator app the second step is a passkey: a browser that cannot add one stops here, for a setup
   // link and a recovery link alike, and the link stays unused.
-  const noPasskey = !ONE_TIME_CODES_SERVED && !passkeysAvailable();
+  const noPasskey = !AUTHENTICATOR_APP_SERVED && !passkeysAvailable();
   // A clock the page reads, so an open page turns to "soon", and then to the ended link, as time passes.
   let now = $state(Date.now());
   $effect(() => {
@@ -96,7 +96,7 @@
   let name = $state("");
   let email = $state("");
   let password = $state("");
-  let second: "passkey" | "totp" = $state(passkeysAvailable() || !ONE_TIME_CODES_SERVED ? "passkey" : "totp");
+  let second: "passkey" | "totp" = $state(passkeysAvailable() || !AUTHENTICATOR_APP_SERVED ? "passkey" : "totp");
   let tried = $state(false);
   let busy = $state(false);
   let error: unknown = $state(undefined);
@@ -242,7 +242,7 @@
   {:else}
     <AuthHead
       {title}
-      step={ONE_TIME_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
+      step={RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
       lead={recover ? m.recoverBody() : undefined}
     >
       {#if expiry}<p class="muted">{expiry}</p>{/if}
@@ -283,7 +283,7 @@
           <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
         {/snippet}
       </Field>
-      {#if passkeysAvailable() && ONE_TIME_CODES_SERVED}
+      {#if passkeysAvailable() && AUTHENTICATOR_APP_SERVED}
         <fieldset class="auth-choice auth-choice--framed">
           <legend class="k-label">{auth.enrolLegend()}</legend>
           <label class="k-check">

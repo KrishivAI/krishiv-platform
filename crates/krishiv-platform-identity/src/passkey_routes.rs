@@ -38,7 +38,7 @@ use krishiv_platform_store::records::audit::{
     RecordTable, write_record,
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
@@ -48,7 +48,7 @@ use crate::auth::{self, PasskeyChallenge, PasskeyResponse, SignIn, SignInState};
 use crate::authn::{Signed, cookie};
 use crate::credential::passkey::{self, Party, PasskeyError, SignInOutcome};
 use crate::me::{self, Enrolled, NewPasskey};
-use crate::own::{Context, session_required, signed};
+use crate::own::{Context, second_step_not_allowed, session_required, signed};
 use crate::routes::{
     AuthApi, Caller, action, commit, failed_sign_in, field, internal, signed_in, store_failure,
 };
@@ -348,6 +348,13 @@ async fn register_begin(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, org_id)
+            .await
+            .map_err(database)?
+            .passkey
+        {
+            return Err(second_step_not_allowed());
+        }
         let challenge = passkey::register_begin(tx, party, org_id, principal_id)
             .await
             .map_err(refusal)?;
@@ -412,6 +419,13 @@ async fn register_finish(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        if !ways_in::allowed(tx, caller.org_id)
+            .await
+            .map_err(database)?
+            .passkey
+        {
+            return Err(second_step_not_allowed());
+        }
         let registered = match passkey::register_finish(tx, party, &caller, &body, &origin).await {
             Ok(registered) => registered,
             Err(e) => {
@@ -476,7 +490,7 @@ async fn register_finish(
 /// `:accept` used the code already (and a reset ends the person's sessions), so the update is then a no-op.
 /// A person who was still `pending` (their invitation, accepted under `passkey_only`) is `active` from here, and only
 /// by a code still live: without one the answer is `401` and nothing is kept.
-async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpError> {
+pub(crate) async fn use_invitation(tx: &mut TenantTx, caller: &Live) -> Result<(), HttpError> {
     let used: Vec<bool> = sqlx::query_scalar(
         "UPDATE invitations SET used_at = clock_timestamp() \
          WHERE org_id = $1 AND principal_id = $2 AND used_at IS NULL \
@@ -519,7 +533,7 @@ pub(crate) fn party(api: &AuthApi) -> Result<&Party, HttpError> {
 
 /// The install's organization id, `None` before `init`. The organization's row exists only once the setup link
 /// is redeemed: [`set_up`] reads that.
-async fn install_org(api: &AuthApi) -> Result<Option<Uuid>, HttpError> {
+pub(crate) async fn install_org(api: &AuthApi) -> Result<Option<Uuid>, HttpError> {
     match api.store().install_identity().await {
         Ok(identity) => Ok(identity.map(|i| i.org_id)),
         Err(e) => Err(store_failure(&e)),
@@ -535,7 +549,7 @@ async fn set_up(tx: &mut TenantTx, org_id: Uuid) -> Result<bool, HttpError> {
         .map_err(|e| store_failure(&StoreError::Database(e)))
 }
 
-async fn open(api: &AuthApi, org_id: Uuid) -> Result<TenantTx, HttpError> {
+pub(crate) async fn open(api: &AuthApi, org_id: Uuid) -> Result<TenantTx, HttpError> {
     api.store()
         .organization(org_id)
         .await
@@ -551,6 +565,10 @@ async fn finish_error(tx: TenantTx, error: PasskeyError) -> HttpError {
         return e;
     }
     refusal(error)
+}
+
+fn database(error: sqlx::Error) -> HttpError {
+    store_failure(&StoreError::Database(error))
 }
 
 /// The answer to a request whose session ended while it ran: as to one with no session.

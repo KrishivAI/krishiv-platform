@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What sign-in this release's server serves. In 0.1 the one-time code routes (`POST /api/v1/auth/totp`, which also
-// takes the recovery codes, and `POST /api/v1/me/credentials/totp:begin|finish`) are not mounted, so the console
-// offers no one-time code, shows no recovery codes and promises none: a passkey is the second step, and a lost one
-// is replaced through `krishiv admin init --recover` on the machine (a recovery link, `/setup/{code}`). Set this to
-// `true` in the release that mounts them; the pages keep both paths.
-export const ONE_TIME_CODES_SERVED: boolean = false;
+// What sign-in this release's server serves. A page offers only what its flag says, and keeps both paths.
+// Recovery codes: `POST /api/v1/auth/totp` takes one as the second step, and they are shown once, after the first
+// second step and when made again.
+export const RECOVERY_CODES_SERVED: boolean = true;
+// The authenticator app: `POST /api/v1/me/credentials/totp:begin|finish` enrol one and `auth/totp` takes its code.
+export const AUTHENTICATOR_APP_SERVED: boolean = true;

@@ -27,6 +27,7 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::own::{self, OwnPrincipal, SESSION_REQUIRED};
 use krishiv_platform_identity::passkey_routes;
+use krishiv_platform_identity::recovery_routes;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
@@ -162,6 +163,7 @@ fn app(db: &TestDb, passkeys: bool) -> Result<Router, Box<dyn Error>> {
     let mut entries = routes::entries();
     entries.extend(own::entries());
     entries.extend(passkey_routes::entries());
+    entries.extend(recovery_routes::entries());
     let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
         .access(Arc::new(OwnPrincipal))
@@ -169,15 +171,14 @@ fn app(db: &TestDb, passkeys: bool) -> Result<Router, Box<dyn Error>> {
             api.clone(),
             authenticate,
         ));
-    Ok(
-        passkey_routes::mount(own::mount(routes::mount(router)?)?)?.finish(
-            api,
-            FrameConfig {
-                allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
-                ..FrameConfig::default()
-            },
-        )?,
-    )
+    let router = passkey_routes::mount(own::mount(routes::mount(router)?)?)?;
+    Ok(recovery_routes::mount(router)?.finish(
+        api,
+        FrameConfig {
+            allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+            ..FrameConfig::default()
+        },
+    )?)
 }
 
 struct World {
@@ -1201,5 +1202,105 @@ async fn a_pending_persons_session_ends_with_the_code() -> TestResult {
         .await?;
     let ended = begin().await?;
     assert_eq!(ended.status, StatusCode::UNAUTHORIZED, "{}", ended.body);
+    Ok(())
+}
+
+/// Registers a first passkey; the recovery codes it made.
+async fn recovery_codes(world: &World) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut key = Authenticator::new(20)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+    Ok(serde_json::from_value(
+        enrolled.body["recovery_codes"].clone(),
+    )?)
+}
+
+#[tokio::test]
+async fn a_recovery_code_is_the_second_step_once() -> TestResult {
+    let world = World::new(true).await?;
+    let codes = recovery_codes(&world).await?;
+    let code = codes.first().ok_or("no codes")?;
+    let cookie = world.step_cookie().await?;
+    let body = Some(json!({"code": code}));
+    let used = world
+        .post("/api/v1/auth/totp", Some(&cookie), None, body.clone())
+        .await?;
+    assert_eq!(used.status, StatusCode::OK, "{}", used.body);
+    assert_eq!(used.body["state"], "signed_in");
+    assert!(used.cookie(session::COOKIE).is_some(), "{:?}", used.cookies);
+    assert_eq!(used.cookie(STEP_COOKIE), Some(""), "{:?}", used.cookies);
+
+    let cookie = world.step_cookie().await?;
+    let again = world
+        .post("/api/v1/auth/totp", Some(&cookie), None, body)
+        .await?;
+    assert_eq!(again.status, StatusCode::UNAUTHORIZED, "{}", again.body);
+    assert!(again.cookie(session::COOKIE).is_none());
+
+    let records: Vec<_> = world
+        .records("session.sign_in")
+        .await?
+        .into_iter()
+        .filter(|r| r.2.as_ref().and_then(|d| d.get("method")) == Some(&json!("recovery_code")))
+        .map(|r| (r.0, r.1))
+        .collect();
+    assert_eq!(
+        records,
+        [
+            ("allowed".to_owned(), None),
+            ("denied".to_owned(), Some("wrong_code".to_owned()))
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn five_wrong_codes_end_the_step_and_a_live_code_no_longer_opens_it() -> TestResult {
+    let world = World::new(true).await?;
+    let codes = recovery_codes(&world).await?;
+    let code = codes.first().ok_or("no codes")?;
+    let cookie = world.step_cookie().await?;
+    for attempt in 1..=5 {
+        let wrong = world
+            .post(
+                "/api/v1/auth/totp",
+                Some(&cookie),
+                None,
+                Some(json!({"code": "123456"})),
+            )
+            .await?;
+        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED, "{}", wrong.body);
+        let cleared = (attempt == 5).then_some("");
+        assert_eq!(wrong.cookie(STEP_COOKIE), cleared, "{:?}", wrong.cookies);
+    }
+    let after = world
+        .post(
+            "/api/v1/auth/totp",
+            Some(&cookie),
+            None,
+            Some(json!({"code": code})),
+        )
+        .await?;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED, "{}", after.body);
+    assert!(after.cookie(session::COOKIE).is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_recovery_code_is_refused_once_passwords_are_off() -> TestResult {
+    let world = World::new(true).await?;
+    let codes = recovery_codes(&world).await?;
+    let cookie = world.step_cookie().await?;
+    world.set_methods("passkey_only").await?;
+    let refused = world
+        .post(
+            "/api/v1/auth/totp",
+            Some(&cookie),
+            None,
+            Some(json!({"code": codes.first().ok_or("no codes")?})),
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some("KRISHIV_PASSWORD_SIGN_IN_OFF"));
     Ok(())
 }

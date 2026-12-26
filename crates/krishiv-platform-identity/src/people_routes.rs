@@ -83,6 +83,9 @@ pub const RESET_SELF: &str = "KRISHIV_RESET_SELF";
 /// The class of `409` when a reset is asked under `oidc_only` (`reset_oidc_only`).
 pub const RESET_OIDC_ONLY: &str = "KRISHIV_RESET_OIDC_ONLY";
 
+/// The class of `409` when a reset of only the second step names a person with no password to keep.
+pub const RESET_NO_PASSWORD: &str = "KRISHIV_RESET_NO_PASSWORD";
+
 /// The class of `400` when an admin's deactivation names the caller themself (`deactivate_self`).
 pub const DEACTIVATE_SELF: &str = "KRISHIV_DEACTIVATE_SELF";
 
@@ -119,6 +122,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &org::PERSON_UPDATE,
         &org::PERSON_REINVITE,
         &org::PERSON_RESET,
+        &org::PERSON_RESET_SECOND,
         &org::PERSON_REVOKE_ALL,
         &org::PERSON_DEACTIVATE,
         &org::PERSON_REACTIVATE,
@@ -143,6 +147,7 @@ where
         .mount(&org::PERSON_UPDATE, update)?
         .mount(&org::PERSON_REINVITE, reinvite)?
         .mount(&org::PERSON_RESET, reset)?
+        .mount(&org::PERSON_RESET_SECOND, reset_second)?
         .mount(&org::PERSON_REVOKE_ALL, revoke_all)?
         .mount(&org::PERSON_DEACTIVATE, deactivate)?
         .mount(&org::PERSON_REACTIVATE, reactivate)?
@@ -538,12 +543,46 @@ async fn reset(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
     let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    reset_sign_in(&api, context, path, Reset::All).await
+}
+
+/// `POST /api/v1/org/people/{person}:reset-second-step`: the same, but the password and the tokens stay
+/// ([`person::reset_second_step`]). A person with no password to keep is `409 reset_no_password`.
+async fn reset_second(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<ApiJson<OneUseCode>, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    reset_sign_in(&api, context, path, Reset::SecondStep).await
+}
+
+/// What a reset removes.
+#[derive(Clone, Copy)]
+enum Reset {
+    All,
+    SecondStep,
+}
+
+async fn reset_sign_in(
+    api: &AuthApi,
+    context: Context,
+    path: Result<Path<String>, PathRejection>,
+    what: Reset,
+) -> Result<ApiJson<OneUseCode>, HttpError> {
+    let entry = match what {
+        Reset::All => &org::PERSON_RESET,
+        Reset::SecondStep => &org::PERSON_RESET_SECOND,
+    };
     session_only(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
     let code = invitation::generate(org_id)?;
     let person = PersonId::from_uuid(id).to_string();
-    let mut attempt = context.attempt(&api).await?;
+    let mut attempt = context.attempt(api).await?;
     let made = async {
         let tx = attempt.tx();
         if id == context.signed.principal_id {
@@ -574,7 +613,22 @@ async fn reset(
             .await
             .map_err(db)?
             .map_err(refusal)?;
-        person::reset(tx, org_id, id).await.map_err(db)?;
+        match what {
+            Reset::All => person::reset(tx, org_id, id).await.map_err(db)?,
+            Reset::SecondStep => {
+                if !keeps_a_password(tx, org_id, id).await.map_err(db)? {
+                    let message = "This person has no password to keep.";
+                    return Err(HttpError(
+                        ApiError::new(ErrorCode::Conflict, message)
+                            .with_class(RESET_NO_PASSWORD, None)
+                            .with_hint("Reset their sign-in instead."),
+                    ));
+                }
+                person::reset_second_step(tx, org_id, id)
+                    .await
+                    .map_err(db)?;
+            }
+        }
         let code = invitation::issue(
             tx,
             org_id,
@@ -586,7 +640,7 @@ async fn reset(
         )
         .await
         .map_err(db)?;
-        record(&context, tx, &org::PERSON_RESET, id, &name, &[]).await?;
+        record(&context, tx, entry, id, &name, &[]).await?;
         Ok(code)
     }
     .await;
@@ -595,10 +649,26 @@ async fn reset(
         id: Some(&person),
         name: None,
     };
-    let code = context
-        .end(attempt, &org::PERSON_RESET, object, &[], made)
-        .await?;
+    let code = context.end(attempt, entry, object, &[], made).await?;
     Ok(ApiJson(code))
+}
+
+/// Whether the organization signs in with passwords and this person has one.
+async fn keeps_a_password(
+    conn: &mut sqlx::PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    if crate::sign_in::methods(conn, org_id).await? != crate::sign_in::PASSWORD_METHOD {
+        return Ok(false);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind = 'password')",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
 }
 
 /// `POST /api/v1/org/people/{person}/sessions:revoke-all`: ends every session, CLI token and waiting sign-in of the

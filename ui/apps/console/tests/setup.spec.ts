@@ -6,7 +6,7 @@
 // call; a field the server refuses (`400`, `details[].field`) has its sentence under it and takes focus; a used or expired
 // link offers sign-in and the command.
 import { expect, test } from "@playwright/test";
-import { answerWith, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
+import { answerWith, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { setupLink, stubApi } from "./stubs";
 
 const LINK_PATH = "/api/v1/auth/setup/c0de";
@@ -44,9 +44,11 @@ test("says when the link expires as a local time, never the host or the build", 
   await expect(main).not.toContainText("krishiv.internal.example.com");
   await expect(main).not.toContainText("0.1.0");
   await expect(main).not.toContainText("minutes");
-  // 0.1 serves no one-time codes (`served.ts`): a passkey is the second step, so there is nothing to choose.
-  await expect(page.getByRole("radio")).toHaveCount(0);
-  await expect(main).not.toContainText("recovery codes");
+  // The account chooses its second step; the passkey is the default.
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  await expect(page.getByLabel("Passkey on this device (recommended)")).toBeChecked();
+  await expect(page.getByLabel("One-time code from an authenticator app")).toBeVisible();
+  await expect(main).toContainText("You also get ten recovery codes to keep somewhere safe.");
 });
 
 test("under five minutes left the link simply expires soon", async ({ page }) => {
@@ -118,7 +120,7 @@ test("one call makes the first person, then a passkey and Home, each page naming
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
   await open(page);
   const step = page.locator(".auth-step");
-  await expect(step).toHaveText("Step 1 of 2: your account");
+  await expect(step).toHaveText("Step 1 of 3: your account");
   await fill(page, "a long enough password");
   const [setup] = await Promise.all([
     page.waitForRequest((r) => r.url().endsWith("/api/v1/auth/setup")),
@@ -126,10 +128,9 @@ test("one call makes the first person, then a passkey and Home, each page naming
   ]);
   // The passkey prompt needs a click of its own (a browser asks for a fresh user gesture).
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
-  await expect(step).toHaveText("Step 2 of 2: your passkey");
-  // No recovery codes are promised (nothing takes them in 0.1): the page says how to get back in instead.
+  await expect(step).toHaveText("Step 2 of 3: two-step sign-in");
   await expect(page.locator("main")).toContainText(
-    "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”",
+    "Add a second step to protect your account. You use it each time you sign in.",
   );
   const [finish] = await Promise.all([
     page.waitForRequest((r) => r.url().endsWith("/api/v1/me/credentials/passkey:finish")),
@@ -146,7 +147,9 @@ test("one call makes the first person, then a passkey and Home, each page naming
     challenge_id: "ch-passkey",
     credential: { id: "new-passkey", type: "public-key" },
   });
-  // The server's ten codes are not shown: nothing in 0.1 takes them.
+  // The server's ten codes are shown once.
+  await expect(step).toHaveText("Step 3 of 3: recovery codes");
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
   // What the old install's sign-in left here is forgotten: Home may open the setup page again.
@@ -440,8 +443,9 @@ test("a recovery link opens the form without the organization, then a passkey an
     email: "asha.again@example.com",
     password: "a long enough password",
   });
-  await expect(page.locator(".auth-step")).toHaveText("Step 2 of 2: your passkey");
+  await expect(page.locator(".auth-step")).toHaveText("Step 2 of 3: two-step sign-in");
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
@@ -483,17 +487,28 @@ test("a recovery link with an address someone has says so, and a used one names 
   await expect(page.locator("main")).toContainText("“krishiv admin init --recover”");
 });
 
-test("a browser that cannot add a passkey is told so before the link is used", async ({ page }) => {
+test("a browser that cannot add a passkey sets up the authenticator app", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
     // No WebAuthn in this browser.
     Object.defineProperty(window, "PublicKeyCredential", { value: undefined, configurable: true });
   });
-  const stubs = await stubApi(page, { "GET /api/v1/auth/setup/c0de": RECOVER });
+  await stubApi(page, { "GET /api/v1/auth/setup/c0de": RECOVER });
+  await answerWith(page, "POST", "/api/v1/auth/setup", { json: { state: "enrol" } });
+  await answerWith(page, "POST", "/api/v1/me/credentials/totp:begin", { json: TOTP });
   await open(page);
-  await expect(page.getByRole("alert")).toHaveText(
-    "Krishiv signs in with a passkey, and this browser cannot use one. Open this page in a browser that can.",
-  );
-  await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
-  expect(stubs.sent.some((s) => s.method === "POST")).toBe(false);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await page.getByLabel("Your name").fill("Ada Lovelace");
+  await page.getByLabel("Email").fill("ada@example.com");
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery staple");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.locator(".auth-step")).toHaveText("Step 2 of 3: two-step sign-in");
+  await expect(page.getByRole("heading", { name: "Set up two-step sign-in" })).toBeVisible();
+  await Promise.all([
+    page.waitForRequest("**/api/v1/me/credentials/totp:begin"),
+    page.getByRole("button", { name: "Continue" }).click(),
+  ]);
+  await expect(page.getByText("Add this key to your authenticator app, then type the code it shows.")).toBeVisible();
+  await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
 });

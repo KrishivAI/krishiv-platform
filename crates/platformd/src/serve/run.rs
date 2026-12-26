@@ -158,6 +158,7 @@ impl Started {
                 })) as _,
             ])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
+            .chain(self.root_keys.as_ref().map(|r| r.rotation_work()))
             .chain(removal_work(
                 &self.store,
                 &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
@@ -312,6 +313,17 @@ impl Started {
             async move {
                 match authority {
                     Some(authority) => authority.keep(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
+        // The secrets' rotations, asked for and stopped the same way.
+        let mut rotations = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let root_keys = self.root_keys.clone();
+            async move {
+                match root_keys {
+                    Some(root_keys) => root_keys.keep(stop).await,
                     None => stop.await,
                 }
             }
@@ -490,6 +502,9 @@ impl Started {
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut rotations).await {
+            log("secret_rotations_ended", &e.to_string());
         }
         if let Err(e) = (&mut events).await {
             log("product_events_failed", &e.to_string());

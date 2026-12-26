@@ -120,6 +120,45 @@ organization and of the workspace `default`.
 **The old account stays, and 0.1 cannot remove it.** Someone who has its passkey can still sign in, without the
 password. If the passkey was stolen and not just lost, stop the install (`./krishiv stop`).
 
+## The root key
+
+Stored secrets are encrypted under a root key, which `init` makes in the file `/var/lib/krishiv/root.key` in the
+`platformd` container (mode `0400`). The database does not hold it. **Back the file up first, apart from the database
+backups**: without it no stored secret can be read again, and with both, anyone can read them all.
+
+```sh
+cd ~/krishiv
+docker compose -p krishiv cp platformd:/var/lib/krishiv/root.key ./root.key
+```
+
+Move that copy to where you keep other keys, and delete it here.
+
+When the database was used with a root key and its file is missing or is another one, `platformd` does not start, and
+says which key it needs. Put the file back; a new one cannot open the old secrets. A file that others can read, such as
+mode `0444`, is refused too, and so is one that its group can write, such as mode `0660`. `platformd` checks the mode
+and not an access-control list (ACL), so set no ACL on the file.
+
+On Kubernetes, a volume that was restored from a backup or moved to another storage class can come back with other
+modes. When `platformd` refuses the root key for its mode, mount the volume in a one-off pod that runs as the file's
+owner, and run `chmod 0400 /var/lib/krishiv/root.key`. The directory `/var/lib/krishiv/authority` needs mode `0700`
+and the files in it `0600`.
+
+An install from before the root key has no file yet and starts without one. Make it with
+`./krishiv admin root-key add /var/lib/krishiv/root.key`, then restart `platformd`.
+
+To replace the root key:
+
+1. Make the new file: `./krishiv admin root-key add /var/lib/krishiv/root-2.key`, and back it up.
+2. In `compose.yml`, set `KRISHIV_ROOT_KEY_FILE` to the new file and add `KRISHIV_ROOT_KEY_FILES_OLD` with the old one
+   (several are separated by `:`). Then run `./krishiv start`, which restarts `platformd` with them.
+3. Within about an hour the log says `root_key_done` for the old key. If you run more than one `platformd`, first check
+   that every one of them has restarted with the new file: one that still has the old file as its current key can
+   write under it. Remove `KRISHIV_ROOT_KEY_FILES_OLD` and run
+   `./krishiv start` again. Keep the old file for as long as you keep database backups from before the change.
+
+An upgrade replaces `compose.yml`, so set `KRISHIV_ROOT_KEY_FILE` to the new file again after it. Until then `platformd`
+does not start, and no secret is lost.
+
 ## Backups
 
 A backup holds the platform's own database: accounts, organizations, permissions, saved queries, notebooks, jobs, the

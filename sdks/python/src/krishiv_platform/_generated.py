@@ -1745,6 +1745,7 @@ class Invitation(TypedDict):
     email: Required[str]
     expires_at: Required[str]
     inviter: Required[str]
+    keeps_password: NotRequired[bool]
     methods: Required["SignInMethods"]
     organization: Required[str]
     purpose: NotRequired["InvitationPurpose"]
@@ -2443,6 +2444,12 @@ OnboardingStep = TypedDict(
         "step": "Required[\"OnboardingStepName\"]",
     },
 )
+
+
+class OneTimeCode(TypedDict):
+    """`POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes."""
+
+    code: Required["Secret"]
 
 
 class OneUseCode(TypedDict):
@@ -3688,6 +3695,21 @@ class TokenRequest(TypedDict):
     subject_token_type: NotRequired[str]
 
 
+class TotpConfirm(TypedDict):
+    """`…/totp:finish`: one code from the app."""
+
+    challenge_id: Required[str]
+    code: Required["Secret"]
+
+
+class TotpEnrolment(TypedDict):
+    """A one-time code app being enrolled: the secret is shown once."""
+
+    challenge_id: Required[str]
+    secret: Required["Secret"]
+    uri: Required["Secret"]
+
+
 class TransferAgent(TypedDict):
     """`POST /org/agents/{agent}:transfer`."""
 
@@ -4573,6 +4595,7 @@ __all__ = [
     "OnboardingSampleState",
     "OnboardingStep",
     "OnboardingStepName",
+    "OneTimeCode",
     "OneUseCode",
     "Operation",
     "OperationId",
@@ -4745,6 +4768,8 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TotpConfirm",
+    "TotpEnrolment",
     "TransferAgent",
     "TriggerRef",
     "TrustProvider",
@@ -4805,6 +4830,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "add_totp_begin": ("POST", "/api/v1/me/credentials/totp:begin"),
+    "add_totp_finish": ("POST", "/api/v1/me/credentials/totp:finish"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
@@ -5093,6 +5120,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
+    "reset_person_second_step": ("POST", "/api/v1/org/people/{person}:reset-second-step"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
@@ -5128,6 +5156,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "sign_in_passkey_begin": ("POST", "/api/v1/auth/passkey:begin"),
     "sign_in_passkey_finish": ("POST", "/api/v1/auth/passkey:finish"),
     "sign_in_password": ("POST", "/api/v1/auth/password"),
+    "sign_in_totp": ("POST", "/api/v1/auth/totp"),
     "sign_out": ("POST", "/api/v1/auth/sign-out"),
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),

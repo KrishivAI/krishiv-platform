@@ -5233,6 +5233,8 @@ export interface components {
       email: string;
       /** Format: date-time */
       expires_at: string;
+      /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+      keeps_password?: boolean;
       methods: components["schemas"]["SignInMethods"];
       purpose?: components["schemas"]["InvitationPurpose"];
     };

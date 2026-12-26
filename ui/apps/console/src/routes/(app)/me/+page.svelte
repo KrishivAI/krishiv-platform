@@ -15,7 +15,7 @@
   import type { components } from "#lib/api/schema.gen.ts";
   import { enrolPasskey } from "#lib/auth/ceremony.ts";
   import { signInError } from "#lib/auth/errors.ts";
-  import { ONE_TIME_CODES_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -90,14 +90,14 @@
   let codesOpen = $state(false);
   // Loaded before a second step is added: a dialog that fails to load once the codes exist would lose them for good.
   async function codesReady() {
-    if (!ONE_TIME_CODES_SERVED) return;
+    if (!RECOVERY_CODES_SERVED) return;
     codesAsked++;
     await loadPart(codesDialog);
   }
   function enrolled(answer: Enrolled, text: string) {
     report(text);
     // Codes this release cannot take are not shown: they would promise a way in that is not there.
-    if (ONE_TIME_CODES_SERVED && answer.recovery_codes.length) {
+    if (RECOVERY_CODES_SERVED && answer.recovery_codes.length) {
       codes = answer.recovery_codes;
       codesOpen = true;
     }
@@ -173,7 +173,7 @@
     removing = { credential, name };
     removeOpen = true;
   }
-  const lastStep = () => (ONE_TIME_CODES_SERVED ? m.lastSecondStep() : m.lastPasskey());
+  const lastStep = () => (AUTHENTICATOR_APP_SERVED ? m.lastSecondStep() : m.lastPasskey());
   const passkeyName = (c: Credential) => c.name || m.unnamedPasskey();
 
   // The name and password forms are loaded when first opened (the page's size budget), and stay.
@@ -394,7 +394,7 @@
             {m.passwordNone()}
           {/if}
         </dd>
-        {#if ONE_TIME_CODES_SERVED}
+        {#if AUTHENTICATOR_APP_SERVED}
           <dt>{m.secondStep()}</dt>
           <dd class="p-row">
             {#if sorted.totp}
@@ -415,6 +415,8 @@
               </button>
             {/if}
           </dd>
+        {/if}
+        {#if RECOVERY_CODES_SERVED}
           <dt>{m.recovery()}</dt>
           <dd>
             {sorted.recovery ? m.recoveryLeft({ count: sorted.recovery.remaining ?? 0 }) : m.recoveryNone()}
@@ -431,7 +433,7 @@
         <h2 id="{id}-pk">{m.passkeys()}</h2>
         {#snippet help()}
           <p>{m.passkeysIntro()}</p>
-          {#if !ONE_TIME_CODES_SERVED}<p>{auth.recoverHow()}</p>{/if}
+          {#if !RECOVERY_CODES_SERVED}<p>{auth.recoverHow()}</p>{/if}
         {/snippet}
         <HelpTip topic={m.passkeys()} {help} />
       </div>

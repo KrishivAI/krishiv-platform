@@ -46,6 +46,7 @@ use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignIn
 use crate::compute_token::{ComputeRun, SignerSlot};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
+use crate::credential::totp::SeedSealer;
 use crate::exchange_keys::{ExchangeKeys, NoExchangeKeys};
 use crate::oidc_callback;
 use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
@@ -86,6 +87,7 @@ pub struct AuthApi {
     oidc: Arc<dyn OidcClient>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
+    seed_sealer: Option<Arc<dyn SeedSealer>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
     mcp_signer: McpSigner,
     compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
@@ -114,6 +116,7 @@ impl AuthApi {
             oidc: Arc::new(NoOidcClient),
             clock: Arc::new(SystemClock),
             passkeys: None,
+            seed_sealer: None,
             setup_compute: None,
             mcp_signer: McpSigner::default(),
             compute_tokens: None,
@@ -187,6 +190,13 @@ impl AuthApi {
     #[must_use]
     pub fn with_passkeys(mut self, party: PasskeyParty) -> Self {
         self.passkeys = Some(Arc::new(party));
+        self
+    }
+
+    /// The same state with what seals authenticator app seeds; without it the authenticator routes answer `503`.
+    #[must_use]
+    pub fn with_seed_sealer(mut self, sealer: Arc<dyn SeedSealer>) -> Self {
+        self.seed_sealer = Some(sealer);
         self
     }
 
@@ -351,6 +361,10 @@ impl AuthApi {
     }
 
     /// The passkey relying party, when the install has one.
+    pub(crate) fn seed_sealer(&self) -> Option<&dyn SeedSealer> {
+        self.seed_sealer.as_deref()
+    }
+
     pub(crate) fn passkeys(&self) -> Option<&PasskeyParty> {
         self.passkeys.as_deref()
     }

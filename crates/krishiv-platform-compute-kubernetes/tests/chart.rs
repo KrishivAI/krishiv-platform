@@ -238,24 +238,27 @@ fn block<'a>(text: &'a str, header: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), String> {
+fn the_install_authority_and_the_root_key_are_on_platformds_kept_data_volume() -> Result<(), String>
+{
     let deployment = platformd_deployment()?;
-    let authority = deployment
-        .lines()
-        .skip_while(|l| l.trim() != "- name: KRISHIV_AUTHORITY_DIR")
-        .nth(1)
-        .and_then(|l| l.trim().strip_prefix("value: "))
-        .ok_or("platformd's Deployment sets no KRISHIV_AUTHORITY_DIR")?;
     let data_mount = deployment
         .lines()
         .skip_while(|l| l.trim() != "- name: data")
         .nth(1)
         .and_then(|l| l.trim().strip_prefix("mountPath: "))
         .ok_or("platformd's Deployment mounts no `data` volume")?;
-    if !authority.starts_with(&format!("{data_mount}/")) {
-        return Err(format!(
-            "the authority directory {authority} is not on the data volume ({data_mount})"
-        ));
+    for name in ["KRISHIV_AUTHORITY_DIR", "KRISHIV_ROOT_KEY_FILE"] {
+        let path = deployment
+            .lines()
+            .skip_while(|l| l.trim() != format!("- name: {name}"))
+            .nth(1)
+            .and_then(|l| l.trim().strip_prefix("value: "))
+            .ok_or_else(|| format!("platformd's Deployment sets no {name}"))?;
+        if !path.starts_with(&format!("{data_mount}/")) {
+            return Err(format!(
+                "{name} ({path}) is not on the data volume ({data_mount})"
+            ));
+        }
     }
     let text = read("charts/krishiv/templates/platformd.yaml")?;
     let claim = text
@@ -265,7 +268,7 @@ fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), Strin
                 .any(|l| l.trim() == "kind: PersistentVolumeClaim")
         })
         .ok_or("platformd.yaml has no PersistentVolumeClaim")?;
-    // A reinstall over the same database refuses to start without the same authority: uninstall keeps the claim.
+    // A reinstall over the same database refuses to start without the same files: uninstall keeps the claim.
     if !claim
         .lines()
         .any(|l| l.trim() == "helm.sh/resource-policy: keep")

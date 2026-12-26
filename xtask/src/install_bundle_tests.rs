@@ -425,6 +425,7 @@ case " $* " in
   *" exec -T platformd platformd admin init "*)
     a="$*"; echo "${a#*platformd platformd }" >>"$S/init.log"
     echo 'http://localhost:8470/setup#t=ADMINLINK' ;;
+  *" exec -T platformd platformd admin root-key "*) true ;;
   *" platformd backup role-sql "*) echo 'SELECT 1; -- the roles' ;;
   *" platformd backup init "*)
     [ -f "$S/backup_init_fails" ] && { echo 'platformd backup: refused, and why' >&2; exit 1; }
@@ -1516,7 +1517,7 @@ fn status_answers_a_line_when_platformd_is_down() {
 }
 
 #[test]
-fn admin_init_runs_init_in_the_platformd_container_with_its_flags() {
+fn admin_init_and_root_key_run_in_the_platformd_container_with_their_words() {
     // ux K1b: the console, the API's hints and the docs name `krishiv admin init`; in the compose form
     // <dir>/krishiv is this script, so it must answer those words too.
     let m = Machine::new("k1b-admin-init");
@@ -1532,6 +1533,17 @@ fn admin_init_runs_init_in_the_platformd_container_with_its_flags() {
     assert!(
         m.log("docker.log")
             .contains(" exec -T platformd platformd admin init --recover --region eu one"),
+        "{}",
+        m.log("docker.log")
+    );
+    let o = m.cli(
+        &["admin", "root-key", "add", "/var/lib/krishiv/root 2"],
+        &[],
+    );
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    assert!(
+        m.log("docker.log")
+            .contains(" exec -T platformd platformd admin root-key add /var/lib/krishiv/root 2"),
         "{}",
         m.log("docker.log")
     );

@@ -1,0 +1,1 @@
+- Added: sign-in takes a recovery code as the second step, next to a passkey.

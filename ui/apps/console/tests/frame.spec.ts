@@ -673,6 +673,7 @@ test("a restricted session's 403 opens the enrolment, then the page it came for"
   // Enrolled, the session is full: the workspaces answer again.
   delete restricted["GET /api/v1/org/workspaces"];
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme\?tab=x$/);
 });
 

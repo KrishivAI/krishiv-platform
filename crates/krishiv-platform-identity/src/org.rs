@@ -404,6 +404,17 @@ entry!(
         &[Answer::json(200, "The person.", schema::<Person>)])
 );
 entry!(
+    /// `POST /api/v1/org/people/{person}:reset-second-step`.
+    PERSON_RESET_SECOND, Post, "/api/v1/org/people/{person}:reset-second-step",
+    Audit::Action("person.reset_second_step"),
+    doc("reset_person_second_step",
+        "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and \
+         MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with \
+         the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is \
+         `403 session_required`.",
+        None, &[Answer::json(200, "The reset code.", schema::<OneUseCode>)])
+);
+entry!(
     /// `POST /api/v1/org/people/{person}:reset-credentials`.
     PERSON_RESET, Post, "/api/v1/org/people/{person}:reset-credentials", Audit::Action("person.reset_credentials"),
     doc("reset_person_credentials",
@@ -653,7 +664,7 @@ entry!(
 );
 
 /// The organization admin's entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 39] {
+pub(crate) fn entries() -> [&'static RouteEntry; 40] {
     [
         &PEOPLE,
         &PERSON_ADD,
@@ -662,6 +673,7 @@ pub(crate) fn entries() -> [&'static RouteEntry; 39] {
         &PERSON_DEACTIVATE,
         &PERSON_REACTIVATE,
         &PERSON_RESET,
+        &PERSON_RESET_SECOND,
         &PERSON_REINVITE,
         &PERSON_OWNED,
         &PERSON_REVOKE_ALL,

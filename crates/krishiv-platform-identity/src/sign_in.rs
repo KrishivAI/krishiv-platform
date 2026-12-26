@@ -27,7 +27,7 @@
 //! the process's hashing slots, on the blocking pool ([`crate::credential::password::verify_in_slot`]). No pooled
 //! connection or open transaction is held while a call waits for a slot or runs (Fable 585616e P2).
 
-use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_store::{Store, StoreError, TenantTx, ways_in};
 use krishiv_platform_types::Secret;
 use sha2::Digest as _;
 use sqlx::PgConnection;
@@ -296,7 +296,7 @@ pub(crate) async fn password_allowed(
 /// # Errors
 /// A database refusal.
 pub(crate) async fn methods(conn: &mut PgConnection, org_id: Uuid) -> Result<String, sqlx::Error> {
-    krishiv_platform_store::ways_in::methods(conn, org_id).await
+    ways_in::methods(conn, org_id).await
 }
 
 fn failed(tx: TenantTx, principal_id: Option<Uuid>, failure: Failure) -> Attempt {
@@ -338,7 +338,7 @@ async fn candidate(
     }))
 }
 
-/// The second steps the person has enrolled, in [`SecondStepKind`]'s order.
+/// The second steps the person has enrolled and the organization allows, in [`SecondStepKind`]'s order.
 async fn second_steps(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -352,11 +352,12 @@ async fn second_steps(
     .bind(principal_id)
     .fetch_one(&mut *conn)
     .await?;
+    let allowed = ways_in::allowed(conn, org_id).await?;
     let mut kinds = Vec::with_capacity(2);
-    if totp {
+    if totp && allowed.totp {
         kinds.push(SecondStepKind::Totp);
     }
-    if passkey {
+    if passkey && allowed.passkey {
         kinds.push(SecondStepKind::Passkey);
     }
     Ok(kinds)

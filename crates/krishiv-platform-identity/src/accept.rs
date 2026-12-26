@@ -17,12 +17,17 @@
 //! code is for, answer the same `404`, as `GET /auth/invitations/{code}` does. The route is public and limited per
 //! client address. A refused password (`400`) leaves the code live.
 //!
+//! **A reset of only the second step** (`:reset-second-step`) keeps the password, so its `reset` code asks for that
+//! password and does not change it ([`crate::person::reset_second_step`]); the full reset deletes the password, so
+//! its codes set a new one.
+//!
 //! **Twice at once.** The password is hashed outside any transaction; then one transaction locks the
 //! person's row and the code's, in the order a new code does, and uses the code up. So of two requests with one code
 //! the second finds none and answers `404`, and a code replaced meanwhile opens nothing.
 //!
 //! **Audit.** Each accept writes one `person.accept` record with the person as its principal, in the transaction
-//! that does the work.
+//! that does the work. A wrong current password on a reset link writes a `denied` one that names the person as its
+//! object, not its principal.
 
 use std::net::SocketAddr;
 
@@ -34,10 +39,12 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiJson, HttpError};
 use krishiv_platform_store::records::audit::{
-    AuditRecord, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
+    AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
 };
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
+use sha2::{Digest as _, Sha256};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -87,6 +94,13 @@ pub(crate) async fn accept(
     let mut tx = organization(&api, org_id).await?;
     let coded = live(&mut tx, org_id, &code).await.map_err(database)?;
     let method = methods(&mut tx, org_id).await.map_err(database)?;
+    let kept = match &coded {
+        Some(coded) if coded.kind == "reset" => password_of(&mut tx, org_id, coded.person)
+            .await
+            .map_err(database)?
+            .map(|phc| (coded.person, phc)),
+        _ => None,
+    };
     tx.rollback().await.map_err(|e| store_failure(&e))?;
     if coded.is_none() {
         return Err(not_found());
@@ -106,6 +120,9 @@ pub(crate) async fn accept(
                 "Choose a password to finish.",
             ));
         };
+        if let Some((person, phc)) = kept {
+            return accepting.keeping_password(new.expose(), person, &phc).await;
+        }
         return accepting.by_password(new.expose()).await;
     }
     if body.password.is_some() {
@@ -189,6 +206,64 @@ impl Accepting<'_> {
         self.enrol(tx, &Coded { person, kind }, "password").await
     }
 
+    /// A reset of only the second step: the code and the current password together open the enrolment window. The
+    /// password is checked, not changed, and a wrong one leaves the code unused.
+    async fn keeping_password(
+        &self,
+        given: &str,
+        person: Uuid,
+        phc: &str,
+    ) -> Result<Response, HttpError> {
+        let tried = PersonId::from_uuid(person).to_string();
+        if let Err(refused) = self.api.limits().address(auth::ACCEPT.path, &tried) {
+            return Ok(refused.into_response());
+        }
+        let right = password::verify_in_slot(given, phc)
+            .await
+            .map_err(|_| internal("the password did not verify"))?;
+        if !right {
+            self.refused_password(person).await?;
+            return Err(field(
+                "password",
+                "is not the current password",
+                "Enter the password you sign in with.",
+            ));
+        }
+        self.api.limits().succeeded(auth::ACCEPT.path, &tried);
+        let mut tx = self.begin(PASSWORD_METHOD).await?;
+        let coded = self.locked(&mut tx).await?;
+        // The password may have changed since it was read, outside this transaction.
+        let now = password_of(&mut tx, self.org_id, coded.person)
+            .await
+            .map_err(database)?;
+        if now.as_deref() != Some(phc) {
+            return Err(not_found());
+        }
+        sqlx::query(
+            "UPDATE invitations SET used_at = clock_timestamp() WHERE org_id = $1 AND hash = $2",
+        )
+        .bind(self.org_id)
+        .bind(hash(self.code).as_slice())
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        sqlx::query(
+            "UPDATE principals SET version = version + 1, \
+                    enrol_until = clock_timestamp() + make_interval(hours => $3) \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(self.org_id)
+        .bind(coded.person)
+        .bind(ENROL_WINDOW_HOURS)
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
+        session::end_enrol(&mut tx, self.org_id, coded.person)
+            .await
+            .map_err(database)?;
+        self.enrol(tx, &coded, "password").await
+    }
+
     /// Opens a restricted session; the passkey's registration does the rest.
     async fn by_passkey(&self) -> Result<Response, HttpError> {
         // An install without a relying party cannot register a passkey: say so before a session is opened.
@@ -229,6 +304,55 @@ impl Accepting<'_> {
         .into_response();
         append_cookie(&mut response, &started.cookie)?;
         Ok(response)
+    }
+
+    /// Records a wrong current password on a reset link, counted by section 5.4 and committed before the answer.
+    /// The record has no principal (section 5.1 rule 3: nobody is proven); it names the person as its object.
+    async fn refused_password(&self, person: Uuid) -> Result<(), HttpError> {
+        let id = PersonId::from_uuid(person).to_string();
+        let mut record = AuditRecord::new(
+            Uuid::new_v4(),
+            RecordTable::Organization,
+            action(&auth::ACCEPT),
+            RecordOutcome::Denied {
+                chain: None,
+                reason_class: Some("wrong_password"),
+            },
+        );
+        record.object = Some(Object {
+            kind: "person",
+            id: Some(&id),
+            name: None,
+        });
+        record.details = &[
+            ("purpose", "reset"),
+            ("method", PASSWORD_METHOD),
+            ("state", "failed"),
+        ];
+        record.client_ip = self.from.address;
+        record.user_agent = self.from.user_agent.as_deref();
+        record.support_id = self.support.as_deref();
+        let mut tx = organization(self.api, self.org_id).await?;
+        let counted = match self.from.address {
+            Some(source_address) => count_denial(
+                &mut tx,
+                &Denial::SignIn {
+                    source_address,
+                    name_hash: Sha256::digest(id.as_bytes()).into(),
+                },
+                self.api.denial_minute(),
+                record.id,
+            )
+            .await
+            .map_err(|e| store_failure(&e))?,
+            None => Verdict::Write,
+        };
+        if counted == Verdict::Write {
+            write_record(&mut tx, &record)
+                .await
+                .map_err(|e| store_failure(&e))?;
+        }
+        commit(tx).await
     }
 
     /// The organization's transaction, in which the sign-in setting is still `method`.
@@ -352,6 +476,22 @@ async fn live(
     .fetch_optional(conn)
     .await?;
     Ok(row.map(|(person, kind)| Coded { person, kind }))
+}
+
+/// The person's password hash, if they have a password.
+pub(crate) async fn password_of(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    let secret: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT secret FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind = 'password'",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_optional(conn)
+    .await?;
+    Ok(secret.and_then(|bytes| String::from_utf8(bytes).ok()))
 }
 
 async fn organization(api: &AuthApi, org_id: Uuid) -> Result<TenantTx, HttpError> {

@@ -9,6 +9,7 @@
 //! hash, so no salt or slow hash is needed, and the sign-in finds a code by its hash. A used code's row is
 //! deleted, so the security page's `remaining` is the count of rows.
 
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::Secret;
 use sha2::Digest as _;
 use sqlx::PgConnection;
@@ -170,6 +171,8 @@ pub async fn remaining(
 pub enum RegenerateRefused {
     /// The request presented a token, not a console session (`403 session_required`).
     SessionRequired,
+    /// The organization's `sign_in.second_steps` leaves recovery codes out (`403`).
+    NotAllowed,
     /// The person has no passkey and no one-time code, so there is no second step for a code to replace (`409
     /// no_second_step`).
     NoSecondStep,
@@ -193,6 +196,9 @@ pub async fn regenerate(
 ) -> Result<Result<Vec<Secret>, RegenerateRefused>, CredentialError> {
     if let crate::Presented::Token(_) = presented {
         return Ok(Err(RegenerateRefused::SessionRequired));
+    }
+    if !ways_in::allowed(conn, org_id).await?.recovery {
+        return Ok(Err(RegenerateRefused::NotAllowed));
     }
     let kinds: Vec<String> = sqlx::query_scalar(
         "SELECT kind FROM credentials WHERE org_id = $1 AND principal_id = $2 ORDER BY id FOR UPDATE",

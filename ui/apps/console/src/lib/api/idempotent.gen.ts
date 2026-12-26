@@ -30,6 +30,7 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/org/people/{person}:reactivate",
   "POST /api/v1/org/people/{person}:reinvite",
   "POST /api/v1/org/people/{person}:reset-credentials",
+  "POST /api/v1/org/people/{person}:reset-second-step",
   "POST /api/v1/org/service-principals",
   "POST /api/v1/org/service-principals/{service_principal}/tokens",
   "POST /api/v1/org/service-principals/{service_principal}/trust-rules",

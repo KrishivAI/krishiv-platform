@@ -43,6 +43,7 @@
 //! button sends no `krishiv_step` cookie: a step left by an abandoned password sign-in would make its `:begin` a
 //! second step for that person for five minutes.
 
+use krishiv_platform_store::ways_in;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{CredentialId, PlatformId as _, Secret};
 use sqlx::PgConnection;
@@ -52,7 +53,7 @@ use webauthn_rs::prelude::{
     PublicKeyCredential, RegisterPublicKeyCredential, Url, Webauthn, WebauthnBuilder,
 };
 
-use super::{CredentialError, recovery};
+use super::{CredentialError, recovery, totp};
 use crate::auth::{PasskeyChallenge, PasskeyResponse};
 use crate::me::{Credential, CredentialKind, NewPasskey};
 use crate::session::{self, Live, Origin, Stage};
@@ -297,7 +298,10 @@ pub async fn register_finish(
     let Some(ceremony) = take(conn, org_id, &response.challenge_id).await? else {
         return Err(PasskeyError::UnknownCeremony);
     };
-    if ceremony.kind != "register" || ceremony.principal_id != Some(principal_id) {
+    if ceremony.kind != "register"
+        || ceremony.principal_id != Some(principal_id)
+        || totp::is_totp_state(&ceremony.state)
+    {
         return Err(PasskeyError::UnknownCeremony);
     }
     let name = response
@@ -328,6 +332,50 @@ pub async fn register_finish(
         )));
     }
 
+    let first = lock_to_enrol(conn, caller).await?;
+    let id = Uuid::new_v4();
+    let created_at: Option<String> = sqlx::query_scalar(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id, name) \
+         VALUES ($1, $2, $3, 'passkey', $4, $5, $6) \
+         ON CONFLICT (org_id, credential_id) DO NOTHING \
+         RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+    )
+    .bind(org_id)
+    .bind(id)
+    .bind(principal_id)
+    .bind(serde_json::to_vec(&passkey).map_err(|e| PasskeyError::StoredState(e.to_string()))?)
+    .bind(passkey.cred_id().as_slice())
+    .bind(name.as_deref())
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(created_at) = created_at else {
+        return Err(PasskeyError::AlreadyRegistered);
+    };
+    let (recovery_codes, session) = complete_enrolment(conn, caller, first, origin).await?;
+    Ok(Registered {
+        credential: Credential {
+            id: CredentialId::from_uuid(id),
+            kind: CredentialKind::Passkey,
+            name,
+            remaining: None,
+            created_at,
+            last_used_at: None,
+        },
+        recovery_codes,
+        session,
+    })
+}
+
+/// Holds the person's row for an enrolment and answers whether it is their first second step.
+///
+/// # Errors
+/// [`PasskeyError::SessionEnded`] when the caller's session is gone; the database's.
+pub(crate) async fn lock_to_enrol(
+    conn: &mut PgConnection,
+    caller: &Live,
+) -> Result<bool, PasskeyError> {
+    let org_id = caller.org_id;
+    let principal_id = caller.principal_id;
     // The person's row first: a second registration finishing at once waits here, then sees this one's passkey,
     // so only one of them answers recovery codes. A lock only: a refusal below must leave `enrol_until` as it was.
     sqlx::query("SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR UPDATE")
@@ -356,30 +404,28 @@ pub async fn register_finish(
     .bind(principal_id)
     .fetch_one(&mut *conn)
     .await?;
-    let id = Uuid::new_v4();
-    let created_at: Option<String> = sqlx::query_scalar(
-        "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id, name) \
-         VALUES ($1, $2, $3, 'passkey', $4, $5, $6) \
-         ON CONFLICT (org_id, credential_id) DO NOTHING \
-         RETURNING to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
-    )
-    .bind(org_id)
-    .bind(id)
-    .bind(principal_id)
-    .bind(serde_json::to_vec(&passkey).map_err(|e| PasskeyError::StoredState(e.to_string()))?)
-    .bind(passkey.cred_id().as_slice())
-    .bind(name.as_deref())
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some(created_at) = created_at else {
-        return Err(PasskeyError::AlreadyRegistered);
-    };
+    Ok(first)
+}
+
+/// What an enrolment does after its credential is stored: ends the time allowed to enrol, makes the recovery codes
+/// of a first second step, and replaces an `enrol` session by a full one.
+///
+/// # Errors
+/// The database's, a random-source failure.
+pub(crate) async fn complete_enrolment(
+    conn: &mut PgConnection,
+    caller: &Live,
+    first: bool,
+    origin: &Origin<'_>,
+) -> Result<(Vec<Secret>, Option<session::Opened>), PasskeyError> {
+    let org_id = caller.org_id;
+    let principal_id = caller.principal_id;
     sqlx::query("UPDATE principals SET enrol_until = NULL WHERE org_id = $1 AND id = $2")
         .bind(org_id)
         .bind(principal_id)
         .execute(&mut *conn)
         .await?;
-    let recovery_codes = if first {
+    let recovery_codes = if first && ways_in::allowed(conn, org_id).await?.recovery {
         recovery::replace(conn, org_id, principal_id).await?
     } else {
         Vec::new()
@@ -390,25 +436,21 @@ pub async fn register_finish(
     } else {
         None
     };
-    Ok(Registered {
-        credential: Credential {
-            id: CredentialId::from_uuid(id),
-            kind: CredentialKind::Passkey,
-            name,
-            remaining: None,
-            created_at,
-            last_used_at: None,
-        },
-        recovery_codes,
-        session,
-    })
+    Ok((recovery_codes, session))
+}
+
+/// Whether no passkey signs in: under `oidc_only`, and where `sign_in.second_steps` leaves passkeys out.
+async fn off(conn: &mut PgConnection, org_id: Uuid) -> Result<bool, sqlx::Error> {
+    Ok(sign_in::methods(conn, org_id).await? == OIDC_ONLY
+        || !ways_in::allowed(conn, org_id).await?.passkey)
 }
 
 /// `POST /api/v1/auth/passkey:begin` in the organization `org_id` (the step's, or the request's by `tenancy.md`
 /// section 4 rule 7): with a step, the second step over the person's passkeys; without one, a passkey alone.
 ///
 /// # Errors
-/// [`PasskeyError::PasskeySignInOff`] under `oidc_only`; [`PasskeyError::StepEnded`] for a step that is not live;
+/// [`PasskeyError::PasskeySignInOff`] under `oidc_only` or where passkeys are not an allowed second step;
+/// [`PasskeyError::StepEnded`] for a step that is not live;
 /// [`PasskeyError::NoPasskey`] when the step's person has none; a database refusal.
 pub async fn sign_in_begin(
     conn: &mut PgConnection,
@@ -416,7 +458,7 @@ pub async fn sign_in_begin(
     org_id: Uuid,
     step: Option<&str>,
 ) -> Result<PasskeyChallenge, PasskeyError> {
-    if sign_in::methods(conn, org_id).await? == OIDC_ONLY {
+    if off(conn, org_id).await? {
         return Err(PasskeyError::PasskeySignInOff);
     }
     let (options, id) = if let Some(step) = step {
@@ -463,7 +505,7 @@ pub async fn sign_in_begin(
 /// and opens a full session. `step` is the `krishiv_step` cookie, which a second-step ceremony needs.
 ///
 /// # Errors
-/// [`PasskeyError::PasskeySignInOff`] under `oidc_only`; [`PasskeyError::Malformed`] for an answer that is not
+/// [`PasskeyError::PasskeySignInOff`] as at the begin; [`PasskeyError::Malformed`] for an answer that is not
 /// WebAuthn's JSON form (the ceremony is spent: the handler commits); [`PasskeyError::StoredState`]; a database or
 /// random-source failure. A refused sign-in is [`SignInOutcome::Failed`].
 pub async fn sign_in_finish(
@@ -474,7 +516,7 @@ pub async fn sign_in_finish(
     response: &PasskeyResponse,
     origin: &Origin<'_>,
 ) -> Result<SignInOutcome, PasskeyError> {
-    if sign_in::methods(conn, org_id).await? == OIDC_ONLY {
+    if off(conn, org_id).await? {
         return Err(PasskeyError::PasskeySignInOff);
     }
     // Taken before the answer is read: every finish spends its ceremony, a malformed answer too.
@@ -645,7 +687,7 @@ const fn failed_step(principal_id: Option<Uuid>, failure: Failure, live: bool) -
 }
 
 /// A ceremony taken (deleted) by its finish.
-struct Ceremony {
+pub(crate) struct Ceremony {
     kind: String,
     principal_id: Option<Uuid>,
     step_hash: Option<Vec<u8>>,
@@ -661,7 +703,7 @@ struct Stored {
     counter: u32,
 }
 
-async fn begin(
+pub(crate) async fn begin(
     conn: &mut PgConnection,
     org_id: Uuid,
     kind: &str,
@@ -687,7 +729,7 @@ async fn begin(
 }
 
 /// Deletes the live ceremony `id` names and answers it; `None` for an id that is no UUID, unknown, or ended.
-async fn take(
+pub(crate) async fn take(
     conn: &mut PgConnection,
     org_id: Uuid,
     id: &str,

@@ -587,6 +587,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reactivate", &["reactivate_person"]),
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
+    action("person.reset_second_step", &["reset_person_second_step"]),
     action("person.update", &["update_person"]),
     action("pipeline.create", &["create_pipeline"]),
     action("pipeline.delete", &["delete_pipeline"]),

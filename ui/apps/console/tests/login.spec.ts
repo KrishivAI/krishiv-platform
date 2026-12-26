@@ -6,7 +6,7 @@
 // second step (`me/credentials/totp:begin|finish`); one sentence for a wrong password; a `429` names the wait from
 // `Retry-After`; `next` only of this origin; every visible string from the catalog.
 import { expect, test } from "@playwright/test";
-import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served";
+import { AUTHENTICATOR_APP_SERVED } from "../src/lib/auth/served";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { AUTH_METHODS, stubApi, type Overrides } from "./stubs";
 
@@ -111,10 +111,7 @@ test("a 400 that names no field asks for the email address and password", async 
 });
 
 test("the second step: a wrong one-time code, then the right one", async ({ page }) => {
-  test.skip(
-    !ONE_TIME_CODES_SERVED,
-    "0.1 serves no one-time or recovery codes (/auth/totp, /me/credentials/totp:* are not mounted; served.ts)",
-  );
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step" } });
   await answerWith(
@@ -137,8 +134,8 @@ test("the second step: a wrong one-time code, then the right one", async ({ page
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
-test("0.1: the second step is the passkey alone, and the page says how to get back in without it", async ({ page }) => {
-  test.skip(ONE_TIME_CODES_SERVED, "the release serves one-time codes");
+test("no authenticator app: the second step is the passkey or a recovery code", async ({ page }) => {
+  test.skip(AUTHENTICATOR_APP_SERVED, "the release serves the authenticator app");
   await standInPasskey(page);
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step" } });
@@ -147,15 +144,21 @@ test("0.1: the second step is the passkey alone, and the page says how to get ba
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Two-step sign-in");
   await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
   await expect(page.getByLabel("Code from your authenticator app")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Use a recovery code" })).toHaveCount(0);
+  await expect(page.getByLabel("Recovery code")).toHaveCount(0);
   await expect(page.locator("main")).toContainText(
     "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”",
   );
-  await expect(page.locator("main")).not.toContainText("recovery codes");
+  await answerWith(page, "POST", "/api/v1/auth/totp", { json: { state: "signed_in" } });
+  await page.getByRole("button", { name: "Lost your phone? Use a recovery code" }).click();
+  await expect(page.getByLabel("Recovery code")).toBeFocused();
+  await page.getByLabel("Recovery code").fill("abcd-efgh-ijkm-nop2");
+  const sent = await bodyOf(page, "/api/v1/auth/totp", () => page.getByRole("button", { name: "Continue" }).click());
+  expect(sent).toEqual({ code: "abcd-efgh-ijkm-nop2" });
+  await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
-test("0.1: an enrolment at sign-in adds a passkey and goes on, with no codes to save", async ({ page }) => {
-  test.skip(ONE_TIME_CODES_SERVED, "the release serves one-time codes");
+test("no authenticator app: an enrolment at sign-in adds a passkey, then shows the codes", async ({ page }) => {
+  test.skip(AUTHENTICATOR_APP_SERVED, "the release serves the authenticator app");
   await standInPasskey(page);
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "enrol" } });
@@ -173,14 +176,12 @@ test("0.1: an enrolment at sign-in adds a passkey and goes on, with no codes to 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
   await expect(page.getByRole("radio")).toHaveCount(0);
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
 test.describe("a recovery code on a phone", () => {
-  test.skip(
-    !ONE_TIME_CODES_SERVED,
-    "0.1 serves no one-time or recovery codes (/auth/totp, /me/credentials/totp:* are not mounted; served.ts)",
-  );
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   test.use({ viewport: { width: 390, height: 844 } });
 
   test("someone without their phone switches to a recovery code, which a text keyboard can type", async ({ page }) => {
@@ -288,10 +289,7 @@ test("a closed passkey prompt says so and leaves the other ways", async ({ page 
 });
 
 test("a session with no second step enrols one first, then shows the recovery codes once", async ({ page }) => {
-  test.skip(
-    !ONE_TIME_CODES_SERVED,
-    "0.1 serves no one-time or recovery codes (/auth/totp, /me/credentials/totp:* are not mounted; served.ts)",
-  );
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "enrol" } });
   await answerWith(page, "POST", "/api/v1/me/credentials/totp:begin", { json: TOTP });

@@ -14,6 +14,11 @@
 //! | `token.max_days` | days, 1 to 365 | 365 | tokens (section 3), `GET /api/v1/me` |
 //! | `analytics.events` | `off` or `on` | `off` | [`krishiv_platform_api::analytics_switch`] (product analytics) |
 //! | `analytics.retention_days` | days, 7 to 395 | 90 | the event retention job (0.2.1); no reader yet |
+//! | `sign_in.second_steps` | a list of `passkey`, `totp` and `recovery`, each once, with `passkey` or `totp` | all three | sign-in, enrolment, people; applies only under `password_and_second_step` |
+//!
+//! **A second step is never off.** The list names which methods count, so it cannot be empty, and recovery codes
+//! alone are refused. A credential of a method that is left out stays stored; it is not offered, accepted or
+//! enrolled until the method is allowed again.
 //!
 //! **Turning `analytics.events` off** stops new events within [`krishiv_platform_api::analytics_switch::ANALYTICS_SWITCH_TTL`];
 //! events already queued are still written. Staged event files are kept until the retention job exists.
@@ -34,7 +39,8 @@
 //! through on stale reads. It then refuses with `409` [`ADMINS_WOULD_LOSE_ACCESS`] when an
 //! active organization admin has no credential the new value accepts: a passkey, or a password with a one-time
 //! code, or a password inside the enrolment window (`password_and_second_step`); a passkey (`passkey_only`); a
-//! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes.
+//! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes. A `PUT`
+//! of `sign_in.second_steps` takes the same locks and is refused the same way under `password_and_second_step`.
 //!
 //! **Who.** An organization admin (each entry asks the role; the router's access check decides it). A change by a
 //! token needs scope `write`. A change writes `org_setting.set` (object `org_setting`, its id and name the key;
@@ -78,12 +84,13 @@ pub const TOKEN_MAX_DAYS: &str = "token.max_days";
 pub const ANALYTICS_RETENTION_DAYS: &str = "analytics.retention_days";
 
 /// The keys served, in the order of the module doc.
-pub const KEYS: [&str; 5] = [
+pub const KEYS: [&str; 6] = [
     SIGN_IN_METHODS,
     SESSION_IDLE_MINUTES,
     TOKEN_MAX_DAYS,
     ANALYTICS_EVENTS,
     ANALYTICS_RETENTION_DAYS,
+    ways_in::SECOND_STEPS_KEY,
 ];
 
 /// The values of `sign_in.methods`; the first is the default.
@@ -135,6 +142,7 @@ fn default_of(key: &str) -> Value {
         TOKEN_MAX_DAYS => json!(TOKEN_DAYS.1),
         ANALYTICS_EVENTS => json!(SWITCH[0]),
         ANALYTICS_RETENTION_DAYS => json!(DEFAULT_RETENTION_DAYS),
+        ways_in::SECOND_STEPS_KEY => json!(ways_in::SECOND_STEPS),
         _ => json!(METHODS[0]),
     }
 }
@@ -153,6 +161,7 @@ fn problem(key: &str, value: &Value) -> Option<String> {
         _ => Some(format!("must be one of {}", allowed.join(", "))),
     };
     let range = match key {
+        ways_in::SECOND_STEPS_KEY => return steps_problem(value),
         SIGN_IN_METHODS => return one_of(&METHODS),
         ANALYTICS_EVENTS => return one_of(&SWITCH),
         SESSION_IDLE_MINUTES => IDLE_MINUTES,
@@ -166,6 +175,29 @@ fn problem(key: &str, value: &Value) -> Option<String> {
             range.0, range.1
         )),
     }
+}
+
+/// What is wrong with `value` as the second steps to allow: a list of [`ways_in::SECOND_STEPS`], each once, with
+/// a passkey or the authenticator app among them. Recovery codes only replace a lost step, so alone they would turn
+/// the second step off.
+fn steps_problem(value: &Value) -> Option<String> {
+    let listed: Option<Vec<&str>> = value
+        .as_array()
+        .and_then(|items| items.iter().map(Value::as_str).collect());
+    let valid = listed.is_some_and(|names| {
+        let known = names.iter().all(|n| ways_in::SECOND_STEPS.contains(n));
+        let once = names
+            .iter()
+            .enumerate()
+            .all(|(i, n)| !names.iter().skip(i + 1).any(|other| other == n));
+        known && once && (names.contains(&"passkey") || names.contains(&"totp"))
+    });
+    (!valid).then(|| {
+        format!(
+            "must be a list of {}, each once, with passkey or totp",
+            ways_in::SECOND_STEPS.join(", ")
+        )
+    })
 }
 
 /// A database refusal as its answer.
@@ -329,6 +361,23 @@ async fn put(
                 return Err(lose_access(&admins));
             }
         }
+        if key == ways_in::SECOND_STEPS_KEY {
+            ways_in::lock_admins(tx, org_id).await.map_err(db)?;
+            let admins: Vec<AdminRef> = ways_in::admins_without_allowing(tx, org_id, &text)
+                .await
+                .map_err(db)?
+                .into_iter()
+                .map(|(id, name)| AdminRef {
+                    id: PersonId::from_uuid(id),
+                    name,
+                })
+                .collect();
+            // The list means nothing under another method, so it cannot lock anyone out there.
+            let used = ways_in::methods(tx, org_id).await.map_err(db)? == ways_in::DEFAULT_METHODS;
+            if used && !admins.is_empty() {
+                return Err(lose_access(&admins));
+            }
+        }
         let tries = if if_match.is_present() { 1 } else { 2 };
         let mut written = None;
         for _ in 0..tries {
@@ -395,6 +444,17 @@ mod tests {
     fn each_key_checks_its_shape_and_range() {
         assert!(problem(SIGN_IN_METHODS, &json!("passkey_only")).is_none());
         assert!(problem(SIGN_IN_METHODS, &json!("passkeys")).is_some());
+        let steps = ways_in::SECOND_STEPS_KEY;
+        assert!(problem(steps, &json!(["totp", "recovery"])).is_none());
+        for wrong in [
+            json!([]),
+            json!(["recovery"]),
+            json!(["totp", "totp"]),
+            json!(["totp", "sms"]),
+            json!("totp"),
+        ] {
+            assert!(problem(steps, &wrong).is_some());
+        }
         assert!(problem(SIGN_IN_METHODS, &json!(1)).is_some());
         assert!(problem(SESSION_IDLE_MINUTES, &json!(15)).is_none());
         assert!(problem(SESSION_IDLE_MINUTES, &json!(43_200)).is_none());
