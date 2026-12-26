@@ -39,7 +39,8 @@
     ended,
     FILE_CHANGED,
     loadQuery,
-    OUTCOME_UNKNOWN,
+    outcomeUnknown,
+    previewGone,
     previewQuery,
     startLoad,
     type LoadRequest,
@@ -252,6 +253,8 @@
   const readDone = $derived(readRun.data?.state === "succeeded");
   const result = createInfiniteQuery(() => previewQuery(ws, readId ?? "", readDone));
   const rows = $derived((result.data?.pages ?? []).flatMap((p) => p.rows).slice(0, PREVIEW_ROWS));
+  /** A row over the server's page limit came as a page of its own: said, as the SQL page does. */
+  const oversized = $derived((result.data?.pages ?? []).some((p) => p.oversized_row));
   const resultColumns = $derived(result.data?.pages[0]?.columns ?? []);
   const values = $derived(resultColumns.map((_, i) => rows.map((r) => cellText(r[i]))));
   const stale = $derived(changed || (readAs !== undefined && readAs !== JSON.stringify(loadFormat(options))));
@@ -380,7 +383,7 @@
   let writtenPlace = "";
   const held = $derived(unknown.includes(placeOf(version, target)));
   $effect(() => {
-    if (writeFailure?.class === OUTCOME_UNKNOWN && !unknown.includes(writtenPlace)) unknown.push(writtenPlace);
+    if (outcomeUnknown(writeRun.data) && !unknown.includes(writtenPlace)) unknown.push(writtenPlace);
   });
 
   // The key of a load whose answer did not come: a retry of the same request sends it again, so a load the server
@@ -743,7 +746,8 @@
       <ErrorState
         read
         error={result.error}
-        onRetry={() => (result.isFetchNextPageError ? result.fetchNextPage() : result.refetch())}
+        onRetry={() =>
+          previewGone(result.error) ? read() : result.isFetchNextPageError ? result.fetchNextPage() : result.refetch()}
       />
     {:else if rows.length === 0}
       <Empty title={m.noRows()} body={m.noRowsBody()} icon="db" />
@@ -829,6 +833,7 @@
           </tbody>
         </table>
       </div>
+      {#if oversized}<p class="n-muted">{m.oversizedRow()}</p>{/if}
       {#if rounds}<p class="n-muted">{m.decimalRounds()}</p>{/if}
       <p class="n-muted">{m.shown({ count: Math.min(SHOWN_ROWS, rows.length), total: rows.length })}</p>
     {/if}
@@ -857,7 +862,7 @@
     <!-- The write was sent; only its status read failed, so the retry asks again and never resends it. -->
     <ErrorState read error={writeRun.error} onRetry={() => writeRun.refetch()} />
     <div class="n-err">{@render mayBeThere()}</div>
-  {:else if ended(writeRun.data) && writeRun.data?.state !== "succeeded" && writeFailure?.class !== OUTCOME_UNKNOWN}
+  {:else if ended(writeRun.data) && !done && !outcomeUnknown(writeRun.data)}
     <p class="n-err" role="alert">{writeFailure?.message ?? m.writeFailed()}</p>
   {/if}
 {/snippet}
