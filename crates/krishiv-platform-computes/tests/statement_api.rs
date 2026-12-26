@@ -2480,8 +2480,30 @@ fn readable_rows(fake: &Fake) -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_again() -> TestResult
 {
-    // Room for the 50 results (the running statement's among them) and one job task.
-    let (w, fake) = on_fake("stmtapicap", 51).await?;
+    // Room for the 50 results (the running statement's among them), one lineage row's session and one job task.
+    let (w, fake) = on_fake("stmtapicap", 52).await?;
+    // A `lineage` row, the newest of all: it has no session to keep, so it takes none of the 50 places.
+    let (status, body) = w.run(select("SELECT 1"), Some("other")).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let other = id_of(&body)?;
+    w.state_until(&other, |b| {
+        b["state"] != "pending" && b["state"] != "running"
+    })
+    .await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query(
+        "UPDATE console_statements SET origin = 'lineage', expires_at = expires_at + interval '1 day' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .bind(w.key.org_id)
+    .bind(w.key.workspace_id)
+    .bind(other.parse::<StatementId>()?.as_uuid())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let mut ids = Vec::new();
     for n in 0..53 {
         let (status, body) = w.run(select("SELECT 1"), Some(&format!("k{n}"))).await?;

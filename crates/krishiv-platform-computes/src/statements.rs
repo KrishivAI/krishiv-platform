@@ -852,7 +852,8 @@ pub(crate) async fn finish_in(
 
 /// Takes their sessions from the person's ended statements on `member_id`, all but the `keep` last used (by the
 /// result's life, which a page read extends): the rows lose their member, so a later read of such a result answers
-/// that it is no longer kept, and the caller releases the sessions returned.
+/// that it is no longer kept, and the caller releases the sessions returned. A row of one call (`mcp`, `lineage`) has
+/// released its session already and is not counted.
 ///
 /// # Errors
 /// The database.
@@ -868,8 +869,9 @@ pub(crate) async fn take_sessions_beyond(
          WHERE org_id = $1 AND workspace_id = $2 AND id IN ( \
              SELECT id FROM console_statements \
              WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND member_id = $4 \
-               AND state IN ('succeeded', 'failed') \
+               AND state IN ('succeeded', 'failed') AND origin NOT IN ('mcp', 'lineage') \
              ORDER BY expires_at DESC, id DESC OFFSET $5) \
+           AND member_id = $4 \
          RETURNING id, session_id, operation_id, writes, engine_handle, \
              (extract(epoch FROM created_at) * 1000000)::bigint AS created_us",
     )
@@ -910,7 +912,8 @@ pub(crate) async fn reading(
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
     sqlx::query(
         "UPDATE console_statements SET expires_at = greatest(expires_at, to_timestamp($5::bigint / 1000000.0)) \
-         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'succeeded'",
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'succeeded' \
+           AND member_id IS NOT NULL",
     )
     .bind(owner.org_id)
     .bind(owner.workspace_id)

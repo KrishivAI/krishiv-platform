@@ -3,6 +3,8 @@
 //! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
 //! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
 
+use std::time::Duration;
+
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -405,6 +407,9 @@ fn submit_edge(created_at: Timestamp) -> Option<Timestamp> {
         .ok()
 }
 
+/// How long a submit waits for older sessions to be released before it opens its own.
+const ROOM_WAIT: Duration = Duration::from_secs(2);
+
 /// One statement's submit, outliving its request.
 struct Task {
     api: StatementApi,
@@ -492,7 +497,8 @@ impl Task {
     }
 
     /// Releases the sessions of the owner's older results on the member ([`KEPT_RESULTS`]). A store error releases
-    /// nothing: the engine then refuses the statement only if the person is at its cap.
+    /// nothing: the engine then refuses the statement only if the person is at its cap. The releases run in a task of
+    /// their own, waited for at most [`ROOM_WAIT`]: a slow member must not use up the time left to submit.
     async fn make_room(&self, new: &Target, act_as_statement: bool) {
         let api = &self.api;
         let Ok(taken) = statements::take_sessions_beyond(
@@ -505,6 +511,7 @@ impl Task {
         else {
             return;
         };
+        let mut olds = Vec::with_capacity(taken.len());
         for old in taken {
             let created =
                 Timestamp::from_microsecond(old.created_us).unwrap_or(self.row.created_at);
@@ -520,8 +527,15 @@ impl Task {
                 act_as: ActAs::on(act_as_statement, old.id, created),
                 ..new.clone()
             };
-            release(api, &target).await;
+            olds.push(target);
         }
+        let api = api.clone();
+        let releases = tokio::spawn(async move {
+            for target in olds {
+                release(&api, &target).await;
+            }
+        });
+        let _ = tokio::time::timeout(ROOM_WAIT, releases).await;
     }
 
     /// What the statement's session may do on `target`'s member: it writes when the owner's statements may and the
