@@ -281,10 +281,11 @@ pub struct MemberRow {
     /// [`local_uid_freed_at`](Self::local_uid_freed_at) is set. Written by that call alone.
     pub local_uid: Option<u32>,
     /// `local_uid_freed_at`: when the member's user was freed (its object deleted, or it never had one). Written by
-    /// [`Fenced::free_local_uid`] alone.
+    /// [`Fenced::free_local_uid`], and by the orphan sweep for a user held back.
     pub local_uid_freed_at: Option<Timestamp>,
-    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held:
-    /// nothing frees it yet. Written by [`Fenced::hold_back_local_uid`] alone.
+    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held until
+    /// the orphan sweep ([`crate::orphans`]) finds nothing of the member left. Set by
+    /// [`Fenced::hold_back_local_uid`], cleared by the sweep.
     pub local_uid_held_back: bool,
     /// `created_at`.
     pub created_at: Timestamp,
@@ -1039,7 +1040,7 @@ impl Fenced {
     }
 
     /// Holds back the final member's user: its object did not delete within the bound, so its processes may still
-    /// run as it; the user stays held, and nothing frees it yet. `false` when the
+    /// run as it; the user stays held until the orphan sweep ([`crate::orphans`]) frees it. `false` when the
     /// member holds no user to hold back.
     ///
     /// # Errors

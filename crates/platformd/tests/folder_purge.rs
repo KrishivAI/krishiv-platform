@@ -3,6 +3,7 @@
 //! The purge deletes the files of a dropped managed table or volume, from the storage root and from the object store
 //! (a missing MinIO fails the `minio_` tests, never skips them), and leaves every other file alone.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -517,6 +518,190 @@ async fn a_store_that_does_not_delete_holds_the_object() -> TestResult {
             "{logged:?}"
         );
     }
+    Ok(())
+}
+
+/// A bucket named `bucket` with these keys, which lists and deletes as S3 does. A listing is never marked as cut
+/// short, so a caller that wants the rest lists again.
+#[derive(Clone, Default)]
+struct Keys(Arc<Mutex<BTreeSet<String>>>);
+
+impl Keys {
+    fn add(&self, keys: impl IntoIterator<Item = String>) -> TestResult {
+        self.0.lock().map_err(|_| "poisoned")?.extend(keys);
+        Ok(())
+    }
+
+    fn left(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| "poisoned")?
+            .iter()
+            .cloned()
+            .collect())
+    }
+
+    /// The purge below `root` with this bucket as the object store.
+    fn purges(
+        &self,
+        w: &World,
+        root: &StorageRoot,
+    ) -> Result<FolderPurges<StaticBackend<Self>>, Box<dyn Error>> {
+        let key = VendedKey {
+            access_key_id: "AKIDPLATFORM".to_owned(),
+            secret_access_key: "platform-secret".to_owned(),
+            session_token: None,
+            expires_at: None,
+        };
+        let store = S3Store::new(
+            self.clone(),
+            "http://store.test",
+            "local",
+            "bucket",
+            "",
+            key,
+        )?;
+        let lines = Arc::clone(&w.lines);
+        Ok(FolderPurges::new(
+            Some((root, None)),
+            Some(Arc::new(StaticBackend::new(store))),
+            Arc::new(move |line: &str| {
+                if let Ok(mut lines) = lines.lock() {
+                    lines.push(line.to_owned());
+                }
+            }),
+        ))
+    }
+}
+
+impl S3Transport for Keys {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+        let mut keys = self
+            .0
+            .lock()
+            .map_err(|_| std::io::Error::other("poisoned"))?;
+        let asked = |name: &str| {
+            request
+                .query
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        let (status, body) = match request.method {
+            Method::Get => {
+                let prefix = asked("prefix").unwrap_or_default();
+                let max = asked("max-keys")
+                    .and_then(|n| n.parse().ok())
+                    .unwrap_or(1000);
+                let files: String = keys
+                    .iter()
+                    .filter(|key| key.starts_with(prefix))
+                    .take(max)
+                    .map(|key| format!("<Contents><Key>{key}</Key><Size>1</Size></Contents>"))
+                    .collect();
+                (
+                    200,
+                    format!(
+                        "<ListBucketResult><IsTruncated>false</IsTruncated>{files}</ListBucketResult>"
+                    ),
+                )
+            }
+            _ => {
+                if let Some(key) = request.path.strip_prefix("/bucket/") {
+                    keys.remove(key);
+                }
+                (204, String::new())
+            }
+        };
+        Ok(HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: body.into_bytes(),
+        })
+    }
+}
+
+/// A root that is the whole bucket, and a table of more files than one listing gives: all of them go, and a folder
+/// whose name only starts with the table's stays.
+#[tokio::test]
+async fn the_purge_empties_a_folder_of_several_listings() -> TestResult {
+    let w = world().await?;
+    let root = StorageRoot::parse("s3://bucket/")?;
+    let table = Uuid::new_v4();
+    let path = w.path('t', table);
+    let sibling = format!("{}-2/a.parquet", path.trim_end_matches('/'));
+    let keys = Keys::default();
+    keys.add((0..2_100).map(|n| format!("{path}data/{n:04}.parquet")))?;
+    keys.add([sibling.clone()])?;
+    w.dropped("table", table, true, &format!("{}{path}", root.url()))
+        .await?;
+
+    let work = trash_purge(Some(Arc::new(keys.purges(&w, &root)?)), |_| {});
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table]).await?, [false]);
+    assert_eq!(keys.left()?, [sibling]);
+    assert_eq!(w.logged()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Names no key of ours can have (another program wrote them) do not keep the other files, only the table's row.
+#[tokio::test]
+async fn a_file_under_a_name_that_cannot_be_deleted_holds_only_the_row() -> TestResult {
+    let w = world().await?;
+    let root = StorageRoot::parse("s3://bucket/lake/")?;
+    let table = Uuid::new_v4();
+    let path = format!("lake/{}", w.path('t', table));
+    let refused = [
+        format!("{path}/empty-part.parquet"),
+        format!("{path}data/{}.parquet", "x".repeat(512)),
+    ];
+    let keys = Keys::default();
+    keys.add(refused.clone())?;
+    keys.add(["a", "data/b", "z"].map(|name| format!("{path}{name}.parquet")))?;
+    w.dropped("table", table, true, &format!("s3://bucket/{path}"))
+        .await?;
+
+    let work = trash_purge(Some(Arc::new(keys.purges(&w, &root)?)), |_| {});
+    w.purge(&work).await?;
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table]).await?, [true]);
+    let mut expected = refused.to_vec();
+    expected.sort();
+    assert_eq!(keys.left()?, expected);
+    assert_eq!(
+        w.logged()?,
+        [format!(
+            "the files of dropped object {table} cannot be deleted: the store has files under names that cannot be \
+             deleted from here"
+        )],
+        "one line, not one a run"
+    );
+
+    // Someone removed them.
+    keys.0.lock().map_err(|_| "poisoned")?.clear();
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table]).await?, [false]);
+    Ok(())
+}
+
+/// A root in a bucket and no object store to reach it with: the table and its row stay.
+#[tokio::test]
+async fn a_root_in_a_bucket_without_an_object_store_holds_its_tables() -> TestResult {
+    let w = world().await?;
+    let root = StorageRoot::parse("s3://bucket/lake/")?;
+    let table = Uuid::new_v4();
+    let location = format!("{}{}", root.url(), w.path('t', table));
+    w.dropped("table", table, true, &location).await?;
+    let work = trash_purge(Some(Arc::new(w.purges(Some(&root), None)?)), |_| {});
+    w.purge(&work).await?;
+    assert_eq!(w.left(&[table]).await?, [true]);
+    assert_eq!(
+        w.logged()?,
+        [format!(
+            "the files of dropped object {table} cannot be deleted: this install has no managed storage root"
+        )]
+    );
     Ok(())
 }
 
