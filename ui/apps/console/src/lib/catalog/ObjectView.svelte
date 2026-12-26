@@ -18,6 +18,7 @@
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import ReadError from "./ReadError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Facts from "#lib/ui/Facts.svelte";
@@ -46,6 +47,7 @@
     columns: m.tabColumns,
     sample: m.tabSample,
     history: m.tabHistory,
+    health: t.tabHealth,
     branches: m.tabBranches,
     grants: m.tabGrants,
     details: m.tabDetails,
@@ -60,6 +62,7 @@
     columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
     sample: SAMPLED.includes(kind),
     history: isTable,
+    health: isTable,
     branches: isTable && branchable(o?.details),
     grants: true,
     details: true,
@@ -166,6 +169,7 @@
   const sampleView = () => import("./SampleView.svelte");
   const metricView = () => import("./MetricView.svelte");
   const historyView = () => import("./HistoryView.svelte");
+  const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const grantsView = () => import("./GrantsView.svelte");
 </script>
@@ -178,7 +182,7 @@
 {#if object.isPending}
   <Loading />
 {:else if object.isError}
-  <ErrorState read error={object.error} title={m.objectNotFound()} onRetry={() => object.refetch()} />
+  <ReadError {ws} error={object.error} onRetry={() => object.refetch()} />
 {:else if o}
   <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
   <Tabs label={m.tabsLabel()} {tabs} current={tab} drops={["prefix"]} />
@@ -329,6 +333,12 @@
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "health"}
+      <Lazy load={healthView} loading={Loading}>
+        {#snippet children(HealthView)}
+          <HealthView {ws} id={o.id} {dateText} />
         {/snippet}
       </Lazy>
     {:else if tab === "branches"}

@@ -423,7 +423,10 @@ async fn write_denied(
 }
 
 /// The kind of the principal `id` and the id a record names it by.
-async fn party(tx: &mut TenantTx, id: Uuid) -> Result<(PrincipalKind, String), StoreError> {
+pub(crate) async fn party(
+    tx: &mut TenantTx,
+    id: Uuid,
+) -> Result<(PrincipalKind, String), StoreError> {
     let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut **tx)

@@ -2,7 +2,17 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { approvalText, listOf, payloadText, plainText, refusalText, stateAt, stateView, whoText } from "./model.ts";
+import {
+  approvalText,
+  listFrom,
+  listOf,
+  payloadText,
+  plainText,
+  refusalText,
+  stateAt,
+  stateView,
+  whoText,
+} from "./model.ts";
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 const later = "2026-11-28T17:41:01Z";
@@ -19,6 +29,15 @@ describe("which list a proposal is in", () => {
     for (const state of ["approved", "applying", "applied", "failed", "rejected", "withdrawn", "parked"])
       expect(listOf(at(state, "2026-01-01T00:00:00Z"), NOW), state).toBe("decided");
     expect(stateView("parked")).toEqual({ word: "parked", tone: "plain" });
+  });
+});
+
+describe("the list the address asks for", () => {
+  it("is the one it names, and what waits otherwise", () => {
+    expect(listFrom(new URLSearchParams("list=decided"))).toBe("decided");
+    expect(listFrom(new URLSearchParams("list=expired&x=1"))).toBe("expired");
+    for (const query of ["", "list=", "list=waiting", "list=Decided"])
+      expect(listFrom(new URLSearchParams(query)), query).toBe("waiting");
   });
 });
 

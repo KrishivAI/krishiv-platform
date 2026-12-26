@@ -1,58 +1,55 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* The Budgets page: cards that fill the width there is, and a form that stays readable. */
-.bu-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
-  gap: var(--space-4);
-  align-items: start;
-  margin: 0 0 var(--space-4);
-  padding: 0;
-  list-style: none;
-}
-.bu-list > li {
-  min-width: 0;
-}
-.bu-card,
+/* The Budgets page: a table with a row group for each budget, and a form that stays readable. */
 .bu-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-2);
   padding: var(--space-4);
 }
-.bu-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 4px 12px;
+.bu-wrap {
+  margin-bottom: var(--space-3);
 }
-.bu-head h2 {
-  margin: 0;
-  min-width: 0;
-  font-size: 16px;
-  line-height: 24px;
+.bu-grid td {
+  padding-block: 8px;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-.bu-card p {
-  margin: 0;
-  overflow-wrap: anywhere;
+/* Every budget is a tbody of its own, so the line between two of them is drawn here. */
+.bu-grid tbody:not(:last-child) tr:last-child td {
+  border-bottom: 1px solid var(--border);
+}
+.bu-grid .bu-press {
+  cursor: pointer;
+}
+.bu-grid .bu-press:hover td {
+  background: var(--surface-2);
+}
+.bu-name > *,
+.bu-used > div > *,
+.bu-forecast > div > * {
+  display: block;
+}
+.bu-name strong {
+  font-weight: 600;
 }
 .bu-quiet {
   color: var(--muted);
   font-size: 13px;
 }
-.bu-spent {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 12px;
+.bu-used > div > .bu-bar {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  max-width: 20rem;
   font-variant-numeric: tabular-nums;
 }
-.bu-card h3 {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
+.bu-state,
+.bu-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }
 .bu-alerts {
   margin: 0;
@@ -62,13 +59,54 @@
 .bu-alerts li {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   gap: 0 12px;
   font-size: 13px;
   line-height: 20px;
 }
 .bu-alerts time {
+  min-width: 7rem;
   color: var(--muted);
+}
+@media (min-width: 768px) {
+  .bu-grid .bu-used {
+    width: 30%;
+  }
+  .bu-grid .bu-end {
+    width: 1%;
+    white-space: nowrap;
+  }
+  .bu-grid .bu-forecast {
+    min-width: 8rem;
+  }
+  .bu-acts {
+    justify-content: flex-end;
+  }
+}
+/* On a tablet the two buttons stand on top of each other, which leaves the forecast room for whole lines. */
+@media (min-width: 1024px) {
+  .bu-acts {
+    flex-wrap: nowrap;
+  }
+}
+@media (max-width: 767px) {
+  .bu-grid td {
+    padding-block: 2px;
+  }
+  .bu-grid tbody:not(:last-child) tr:last-child td {
+    border-bottom: 0;
+  }
+  .bu-grid tbody:not(:last-child) tr:last-child {
+    border-bottom: 1px solid var(--border);
+  }
+  /* Cells with no column of their own have no label, and take the whole line. */
+  .bu-grid :is(.bu-wait, .bu-edit, .bu-end) {
+    display: block;
+    text-align: left;
+  }
+  .bu-used > div {
+    flex: 1;
+    max-width: 14rem;
+  }
 }
 .bu-form {
   gap: var(--space-4);
@@ -78,9 +116,4 @@
 .bu-form h2,
 .bu-form .k-field {
   margin: 0;
-}
-.bu-acts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
 }

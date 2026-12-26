@@ -1,0 +1,17 @@
+{
+  "columns": "[Çölümñš ·]",
+  "defaultColumns": "[Báçk tö thé üšüál çölümñš ········]",
+  "sortBy": "[Šört ·]",
+  "ascending": "[{column}, ášçéñdîñg ······]",
+  "descending": "[{column}, déšçéñdîñg ······]",
+  "actions": "[Åçtîöñš ·]",
+  "noValue": "[— ·]",
+  "showMore": "[Šhöw möré ··]",
+  "shown": {
+    "one": "[{count} röw šhöwñ ·····]",
+    "other": "[{count} röwš šhöwñ ······]"
+  },
+  "noMatch": "[Ñö mátçh ··]",
+  "noMatchBody": "[Ñöthîñg îñ thîš lîšt fîtš thé šéárçh áñd thé fîltérš. ····················]",
+  "clearFilters": "[Çléár fîltérš ····]"
+}

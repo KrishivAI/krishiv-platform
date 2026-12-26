@@ -1,5 +1,17 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
+/* The overall state and when it was read, above the table. Only straight under the page: Monitoring has its own line. */
+.k-page > .hl-overall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: var(--space-4);
+}
+.k-page > .hl-checked {
+  color: var(--muted);
+  margin-bottom: var(--space-4);
+}
 /* The System health page: a table of parts whose cells hold several lines. `.hl-system` in front of the table's own
    classes, so these rules win whatever order the two stylesheets load in. */
 .k-page .hl-system td {

@@ -167,3 +167,11 @@ export function body<T>(answer: { data?: T; response: Response }): T {
 export function ifMatch(version: number): { "If-Match": string } {
   return { "If-Match": `"${version}"` };
 }
+
+/** Whether the console's server answers at all, whatever it answers, within three seconds. */
+export function serverAnswers(): Promise<boolean> {
+  return fetch("/", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(3000) }).then(
+    () => true,
+    () => false,
+  );
+}

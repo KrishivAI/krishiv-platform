@@ -307,6 +307,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(JOBS_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(PIPELINES_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
@@ -372,6 +373,8 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, {p}, 'onboarding.dismissed', 'true'); \
     INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) \
     VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'person'); \
+    INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 30); \
     INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute', {p}, {p}); \
     INSERT INTO grant_versions (org_id, workspace_id, object_type, object_id) VALUES ({org}, {ws}, 'workspace', 'x'); \
@@ -491,10 +494,14 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version) \
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table'; \
+    INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'expiry', now() FROM objects WHERE kind = 'table'; \
     INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
     SELECT org_id, workspace_id, id, current_date, 1 FROM objects WHERE kind = 'table'; \
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) \
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table'; \
+    INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits) \
+    SELECT org_id, workspace_id, id, now(), now(), 1 FROM objects WHERE kind = 'table'; \
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
     SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
     INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at) \
@@ -568,6 +575,24 @@ const JOBS_WORKSPACE_ROWS: &str = "\
                        now(), now() + interval '1 day', '1d', 'UTC', 1, false, 0, '{}' FROM v) \
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
+
+/// One row of every table of the pipelines module: a pipeline with its version, a file, its folder and a
+/// dataset's source, owned by `{p}`.
+const PIPELINES_WORKSPACE_ROWS: &str = "\
+    WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
+         p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                      current_version_id, created_by) \
+               SELECT {org}, {ws}, pipeline, 'daily', 'daily', {p}, 's3://b/' || pipeline, version, {p} FROM n), \
+         v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
+                                              created_by) \
+               SELECT {org}, {ws}, version, pipeline, 1, '[]', 'api', {p} FROM n), \
+         f AS (INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
+               VALUES ({org}, {ws}, sha256('x'), 'x', 1)), \
+         s AS (INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
+                                            source_name, version) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, gen_random_uuid(), 'd', 's', 1 FROM n) \
+    INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
+    SELECT {org}, 's3://b/' || pipeline, {ws}, pipeline FROM n";
 
 /// One row of every organization table of the agents module: an agent owned by `{p}`.
 const AGENT_ORG_ROWS: &str = "\
@@ -672,7 +697,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("table_commit_stats", "org_id", "operation = 'renamed'"),
     ("table_scan_stats", "org_id", "scans = 2"),
     ("table_quality_state", "org_id", "muted_at = now()"),
+    ("table_loads", "org_id", "commits = 2"),
     ("refused_commits", "org_id", "reason = 'renamed'"),
+    ("maintenance_runs", "org_id", "error_class = 'renamed'"),
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
@@ -692,6 +719,11 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("pipelines", "org_id", "version = 2"),
+    ("pipeline_versions", "org_id", "source = 'renamed'"),
+    ("pipeline_files", "org_id", "stored_at = now()"),
+    ("dataset_sources", "org_id", "source_name = 'renamed'"),
+    ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
     ("router_changes", "org_id", "content = '{}'"),
@@ -719,6 +751,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
     ("compute_policies", "org_id", "never_allowed = true"),
+    ("maintenance_policies", "org_id", "expiry_enabled = false"),
     ("credentials", "org_id", "name = 'renamed'"),
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),

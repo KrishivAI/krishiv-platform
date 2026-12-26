@@ -2806,6 +2806,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-cdc-setup"
+version = "0.1.0"
+dependencies = [
+ "krishiv-platform-testkit",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "krishiv-platform-collector"
 version = "0.1.0"
 dependencies = [
@@ -3155,6 +3167,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-loads"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-logring"
 version = "0.1.0"
 dependencies = [
@@ -3223,6 +3245,28 @@ dependencies = [
  "tokio-rustls",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "krishiv-platform-pipelines"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-store",
+ "krishiv-platform-testkit",
+ "krishiv-platform-types",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]
@@ -4301,9 +4345,11 @@ dependencies = [
  "krishiv-platform-mcp",
  "krishiv-platform-notebooks",
  "krishiv-platform-outbound",
+ "krishiv-platform-pipelines",
  "krishiv-platform-projects",
  "krishiv-platform-records",
  "krishiv-platform-sandbox-backend",
+ "krishiv-platform-sandbox-docker",
  "krishiv-platform-sandbox-local",
  "krishiv-platform-sandboxes",
  "krishiv-platform-store",

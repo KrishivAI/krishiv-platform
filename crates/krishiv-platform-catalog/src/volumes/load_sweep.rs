@@ -4,8 +4,8 @@
 //! ([`super::load_copy`]) whose load is over, workspace by workspace, under a queue lease on [`TASK`] (like
 //! [`super::staging_sweep`]).
 //!
-//! A load removes its own files; this finds what a stopped process left, and the copy a preview keeps for the load
-//! after it. Something goes when its operation is older than [`KEEP`] (by the time in the operation's id) and is not
+//! A load, a preview too, reads its own copy and removes it; this finds what a stopped process left or a failed
+//! removal. Something goes when its operation is older than [`KEEP`] (by the time in the operation's id) and is not
 //! pending or running, or has no row. A name that is not an operation's is left alone and counted.
 //!
 //! The scratch folders are on a local disk, so the pass sees those of the process that holds the lease: every
@@ -32,7 +32,7 @@ pub const TASK: &str = "catalog.load_sweep";
 /// How long after a finished pass the next one is due.
 pub const PERIOD: SignedDuration = SignedDuration::from_hours(1);
 
-/// How long the files of an ended load may stay: a preview's copy is used again for this long.
+/// How old an operation is before its files may go; no load uses the copy of another.
 pub const KEEP: SignedDuration = SignedDuration::from_hours(1);
 
 /// A workspace whose `.load/` folder was not cleared; the next pass tries it again.

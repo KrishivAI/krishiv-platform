@@ -21,7 +21,8 @@ async function open(page: Page, path: string, overrides: Overrides = historyPage
   return { stubs, diffs };
 }
 const panel = (page: Page) => page.getByRole("region", { name: "History", exact: true });
-const versions = (page: Page) => panel(page).getByRole("list", { name: "Versions, newest first" }).getByRole("button");
+const versions = (page: Page) =>
+  panel(page).getByRole("list", { name: "Versions, newest first" }).locator("button[aria-expanded]");
 
 test("the button opens the panel, the address keeps it, and closing gives the button the focus back", async ({
   page,
@@ -42,7 +43,12 @@ test("the button opens the panel, the address keeps it, and closing gives the bu
 
 test("the newest version shows what the last save changed, in the dashboard's words", async ({ page }) => {
   const { diffs } = await open(page, HISTORY_PAGE);
-  await expect(versions(page).first()).toHaveAttribute("aria-pressed", "true");
+  // Nothing is compared before a version is opened.
+  await expect(versions(page)).toHaveCount(5);
+  expect(diffs()).toEqual([]);
+  await versions(page).first().click();
+  await expect(versions(page).first()).toHaveAttribute("aria-expanded", "true");
+  await expect(page).toHaveURL(`${HISTORY_PAGE}&version=5`);
   await expect(versions(page).first()).toContainText(/Current\s*by you/);
   await expect(versions(page).nth(2)).toContainText("Before the new regions");
   await expect(panel(page).getByRole("heading", { level: 3 })).toHaveText([
@@ -64,13 +70,27 @@ test("the newest version shows what the last save changed, in the dashboard's wo
 test("an older version is compared with the one before it or with the current one", async ({ page }) => {
   const { diffs } = await open(page, HISTORY_PAGE);
   await versions(page).nth(2).click();
-  await expect.poll(diffs).toEqual(["4-5", "2-3"]);
+  await expect.poll(diffs).toEqual(["2-3"]);
   await panel(page).getByRole("button", { name: "With the current one" }).click();
-  await expect.poll(diffs).toEqual(["4-5", "2-3", "3-5"]);
+  await expect.poll(diffs).toEqual(["2-3", "3-5"]);
   await versions(page).last().click();
-  await expect.poll(diffs).toEqual(["4-5", "2-3", "3-5", "1-5"]);
+  await expect.poll(diffs).toEqual(["2-3", "3-5", "1-5"]);
   await panel(page).getByRole("button", { name: "With the one before" }).click();
   await expect(panel(page).getByText("This is the first version")).toBeVisible();
+  // One row is open at a time, and a second press closes it.
+  await expect(panel(page).locator('button[aria-expanded="true"]')).toHaveCount(1);
+  await versions(page).last().click();
+  await expect(panel(page).locator('button[aria-expanded="true"]')).toHaveCount(0);
+  await expect(page).toHaveURL(HISTORY_PAGE);
+});
+
+test("the address opens a version, and another filter keeps it open", async ({ page }) => {
+  const { diffs } = await open(page, `${HISTORY_PAGE}&version=3`);
+  await expect(versions(page).nth(2)).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(diffs).toEqual(["2-3"]);
+  await page.getByRole("button", { name: "Last 24 h" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?range=last_24h&history=1&version=3`);
+  await expect(versions(page).nth(2)).toHaveAttribute("aria-expanded", "true");
 });
 
 test("a reader compares versions, each with the name of who saved it, and is offered no restore", async ({ page }) => {
@@ -113,8 +133,8 @@ test("a restore names the version and the object's own, then shows the new curre
   await expect(page.getByRole("heading", { level: 1, name: "Sales, restored" })).toBeVisible();
   await expect(panel(page).getByRole("status").first()).toContainText("is the current one again");
   await expect(versions(page)).toHaveCount(6);
-  await expect(versions(page).first()).toHaveAttribute("aria-pressed", "true");
-  await expect(panel(page).getByRole("group", { name: /^Version of/ })).toBeFocused();
+  await expect(panel(page).locator('button[aria-expanded="true"]')).toHaveCount(0);
+  await expect(panel(page).getByRole("status").first()).toBeFocused();
   // The panels ran again for the new version.
   expect(stubs.sent.filter((s) => s.path === `${BASE}:run`).length).toBeGreaterThan(1);
 });

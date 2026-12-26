@@ -32,7 +32,7 @@ export const NO_FILTERS: AuditFilters = {
 
 export const TEXT = ["principal", "actor", "action", "object_kind", "object_id", "outcome"] as const;
 
-export function filtersOf(search: URLSearchParams): AuditFilters {
+export function filtersOf(search: Pick<URLSearchParams, "get">): AuditFilters {
   const f = { ...NO_FILTERS };
   for (const k of TEXT) f[k] = (search.get(k) ?? "").trim();
   const time = search.get("time");

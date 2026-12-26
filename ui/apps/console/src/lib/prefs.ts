@@ -3,7 +3,8 @@
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
 // workspace (file paths, never a query's text), the level last given in the Share dialog for each kind of object, the
-// one-reload flag of a missing chunk, and the workspaces whose setup page Home already opened since the last sign-in.
+// columns chosen in each table, the one-reload flag of a missing chunk, and the workspaces whose setup page Home already
+// opened since the last sign-in.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
@@ -12,6 +13,7 @@ const COMPUTE = "krishiv.compute.";
 const SQL_TABS = "krishiv.sqlTabs.";
 const SQL_SIDE = "krishiv.sqlSide";
 const SHARE_LEVEL = "krishiv.shareLevel.";
+const COLUMNS = "krishiv.columns.";
 const SETUP_SHOWN = "krishiv.setupShown";
 
 function read(store: () => Storage, key: string): string | null {
@@ -81,6 +83,16 @@ export function shareLevel(kind: string): string | null {
 
 export function rememberShareLevel(kind: string, level: string): void {
   write(local, SHARE_LEVEL + kind, level);
+}
+
+/** The columns the person chose in the table `table`, as stored (`ui/table.ts` parses it); null when none were. */
+export function chosenColumns(table: string): string | null {
+  return read(local, COLUMNS + table);
+}
+
+/** `null` forgets the choice. */
+export function rememberColumns(table: string, stored: string | null): void {
+  write(local, COLUMNS + table, stored);
 }
 
 /**
