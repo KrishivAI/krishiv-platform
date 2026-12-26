@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn a_wrong_field_of_a_body_is_named() {
         assert!(refused(b"{}").contains("missing field `size`"));
-        assert!(refused(br#"{"size":1,"sise":2}"#).contains("unknown field `sise`"));
+        assert!(refused(br#"{"size":1,"width":2}"#).contains("unknown field `width`"));
         assert!(refused(br#"{"size":1,"size":2}"#).contains("duplicate field `size`"));
     }
 
