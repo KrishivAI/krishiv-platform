@@ -809,8 +809,8 @@ async fn a_read_sees_only_what_the_caller_may() -> Fallible {
             .err()
             .ok_or(name)?;
         assert_eq!(
-            (refused.status(), refused.message()),
-            (404, NOT_FOUND),
+            (refused.status(), refused.class()),
+            (404, Some(NOT_FOUND)),
             "{name}"
         );
     }
