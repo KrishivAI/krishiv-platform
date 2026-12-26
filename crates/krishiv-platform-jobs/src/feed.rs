@@ -559,7 +559,8 @@ async fn start_files(
     } else {
         let queued = queued_run(tx, key).await?.map(|q| q.run_as);
         // The interval first, so an unreadable volume is not asked about, or written down, at every pass. A run that
-        // waits takes files at any time, so while one does the volume is asked about at every pass, held files included.
+        // waits takes files at any time, so while one does the interval is not checked and the volume is asked about at
+        // every pass; held files stay held.
         if queued.is_some() || !too_soon(tx, key, watching.interval).await? {
             // Asked at every start, for the principal the run would act as: the right may be gone since the save. A
             // run that waits keeps the principal it was made with, which the job may no longer have. When only that
@@ -576,8 +577,12 @@ async fn start_files(
                 }
                 None => (true, false),
             };
-            if readable && !held {
+            // Saved also while files are held, so that a second loss of access is written down again.
+            if readable && closed {
                 closed = false;
+                changed = true;
+            }
+            if readable && !held {
                 let volume = watching.volume.as_deref();
                 let add = |before: Option<&Value>| refer_files(before, &came, more, volume);
                 if let Some(joined) = join(tx, key, add).await? {

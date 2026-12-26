@@ -2680,19 +2680,20 @@ async fn the_right_to_read_the_volume_is_asked_at_the_save_and_at_every_fire()
     Ok(())
 }
 
-#[tokio::test]
-async fn a_file_waits_for_a_queued_run_to_start_when_its_principal_may_not_read_the_volume()
--> Result<(), Box<dyn Error>> {
-    let f = fixture().await?;
-    let volumes = OneVolume::new();
-    let owner = app_with(&f, &f.owner, &[], None, Arc::clone(&volumes) as _)?;
+/// `a.csv` waits in a queued run whose principal may not read the volume, and the job now runs as one who may; `b.csv`
+/// is written after that and waits for the run to start.
+async fn held_by_a_queued_run(
+    f: &Fixture,
+    volumes: &Arc<OneVolume>,
+    relay: &mut Relay,
+) -> Result<(), Box<dyn Error>> {
+    let owner = app_with(f, &f.owner, &[], None, Arc::clone(volumes) as _)?;
     let holds: &'static [&'static str] = &["read", "write", "run"];
-    let writer = app_with(&f, &f.other, holds, None, Arc::clone(&volumes) as _)?;
+    let writer = app_with(f, &f.other, holds, None, Arc::clone(volumes) as _)?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
-    let mut relay = relay(&f);
     created(&owner, &jobs, on_files("load", "/Volumes/c/s/v")).await?;
-    written(&f, &mut relay, volumes.id, "a.csv").await?;
-    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    written(f, relay, volumes.id, "a.csv").await?;
+    assert_eq!(file_pass(f, volumes).await?.fired.len(), 1);
 
     // The job now runs as one who may read; the run that waits still runs as one who may not.
     let them = PersonId::from_uuid(f.other.principal_id).to_string();
@@ -2700,9 +2701,19 @@ async fn a_file_waits_for_a_queued_run_to_start_when_its_principal_may_not_read_
     let taken = send(&writer, "PATCH", &path, Some(json!({"run_as": them})), None).await?;
     assert_eq!(taken.status, StatusCode::OK, "{}", taken.body);
     let _ = volumes.barred.set(f.owner.principal_id);
-    written(&f, &mut relay, volumes.id, "b.csv").await?;
-    assert!(file_pass(&f, &volumes).await?.fired.is_empty());
-    assert_eq!(texts(&f, FILE_RUNS).await?, [r#"queued ["a.csv"]"#]);
+    written(f, relay, volumes.id, "b.csv").await?;
+    assert!(file_pass(f, volumes).await?.fired.is_empty());
+    assert_eq!(texts(f, FILE_RUNS).await?, [r#"queued ["a.csv"]"#]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_waits_for_a_queued_run_to_start_when_its_principal_may_not_read_the_volume()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let mut relay = relay(&f);
+    held_by_a_queued_run(&f, &volumes, &mut relay).await?;
 
     // The file is not lost: once that run has started, a run of the job's principal takes it.
     exec(
@@ -2714,6 +2725,52 @@ async fn a_file_waits_for_a_queued_run_to_start_when_its_principal_may_not_read_
     assert_eq!(
         texts(&f, FILE_RUNS).await?,
         [r#"running ["a.csv"]"#, r#"queued ["b.csv"]"#]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_held_for_a_queued_run_is_taken_when_that_run_is_cancelled()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let mut relay = relay(&f);
+    held_by_a_queued_run(&f, &volumes, &mut relay).await?;
+
+    exec(
+        &f,
+        "UPDATE runs SET state = 'cancelled', ended_at = now(), queued_at = queued_at - interval '61 seconds'",
+    )
+    .await?;
+    assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
+    assert_eq!(
+        texts(&f, FILE_RUNS).await?,
+        [r#"cancelled ["a.csv"]"#, r#"queued ["b.csv"]"#]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_lost_again_while_files_are_held_is_written_down_again()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let volumes = OneVolume::new();
+    let mut relay = relay(&f);
+    held_by_a_queued_run(&f, &volumes, &mut relay).await?;
+
+    // Closed to everyone, open again with the queued run's principal still barred, and closed once more.
+    for (open, file) in [(false, "c.csv"), (true, "d.csv"), (false, "e.csv")] {
+        volumes.open.store(open, Ordering::SeqCst);
+        written(&f, &mut relay, volumes.id, file).await?;
+        file_pass(&f, &volumes).await?;
+    }
+    assert_eq!(
+        texts(&f, FILE_RUNS).await?,
+        [
+            r#"queued ["a.csv"]"#,
+            "skipped volume_not_readable",
+            "skipped volume_not_readable"
+        ]
     );
     Ok(())
 }
