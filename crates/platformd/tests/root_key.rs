@@ -62,6 +62,7 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         sandboxes: None,
         admission: Admission::default(),
         jobs: JobSettings::default(),

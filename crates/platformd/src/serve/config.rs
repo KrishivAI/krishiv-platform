@@ -102,6 +102,9 @@ pub const AUTHORITY_DIR: &str = "KRISHIV_AUTHORITY_DIR";
 /// and nothing else changes.
 pub const SAMPLES_DIR: &str = "KRISHIV_SAMPLES_DIR";
 
+/// The folder where MCP tool calls wait to be written to the activity table; unset, none is recorded.
+pub const MCP_SPOOL_DIR: &str = "KRISHIV_MCP_SPOOL_DIR";
+
 /// The number of trusted reverse proxies in front of the public listener; unset or `0` (the default): none, the
 /// TCP peer is the caller's address and any forwarded header is ignored
 /// ([`krishiv_platform_api::forwarded`]).
@@ -164,6 +167,8 @@ pub struct ServeConfig {
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// The MCP's activity spool ([`MCP_SPOOL_DIR`]); `None`: tool calls are not recorded.
+    pub mcp_spool_dir: Option<PathBuf>,
     /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
     pub admission: Admission,
     /// `[backup]` of the settings file: where backups may go.
@@ -197,6 +202,7 @@ impl fmt::Debug for ServeConfig {
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
+            .field("mcp_spool_dir", &self.mcp_spool_dir)
             .field("admission", &self.admission)
             .field("backup", &self.backup)
             .field("limits", &self.limits)
@@ -286,6 +292,9 @@ impl ServeConfig {
             storage_root,
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from),
+            mcp_spool_dir: var(MCP_SPOOL_DIR)
+                .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             admission: settings.admission,
             backup: settings.backup,

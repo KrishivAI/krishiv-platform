@@ -3909,6 +3909,50 @@ mod engine_views {
         Ok(())
     }
 
+    /// The reason and the actor of each session's end that was said.
+    async fn closes(w: &World) -> Result<Vec<(String, Value)>, Box<dyn Error>> {
+        let mut admin = w.db.connect_admin().await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT data->>'reason', actor::text FROM outbox WHERE workspace_id = $1 \
+             AND type = 'session.changed' AND data->>'state' = 'closed' ORDER BY id",
+        )
+        .bind(w.ws)
+        .fetch_all(&mut admin)
+        .await?;
+        rows.into_iter()
+            .map(|(reason, actor)| Ok((reason, serde_json::from_str(&actor)?)))
+            .collect()
+    }
+
+    /// `session.changed` says `closed_by` in the transaction of a close that succeeds, and nothing when it fails.
+    #[tokio::test]
+    async fn a_close_says_who_closed_the_session() -> TestResult {
+        const SESSION: &str = "a-session-with-a-grant-1";
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        w.running_member(id, ENDPOINTS).await?;
+        w.exec(
+            "INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
+             SELECT org_id, workspace_id, id, 'a-session-with-a-grant-1', decode(repeat('00', 32), 'hex'), \
+             gen_random_uuid() FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            id,
+        )
+        .await?;
+        let uri = format!("{}/etl/sessions/{SESSION}:close", w.base());
+        // Nothing answers for the member yet.
+        let (status, _, body) = w.post(&uri).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(closes(&w).await?, []);
+
+        let fake = w.engine.serve().await?;
+        fake.lock().admin_sessions = vec![session(SESSION, AGENT, 1_766_000_100, 0)];
+        let (status, _, body) = w.post(&uri).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        let by = json!({ "principal_id": w.principal.to_string() });
+        assert_eq!(closes(&w).await?, [("closed_by".to_owned(), by)]);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_close_that_fails_leaves_its_record() -> TestResult {
         let w = World::new().await?;

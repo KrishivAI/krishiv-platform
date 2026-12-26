@@ -10,9 +10,9 @@ export type Level = (typeof LEVELS)[number];
 /** The verbs each kind takes, `MANAGE` (every kind takes it) and `CREATE` (no level holds it) left out. */
 export const VERBS_OF: Readonly<Record<string, readonly string[]>> = {
   workspace: ["USE"],
-  catalog: ["USE"],
-  foreign_catalog: ["USE"],
-  schema: ["USE"],
+  catalog: ["USE", "READ"],
+  foreign_catalog: ["USE", "READ"],
+  schema: ["USE", "READ"],
   connection: ["USE"],
   storage_credential: ["USE"],
   external_location: ["USE"],
@@ -37,6 +37,9 @@ export const VERBS_OF: Readonly<Record<string, readonly string[]>> = {
   deployment: ["READ"],
 };
 
+/** The kinds whose `READ` is that of all that lies in them, which takes their `USE` too: `READ` alone opens nothing. */
+const CONTAINERS = ["catalog", "foreign_catalog", "schema"];
+
 /** The kind in an object reference, `<kind>/<id>`. */
 export const kindOf = (object: string): string => object.slice(0, object.indexOf("/"));
 
@@ -53,6 +56,7 @@ export function verbsOf(kind: string, level: Level): readonly string[] {
       if (has("USE")) return ["USE"];
       return has("RUN") && !has("READ") ? ["RUN"] : [];
     case "view":
+      if (CONTAINERS.includes(kind)) return ["USE", "READ"];
       return has("READ") ? ["READ"] : [];
     case "run":
       return has("READ") && has("RUN") ? ["READ", "RUN"] : [];
@@ -75,11 +79,15 @@ export function levelOf(kind: string, verbs: readonly string[]): Level | undefin
   return levels.findLast((l) => verbsOf(kind, l).every((v) => verbs.includes(v)));
 }
 
-/** The levels a person may ask for. Managing is given by sharing, never asked for; a kind without reading (a compute, a schema) takes no request, and a secret never does. */
+/**
+ * The levels a person may ask for. Managing is given by sharing, never asked for; a kind without reading (a compute)
+ * takes no request, a catalog or schema takes none (the request is for the one thing in it), and a secret never does.
+ */
 export function requestLevels(object: string): Level[] {
   const kind = kindOf(object);
   const levels = levelsOf(kind);
-  return kind === "secret" || !levels.includes("view") ? [] : levels.filter((l) => l !== "manage");
+  if (kind === "secret" || CONTAINERS.includes(kind) || !levels.includes("view")) return [];
+  return levels.filter((l) => l !== "manage");
 }
 
 /** The level whose verbs are exactly those asked for. `undefined` when none is, so that no other level stands for them. */
