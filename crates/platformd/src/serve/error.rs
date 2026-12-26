@@ -29,6 +29,9 @@ pub enum ServeError {
     /// The stored name keys were made by another fold version: names would be found and compared wrongly.
     #[error("the name keys: {0}")]
     Names(#[from] FoldVersionError),
+    /// The loads a stopped process left open could not be ended.
+    #[error("{0}")]
+    TableLoads(#[from] krishiv_platform_catalog::table_loads::recover::RecoverError),
     /// The start's sweep of stopped sample installs failed (the store, not a setting).
     #[error("the samples sweep: {0}")]
     Sweep(#[from] SweepError),
