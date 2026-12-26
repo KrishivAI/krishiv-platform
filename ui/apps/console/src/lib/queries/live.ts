@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// When something started, and how often a live answer is read again. Apart from `model.ts`, whose texts a job's run
-// page has no use for.
+// What every list that reads itself again shares. Apart from `model.ts`, which brings the words of the query pages with
+// it: a page that shows no query imports this file.
 
 /** The live block reads again this often while the page is visible (no `query.state` event in phase 1). */
 export const LIVE_POLL_MS = 5_000;

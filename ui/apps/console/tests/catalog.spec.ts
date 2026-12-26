@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
+import { HEALTH, TABLE_HEALTH, TABLE_HEALTH_API } from "./table-health";
 import {
   COMPUTES,
   GRANTS,
@@ -680,6 +681,7 @@ test.describe("Catalog explorer and object pages", () => {
       /^Columns\s*2$/,
       "Sample data",
       "History",
+      "Health",
       "Branches",
       "Permissions",
       "Details",
@@ -840,6 +842,93 @@ test.describe("Catalog explorer and object pages", () => {
   test("History: a table with no statistics yet says when they start", async ({ page }) => {
     await open(page, `${ORDER_PAGE}?tab=history`, historyWith({ json: { items: [], next_page_token: null } }));
     await expect(page.getByText("They start with the next commit to the main branch.")).toBeVisible();
+  });
+
+  const healthWith = (over: object) => ({
+    ...LOOKUP,
+    ...TABLE_HEALTH,
+    [TABLE_HEALTH_API]: { json: { ...HEALTH, ...over } },
+  });
+
+  test("Health: the grade in words, the score, and the reasons worst first with the unknown ones last", async ({
+    page,
+  }) => {
+    await open(page, `${ORDER_PAGE}?tab=health`, healthWith({}));
+    const health = page.getByRole("region", { name: "Table health" });
+    await expect(health.locator("dd").first()).toHaveText(/^C\s+Fair$/);
+    await expect(health.locator("dd").nth(1)).toHaveText("72 of 100");
+    await expect(health.locator("dd").nth(2)).toContainText("2026");
+    const rows = health.getByRole("table", { name: "Reasons" }).getByRole("row");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(1)).toContainText(/Small files.*Critical/);
+    for (const figure of ["24,000 data files", "3,100 delete files", "46.9 GiB in all"])
+      await expect(rows.nth(1)).toContainText(figure);
+    await expect(rows.nth(2)).toContainText(/Delete files.*Warning/);
+    await expect(rows.nth(3)).toContainText(/Orphan files.*Not known.*not measured yet/);
+    await expect(health.getByText("A check that is not measured yet takes nothing off the score.")).toBeVisible();
+    await expect(health.getByText("No problems found")).toHaveCount(0);
+  });
+
+  test("Health: the tab opens with the keyboard and keeps its address", async ({ page }) => {
+    await open(page, `${ORDER_PAGE}?tab=history`, healthWith({}));
+    await tab(page, "Health").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\?tab=health$/);
+    await expect(page.getByRole("region", { name: "Table health" })).toContainText("72 of 100");
+  });
+
+  test("Health: without a grade it says when one appears, and lists what is known", async ({ page }) => {
+    const checks = HEALTH.checks.map((c) =>
+      ["small_files", "many_files", "delete_files"].includes(c.check)
+        ? { ...c, level: "unknown", cause: "not_recorded" }
+        : c.check === "snapshots"
+          ? { ...c, level: "warning" }
+          : c,
+    );
+    const none = { score: null, grade: null, data_files: null, delete_files: null, total_bytes: null };
+    await open(page, `${ORDER_PAGE}?tab=health`, healthWith({ ...none, snapshots: 1_500, checks }));
+    const health = page.getByRole("region", { name: "Table health" });
+    await expect(health.locator("dd").first()).toContainText("The grade appears after the next commit.");
+    await expect(health.getByText("of 100")).toHaveCount(0);
+    await expect(health.getByRole("row").nth(1)).toContainText(/Snapshots.*Warning.*1,500 snapshots/);
+    await expect(health.getByRole("row").nth(2)).toContainText(/Small files.*Not known/);
+    await expect(health.getByText("No problems found")).toHaveCount(0);
+  });
+
+  test("Health: a manifest list that cannot be read leaves no grade, and the known figures stay", async ({ page }) => {
+    const checks = HEALTH.checks.map((c) =>
+      c.check === "manifests" ? { ...c, level: "unknown", cause: "unreadable" } : c,
+    );
+    await open(page, `${ORDER_PAGE}?tab=health`, healthWith({ score: null, grade: null, manifests: null, checks }));
+    const health = page.getByRole("region", { name: "Table health" });
+    await expect(health.locator("dd").first()).toContainText(/No grade yet.*could not be read/);
+    await expect(health.getByRole("row").nth(1)).toContainText(/Small files.*Critical.*24,000 data files/);
+    await expect(health.getByRole("row").nth(3)).toContainText(/Manifests.*Not known.*could not be read/);
+    await expect(health.getByText("takes nothing off the score")).toHaveCount(0);
+  });
+
+  test("Health: a table with no commit yet has no problems and no date", async ({ page }) => {
+    const checks = HEALTH.checks.map((c) =>
+      c.check === "orphan_files" ? c : { check: c.check, level: "ok", cause: null },
+    );
+    const empty = { score: 100, grade: "A", snapshot_id: null, committed_at: null, data_files: 0, delete_files: 0 };
+    await open(page, `${ORDER_PAGE}?tab=health`, healthWith({ ...empty, total_bytes: 0, checks }));
+    const health = page.getByRole("region", { name: "Table health" });
+    await expect(health.locator("dd").first()).toHaveText(/^A\s+Very good$/);
+    await expect(health.locator("dd").nth(2)).toHaveText("No commit yet");
+    await expect(health.getByText("No problems found")).toBeVisible();
+    await expect(health.getByRole("row")).toHaveCount(2);
+  });
+
+  test("Health: a failed read says so and can be tried again", async ({ page }) => {
+    const error = { error: { code: "KRISHIV_FORBIDDEN", class: "forbidden", message: "READ is needed on the table" } };
+    await open(page, `${ORDER_PAGE}?tab=health`, { ...LOOKUP, [TABLE_HEALTH_API]: { status: 403, json: error } });
+    const health = page.getByRole("region", { name: "Table health" });
+    await expect(health).toContainText("READ is needed on the table");
+    await expect(health.locator("dd")).toHaveCount(0);
+    await page.route(`**${TABLE_HEALTH_API.slice("GET ".length)}`, (route) => route.fulfill({ json: HEALTH }));
+    await health.getByRole("button", { name: "Try again" }).click();
+    await expect(health).toContainText("72 of 100");
   });
 
   test("History: numbers older than the commits are read on their own, and a failed page can be retried", async ({

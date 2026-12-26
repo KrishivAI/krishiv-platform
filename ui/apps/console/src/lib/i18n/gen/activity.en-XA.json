@@ -1,0 +1,23 @@
+{
+  "title": "[Åçtîvîtý ··]",
+  "runsTitle": "[Rüñš ·]",
+  "runsIntro": "[Rüñš öf thé jöbš îñ {ws} thát ýöü çáñ šéé. ···············]",
+  "noneTitle": "[Ñöthîñg tö šhöw héré ······]",
+  "noneBody": "[Yöü hávé ñö rîght tö šéé qüérîéš, rüñš, álértš ör héálth îñ thîš wörkšpáçé. Åñ ádmîñîštrátör çáñ gîvé ît. ········································]",
+  "runsLabel": "[Rüñš öf thîš wörkšpáçé'š jöbš ··········]",
+  "runsEmptyTitle": "[Ñö rüñš ýét ···]",
+  "runsEmptyBody": "[Å rüñ áppéárš héré whéñ á jöb štártš, öñ îtš šçhédülé ör bý háñd. ························]",
+  "openJobs": "[Öpéñ jöbš ··]",
+  "filterState": "[Štáté ·]",
+  "filterTrigger": "[Štártéd bý ··]",
+  "any": "[Åñý ·]",
+  "colJob": "[Jöb ·]",
+  "colState": "[Štáté ·]",
+  "colTrigger": "[Trîggér ·]",
+  "colStarted": "[Štártéd ·]",
+  "colDuration": "[Dürátîöñ ··]",
+  "colRunsAs": "[Rüñš áš ·]",
+  "colVersion": "[Véršîöñ ·]",
+  "colRun": "[Rüñ ·]",
+  "notStarted": "[Ñöt štártéd ···]"
+}

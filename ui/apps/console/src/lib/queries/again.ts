@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What a query's row can do: cancel and run again. Apart from the reads (`queries.ts`), because the editor's files
-// come with it and a page's first load has no use for them. Cancel goes through the statement that runs the query
-// (`QueryRecord.statement_id`), so only the caller's own console statements: someone else's query has no cancel
-// route yet.
+// Run again on the Queries pages. In a file of its own, loaded on the click: it needs the SQL editor's files and
+// drafts, which the list itself does not (U5).
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 import { addToDraft } from "#lib/sql/drafts.ts";
@@ -12,16 +10,7 @@ import { createFree, FilesNotServed, untitledName } from "#lib/sql/saved.ts";
 import { DRAFT } from "#lib/sql/tabs.ts";
 import type { QuerySummary } from "./model.ts";
 
-/**
- * Cancels a live query by the statement that runs it. Answers whether it stopped: false when the statement had
- * already ended (the route answers an ended statement as it is).
- */
-export async function cancelQuery(ws: string, statement: string): Promise<boolean> {
-  const s = body(
-    await api.POST("/api/v1/w/{ws}/statements/{statement}:cancel", { params: { path: { ws, statement } } }),
-  );
-  return s.state !== "succeeded" && s.state !== "failed";
-}
+export { encodePath } from "#lib/sql/saved.ts";
 
 /**
  * A query's text opened again in the SQL editor, never run from here: the record holds the text the system tables

@@ -3636,7 +3636,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** Reads a volume's file for a preview, or loads it into a table. */
     post: operations["load_table"];
     delete?: never;
     options?: never;
@@ -3651,7 +3651,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** A page of a preview's rows, for the person who asked for it. */
     get: operations["get_table_load_preview"];
     put?: never;
     post?: never;
@@ -4143,6 +4143,59 @@ export interface paths {
     post?: never;
     /** Removes an object's certification; the same rights as setting it. */
     delete: operations["remove_certification"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tables/{id}/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do. */
+    get: operations["get_table_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tables/{id}/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's maintenance settings as they apply, each with where it is set: on the table, on the workspace or by default. Needs `READ` on the table. */
+    get: operations["get_table_maintenance"];
+    /** Replaces the table's own maintenance settings; a key left out is inherited from the workspace. `If-Match` on their version. Needs `MANAGE` on the table or ownership. */
+    put: operations["set_table_maintenance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The maintenance settings the workspace's tables inherit, each with where it is set. */
+    get: operations["get_workspace_maintenance"];
+    /** Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace. */
+    put: operations["set_workspace_maintenance"];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -4944,6 +4997,16 @@ export interface components {
        * @description Rows in the table after the commit.
        */
       total_records?: number | null;
+      /**
+       * Format: int64
+       * @description Data files after the commit; `null` too for a commit from before the platform kept this count.
+       */
+      total_data_files?: number | null;
+      /**
+       * Format: int64
+       * @description Delete files after the commit; `null` as `total_data_files` is.
+       */
+      total_delete_files?: number | null;
     };
     /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
     CommitItem: {
@@ -8995,7 +9058,7 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
-    /** @description How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** @description How the file is read. */
     TableLoadFormat:
       | {
           /** @enum {string} */
@@ -9530,6 +9593,162 @@ export interface components {
     };
     /** @description Whether an object is certified or deprecated. */
     CertificationStatus: ("certified" | "deprecated") | string;
+    /**
+     * @description The grade of a [`TableHealth`].
+     * @enum {string}
+     */
+    HealthGrade: "A" | "B" | "C" | "D" | "F";
+    /**
+     * @description What a [`HealthCheck`] looks at.
+     * @enum {string}
+     */
+    HealthCheckKind: "small_files" | "many_files" | "delete_files" | "snapshots" | "manifests" | "orphan_files";
+    /**
+     * @description The level of a [`HealthCheck`].
+     * @enum {string}
+     */
+    HealthLevel: "ok" | "warning" | "critical" | "unknown";
+    /**
+     * @description Why a [`HealthCheck`] is `unknown`.
+     * @enum {string}
+     */
+    HealthUnknown: "not_recorded" | "inconsistent" | "unreadable" | "not_measured";
+    /** @description One check of a [`TableHealth`]. */
+    HealthCheck: {
+      /** @description What is checked. */
+      check: components["schemas"]["HealthCheckKind"];
+      /** @description How it is. */
+      level: components["schemas"]["HealthLevel"];
+      /** @description Why it is `unknown`; `null` for any other level. */
+      cause?: null | components["schemas"]["HealthUnknown"];
+    };
+    /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
+    Maintenance: {
+      /**
+       * Format: int64
+       * @description The version of this level's own settings, for `If-Match`; 0 when it never set any.
+       */
+      version: number;
+      /** @description Whether the caller may change them. */
+      can_change: boolean;
+      /** @description Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a workspace. */
+      applies: boolean;
+      snapshot_expiry: components["schemas"]["MaintenanceExpiry"];
+      orphans: components["schemas"]["MaintenanceOrphans"];
+    };
+    /** @description How long a table's old snapshots stay. */
+    MaintenanceExpiry: {
+      enabled: components["schemas"]["MaintenanceFlag"];
+      keep_days: components["schemas"]["MaintenanceNumber"];
+      keep_last: components["schemas"]["MaintenanceNumber"];
+    };
+    /** @description What happens to files no snapshot refers to. */
+    MaintenanceOrphans: {
+      enabled: components["schemas"]["MaintenanceFlag"];
+      older_than_days: components["schemas"]["MaintenanceNumber"];
+    };
+    /** @description A maintenance setting that is on or off. */
+    MaintenanceFlag: {
+      /** @description The value that applies. */
+      value: boolean;
+      source: components["schemas"]["MaintenanceSource"];
+      /** @description The value that applies when this level sets none. */
+      inherited: boolean;
+    };
+    /** @description A maintenance setting that is a number. */
+    MaintenanceNumber: {
+      /**
+       * Format: int64
+       * @description The value that applies.
+       */
+      value: number;
+      source: components["schemas"]["MaintenanceSource"];
+      /**
+       * Format: int64
+       * @description The value that applies when this level sets none.
+       */
+      inherited: number;
+      /**
+       * Format: int64
+       * @description The lowest value it takes.
+       */
+      floor: number;
+      /**
+       * Format: int64
+       * @description The highest value it takes.
+       */
+      ceiling: number;
+    };
+    /**
+     * @description Where a maintenance setting that applies is set.
+     * @enum {string}
+     */
+    MaintenanceSource: "default" | "workspace" | "table";
+    /** @description `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or `null`, is inherited. Takes `If-Match`. */
+    MaintenanceUpdate: {
+      snapshot_expiry?: components["schemas"]["MaintenanceExpiryUpdate"];
+      orphans?: components["schemas"]["MaintenanceOrphansUpdate"];
+    };
+    /** @description `snapshot_expiry` of a `MaintenanceUpdate`. */
+    MaintenanceExpiryUpdate: {
+      enabled?: boolean | null;
+      /** Format: int64 */
+      keep_days?: number | null;
+      /** Format: int64 */
+      keep_last?: number | null;
+    };
+    /** @description `orphans` of a `MaintenanceUpdate`. */
+    MaintenanceOrphansUpdate: {
+      enabled?: boolean | null;
+      /** Format: int64 */
+      older_than_days?: number | null;
+    };
+    /** @description `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read. */
+    TableHealth: {
+      /**
+       * Format: int64
+       * @description 100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is
+       *     `unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best
+       *     the table can have.
+       */
+      score?: number | null;
+      /** @description The score's grade; `null` without a score. */
+      grade?: null | components["schemas"]["HealthGrade"];
+      /**
+       * @description The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and
+       *     when it is not known.
+       */
+      snapshot_id?: string | null;
+      /** @description When the commit that moved the head there was made; `null` when it is not known. */
+      committed_at?: string | null;
+      /**
+       * Format: int64
+       * @description Data files.
+       */
+      data_files?: number | null;
+      /**
+       * Format: int64
+       * @description Delete files.
+       */
+      delete_files?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes of the data files and delete files.
+       */
+      total_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Snapshots the table keeps.
+       */
+      snapshots?: number | null;
+      /**
+       * Format: int64
+       * @description Manifests of the head's snapshot.
+       */
+      manifests?: number | null;
+      /** @description Every check, always all of them and in the same order. */
+      checks: components["schemas"]["HealthCheck"][];
+    };
     /** @description `POST /api/v1/me/credentials/{credential}:rename`. */
     CredentialRename: {
       /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
@@ -22397,6 +22616,186 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_table_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The table's health. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TableHealth"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The table's settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_table_maintenance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceUpdate"];
+      };
+    };
+    responses: {
+      /** @description The table's settings after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The workspace's settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_workspace_maintenance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceUpdate"];
+      };
+    };
+    responses: {
+      /** @description The workspace's settings after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
     };

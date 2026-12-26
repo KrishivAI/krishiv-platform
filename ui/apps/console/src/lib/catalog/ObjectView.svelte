@@ -50,6 +50,7 @@
     columns: m.tabColumns,
     sample: m.tabSample,
     history: m.tabHistory,
+    health: t.tabHealth,
     branches: m.tabBranches,
     grants: m.tabGrants,
     details: m.tabDetails,
@@ -64,6 +65,7 @@
     columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
     sample: SAMPLED.includes(kind),
     history: isTable,
+    health: isTable,
     branches: isTable && branchable(o?.details),
     grants: true,
     details: true,
@@ -175,6 +177,7 @@
   const columnsView = () => import("./ColumnsView.svelte");
   const detailsView = () => import("./DetailsView.svelte");
   const historyView = () => import("./HistoryView.svelte");
+  const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const certificationNote = () => import("./CertificationNote.svelte");
   const grantsView = () => import("./GrantsView.svelte");
@@ -328,6 +331,12 @@
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "health"}
+      <Lazy load={healthView} loading={Loading}>
+        {#snippet children(HealthView)}
+          <HealthView {ws} id={o.id} {dateText} />
         {/snippet}
       </Lazy>
     {:else if tab === "branches"}

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Queries page's reads (served `GET …/queries`): the live block (queued and running, read again every 5 s while
-// the page is visible, until `query.state` exists) and the ended list a page at a time. A list answer without
-// `status` holds both phases (live first), so the live block asks for each live state on its own and the ended list
-// skips a page that holds only live rows. Cancel and run again are in `actions.ts`, which loads with the rows.
+// The Queries page's calls (served `GET …/queries`): the live block (queued and running, read again every 5 s while
+// the page is visible, until `query.state` exists), the ended list a page at a time, and cancel. Run again is in
+// `again.ts`. A list answer without `status` holds both phases (live first), so the live block asks for each live
+// state on its own and the ended list skips a page that holds only live rows. Cancel goes through the statement that
+// runs the query (`QueryRecord.statement_id`), so only the caller's own console statements: someone else's query has
+// no cancel route yet.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import {
@@ -83,3 +85,14 @@ export const finishedQuery = (ws: string, f: Filters, ids: FilterIds, enabled: b
     last.next_page_token ? { token: last.next_page_token, from: last.from } : undefined,
   enabled,
 });
+
+/**
+ * Cancels a live query by the statement that runs it. Answers whether it stopped: false when the statement had
+ * already ended (the route answers an ended statement as it is).
+ */
+export async function cancelQuery(ws: string, statement: string): Promise<boolean> {
+  const s = body(
+    await api.POST("/api/v1/w/{ws}/statements/{statement}:cancel", { params: { path: { ws, statement } } }),
+  );
+  return s.state !== "succeeded" && s.state !== "failed";
+}

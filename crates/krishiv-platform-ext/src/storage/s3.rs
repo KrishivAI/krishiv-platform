@@ -331,7 +331,29 @@ impl<T: S3Transport> S3Store<T> {
     /// # Errors
     /// [`StorageError::Refused`], [`StorageError::BadResponse`] or [`StorageError::Io`].
     pub async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.list_until(prefix, None).await
+    }
+
+    /// The first `max` objects of [`S3Store::list`], with no more requests than they take.
+    ///
+    /// # Errors
+    /// As [`S3Store::list`].
+    pub async fn list_some(
+        &self,
+        prefix: &Prefix,
+        max: usize,
+    ) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.list_until(prefix, Some(max)).await
+    }
+
+    async fn list_until(
+        &self,
+        prefix: &Prefix,
+        max: Option<usize>,
+    ) -> Result<Vec<ObjectEntry>, StorageError> {
         const OP: &str = "ListObjectsV2";
+        /// The most keys S3 puts in one page.
+        const PAGE_KEYS: usize = 1000;
         let full = self.in_bucket(prefix)?;
         let bad = |reason| StorageError::BadResponse {
             operation: OP,
@@ -347,6 +369,10 @@ impl<T: S3Transport> S3Store<T> {
                 ("prefix".to_owned(), full.as_str().to_owned()),
                 ("encoding-type".to_owned(), "url".to_owned()),
             ];
+            if let Some(max) = max {
+                let keys = max.clamp(1, PAGE_KEYS).to_string();
+                request.query.push(("max-keys".to_owned(), keys));
+            }
             if let Some(t) = token.take() {
                 request.query.push(("continuation-token".to_owned(), t));
             }
@@ -380,7 +406,9 @@ impl<T: S3Transport> S3Store<T> {
                     size,
                 });
             }
-            if xml::first(doc, "IsTruncated").as_deref() != Some("true") {
+            if xml::first(doc, "IsTruncated").as_deref() != Some("true")
+                || max.is_some_and(|max| out.len() >= max)
+            {
                 break;
             }
             match xml::first(doc, "NextContinuationToken") {
@@ -389,6 +417,7 @@ impl<T: S3Transport> S3Store<T> {
             }
         }
         out.sort_by(|a, b| a.key.cmp(&b.key));
+        out.truncate(max.unwrap_or(usize::MAX));
         Ok(out)
     }
 
@@ -1160,6 +1189,14 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
 
     async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
         self.store.list(prefix).await
+    }
+
+    async fn list_some(
+        &self,
+        prefix: &Prefix,
+        max: usize,
+    ) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.store.list_some(prefix, max).await
     }
 
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
