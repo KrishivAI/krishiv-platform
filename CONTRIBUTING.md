@@ -135,7 +135,7 @@ cargo deny check                             # licences, banned crates, advisori
 cargo xtask precheck                         # layers, lints, file size, licence headers and other repository rules
 "$(.github/scripts/ci-tool.sh typos)"        # spelling
 "$(.github/scripts/ci-tool.sh taplo)" fmt --check
-npx --yes markdownlint-cli2@0.24.2
+npx --yes markdownlint-cli2@0.25.0
 "$(.github/scripts/ci-tool.sh cargo-machete)"  # unused dependencies
 ```
 
