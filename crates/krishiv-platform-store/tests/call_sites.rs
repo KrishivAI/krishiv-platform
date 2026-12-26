@@ -47,6 +47,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
     ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
     ("crates/krishiv-platform-jobs/src/runs.rs", "AssertSqlSafe"),
+    // The tasks of many runs: its texts join the fixed owner condition and the fixed attempt columns; the run ids,
+    // the caller and the granted jobs are bound.
+    (
+        "crates/krishiv-platform-jobs/src/run_tasks.rs",
+        "AssertSqlSafe",
+    ),
     // `repair.rs`: the states of an active run, a constant of the crate.
     (
         "crates/krishiv-platform-jobs/src/repair.rs",
