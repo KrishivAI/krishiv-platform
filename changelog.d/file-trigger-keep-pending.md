@@ -1,0 +1,1 @@
+- Fixed: a file trigger no longer drops a written file when only the waiting run's principal may not read the volume; the file waits until that run has started.
