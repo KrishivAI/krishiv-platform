@@ -29,7 +29,8 @@ use hyper_util::rt::TokioIo;
 use krishiv_platform_ext::storage::sigv4::HttpRequest;
 use krishiv_platform_ext::storage::{HttpResponse, S3Transport};
 use krishiv_platform_outbound::OutboundError;
-use krishiv_platform_outbound::client::{Stream, tls_config, webpki_roots};
+use krishiv_platform_outbound::client::{Stream, tls_config_with_tls12, webpki_roots};
+use rustls::RootCertStore;
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -59,12 +60,17 @@ impl fmt::Debug for StoreTransport {
 }
 
 impl StoreTransport {
-    /// A transport that trusts the public certificate roots for an `https` store.
+    /// A transport that trusts the public certificate roots for an `https` store. It also accepts TLS 1.2,
+    /// since a customer's store may have nothing newer.
     ///
     /// # Errors
-    /// As [`tls_config`].
+    /// As [`tls_config_with_tls12`].
     pub fn new() -> Result<Self, OutboundError> {
-        let tls = tls_config(webpki_roots())?;
+        Self::trusting(webpki_roots())
+    }
+
+    fn trusting(roots: RootCertStore) -> Result<Self, OutboundError> {
+        let tls = tls_config_with_tls12(roots)?;
         Ok(Self {
             tls: TlsConnector::from(std::sync::Arc::new(tls)),
             connect: CONNECT,
@@ -341,9 +347,18 @@ mod tests {
 
     #[tokio::test]
     async fn tls_takes_a_trusted_certificate_of_the_stores_name_only() -> TestResult {
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            takes_a_trusted_certificate_only(version).await?;
+        }
+        Ok(())
+    }
+
+    async fn takes_a_trusted_certificate_only(
+        version: &'static rustls::SupportedProtocolVersion,
+    ) -> TestResult {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let server = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()?
+            .with_protocol_versions(&[version])?
             .with_no_client_auth()
             .with_single_cert(
                 vec![CertificateDer::from(CERT.to_vec())],
@@ -358,13 +373,10 @@ mod tests {
                 tokio::spawn(async move { acceptor.accept(tcp).await.map(drop) });
             }
         });
-        let mut roots = rustls::RootCertStore::empty();
+        let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(CA.to_vec()))?;
         let public = StoreTransport::new()?;
-        let trusting = StoreTransport {
-            tls: TlsConnector::from(Arc::new(tls_config(roots)?)),
-            ..public.clone()
-        };
+        let trusting = StoreTransport::trusting(roots)?;
         for (transport, name, taken) in [
             (&trusting, "idp.test", true),
             (&trusting, "store.test", false),
@@ -372,7 +384,7 @@ mod tests {
         ] {
             let tcp = TcpStream::connect(addr).await?;
             let got = transport.secure(name.to_owned(), tcp).await;
-            assert_eq!(got.is_ok(), taken, "{name}");
+            assert_eq!(got.is_ok(), taken, "{name} {version:?}");
         }
         Ok(())
     }

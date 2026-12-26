@@ -28,7 +28,8 @@ test("the settings read as they are, and nothing is to save", async ({ page }) =
   await expect(field(page, "Workspace name")).toHaveValue("acme");
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue("cmp-2");
   await expect(field(page, QUOTA)).toHaveValue("100");
-  await expect(page.getByRole("textbox")).toHaveCount(2);
+  // Two of the workspace, three numbers of the cleanup settings.
+  await expect(page.getByRole("textbox")).toHaveCount(5);
   await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
 });
 
@@ -116,7 +117,7 @@ test("what saved stays saved when another change is refused", async ({ page }) =
   await page.getByRole("combobox", { name: "Default compute" }).selectOption(COMPUTES.items[0]?.id ?? "");
   await field(page, QUOTA).fill("9000");
   await save(page);
-  await expect(page.getByText("Another workspace is called beta.")).toBeVisible();
+  await expect(page.getByText("Another workspace is called beta. Choose another name.")).toBeVisible();
   await expect(field(page, "Workspace name")).toBeFocused();
   await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(COMPUTES.items[0]?.id ?? "");

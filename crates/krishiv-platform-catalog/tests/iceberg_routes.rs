@@ -32,6 +32,7 @@ use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFutu
 use krishiv_platform_catalog::iceberg::gate::{
     Children, Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
 };
+use krishiv_platform_catalog::iceberg::keys::TableKeys;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
@@ -47,6 +48,12 @@ use uuid::Uuid;
 mod branch_warehouse;
 #[path = "iceberg_routes/hidden_refusals.rs"]
 mod hidden_refusals;
+#[path = "iceberg_routes/keys.rs"]
+mod keys;
+#[path = "iceberg_routes/transaction.rs"]
+mod transaction;
+#[path = "iceberg_routes/views.rs"]
+mod views;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -78,6 +85,11 @@ impl View for Fixed {
                 schema,
                 table,
             } => vec![&catalog.name, &schema.name, &table.name],
+            Object::View {
+                catalog,
+                schema,
+                view,
+            } => vec![&catalog.name, &schema.name, &view.name],
         };
         names.iter().all(|n| !self.hidden.contains(n.as_str()))
     }
@@ -117,6 +129,10 @@ struct Memory {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     read_error: Option<ReadError>,
     write_error: Option<WriteError>,
+    /// Only a write under this address fails with `write_error`; every write without it.
+    fails_under: Option<String>,
+    /// A write under this address never ends.
+    stalls_under: Option<String>,
     /// The metadata pointer another commit sets while step 6a writes.
     race: Option<(krishiv_platform_store::Store, Uuid, Uuid)>,
     /// Step 6a says it began, then waits until it is let go.
@@ -131,6 +147,8 @@ struct Memory {
     revoked: Option<CallerToken>,
     /// The token the route handed to `recheck`.
     token: Option<CallerToken>,
+    /// The storage keys of tables; `None` for an install that gives none.
+    keys: Option<Arc<keys::FakeKeys>>,
 }
 
 impl Recheck for Memory {
@@ -182,6 +200,13 @@ impl Files for Memory {
 impl TableFiles for Memory {
     fn put_new<'a>(&'a self, path: &'a str, bytes: Vec<u8>) -> WriteFuture<'a> {
         Box::pin(async move {
+            if self
+                .stalls_under
+                .as_ref()
+                .is_some_and(|under| path.starts_with(under.as_str()))
+            {
+                std::future::pending::<()>().await;
+            }
             // Held first, then the error: a write that is pending for a while and then fails.
             if let Some(hold) = &self.hold {
                 hold.0.store(true, Ordering::SeqCst);
@@ -189,7 +214,12 @@ impl TableFiles for Memory {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }
-            if let Some(error) = &self.write_error {
+            if let Some(error) = &self.write_error
+                && self
+                    .fails_under
+                    .as_ref()
+                    .is_none_or(|under| path.starts_with(under.as_str()))
+            {
                 return Err(error.clone());
             }
             if let Some((store, org, ws)) = &self.race {
@@ -247,6 +277,10 @@ impl Commits for Memory {
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
         "s3://root/".to_owned()
     }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        self.keys.as_deref().map(|k| k as &dyn TableKeys)
+    }
 }
 
 fn all_verbs() -> Vec<Verb> {
@@ -257,6 +291,7 @@ fn all_verbs() -> Vec<Verb> {
         Verb::Manage,
         Verb::Create(Kind::Schema),
         Verb::Create(Kind::Table),
+        Verb::Create(Kind::View),
     ]
 }
 
@@ -1643,7 +1678,7 @@ async fn a_list_reads_only_what_the_view_says_it_may_hold() -> TestResult {
     let only = |ids| {
         Some(Children::Only {
             ids,
-            owner: Uuid::new_v4(),
+            owner: Some(Uuid::new_v4()),
         })
     };
     for (children, listed, counted) in [
@@ -1687,7 +1722,7 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
         verbs: all_verbs(),
         ..Fixed::default()
     });
-    // `n` and `t` exist, so no mounted operation answers an empty `404` (the router's answer to an unmounted one).
+    // `n`, `t` and `v` exist, so no mounted operation answers an empty `404` (the router's answer to an unmounted one).
     call(
         &app,
         Method::POST,
@@ -1696,6 +1731,9 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
     )
     .await?;
     w.table("n", "t").await?;
+    let views = format!("/iceberg/v1/{}/namespaces/n/views", w.prefix());
+    let (status, body) = call(&app, Method::POST, &views, Some(views::new_view("v"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (_, config) = call(
         &app,
         Method::GET,
@@ -1719,6 +1757,7 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
             path.replace("{prefix}", &prefix)
                 .replace("{namespace}", "n")
                 .replace("{table}", "t")
+                .replace("{view}", "v")
         );
         for method in methods {
             let method = Method::from_bytes(method.as_bytes())?;
@@ -1746,8 +1785,16 @@ struct Table {
     token: Option<CallerToken>,
 }
 
-/// `(seq, snapshot, moved, operation, total records)`.
-type StatsRow = (i64, i64, Option<String>, Option<String>, Option<i64>);
+/// `(seq, snapshot, moved, operation, total records, data files, delete files)`.
+type StatsRow = (
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
 
 impl Table {
     async fn new() -> Result<Self, Box<dyn Error>> {
@@ -1848,7 +1895,8 @@ impl Table {
     async fn stats(&self) -> Result<Vec<StatsRow>, Box<dyn Error>> {
         let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
         Ok(sqlx::query_as(
-            "SELECT seq, snapshot_id, moved, operation, total_records FROM table_commit_stats ORDER BY seq",
+            "SELECT seq, snapshot_id, moved, operation, total_records, total_data_files, total_delete_files \
+             FROM table_commit_stats ORDER BY seq",
         )
         .fetch_all(&mut *tx)
         .await?)
@@ -2197,7 +2245,8 @@ async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
     let snapshot = |id: i64, parent: Option<i64>, total: &str| {
         json!({"snapshot-id": id, "parent-snapshot-id": parent, "sequence-number": id, "timestamp-ms": 1000,
                "manifest-list": format!("{}/metadata/snap-{id}.avro", t.location), "schema-id": 0,
-               "summary": {"operation": "append", "added-records": "1", "total-records": total}})
+               "summary": {"operation": "append", "added-records": "1", "total-records": total,
+                           "total-data-files": format!("{total}0"), "total-delete-files": format!("{total}00")}})
     };
     {
         let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
@@ -2233,6 +2282,8 @@ async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
             Some(moved.to_owned()),
             Some("append".to_owned()),
             Some(total),
+            Some(total * 10),
+            Some(total * 100),
         )
     };
     assert_eq!(

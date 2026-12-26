@@ -23,7 +23,9 @@ describe("a workspace's name", () => {
   });
 
   it("is refused in the page's words when taken, in the server's when it may not be used", () => {
-    expect(workspaceNameRefusal(refusal(409, "x"), "beta")).toBe("Another workspace is called beta.");
+    expect(workspaceNameRefusal(refusal(409, "x"), "beta")).toBe(
+      "Another workspace is called beta. Choose another name.",
+    );
     expect(workspaceNameRefusal(refusal(400, "`admin` is reserved"), "admin")).toBe("`admin` is reserved");
     expect(workspaceNameRefusal(refusal(500, "x"), "beta")).toBeUndefined();
     expect(workspaceNameRefusal(new Error("x"), "beta")).toBeUndefined();

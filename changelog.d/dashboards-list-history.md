@@ -1,0 +1,2 @@
+- Changed: the console's Dashboards page is a table with a choice of columns and a **Mine only** filter, and help is behind a small "i".
+- Changed: a dashboard's History lists its versions first; a version's changes open under its own row, and the address keeps the open version.

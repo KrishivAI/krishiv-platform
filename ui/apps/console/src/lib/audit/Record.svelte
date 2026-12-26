@@ -19,8 +19,17 @@
     type AuditFilters,
   } from "./model.ts";
 
-  let { entry = $bindable(), onsearch }: { entry: AuditEntry | undefined; onsearch: (next: AuditFilters) => void } =
-    $props();
+  let {
+    entry,
+    onclose,
+    onsearch,
+  }: {
+    /** The open record: the address names it, so only the address opens and closes the dialog. */
+    entry: AuditEntry | undefined;
+    /** The person closed the dialog. */
+    onclose: () => void;
+    onsearch: (next: AuditFilters) => void;
+  } = $props();
 
   const id = $props.id();
   let dialog: HTMLDialogElement | undefined = $state();
@@ -57,20 +66,15 @@
   });
   const chain = $derived(jsonText(entry?.chain));
   const details = $derived(jsonText(entry?.details));
-
-  function go(next: AuditFilters) {
-    entry = undefined;
-    onsearch(next);
-  }
 </script>
 
 <dialog
   bind:this={dialog}
   class="k-dialog au-dialog"
   aria-labelledby="{id}-h"
-  oncancel={() => (entry = undefined)}
   onclose={() => {
-    if (!dialog?.open) entry = undefined;
+    // Without an entry the address closed it, and there is nothing left to tell.
+    if (entry && !dialog?.open) onclose();
   }}
 >
   {#if entry}
@@ -110,7 +114,7 @@
     <footer>
       {#if e.object?.id}
         {@const o = e.object}
-        <button type="button" class="k-btn k-btn--sm" onclick={() => go(objectHistory(o.kind, o.id ?? ""))}>
+        <button type="button" class="k-btn k-btn--sm" onclick={() => onsearch(objectHistory(o.kind, o.id ?? ""))}>
           {m.objectHistory()}
         </button>
       {/if}
@@ -120,15 +124,19 @@
           type="button"
           class="k-btn k-btn--sm"
           title={partyName(p)}
-          onclick={() => go({ ...NO_FILTERS, principal: p.id, time: "7d" })}
+          onclick={() => onsearch({ ...NO_FILTERS, principal: p.id, time: "7d" })}
         >
           {m.onlyPerson()}
         </button>
       {/if}
-      <button type="button" class="k-btn k-btn--sm" onclick={() => go({ ...NO_FILTERS, action: e.action, time: "7d" })}>
+      <button
+        type="button"
+        class="k-btn k-btn--sm"
+        onclick={() => onsearch({ ...NO_FILTERS, action: e.action, time: "7d" })}
+      >
         {m.onlyAction()}
       </button>
-      <button type="button" class="k-btn k-btn--primary k-btn--sm" onclick={() => (entry = undefined)}>
+      <button type="button" class="k-btn k-btn--primary k-btn--sm" onclick={() => dialog?.close()}>
         {m.close()}
       </button>
     </footer>

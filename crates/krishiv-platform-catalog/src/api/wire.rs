@@ -267,6 +267,16 @@ pub struct LookupItem {
     pub full_name: String,
 }
 
+/// `GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+/// an empty list, whether or not there is one the caller may not see.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SearchAnswer {
+    /// The matches: the exact name first, then the names that start with the text, then the others, each by name.
+    pub items: Vec<LookupItem>,
+    /// Whether the caller may see more matches than these. A longer text finds them.
+    pub more: bool,
+}
+
 /// `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CommitItem {
@@ -328,8 +338,222 @@ pub struct StatsItem {
     pub total_equality_deletes: Option<i64>,
     /// Bytes of the data files after the commit.
     pub total_bytes: Option<i64>,
+    /// Data files after the commit; `null` too for a commit from before the platform kept this count.
+    pub total_data_files: Option<i64>,
+    /// Delete files after the commit; `null` as `total_data_files` is.
+    pub total_delete_files: Option<i64>,
     /// `true` when the summary's numbers contradict each other, so they are not to be trusted.
     pub inconsistent: bool,
+}
+
+/// Where a maintenance setting that applies is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MaintenanceSource {
+    /// Nowhere: the default.
+    Default,
+    /// On the workspace.
+    Workspace,
+    /// On the table.
+    Table,
+}
+
+/// A maintenance setting that is on or off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceFlag {
+    /// The value that applies.
+    pub value: bool,
+    /// Where it is set.
+    pub source: MaintenanceSource,
+    /// The value that applies when this level sets none.
+    pub inherited: bool,
+}
+
+/// A maintenance setting that is a number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceNumber {
+    /// The value that applies.
+    pub value: i64,
+    /// Where it is set.
+    pub source: MaintenanceSource,
+    /// The value that applies when this level sets none.
+    pub inherited: i64,
+    /// The lowest value it takes.
+    pub floor: i64,
+    /// The highest value it takes.
+    pub ceiling: i64,
+}
+
+/// How long a table's old snapshots stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceExpiry {
+    /// Whether old snapshots are removed.
+    pub enabled: MaintenanceFlag,
+    /// Days a snapshot stays.
+    pub keep_days: MaintenanceNumber,
+    /// The newest snapshots that stay whatever their age.
+    pub keep_last: MaintenanceNumber,
+}
+
+/// What happens to files no snapshot refers to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct MaintenanceOrphans {
+    /// Whether such files are deleted.
+    pub enabled: MaintenanceFlag,
+    /// Days since such a file was written before it may go.
+    pub older_than_days: MaintenanceNumber,
+}
+
+/// `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Maintenance {
+    /// The version of this level's own settings, for `If-Match`; 0 when it never set any.
+    pub version: i64,
+    /// Whether the caller may change them.
+    pub can_change: bool,
+    /// Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a
+    /// workspace.
+    pub applies: bool,
+    /// Old snapshots.
+    pub snapshot_expiry: MaintenanceExpiry,
+    /// Files no snapshot refers to.
+    pub orphans: MaintenanceOrphans,
+}
+
+/// `snapshot_expiry` of a [`MaintenanceUpdate`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceExpiryUpdate {
+    /// Whether old snapshots are removed.
+    pub enabled: Option<bool>,
+    /// Days a snapshot stays.
+    pub keep_days: Option<i64>,
+    /// The newest snapshots that stay whatever their age.
+    pub keep_last: Option<i64>,
+}
+
+/// `orphans` of a [`MaintenanceUpdate`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceOrphansUpdate {
+    /// Whether files no snapshot refers to are deleted.
+    pub enabled: Option<bool>,
+    /// Days since such a file was written before it may go.
+    pub older_than_days: Option<i64>,
+}
+
+/// `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or
+/// `null`, is inherited. Takes `If-Match`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaintenanceUpdate {
+    /// Old snapshots.
+    #[serde(default)]
+    pub snapshot_expiry: MaintenanceExpiryUpdate,
+    /// Files no snapshot refers to.
+    #[serde(default)]
+    pub orphans: MaintenanceOrphansUpdate,
+}
+
+/// `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata
+/// file and its manifest list. No data file is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct TableHealth {
+    /// 100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is
+    /// `unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best
+    /// the table can have.
+    pub score: Option<i64>,
+    /// The score's grade; `null` without a score.
+    pub grade: Option<HealthGrade>,
+    /// The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and
+    /// when it is not known.
+    pub snapshot_id: Option<String>,
+    /// When the commit that moved the head there was made; `null` when it is not known.
+    pub committed_at: Option<String>,
+    /// Data files.
+    pub data_files: Option<i64>,
+    /// Delete files.
+    pub delete_files: Option<i64>,
+    /// Bytes of the data files and delete files.
+    pub total_bytes: Option<i64>,
+    /// Snapshots the table keeps.
+    pub snapshots: Option<i64>,
+    /// Manifests of the head's snapshot.
+    pub manifests: Option<i64>,
+    /// Every check, always all of them and in the same order.
+    pub checks: Vec<HealthCheck>,
+}
+
+/// The grade of a [`TableHealth`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub enum HealthGrade {
+    /// From 90.
+    A,
+    /// From 75.
+    B,
+    /// From 60.
+    C,
+    /// From 40.
+    D,
+    /// Below 40.
+    F,
+}
+
+/// One check of a [`TableHealth`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct HealthCheck {
+    /// What is checked.
+    pub check: HealthCheckKind,
+    /// How it is.
+    pub level: HealthLevel,
+    /// Why it is `unknown`; `null` for any other level.
+    pub cause: Option<HealthUnknown>,
+}
+
+/// What a [`HealthCheck`] looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthCheckKind {
+    /// Files of under 16 MiB on average: a warning over 1,000 files, critical over 10,000.
+    SmallFiles,
+    /// Data files: a warning over 500,000, critical over 1,000,000.
+    ManyFiles,
+    /// Delete files as a share of the data files: a warning over 10%, critical over 30%.
+    DeleteFiles,
+    /// Snapshots kept: a warning over 1,000, critical over 10,000.
+    Snapshots,
+    /// Manifests: a warning over 1,000, critical over 10,000.
+    Manifests,
+    /// Files no snapshot names, as a share of the table's bytes: a warning over 5%, critical over 20%.
+    OrphanFiles,
+}
+
+/// The level of a [`HealthCheck`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthLevel {
+    /// Nothing to do.
+    Ok,
+    /// 8 off the score.
+    Warning,
+    /// 20 off the score.
+    Critical,
+    /// The number is not known; `cause` says why. Not the same as `ok`.
+    Unknown,
+}
+
+/// Why a [`HealthCheck`] is `unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HealthUnknown {
+    /// The table's last commit has no such number on record. The next commit whose writer says it brings it.
+    NotRecorded,
+    /// The numbers of the last commit contradict each other.
+    Inconsistent,
+    /// The table's metadata file or manifest list could not be read, or is too large to read here.
+    Unreadable,
+    /// The platform has not measured it.
+    NotMeasured,
 }
 
 /// `PUT` and `DELETE /tables/{id}/stats/mute` answer: the table's mute after the call.
@@ -339,6 +563,33 @@ pub struct MuteAnswer {
     pub id: String,
     /// When the table was muted (RFC 3339), `null` after an unmute.
     pub muted_at: Option<String>,
+}
+
+/// `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct AlertEventItem {
+    /// The event's id.
+    pub id: i64,
+    /// The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see.
+    pub rule_id: Option<String>,
+    /// The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is.
+    pub rule_name: Option<String>,
+    /// What was found, such as `table_late`, `table_volume_drop` or `table_small_load`.
+    pub kind: String,
+    /// When (RFC 3339).
+    pub fired_at: String,
+    /// When it ended, `null` while it is open.
+    pub resolved_at: Option<String>,
+    /// What `subject_id` names, such as `table`.
+    pub subject_kind: String,
+    /// What the event is about, `null` when the caller may not see it.
+    pub subject_id: Option<String>,
+    /// `true` when the caller may not see the subject: the event is listed without what would name it.
+    pub subject_hidden: bool,
+    /// The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+    /// and no row filter or column mask that applies to the caller).
+    #[schema(value_type = Option<Object>)]
+    pub figures: Option<serde_json::Value>,
 }
 
 /// `GET /dropped` item: one soft-deleted securable, as the console's "Recently deleted" and the engine's

@@ -9,14 +9,17 @@ pub mod address;
 pub mod cap;
 pub mod commit;
 pub mod create_table;
+pub mod empty_table;
 pub mod error;
 pub mod gate;
+pub mod keys;
 pub mod load;
 pub mod metrics;
 pub mod register;
 pub mod routes;
 pub mod store;
 pub(crate) mod trace;
+pub mod views;
 pub mod wire;
 
 use std::collections::BTreeMap;
@@ -41,10 +44,19 @@ pub const ENDPOINTS: &[&str] = &[
     "POST /v1/{prefix}/namespaces/{namespace}/register",
     "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics",
     "POST /v1/{prefix}/tables/rename",
+    "GET /v1/{prefix}/namespaces/{namespace}/views",
+    "POST /v1/{prefix}/namespaces/{namespace}/views",
+    "GET /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "HEAD /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "POST /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "DELETE /v1/{prefix}/namespaces/{namespace}/views/{view}",
+    "POST /v1/{prefix}/views/rename",
+    "POST /v1/{prefix}/transactions/commit",
 ];
 
 /// The part of [`ENDPOINTS`] a zero-copy branch's warehouse serves (`crate::branches`): its `getConfig` answers this
@@ -56,6 +68,7 @@ pub const BRANCH_ENDPOINTS: &[&str] = &[
     "GET /v1/{prefix}/namespaces/{namespace}/tables",
     "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}",
     "HEAD /v1/{prefix}/namespaces/{namespace}/tables/{table}",
+    "GET /v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
     "POST /v1/{prefix}/namespaces/{namespace}/tables/{table}",
 ];
 
@@ -74,7 +87,8 @@ pub fn config(prefix: Prefix) -> CatalogConfig {
     }
 }
 
-/// What a table load's `ETag` covers: any change of one ends every `304`.
+/// What a table load's `ETag` covers: any change of one ends every `304`. What the answer's key may do is not a field
+/// of its own: it follows from the caller's grants, and `permission_version` moves with every change of those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EtagInputs<'a> {
     /// The table's current metadata file.
@@ -84,7 +98,7 @@ pub struct EtagInputs<'a> {
     /// The table's `policy_version`: a row filter or column mask change.
     pub policy_version: i64,
     /// The start of the answer's key expiry bucket (10 minutes wide), in Unix seconds; `None` for an answer
-    /// without a key (CT-T3b fills it).
+    /// without a key.
     pub key_bucket: Option<i64>,
     /// The branch the table is loaded through. With the metadata file it says which head the answer shows: a branch's
     /// base never changes, and its ref is in the file.

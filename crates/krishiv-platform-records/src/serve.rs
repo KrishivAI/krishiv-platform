@@ -20,7 +20,7 @@
 //! of order; the store's refusal otherwise (`503` while the database is away, so the collector retries).
 //!
 //! **Counts.** Every accepted batch adds to [`IngestCounters`]; the process reads [`IngestCounters::snapshot`]
-//! into its metrics (the names are on [`IngestTotals`]).
+//! into its metrics (`krishiv_platform_records_*`, in the metrics reference).
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -49,31 +49,31 @@ pub const WINDOW_CACHE: Duration = Duration::from_secs(60);
 /// What ingest has counted since the process started, each field one metric.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IngestTotals {
-    /// Batches accepted (`krishiv_ingest_batches_total`).
+    /// Batches accepted.
     pub batches: u64,
-    /// Batches refused whole (`krishiv_ingest_refused_batches_total`).
+    /// Batches refused whole.
     pub refused: u64,
-    /// Records that changed a live or history row (`krishiv_ingest_applied_records_total`).
+    /// Records that changed a live or history row.
     pub applied: u64,
-    /// Records at or below the stored position (`krishiv_ingest_duplicate_records_total`).
+    /// Records at or below the stored position.
     pub duplicates: u64,
-    /// Records the seq or ended rule refused (`krishiv_ingest_stale_records_total`).
+    /// Records the seq or ended rule refused.
     pub stale: u64,
-    /// A fill or a replace that found no history row, or a record for a deleted live row (`records_late_total`).
+    /// A fill or a replace that found no history row, or a record for a deleted live row.
     pub late: u64,
-    /// Of `late`, the ends for a deleted live row (`records_late_total{kind="query_end"}`).
+    /// Of `late`, the ends for a deleted live row.
     pub late_ends: u64,
-    /// Records whose values the database refused, rolled back alone (`krishiv_ingest_rejected_records_total`).
+    /// Records whose values the database refused, rolled back alone.
     pub rejected: u64,
-    /// Engine events of a major ingest does not know (`krishiv_ingest_partial_records_total`).
+    /// Engine events of a major ingest does not know.
     pub partial: u64,
-    /// Lines that are not engine events (`krishiv_ingest_invalid_records_total`).
+    /// Lines that are not engine events.
     pub invalid: u64,
     /// Records of a dropped day (`krishiv_platform_records_out_of_window_total{reason="records_too_old"}`).
     pub too_old: u64,
     /// Records past the window (`krishiv_platform_records_out_of_window_total{reason="records_clock_ahead"}`).
     pub clock_ahead: u64,
-    /// End records whose state `query_history` does not hold (`krishiv_ingest_unknown_state_records_total`).
+    /// End records whose state `query_history` does not hold.
     pub unknown_state: u64,
 }
 
@@ -245,7 +245,7 @@ fn api_error(error: IngestError) -> ApiError {
                 .with_cause(refusal_cause(&r))
         }
         IngestError::Position(e) => {
-            ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(
+            ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.").with_cause(
                 Cause::new("stored ingest position: does not parse at line ")
                     .number(e.line())
                     .words(", column ")

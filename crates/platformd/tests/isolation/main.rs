@@ -8,9 +8,9 @@
 //! the other organization, while the caller's own answer shows its own (a list that answers nothing passes no
 //! test). The routes are taken from [`platformd::entries`], not hand-listed: an entry this suite does not classify
 //! fails [`every_get_route_is_classified`], and a route classified as not served yet fails it once this suite's
-//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams) is
-//! seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it has one. The
-//! pre-sign-in routes name no organization, so they are classified and not tested by side, except
+//! [`served`] lists the module that mounts it. A module with a mount list of its own (the organization's quotas and
+//! workspaces) is seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it
+//! has one. The pre-sign-in routes name no organization, so they are classified and not tested by side, except
 //! `GET /api/v1/auth/methods`, called once with both organizations in the database.
 //!
 //! Each area of the platform has a file here with the classes of its routes and its own tests, so a new route changes
@@ -39,6 +39,7 @@ use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::limits::mount_limits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation::{ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -64,7 +65,8 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, routes, token, workspace_member_routes,
+    own, people_routes, routes, service_principal_routes, team_routes, token,
+    workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
@@ -96,9 +98,11 @@ mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -129,6 +133,9 @@ enum Class {
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`organization::the_other_organizations_oidc_providers_are_absent`]).
     Provider,
+    /// A person, a team or a service principal by id, and under it: the other organization's is absent, to a read and
+    /// to a change ([`organization::the_other_organizations_principals_are_absent`]).
+    Principal,
     /// An agent by id, and under it: the other organization's is absent, to a read and to a change
     /// ([`agents::the_other_organizations_agents_are_absent`]).
     Agent,
@@ -170,9 +177,11 @@ const AREAS: &[&[(&str, Class)]] = &[
     jobs::CLASSES,
     notebooks::CLASSES,
     organization::CLASSES,
+    pipelines::CLASSES,
     platform::CLASSES,
     projects::CLASSES,
     records::CLASSES,
+    sandboxes::CLASSES,
 ];
 
 /// Every class of [`AREAS`].
@@ -187,6 +196,9 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(routes::entries());
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
+    entries.extend(people_routes::entries());
+    entries.extend(team_routes::entries());
+    entries.extend(service_principal_routes::entries());
     entries.extend(agent_routes::entries());
     entries.extend(agent_limits::entries());
     entries.extend(workspace_member_routes::entries());
@@ -230,6 +242,9 @@ struct Side {
     table: Uuid,
     /// A branch of that table.
     branch: Uuid,
+    /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
+    /// the days its workspace keeps snapshots. The table keeps them one day more.
+    figure: i64,
     /// A connection of the workspace.
     connection: Uuid,
     /// A storage credential of the workspace, and the external location on it.
@@ -448,9 +463,20 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
-            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
-                                             operation) \
-             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
+            "INSERT INTO table_quality_state (org_id, workspace_id, table_id, base_count, late_after_at) \
+             VALUES ($1, $2, $4, 1, now())",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits, operations) \
+             VALUES ($1, $2, $4, now(), now(), 1, ARRAY[$4::text])",
+            vec![table],
+        ),
+        (
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             VALUES ($1, $2, $4::uuid::text, 'Late', 'table_late', now(), 'table', $4::uuid::text, \
+                     jsonb_build_object('last_commit_at', $4::uuid::text))",
             vec![table],
         ),
         (
@@ -494,6 +520,39 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         binds.extend(ids);
         exec(db, org, Some(ws), sql, &binds).await?;
     }
+    let figure = if name == "alpha" { 111 } else { 222 };
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_data_files) \
+         VALUES ($1, $2, $3, 1, 1, 2, $3::text, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(figure)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), NULL, NULL, $4), ($1, $2, gen_random_uuid(), $3, 'table', $4 + 1)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(i32::try_from(figure)?)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'expiry', now())",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -581,6 +640,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         schema,
         table,
         branch,
+        figure,
         connection,
         storage_credential,
         location,
@@ -634,12 +694,16 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_onboarding(router, &db.store)?;
     let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
+    let router = people_routes::mount(router)?;
+    let router = team_routes::mount(router)?;
+    let router = service_principal_routes::mount(router)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
@@ -895,15 +959,43 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
-/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
-/// capabilities are kinds, pages and verbs.
+/// The routes whose answer names no object at all, so it cannot show one of the caller's own: the capabilities are
+/// kinds, pages and verbs.
 const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
+    // The settings are numbers and flags, each with where it comes from.
+    "/api/v1/w/{ws}/maintenance",
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    // The grades and figures of the table the path names.
+    "/api/v1/w/{ws}/tables/{id}/health",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.
     "/api/v1/w/{ws}/settings/agents",
 ];
+
+/// An answer of [`NAMES_NO_OBJECT`] shows no id of the other side, and the caller's own number where it has one.
+fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what: &str) {
+    assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
+    let shown = match path {
+        "/api/v1/w/{ws}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![(&days["value"], me.figure)]
+        }
+        "/api/v1/w/{ws}/tables/{id}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![
+                (&days["value"], me.figure + 1),
+                (&days["inherited"], me.figure),
+            ]
+        }
+        "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        _ => Vec::new(),
+    };
+    for (number, own) in shown {
+        assert_eq!(number, &json!(own), "{what}: {answer}");
+    }
+}
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
@@ -978,7 +1070,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 );
                 let what = format!("GET {} own", uri(&me.ws_id()));
                 if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
-                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                    assert_own_figures(entry.path, &own, me, other, &what);
                 } else {
                     assert_own_only(&own, me, other, &what);
                 }
@@ -1010,7 +1102,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 20, "the workspace GETs served");
+    assert_eq!(tested, 23, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1177,7 +1269,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 10, "the organization and own GETs served");
+    assert_eq!(tested, 13, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

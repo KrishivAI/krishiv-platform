@@ -258,8 +258,15 @@ fn json(files: &Stored, path: &str) -> Result<Value, Box<dyn Error>> {
     Ok(serde_json::from_slice(bytes)?)
 }
 
-/// `(operation, added records, total records, inconsistent)`.
-type StatsRow = (Option<String>, Option<i64>, Option<i64>, bool);
+/// `(operation, added records, total records, data files, delete files, inconsistent)`.
+type StatsRow = (
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    bool,
+);
 
 #[tokio::test]
 async fn an_install_makes_the_catalog_the_schema_and_eight_tables_with_their_data() -> TestResult {
@@ -316,13 +323,24 @@ async fn an_install_makes_the_catalog_the_schema_and_eight_tables_with_their_dat
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     // Each table's one append left its numbers.
     let stats: Vec<StatsRow> = sqlx::query_as(
-        "SELECT operation, added_records, total_records, inconsistent FROM table_commit_stats",
+        "SELECT operation, added_records, total_records, total_data_files, total_delete_files, inconsistent \
+         FROM table_commit_stats",
     )
     .fetch_all(&mut *tx)
     .await?;
     assert_eq!(
         stats,
-        vec![(Some("append".to_owned()), Some(3), Some(3), false); tpch::TABLES.len()]
+        vec![
+            (
+                Some("append".to_owned()),
+                Some(3),
+                Some(3),
+                Some(1),
+                Some(0),
+                false
+            );
+            tpch::TABLES.len()
+        ]
     );
     let (catalog, schema): (String, String) = sqlx::query_as(
         "SELECT c.name, s.name FROM schemas s JOIN catalogs c ON c.id = s.catalog_id WHERE s.id = $1 \
@@ -481,6 +499,19 @@ async fn row(w: &Ws) -> Result<(String, Option<String>, usize, String), Box<dyn 
     Ok((state, class, tables.len(), op))
 }
 
+/// How many `onboarding.changed` events of the caller the outbox holds.
+async fn setup_events(w: &Ws) -> Result<i64, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let events = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE type = 'onboarding.changed' AND subject_id = $1",
+    )
+    .bind(w.caller.principal_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(events)
+}
+
 #[tokio::test]
 async fn the_route_answers_an_operation_installs_and_then_refuses_a_second_copy() -> TestResult {
     let w = Ws::new().await?;
@@ -510,6 +541,11 @@ async fn the_route_answers_an_operation_installs_and_then_refuses_a_second_copy(
         )
     );
     assert_eq!(w.tables().await?.len(), tpch::TABLES.len());
+    assert_eq!(
+        setup_events(&w).await?,
+        1,
+        "the install turned a setup step"
+    );
 
     // The same key replays the first answer; a new click on an installed sample is `409`.
     let (status, replayed, _, again) = post(&app, w.ws, Some("k1"), "").await?;
@@ -576,6 +612,7 @@ async fn a_failed_install_is_recorded_and_a_retry_removes_what_it_made_first() -
         ("failed", Some(FAILED_CLASS), "failed")
     );
     assert!(made > 0, "the tables before orders are named");
+    assert_eq!(setup_events(&w).await?, 0, "a failed install turns no step");
 
     // A retry with the whole bundle: the failed one's catalog goes to the trash, a new one is made.
     let memory = Memory::default();

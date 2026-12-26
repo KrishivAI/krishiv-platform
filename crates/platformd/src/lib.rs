@@ -8,7 +8,9 @@
 pub mod access_check;
 mod access_mount;
 mod act_as;
+mod admin_trust;
 pub mod agent_sessions;
+pub mod backup;
 mod capability_lists;
 pub mod catalog_objects;
 pub mod compute_internal;
@@ -17,8 +19,10 @@ pub mod compute_specs;
 mod computes_mount;
 pub mod config;
 pub mod connection_access;
+pub mod doctor;
 mod event_collectors;
 pub mod flag_routes;
+pub mod folder_purge;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
@@ -41,10 +45,19 @@ pub mod migrate;
 mod mounts;
 mod notebooks_mount;
 pub mod object_store;
+mod pipelines_mount;
 pub mod probe;
 pub mod program_engine;
+pub mod programs_tls;
+pub mod purge_release;
 pub mod run_as;
 pub mod s3_transport;
+pub mod sandbox_caller;
+pub mod sandbox_docker;
+pub mod sandbox_loop;
+mod sandbox_seams;
+pub mod sandbox_wall;
+mod sandboxes_mount;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
@@ -54,6 +67,7 @@ pub mod statement_exchange;
 pub mod status;
 pub mod storage_access;
 pub mod system_health;
+pub mod table_loads;
 mod task_logs;
 pub mod trash;
 mod trash_gate;
@@ -95,7 +109,10 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_identity::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
+    entries.extend(krishiv_platform_computes::statement_api::load_entries());
+    entries.extend(krishiv_platform_catalog::table_loads::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
+    entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
@@ -110,9 +127,11 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
+    entries.extend(krishiv_platform_records::rule_coverage::rule_coverage_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
+    entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.push(&access_check::ACCESS_CHECK);
@@ -120,6 +139,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
     entries.extend(krishiv_platform_api::system_health::system_health_entries());
+    entries.extend(backup::routes::entries());
     entries
 }
 

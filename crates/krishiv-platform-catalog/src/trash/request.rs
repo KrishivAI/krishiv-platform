@@ -7,8 +7,8 @@
 //!
 //! The safety stop of the storage design is kept **per workspace** for requested purges: a request counts its own
 //! tree and the workspace's requested rows that still wait ([`STOP_OBJECTS`], [`STOP_BYTES`]), and the sweeper
-//! holds a workspace above it ([`held_purges`]) without holding any other. While no
-//! [`FolderPurge`](super::FolderPurge) is registered, requested rows with files wait and keep counting.
+//! holds a workspace above it ([`held_purges`]) without holding any other. Requested
+//! rows whose files the [`FolderPurge`](super::FolderPurge) has not removed yet wait and keep counting.
 
 use jiff::Timestamp;
 use krishiv_platform_store::StoreError;

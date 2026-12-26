@@ -25,19 +25,17 @@ use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::routes::mount_context;
-use krishiv_platform_catalog::iceberg::commit::route::Commits;
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState,
     ROOT as ICEBERG_ROOT, frame_error,
 };
 use krishiv_platform_catalog::location::Location;
 use krishiv_platform_catalog::proposals::routes::{Proposals, mount_proposals};
-use krishiv_platform_catalog::samples::bundle::DirBundle;
-use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::storage::Storage;
 use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
 use krishiv_platform_catalog::storage::locations::mount_external_locations;
+use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -51,27 +49,29 @@ use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
 use super::routes::{frame_routes, identity_routes};
+use super::storage::StorageHealth;
 use super::{
-    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, SAMPLES_DIR, ServeConfig, ServeError, log, rp_id,
-    sign_in_host,
+    AUTHORITY_DIR, CONSOLE_FILES, RELEASE, ServeConfig, ServeError, log, rp_id, sign_in_host,
 };
 use crate::access_mount::access_routes;
+use crate::backup::{health::BackupPart, routes as backup_routes};
 use crate::computes_mount::SetupComputes;
 use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
+use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
-use crate::managed::{ManagedCommits, STORAGE_ROOT};
+use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
 use crate::storage_access::StorageGrants;
-use crate::system_health::{
-    CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart, StoragePart,
-};
+use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
 use crate::volume_access::PublicCheck;
+use crate::volume_files::VolumeStore;
 use crate::{flag_routes, webhook_routes};
 
 /// The sign-in routes' state, over the install's `computes` and `signer`.
@@ -109,6 +109,7 @@ pub(super) fn auth_api(
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
             .chain(krishiv_platform_jobs::OWNED_KINDS)
+            .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
@@ -129,7 +130,7 @@ pub(super) fn auth_api(
 }
 
 /// The public router over `table`, with its checks and records, and the frame's, identity's, access', tenancy's and
-/// computes' routes.
+/// computes' routes. Also gives the access check, for the routes mounted later.
 pub(super) fn api_routes(
     table: RouteTable,
     auth: &AuthApi,
@@ -138,7 +139,7 @@ pub(super) fn api_routes(
     limits: RequestLimits,
     events: Option<Arc<Events>>,
     ext: &Extensions,
-) -> Result<ApiRouter<PublicState>, ServeError> {
+) -> Result<(ApiRouter<PublicState>, Arc<dyn AccessCheck>), ServeError> {
     // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
     let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(store));
     let router = ApiRouter::new(table, Listener::Public)
@@ -160,11 +161,12 @@ pub(super) fn api_routes(
         .events(events);
     let router = frame_routes(router, store, limits)?;
     let router = identity_routes(router)?;
-    let router = access_routes(router, store, access)?;
+    let router = access_routes(router, store, Arc::clone(&access))?;
     let router = ext.tenancy.mount(router, store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    Ok(krishiv_platform_computes::compute_api::mount(router)?)
+    let router = krishiv_platform_computes::compute_api::mount(router)?;
+    Ok((router, access))
 }
 
 /// Mounts the jobs', their runs' and the projects' routes; the run logs are also the job loops'.
@@ -191,79 +193,66 @@ pub(super) fn job_routes(
     Ok((mount_projects(router, &projects)?, run_logs))
 }
 
-/// What [`managed_storage`] prepares: the kept storage root, if there is one, the committer and the
-/// sample data.
-type ManagedStorage = (Option<KeptRoot>, Arc<dyn Commits>, Arc<dyn SampleData>);
+/// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.
+type FolderWork = (Option<Arc<dyn FolderPurge>>, Option<Arc<dyn Work>>);
 
-/// The managed storage root as this start found it, the commits it takes and the samples' files.
-pub(super) fn managed_storage(config: &ServeConfig) -> Result<ManagedStorage, ServeError> {
-    let mut kept_root = None;
-    let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
-        match (&config.storage_root, &config.samples_dir) {
-            (Some(root), samples_dir) => {
-                root.prepare()
-                    .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?;
-                log("storage", &format!("managed root {root:?}"));
-                // The system health's storage part checks later that the root is still this folder.
-                kept_root = Some(
-                    KeptRoot::at_start(root.folder())
-                        .map_err(|e| ServeError::Config(format!("{STORAGE_ROOT}: {e}")))?,
-                );
-                let commits = ManagedCommits::new(root);
-                let bundle: Arc<dyn SampleData> = match samples_dir {
-                    Some(dir) => {
-                        let bundle = DirBundle::open(dir, Arc::new(commits.writes()))
-                            .map_err(|e| ServeError::Config(format!("{SAMPLES_DIR}: {e}")))?;
-                        log("samples", &format!("bundle {}", dir.display()));
-                        Arc::new(bundle)
-                    }
-                    None => {
-                        log("samples", &format!("no bundle ({SAMPLES_DIR} unset)"));
-                        Arc::new(mounts::NoBundle)
-                    }
-                };
-                (Arc::new(commits), bundle)
-            }
-            (None, Some(_)) => {
-                return Err(ServeError::Config(format!(
-                    "{SAMPLES_DIR} is set without {STORAGE_ROOT}: the samples need managed storage"
-                )));
-            }
-            (None, None) => {
-                log(
-                    "storage",
-                    &format!("no managed root ({STORAGE_ROOT} unset): Iceberg commits are refused"),
-                );
-                (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
-            }
-        };
-    Ok((kept_root, commits, bundle))
+/// The removal of purged folders, over the storage root and the volumes' object store this start has, and the removal
+/// of the storage root's old temporary files.
+pub(super) fn folder_purges(
+    config: &ServeConfig,
+    kept_root: Option<&KeptRoot>,
+    volumes: Option<&VolumeStore>,
+) -> FolderWork {
+    let root = config.storage_root.as_ref();
+    let object_store = volumes.and_then(VolumeStore::object_store);
+    let purge_files = (root.is_some() || object_store.is_some()).then(|| {
+        Arc::new(FolderPurges::new(
+            root.map(|root| (root, kept_root.cloned())),
+            object_store,
+            Arc::new(|line: &str| log("trash_purge_files", line)),
+        )) as Arc<dyn FolderPurge>
+    });
+    let swept = root
+        .filter(|_| kept_root.is_some())
+        .and_then(StorageRoot::folder);
+    let temporary_files = swept.map(|folder| {
+        Arc::new(TemporaryFiles::new(
+            folder,
+            Arc::new(|line: &str| log("storage_temporary_files", line)),
+        )) as Arc<dyn Work>
+    });
+    (purge_files, temporary_files)
 }
 
-/// Mounts the samples, the install's health, the trash and the catalog's browse routes.
+/// Mounts the samples, the install's health, the backups, the trash and the catalog's browse routes.
 pub(super) fn catalog_routes(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
     store: &Store,
-    kept_root: Option<KeptRoot>,
+    storage: StorageHealth,
     authority: Option<&Arc<InstallAuthority>>,
     samples: &Samples,
     browse: &BrowseRoutes,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
     let router = mount_samples(router, samples)?;
     // The install's health (OP-1 piece 4), for the organization's admins; mounted here only (self-hosted).
-    let disk_folders = kept_root
+    let disk_folders = storage
+        .kept_root
         .as_ref()
         .map(|r: &KeptRoot| (r.folder().to_owned(), STORAGE_ROOT))
         .into_iter()
         .chain(config.authority_dir.clone().map(|d| (d, AUTHORITY_DIR)));
     let system_health = SystemHealth::new(env!("CARGO_PKG_VERSION"), &RELEASE.to_string())
         .part(Arc::new(DatabasePart::new(store.clone(), RELEASE)))
-        .part(Arc::new(StoragePart::new(kept_root.clone())))
+        .part(Arc::new(storage.part))
         .part(Arc::new(SigningKeyPart::new(authority.cloned())))
         .part(Arc::new(CollectorPart))
-        .part(Arc::new(DiskPart::new(disk_folders)));
+        .part(Arc::new(DiskPart::new(disk_folders)))
+        .part(Arc::new(BackupPart::new(store.clone())));
     let router = mount_system_health(router, &system_health)?;
+    let has_store = config.object_store.is_some();
+    let backups = backup_routes::Backups::new(store.clone(), &config.backup, has_store);
+    let router = backup_routes::mount(router, &backups)?;
     let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     Ok(mount_browse(router, browse)?)
 }

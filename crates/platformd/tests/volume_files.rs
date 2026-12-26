@@ -180,7 +180,9 @@ impl World {
             forwarded: None,
             console_url: "https://console.krishiv.test".to_owned(),
             programs_socket: None,
+            programs_tls: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: None,
@@ -188,6 +190,7 @@ impl World {
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         })

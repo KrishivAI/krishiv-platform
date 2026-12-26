@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The parts every page is built from (src/lib/ui): the page head with its help, a field's help, and the filters above
+// a list, each on a page that uses it. Dialogs and row menus are in branches.spec.ts.
+import { expect, test, type Page } from "@playwright/test";
+import { NOW, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
+
+const PHONE = { width: 360, height: 780 };
+const B = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches";
+const NONE: Overrides = { [`GET ${B}`]: { json: { items: [] } } };
+
+async function open(page: Page, path: string, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+}
+
+test("the page's help opens from the keyboard, fits every screen, and Escape gives the focus back", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/catalog/__branches", NONE);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  const button = page.getByRole("button", { name: "Help: Branches" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("dialog", { name: "Help: Branches" });
+  await expect(panel).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await fitsEverywhere(page, panel);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test("a field's help opens inside its dialog, and Escape closes the help first", async ({ page }) => {
+  await open(page, "/w/acme/catalog/__branches", NONE);
+  await page.getByRole("button", { name: "New branch" }).click();
+  const form = page.getByRole("dialog", { name: "New branch" });
+  const button = form.getByRole("button", { name: "Help: Branch name" });
+  await button.click();
+  const panel = page.getByRole("dialog", { name: "Help: Branch name" });
+  await expect(panel).toBeVisible();
+  await fitsEverywhere(page, panel);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(form).toBeVisible();
+  await expect(button).toBeFocused();
+});
+
+test("on a phone the fields are 16 px, so the browser does not zoom in", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  await open(page, "/w/acme/catalog/__branches", NONE);
+  await page.getByRole("button", { name: "New branch" }).click();
+  for (const label of ["Branch name", "Days to keep it"])
+    await expect(page.getByRole("dialog").getByLabel(label, { exact: true })).toHaveCSS("font-size", "16px");
+});
+
+test("filters stand in the row, and behind one button on a phone that counts those that are set", async ({ page }) => {
+  await open(page, "/w/acme/queries?status=failed");
+  const group = page.getByRole("group", { name: "Filter queries" });
+  const status = group.getByLabel("Status");
+  await expect(status).toHaveValue("failed");
+  await expect(group.getByRole("button")).toHaveCount(0);
+
+  await page.setViewportSize(PHONE);
+  await expect(status).toBeHidden();
+  const button = group.getByRole("button", { name: "Filters (1)" });
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await status.selectOption("");
+  await expect(group.getByRole("button", { name: "Filters", exact: true })).toBeVisible();
+  await fitsEverywhere(page, group);
+});

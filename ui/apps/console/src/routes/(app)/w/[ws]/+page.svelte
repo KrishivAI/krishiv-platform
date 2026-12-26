@@ -10,9 +10,30 @@
   import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import { type Onboarding, onboardingKey, onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
   import { takeSetupRedirect } from "#lib/prefs.ts";
+  import { capabilitiesQuery, meQuery } from "#lib/session.ts";
+  import { timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { consolePath } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
+
+  const me = createQuery(() => meQuery());
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  // The night belongs to the evening until 5. The hour is the person's own zone's.
+  const greeting = $derived.by(() => {
+    const name = me.data?.name.trim().split(/\s+/)[0];
+    if (!name) return m.menuHome();
+    const hour = Number.parseInt(
+      new Intl.DateTimeFormat("en", { hour: "numeric", hourCycle: "h23", timeZone: timeZone() }).format(),
+      10,
+    );
+    return hour >= 5 && hour < 12
+      ? m.homeMorning({ name })
+      : hour >= 12 && hour < 18
+        ? m.homeAfternoon({ name })
+        : m.homeEvening({ name });
+  });
 
   // No retry and no message: a server without the route, or a failed read, leaves the person on Home.
   const onboarding = createQuery(() => ({ ...onboardingQuery(ws), retry: false, enabled: ONBOARDING_SERVED }));
@@ -29,7 +50,18 @@
 
 <svelte:head><title>{m.menuHome()} · {page.params.ws} · {m.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head"><h1>{m.menuHome()}</h1></div>
+  <div class="k-page-head">
+    <h1>{greeting}</h1>
+    {#if caps.data?.create.includes("query")}
+      <div class="actions">
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath() resolves it -->
+        <a class="k-btn k-btn--primary" href={consolePath(`/w/${encodeURIComponent(ws)}/sql`)}>
+          <Icon name="code" small />
+          {m.homeNewQuery()}
+        </a>
+      </div>
+    {/if}
+  </div>
   <Lazy load={() => import("#lib/Home.svelte")}>
     {#snippet children(Home)}
       <Home {ws} />

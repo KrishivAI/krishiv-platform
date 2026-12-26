@@ -13,6 +13,7 @@ publish = false
 krishiv-platform-telemetry = { workspace = true }
 axum = { workspace = true, features = ["json", "query"] }
 flate2 = { workspace = true }
+futures-util = { workspace = true }
 hmac = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-agent = { workspace = true }

@@ -40,6 +40,7 @@ use krishiv_platform_computes::statements::{
     ROW_TOO_LARGE, Sqlstate, Submitting,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -156,6 +157,14 @@ impl StatementEngine for Engine {
             }
             Ok(answer)
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(
@@ -2494,7 +2503,7 @@ async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_ag
             assert!(
                 body["error"]["message"]
                     .as_str()
-                    .is_some_and(|m| m.contains("Run the statement again")),
+                    .is_some_and(|m| m.contains("Run it again")),
                 "{body}"
             );
             for _ in 0..2 {

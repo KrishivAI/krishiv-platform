@@ -33,7 +33,11 @@ test("the list shows each token's workspaces, last use and expiry, a near one as
   await expect(rows.nth(2).getByRole("cell").nth(3)).toHaveText("Jan 12, 2027");
   await expect(rows.nth(3).getByRole("cell").nth(0)).toContainText("krishiv login");
   await expect(rows.nth(3).getByRole("cell").nth(2)).toHaveText("Never");
-  await expect(page.getByText("Your admin allows tokens of up to 365 days.")).toBeVisible();
+  // What a laptop needs and the longest lifetime are in the title's help.
+  await page.getByRole("button", { name: "Help: My tokens" }).click();
+  const help = page.getByRole("dialog", { name: "Help: My tokens" });
+  await expect(help).toContainText("Your laptop needs no token: run “krishiv login” there.");
+  await expect(help).toContainText("Your admin allows tokens of up to 365 days.");
 });
 
 test("New token sends the name, the workspace and a 90-day end, then shows the secret once", async ({ page }) => {
@@ -41,16 +45,16 @@ test("New token sends the name, the workspace and a 90-day end, then shows the s
   await page.getByRole("button", { name: "New token" }).click();
   await expect(page.getByLabel("Name")).toBeFocused();
   await expect(page.getByLabel("Expires after")).toHaveValue("90");
-  await expect(page.getByLabel("Can", { exact: true })).toHaveValue("read");
+  await expect(page.getByLabel("Access", { exact: true })).toHaveValue("read");
   // A name is required, and said so before anything is sent.
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByText("Give the token a name.")).toBeVisible();
+  await expect(page.getByText("Enter a name.")).toBeVisible();
   expect(stubs.sent.some((s) => s.method === "POST")).toBe(false);
 
   await page.getByLabel("Name").fill("superset-prod");
   await page.getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByText('Token "superset-prod" created. Copy it now: we cannot show it again.')).toBeVisible();
+  await expect(page.getByText('Token "superset-prod" created. Copy it now. It is shown only once.')).toBeVisible();
   await expect(page.getByLabel("The token's secret")).toHaveValue("kpat_org_example_example_example");
   const post = stubs.sent.find((s) => s.method === "POST" && s.path === "/api/v1/me/tokens");
   expect(post?.request.postDataJSON()).toEqual({
@@ -71,7 +75,7 @@ test("every workspace and the organization's longest send no workspaces and no e
   const stubs = await open(page);
   await page.getByRole("button", { name: "New token" }).click();
   await page.getByLabel("Name").fill("ci");
-  await page.getByLabel("Can", { exact: true }).selectOption({ label: "Read and run jobs" });
+  await page.getByLabel("Access", { exact: true }).selectOption({ label: "Read and run jobs" });
   await page.getByLabel("Expires after").selectOption({ label: "The longest your organization allows" });
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByLabel("The token's secret")).toBeVisible();
@@ -81,8 +85,13 @@ test("every workspace and the organization's longest send no workspaces and no e
 
 test("the form offers no lifetime past the organization's longest", async ({ page }) => {
   await open(page, { "GET /api/v1/me": { json: { ...ME, max_token_lifetime_days: 60 } } });
-  await expect(page.getByText("Your admin allows tokens of up to 60 days.")).toBeVisible();
   await page.getByRole("button", { name: "New token" }).click();
+  await page.getByRole("button", { name: "Help: Expires after" }).click();
+  await expect(page.getByRole("dialog", { name: "Help: Expires after" })).toContainText(
+    "Your admin allows tokens of up to 60 days.",
+  );
+  await page.keyboard.press("Escape");
+  await fitsEverywhere(page, page.getByRole("dialog", { name: "New token" }), { modal: true });
   await expect(page.getByLabel("Expires after").getByRole("option")).toHaveText([
     "7 days",
     "30 days",
@@ -107,7 +116,7 @@ test("a refused create says why and keeps the form", async ({ page }) => {
   await page.getByRole("button", { name: "New token" }).click();
   await page.getByLabel("Name").fill("ci");
   await page.getByRole("button", { name: "Create token" }).click();
-  await expect(page.getByText("The token was not created: expires_at is past the longest")).toBeVisible();
+  await expect(page.getByText("The token was not created. expires_at is past the longest")).toBeVisible();
   await expect(page.getByLabel("Name")).toHaveValue("ci");
 });
 
@@ -151,10 +160,10 @@ test("Revoke asks once, naming the token, then sends the DELETE", async ({ page 
   await expect.poll(() => listReads(stubs)).toBeGreaterThan(readsBefore);
 });
 
-test("no tokens: the empty state points to krishiv login for laptops", async ({ page }) => {
+test("no tokens: the empty state says what one is for", async ({ page }) => {
   await open(page, { "GET /api/v1/me/tokens": { json: { items: [] } } });
   await expect(page.getByRole("heading", { name: "No tokens" })).toBeVisible();
-  await expect(page.getByText("Your laptop needs none: run krishiv login.")).toBeVisible();
+  await expect(page.getByText("Create one for a BI tool, a scheduler or an agent.")).toBeVisible();
 });
 
 test("a token revoked elsewhere leaves the open list at its next read", async ({ page }) => {

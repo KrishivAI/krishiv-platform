@@ -20,6 +20,7 @@ use krishiv_platform_computes::statement_api::{
     CancelAnswer, ENGINE_NOT_READ_ONLY, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
     ResultTypes, StatementEngine, Submission, Submitted, Target,
 };
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
@@ -156,6 +157,14 @@ impl StatementEngine for OldEngine {
                 message: "no read-only session".to_owned(),
             }))
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(
@@ -761,6 +770,31 @@ async fn each_outcome_is_one_record_and_only_success_is_finished() -> TestResult
             ),
         ]
     );
+
+    // Only the first finished statement turned the setup step: a second one appends no event.
+    audit
+        .record(StatementRecord {
+            org_id: request.org_id.clone(),
+            workspace_id: request.workspace_id.clone(),
+            principal: request.principal.clone(),
+            client_id: request.client_id.clone(),
+            jti: request.jti.clone(),
+            compute_id: Some(f.compute.to_string()),
+            query_id: None,
+            outcome: StatementOutcome::Succeeded,
+            reason_class: None,
+            chain: None,
+        })
+        .await?;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox WHERE type = 'onboarding.changed' AND subject_id = $1",
+    )
+    .bind(f.person)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(events, 1);
     Ok(())
 }
 
@@ -913,11 +947,14 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         forwarded: None,
         programs_socket: Some(socket.to_owned()),
         compute_internal: None,
+        programs_tls: None,
+        sandboxes: None,
         authority_dir: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         egress: Egress::default(),

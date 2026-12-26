@@ -1,7 +1,12 @@
 {
   "title": "You were added to {organization}",
   "titleNoOrg": "You were invited to Krishiv",
-  "by": "{inviter} added {email}.",
+  "by": "{inviter} invited you.",
+  "resetTitle": "Set up your sign-in again",
+  "resetBy": "{inviter} reset your sign-in to {organization}. Your old password, passkeys and codes no longer work.",
+  "resetUntil": "This link works once, until {date}.",
+  "resetNotYou": "Not expecting this? Close the page and ask {inviter}: nothing more changes until you continue.",
+  "taken": "An account with this email already exists. Sign in instead.",
   "until": "This invitation expires on {date}.",
   "submit": "Set password and continue",
   "notFoundTitle": "This invitation link does not work",
@@ -11,5 +16,5 @@
   "loading": "Opening the invitation…",
   "submitProvider": "Continue with your organization's provider",
   "submitPasskey": "Accept and add a passkey",
-  "timedOut": "The time to add a passkey ran out. Accept again to continue."
+  "timedOut": "Adding a passkey was not finished. Accept again to continue."
 }
