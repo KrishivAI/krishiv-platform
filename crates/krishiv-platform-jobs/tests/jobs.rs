@@ -5,6 +5,7 @@
 //! replaces the trigger, `If-Match`, the hard delete, and the refusals (a bad definition with its pointer, a cycle,
 //! a taken name, another run-as, a job someone else owns: absent to read, `403` to change for a reader).
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -51,6 +52,7 @@ struct Fixture {
     other: Caller,
     workspace: Uuid,
     ws: String,
+    rates: BTreeMap<String, u64>,
 }
 
 async fn fixture() -> Result<Fixture, Box<dyn Error>> {
@@ -88,6 +90,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         },
         workspace,
         ws: WorkspaceId::from_uuid(workspace).to_string(),
+        rates: BTreeMap::new(),
     })
 }
 
@@ -160,6 +163,7 @@ fn app_with(
         Arc::new(Holds(holds)),
         Arc::clone(&f.metrics),
     )
+    .rates(f.rates.clone())
     .with_volumes(volumes);
     let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
     let router = mount_backfills(router, &jobs)?;
@@ -2122,6 +2126,64 @@ async fn a_job_is_an_owned_object_that_can_be_given_to_another_owner() -> Result
     Ok(())
 }
 
+/// Charges `minutes` of `size` on `compute` to the current hour, as the usage pass does.
+async fn charge(
+    f: &Fixture,
+    compute: &str,
+    size: &str,
+    minutes: i64,
+    billable: bool,
+    job_run_id: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(
+        "INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, \
+         compute_size, billable, attribution, job_run_id, quantity_us) \
+         VALUES ($1, $2, date_trunc('hour', now(), 'UTC'), $3, 'c', 'm', $4, $5, 'idle', $6, $7 * 60000000)",
+    )
+    .bind(f.org)
+    .bind(f.workspace)
+    .bind(compute)
+    .bind(size)
+    .bind(billable)
+    .bind(job_run_id)
+    .bind(minutes)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A late correction of `run`'s query: six minutes of size M move from unattributed to the query, in a pair on the
+/// compute `lands` that corrects an hour of the compute `corrects`.
+async fn correct(
+    f: &Fixture,
+    lands: &str,
+    corrects: &str,
+    run: &str,
+) -> Result<(), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(
+        "INSERT INTO usage_hours (org_id, workspace_id, hour_start, compute_id, compute_name, member_id, \
+         compute_size, billable, attribution, session_id, query_id, job_run_id, corrects_hour_start, \
+         corrects_compute_id, quantity_us) \
+         SELECT $1, $2, date_trunc('hour', now(), 'UTC'), $3, 'c', 'm', 'M', true, x.attribution, x.session_id, \
+                x.query_id, x.job_run_id, date_trunc('hour', now(), 'UTC') - interval '3 hours', $5, x.us \
+         FROM (VALUES ('late_correction', 's', 'q', $4, 360000000), \
+                      ('not_attributed', NULL, NULL, NULL, -360000000)) \
+              AS x (attribution, session_id, query_id, job_run_id, us)",
+    )
+    .bind(f.org)
+    .bind(f.workspace)
+    .bind(lands)
+    .bind(run)
+    .bind(corrects)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_edit_loses_no_event_and_a_pause_takes_none() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
@@ -2246,6 +2308,67 @@ async fn events_removed(f: &Fixture) -> Result<(), Box<dyn Error>> {
     )
     .execute(&mut admin)
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_shows_the_cost_of_its_own_compute_and_of_its_queries_elsewhere()
+-> Result<(), Box<dyn Error>> {
+    let mut f = fixture().await?;
+    f.rates = BTreeMap::from([("S".to_owned(), 3600), ("M".to_owned(), 7200)]);
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let run = new_run(&owner, &jobs).await?;
+    let uri = format!("/api/v1/w/{}/runs", f.ws);
+    let one = format!("{uri}/{run}");
+    let before = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+    assert_eq!(before.body["cost"], Value::Null);
+
+    let compute = Uuid::new_v4();
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by, url, job_run_id) \
+         VALUES ($1, $2, $3, 'j', 'j', repeat('a', 26), 'sql', 'S', 'p', 'registered', '4.2', $3, $3, \
+                 'sc://j.example:443/;use_ssl=true', $4)",
+    )
+    .bind(f.org)
+    .bind(f.workspace)
+    .bind(compute)
+    .bind(run.parse::<RunId>()?.as_uuid())
+    .execute(&mut admin)
+    .await?;
+    let own = compute.to_string();
+    // Its own compute's time, counted once even where a row also names the run.
+    charge(&f, &own, "S", 30, true, Some(&run)).await?;
+    // A query of the run on another compute.
+    charge(&f, "shared", "M", 6, true, Some(&run)).await?;
+    // Not billed, and not this run's.
+    charge(&f, &own, "S", 60, false, None).await?;
+    charge(&f, "shared", "M", 60, true, None).await?;
+
+    let got = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(got.body["cost"], 1800 + 720, "{}", got.body);
+    let listed = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(listed.body["items"][0]["cost"], 2520, "{}", listed.body);
+
+    // A late correction of its query on the other compute, whose pair landed on its own: the pair adds nothing to the
+    // job compute's whole, and the query's time is still the run's.
+    correct(&f, &own, "shared", &run).await?;
+    let late = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(late.body["cost"], 2520 + 720, "{}", late.body);
+    // A query that ran on its own compute is in that compute's hours already, wherever the pair lands.
+    correct(&f, "shared", &own, &run).await?;
+    correct(&f, &own, &own, &run).await?;
+    let held = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(held.body["cost"], 2520 + 720, "{}", held.body);
+
+    // A size without a rate leaves the cost unknown, not short.
+    charge(&f, &own, "XL", 1, true, None).await?;
+    let unknown = send(&owner, "GET", &one, None, None).await?;
+    assert_eq!(unknown.body["cost"], Value::Null, "{}", unknown.body);
     Ok(())
 }
 
@@ -3107,6 +3230,51 @@ async fn backfill_runs(
         .collect();
     runs.sort_by(|a, b| a.2.cmp(&b.2));
     Ok(runs)
+}
+
+/// The runs of a backfill take the owner team and the cost tags of the job as they are when each run is made.
+#[tokio::test]
+async fn a_backfill_run_keeps_the_team_and_tags_its_job_had() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs_uri = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs_uri, sql_job("Nightly")).await?;
+    let mut admin = f.db.connect_admin().await?;
+    for change in [
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, gen_random_uuid(), 'team', 'mine', 'mine' FROM jobs",
+        "UPDATE jobs SET owner_team_id = p.id, cost_tags = '{\"project\": \"x\"}' FROM principals p \
+         WHERE p.org_id = jobs.org_id AND p.name = 'mine'",
+    ] {
+        sqlx::query(change).execute(&mut admin).await?;
+    }
+    let start = format!("{jobs_uri}/Nightly:backfill");
+    let accepted = send(&app, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(accepted.status, StatusCode::ACCEPTED, "{}", accepted.body);
+
+    // Two runs are made at once; the third is made after the job lost its team and tags.
+    sqlx::query("UPDATE jobs SET owner_team_id = NULL, cost_tags = '{}'")
+        .execute(&mut admin)
+        .await?;
+    sqlx::query("UPDATE runs SET state = 'succeeded', ended_at = now()")
+        .execute(&mut admin)
+        .await?;
+    backfill::pass(&f.db.store).await?;
+    let charged: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', r.priority, coalesce(p.name, 'none'), r.cost_tags::text) \
+         FROM runs r LEFT JOIN principals p ON p.id = r.owner_team_id ORDER BY r.step_start",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(
+        charged,
+        [
+            "backfill mine {\"project\": \"x\"}",
+            "backfill mine {\"project\": \"x\"}",
+            "backfill none {}"
+        ]
+    );
+    Ok(())
 }
 
 #[tokio::test]

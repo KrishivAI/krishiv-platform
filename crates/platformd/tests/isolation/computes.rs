@@ -67,6 +67,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/computes/{compute}/report-tokens",
+        Class::NotServed(
+            "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/computes/{compute}/sessions",
         Class::NotServed(
             "computes, CM-T11 compute REST routes (platformd's `computes_mount`): this suite does not mount computes yet",

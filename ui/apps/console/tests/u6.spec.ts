@@ -433,7 +433,7 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/queries", ready: "Queries", controls: 27 },
+  { path: "/w/acme/queries", ready: "Queries", controls: 28 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",

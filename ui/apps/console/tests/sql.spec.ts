@@ -923,6 +923,8 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
     state: "finished",
     source: "sql_editor",
     statement_text: text,
+    statement_hidden: false,
+    reported_by: "platform",
     submitted_at: NOW,
     started_at: NOW,
     ended_at: NOW,

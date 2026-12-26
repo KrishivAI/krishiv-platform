@@ -6,8 +6,6 @@ import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/model.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 
-export { LIVE_POLL_MS, startedText } from "./live.ts";
-
 /** One query as the server answers it (`GET …/queries`). */
 export type QueryRecord = components["schemas"]["QueryRecord"];
 export type QueryState = "queued" | "running" | "finished" | "failed" | "cancelled";
@@ -29,6 +27,10 @@ export type QuerySummary = {
   source_name: string | null;
   person: string;
   mine: boolean;
+  /** The compute itself reported it: nothing of it is checked by the platform. */
+  reported: boolean;
+  /** The text is kept from the caller, who may not manage the compute that reported it. */
+  text_hidden: boolean;
   submitted_at: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -69,6 +71,8 @@ export function summaryOf(
     source: (SOURCE_SET.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     person: r.principal_name ?? r.principal_id ?? "",
+    reported: r.reported_by === "compute",
+    text_hidden: r.statement_hidden,
     mine: me !== undefined && (r.principal_id === me || r.actor_id === me),
     submitted_at: r.submitted_at ?? null,
     started_at: r.started_at ?? null,
@@ -95,6 +99,8 @@ export const SOURCES = [
   "bi_tool",
   "agent",
 ] as const satisfies readonly QuerySource[];
+/** Who wrote the record: the platform, or the compute itself. */
+export const REPORTERS = ["platform", "compute"] as const;
 export const TIMES = ["1h", "24h", "7d", "30d"] as const;
 export type TimeWindow = (typeof TIMES)[number];
 
@@ -110,10 +116,18 @@ export type Filters = {
   status: QueryState | "";
   compute: string;
   source: (typeof SOURCES)[number] | "";
+  reported: (typeof REPORTERS)[number] | "";
   time: TimeWindow;
 };
 
-export const DEFAULT_FILTERS: Readonly<Filters> = { person: "me", status: "", compute: "", source: "", time: "24h" };
+export const DEFAULT_FILTERS: Readonly<Filters> = {
+  person: "me",
+  status: "",
+  compute: "",
+  source: "",
+  reported: "",
+  time: "24h",
+};
 
 const pick = <T extends string>(value: string | null, allowed: readonly T[], fallback: T): T =>
   allowed.includes(value as T) ? (value as T) : fallback;
@@ -125,6 +139,7 @@ export function parseFilters(params: Pick<URLSearchParams, "get">, canEveryone: 
     status: pick(params.get("status"), STATES, ""),
     compute: params.get("compute") ?? "",
     source: pick(params.get("source"), SOURCES, ""),
+    reported: pick(params.get("reported"), REPORTERS, ""),
     time: pick(params.get("time"), TIMES, "24h"),
   };
 }
@@ -132,24 +147,35 @@ export function parseFilters(params: Pick<URLSearchParams, "get">, canEveryone: 
 /** The address's query for `f` (`?status=failed&compute=etl-m`): only what differs from the defaults. */
 export function filterSearch(f: Filters): string {
   const p = new URLSearchParams();
-  for (const k of ["person", "status", "compute", "source", "time"] as const)
+  for (const k of ["person", "status", "compute", "source", "reported", "time"] as const)
     if (f[k] !== DEFAULT_FILTERS[k]) p.set(k, f[k]);
   const s = p.toString();
   return s ? `?${s}` : "";
 }
 
-type ListParams = { person?: string; status?: QueryState; compute?: string; source?: QuerySource; from?: string };
+type ListParams = {
+  person?: string;
+  status?: QueryState;
+  compute?: string;
+  source?: QuerySource;
+  reported_by?: (typeof REPORTERS)[number];
+  from?: string;
+};
 
 /** Who and where, as ids: the caller's principal id ("me") and the address's compute (a name) as its id. */
 export type FilterIds = { me: string | undefined; compute: string | undefined };
 
-/** The server takes one state or none (both phases); a state of the other phase is not asked for. */
+/**
+ * The server takes one state or none (both phases); a state of the other phase is not asked for. A record a compute
+ * reported names no person the platform knows, so the person is not asked for with it.
+ */
 function common(f: Filters, ids: FilterIds, states: readonly QueryState[]): ListParams {
   return {
-    ...(f.person === "me" && ids.me ? { person: ids.me } : {}),
+    ...(f.person === "me" && ids.me && f.reported !== "compute" ? { person: ids.me } : {}),
     ...(f.status && states.includes(f.status) ? { status: f.status } : {}),
     ...(f.compute ? { compute: ids.compute ?? f.compute } : {}),
     ...(f.source ? { source: f.source } : {}),
+    ...(f.reported ? { reported_by: f.reported } : {}),
   };
 }
 
@@ -190,25 +216,6 @@ export function dedupe<T extends Pick<QuerySummary, "key">>(rows: readonly T[]):
   });
 }
 
-/** The first line of the text that holds anything, a leading comment included (it is often the query's name). */
-export function firstLine(text: string): string {
-  return (
-    text
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l !== "") ?? ""
-  );
-}
-
-/** The longest query text a list shows: it wraps there, and the query's own page has all of it. */
-const LIST_TEXT = 120;
-
-/** `firstLine`, cut for a list. */
-export function listText(text: string): string {
-  const line = [...firstLine(text)];
-  return line.length > LIST_TEXT ? `${line.slice(0, LIST_TEXT - 1).join("")}…` : line.join("");
-}
-
 const STATE_VIEW: Record<QueryState, () => { word: string; tone: Tone }> = {
   queued: () => ({ word: m.stateQueued(), tone: "info" }),
   running: () => ({ word: m.stateRunning(), tone: "info" }),
@@ -232,12 +239,6 @@ const SOURCE_WORD: Record<QuerySource, () => string> = {
   other: m.sourceOther,
 };
 
-/** `Job run nightly-stats #212`, `BI tool JDBC`: the source in words, its name after it. */
-export function sourceText(source: QuerySource, name?: string | null): string {
-  const word = sourceWord(source);
-  return name ? m.sourceNamed({ source: word, name }) : word;
-}
-
 export function sourceWord(source: QuerySource): string {
   return SOURCE_WORD[source]();
 }
@@ -251,16 +252,6 @@ const TIME_WORD: Record<TimeWindow, () => string> = {
 
 export function timeWord(t: TimeWindow): string {
   return TIME_WORD[t]();
-}
-
-/** `UTC+01:00`: the zone the page's times are in, from the browser. */
-export function zoneText(at: number): string {
-  const minutes = -new Date(at).getTimezoneOffset();
-  const sign = minutes < 0 ? "-" : "+";
-  const abs = Math.abs(minutes);
-  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
-  const mm = String(abs % 60).padStart(2, "0");
-  return `UTC${sign}${hh}:${mm}`;
 }
 
 /** What a list's action could not do. */

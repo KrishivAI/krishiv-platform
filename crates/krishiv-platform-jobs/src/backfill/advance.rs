@@ -17,6 +17,7 @@ use uuid::Uuid;
 use super::steps::{Step, boundaries, zone};
 use crate::jobs::{internal, sql_error, stored_definition};
 use crate::model::{RunState, TriggerKind};
+use crate::new_run::{self, NewRun, Start};
 use crate::scheduler::{ACTIVE, Actor, Holder, event, insert_root_attempts};
 use krishiv_platform_api::store_error;
 
@@ -139,32 +140,25 @@ pub(crate) async fn advance(
             parameters.insert("run.date".to_owned(), date.to_string());
             parameters.insert("run.start".to_owned(), from.to_string());
             parameters.insert("run.end".to_owned(), to.to_string());
-            let run = Uuid::now_v7();
-            sqlx::query(
-                "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                                   actor_principal, run_as_principal, parameters, priority, backfill_id, step_start, \
-                                   step_end, fire_time, queued_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'backfill', $12, \
-                         to_timestamp($13::bigint / 1000000.0), to_timestamp($14::bigint / 1000000.0), \
-                         to_timestamp($13::bigint / 1000000.0), clock_timestamp())",
-            )
-            .bind(holder.org_id)
-            .bind(holder.workspace_id)
-            .bind(run)
-            .bind(held.job_id)
-            .bind(&held.job_name)
-            .bind(held.job_version_id)
-            .bind(RunState::Queued.as_str())
-            .bind(TriggerKind::Backfill.as_str())
-            .bind(held.actor)
-            .bind(held.run_as)
-            .bind(json!(parameters))
-            .bind(id)
-            .bind(from.as_microsecond())
-            .bind(to.as_microsecond())
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
+            let new = NewRun {
+                org_id: holder.org_id,
+                workspace_id: holder.workspace_id,
+                job_id: held.job_id,
+                job_name: &held.job_name,
+                job_version_id: held.job_version_id,
+                run_as: held.run_as,
+                parameters: json!(parameters),
+                start: Start::Backfill {
+                    backfill_id: id,
+                    actor: held.actor,
+                    from: *from,
+                    to: *to,
+                },
+            };
+            let run = new_run::insert(tx, new)
+                .await
+                .map_err(store_error)?
+                .ok_or_else(|| internal("a backfill's run was not inserted"))?;
             let detail = json!({
                 "state": RunState::Queued.as_str(),
                 "trigger_kind": TriggerKind::Backfill.as_str(),

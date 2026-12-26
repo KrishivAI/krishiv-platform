@@ -16,7 +16,8 @@ import { frameKeys } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/palette.ts";
 export { REST_MS, watchFound } from "#lib/catalog/namesearch.ts";
 export { consolePath } from "#lib/nav.ts";
-import { firstLine, type QueryRecord } from "#lib/queries/model.ts";
+import { type QueryRecord } from "#lib/queries/model.ts";
+import { firstLine } from "#lib/queries/words.ts";
 import { type Command, workspaceBase } from "./menu.ts";
 
 export type Group = "recent" | "pages" | "objects" | "commands";

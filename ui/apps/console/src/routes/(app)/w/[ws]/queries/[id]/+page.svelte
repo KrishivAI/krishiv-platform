@@ -14,8 +14,11 @@
   import { badgeClass } from "#lib/computes/model.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
+  import * as dm from "#lib/i18n/gen/queries-detail.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { LIVE_POLL_MS, sourceText, startedText, stateView, type QueryState } from "#lib/queries/model.ts";
+  import { stateView, type QueryState } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { sourceText } from "#lib/queries/words.ts";
   import { heat, hottest, profileRows, shareText, titleOf } from "#lib/queries/profile.ts";
   import { detailOf, ranOn, readRecord, type QueryRecord } from "#lib/queries/record.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
@@ -72,7 +75,7 @@
   type Tab = (typeof TABS)[number];
   let tab = $state<Tab>("profile");
   const tabEls: Partial<Record<Tab, HTMLButtonElement>> = {};
-  const tabName = (t: Tab) => (t === "profile" ? m.tabProfile() : t === "plan" ? m.tabPlan() : m.tabText());
+  const tabName = (t: Tab) => (t === "profile" ? dm.tabProfile() : t === "plan" ? dm.tabPlan() : dm.tabText());
 
   function onTabKey(e: KeyboardEvent) {
     const i = TABS.indexOf(tab);
@@ -94,11 +97,11 @@
 </script>
 
 <svelte:head>
-  <title>{q ? titleOf(q) : m.detailTitle({ id })} · {ws} · {frame.productName()}</title>
+  <title>{q ? titleOf(q) : dm.detailTitle({ id })} · {ws} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.detailCrumb()}</a>
+    <a href={resolve("/(app)/w/[ws]/queries", { ws })}>{dm.detailCrumb()}</a>
     <span aria-hidden="true">/</span>
     <span>{id}</span>
   </nav>
@@ -108,9 +111,9 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" heading={1}>
+    <Empty title={dm.notFoundTitle()} body={dm.notFoundBody()} icon="search" heading={1}>
       {#snippet actions()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.backToList()}</a>
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws })}>{dm.backToList()}</a>
       {/snippet}
     </Empty>
   {:else if record.isError}
@@ -124,6 +127,7 @@
         <p class="sub qy-head-line">
           <span class={badgeClass(view.tone)}>{view.word}</span>
           {#if q.person}<span>{q.person}</span>{/if}
+          {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
           {#if q.source}
             {#if sourceHref}
               <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a checked path of this origin (ownPath) -->
@@ -140,37 +144,37 @@
     </div>
 
     {#if q.compute_present === false && q.compute}
-      <p class="k-note qy-note" role="note">{m.computeGone({ compute: q.compute })}</p>
+      <p class="k-note qy-note" role="note">{dm.computeGone({ compute: q.compute })}</p>
     {/if}
 
     {#if q.error}
       <section class="qy-error-panel" aria-labelledby="qy-error-title">
-        <h2 id="qy-error-title">{m.errorTitle()}</h2>
+        <h2 id="qy-error-title">{dm.errorTitle()}</h2>
         {#if q.error.message}<p>{q.error.message}</p>{/if}
         <dl class="qy-dl">
-          <dt>{m.errorClass()}</dt>
+          <dt>{dm.errorClass()}</dt>
           <dd><code>{q.error.error_class}</code></dd>
           {#if q.error.sqlstate}
-            <dt>{m.errorState()}</dt>
+            <dt>{dm.errorState()}</dt>
             <dd><code>{q.error.sqlstate}</code></dd>
           {/if}
           {#if q.error.position}
-            <dt>{m.errorWhere()}</dt>
+            <dt>{dm.errorWhere()}</dt>
             <dd>
               {q.error.position.column == null
-                ? m.errorLine({ line: q.error.position.line })
-                : m.errorLineColumn({ line: q.error.position.line, column: q.error.position.column })}
+                ? dm.errorLine({ line: q.error.position.line })
+                : dm.errorLineColumn({ line: q.error.position.line, column: q.error.position.column })}
             </dd>
           {/if}
           {#if q.error.support_id}
-            <dt>{m.errorSupport()}</dt>
+            <dt>{dm.errorSupport()}</dt>
             <dd><code>{q.error.support_id}</code></dd>
           {/if}
         </dl>
         {#if q.error.access_denied}
           <details class="qy-why">
-            <summary>{m.whyCant()}</summary>
-            <p>{m.whyCantBody()}</p>
+            <summary>{dm.whyCant()}</summary>
+            <p>{dm.whyCantBody()}</p>
           </details>
         {/if}
       </section>
@@ -178,45 +182,45 @@
 
     <div class="qy-body">
       <div class="qy-main">
-        <dl class="qy-stats" aria-label={m.statsLabel()}>
+        <dl class="qy-stats" aria-label={dm.statsLabel()}>
           <div>
-            <dt>{m.statWall()}</dt>
+            <dt>{dm.statWall()}</dt>
             <dd>{dur(q.wall_ms)}</dd>
           </div>
           <div>
-            <dt>{m.statCpu()}</dt>
+            <dt>{dm.statCpu()}</dt>
             <dd>{dur(q.cpu_ms)}</dd>
           </div>
           <div>
-            <dt>{m.statRead()}</dt>
+            <dt>{dm.statRead()}</dt>
             <dd>{bytes(q.bytes_read)}</dd>
           </div>
           <div>
-            <dt>{m.statRows()}</dt>
+            <dt>{dm.statRows()}</dt>
             <dd>{num(q.rows)}</dd>
           </div>
           <div>
-            <dt>{m.statMemory()}</dt>
+            <dt>{dm.statMemory()}</dt>
             <dd>{bytes(q.peak_memory_bytes)}</dd>
           </div>
           <div>
-            <dt>{m.statSpill()}</dt>
+            <dt>{dm.statSpill()}</dt>
             <dd>{bytes(q.spill_bytes)}</dd>
           </div>
           <div>
-            <dt>{m.statCost()}</dt>
-            <dd>{q.cost_credits == null ? dash : m.credits({ amount: cf.format(q.cost_credits) })}</dd>
+            <dt>{dm.statCost()}</dt>
+            <dd>{q.cost_credits == null ? dash : dm.credits({ amount: cf.format(q.cost_credits) })}</dd>
           </div>
         </dl>
 
         {#if hot}
           <div class="qy-hot">
-            <p class="qy-hot-line">{m.hotLine({ share: shareText(hot.share, loc), operator: hot.name })}</p>
+            <p class="qy-hot-line">{dm.hotLine({ share: shareText(hot.share, loc), operator: hot.name })}</p>
             {#if q.advice}<p>{q.advice}</p>{/if}
           </div>
         {/if}
 
-        <div class="k-tabs" role="tablist" aria-label={m.tabsLabel()} tabindex="-1" onkeydown={onTabKey}>
+        <div class="k-tabs" role="tablist" aria-label={dm.tabsLabel()} tabindex="-1" onkeydown={onTabKey}>
           {#each TABS as t (t)}
             <button
               bind:this={tabEls[t]}
@@ -236,20 +240,20 @@
         <div id="qy-panel-{tab}" role="tabpanel" aria-labelledby="qy-tab-{tab}" class="qy-panel">
           {#if tab === "profile"}
             {#if q.profile == null}
-              <p class="qy-quiet">{live(q.state) ? m.profilePending() : m.profileNone()}</p>
+              <p class="qy-quiet">{live(q.state) ? dm.profilePending() : dm.profileNone()}</p>
             {:else if q.profile.length === 0}
-              <p class="qy-quiet">{m.profileEmpty()}</p>
+              <p class="qy-quiet">{dm.profileEmpty()}</p>
             {:else}
               <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-              <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tabProfile()}>
+              <div class="k-grid-wrap" tabindex="0" role="region" aria-label={dm.tabProfile()}>
                 <table class="k-grid qy-profile">
                   <thead>
                     <tr>
-                      <th>{m.colOperator()}</th>
-                      <th>{m.colShare()}</th>
-                      <th class="num">{m.colCpu()}</th>
-                      <th class="num c-opt2">{m.colRowsOut()}</th>
-                      <th class="num c-opt2">{m.colMemory()}</th>
+                      <th>{dm.colOperator()}</th>
+                      <th>{dm.colShare()}</th>
+                      <th class="num">{dm.colCpu()}</th>
+                      <th class="num c-opt2">{dm.colRowsOut()}</th>
+                      <th class="num c-opt2">{dm.colMemory()}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -276,14 +280,14 @@
                     {/each}
                   </tbody>
                 </table>
-                <div class="k-grid-foot"><span>{m.profileFoot()}</span></div>
+                <div class="k-grid-foot"><span>{dm.profileFoot()}</span></div>
               </div>
             {/if}
           {:else if tab === "plan"}
             {#if q.plan_pending}
-              <p class="qy-quiet">{m.planPending()}</p>
+              <p class="qy-quiet">{dm.planPending()}</p>
             {:else if plan.length === 0}
-              <p class="qy-quiet">{m.planNone()}</p>
+              <p class="qy-quiet">{dm.planNone()}</p>
             {:else}
               <ul class="qy-plan">
                 {#each plan as l, i (i)}
@@ -292,16 +296,20 @@
               </ul>
             {/if}
           {:else}
-            <pre class="qy-sql">{q.text ?? ""}</pre>
+            {#if q.text_hidden}
+              <p class="qy-quiet">{dm.textHidden()}</p>
+            {:else}
+              <pre class="qy-sql">{q.text ?? ""}</pre>
+            {/if}
           {/if}
         </div>
       </div>
 
       <aside class="qy-side" aria-labelledby="qy-where-title">
-        <h2 id="qy-where-title">{m.whereTitle()}</h2>
+        <h2 id="qy-where-title">{dm.whereTitle()}</h2>
         <dl class="qy-dl">
           {#if q.compute}
-            <dt>{m.whereCompute()}</dt>
+            <dt>{dm.whereCompute()}</dt>
             <dd>
               {#if q.compute_present === false}
                 {q.compute}
@@ -310,11 +318,11 @@
               {/if}
             </dd>
           {/if}
-          {#if q.engine_version}<dt>{m.whereEngine()}</dt>
+          {#if q.engine_version}<dt>{dm.whereEngine()}</dt>
             <dd>{q.engine_version}</dd>{/if}
-          {#if q.session}<dt>{m.whereSession()}</dt>
+          {#if q.session}<dt>{dm.whereSession()}</dt>
             <dd><code>{q.session}</code></dd>{/if}
-          <dt>{m.whereQuery()}</dt>
+          <dt>{dm.whereQuery()}</dt>
           <dd><code>{q.id}</code></dd>
         </dl>
       </aside>

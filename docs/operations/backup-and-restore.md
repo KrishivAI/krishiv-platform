@@ -64,8 +64,8 @@ Both are destroyed after you end the hold. These things go on:
 - a request to stop a sandbox from before the restore is accepted, but its operation stays running until you end the
   hold.
 
-**API tokens, agent credentials and OAuth consents are suspended**, because the backup cannot know which of them were
-revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`
+**API tokens, agent credentials, compute report tokens and OAuth consents are suspended**, because the backup cannot
+know which of them were revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`
 they stay, and a token that was revoked after the backup works again.
 
 **Repeat the access changes made since the backup.** A member, role or grant that was removed after it is back, and

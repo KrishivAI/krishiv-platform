@@ -106,6 +106,7 @@ use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
+use krishiv_platform_records::report_route::mount_report;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -502,6 +503,10 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
+    // One records ingest for the members that post over HTTP, the collectors this process runs and the engines of
+    // registered computes.
+    let ingest = IngestService::new(store.clone(), records);
+    let router = mount_report(router, &ingest)?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(&store, &statements, &clock);
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
@@ -643,8 +648,6 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         (None, _) => None,
     };
 
-    // One records ingest for the members that post over HTTP and the collectors this process runs.
-    let ingest = IngestService::new(store.clone(), records);
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
     let compute_internal = match config.compute_internal {

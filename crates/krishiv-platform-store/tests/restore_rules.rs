@@ -453,6 +453,21 @@ async fn tokens_and_consents_end_unless_the_restore_keeps_them() -> TestResult {
             ],
         )
         .await?;
+        // A compute's report token, which has no end of its own.
+        seed(
+            &mut admin,
+            "compute_report_tokens",
+            &[
+                ("org_id", "$id"),
+                ("workspace_id", "$id"),
+                ("compute_id", "$id"),
+                ("id", "$id"),
+                ("token_hash", secret),
+                ("created_by", "$id"),
+                ("created_at", "now() - interval '2 hours'"),
+            ],
+        )
+        .await?;
         // An MCP token with no consent row, so no consent's deletion takes it along.
         seed(
             &mut admin,
@@ -484,11 +499,12 @@ async fn tokens_and_consents_end_unless_the_restore_keeps_them() -> TestResult {
         // The rows stay, so the summary can name what to make again; every reader refuses an ended one.
         let live: (i64, i64) = sqlx::query_as(
             "SELECT count(*), count(*) FILTER (WHERE expires_at IS NULL OR expires_at > now()) FROM \
-             (SELECT expires_at FROM api_tokens UNION ALL SELECT expires_at FROM agent_credentials) t",
+             (SELECT expires_at FROM api_tokens UNION ALL SELECT expires_at FROM agent_credentials \
+             UNION ALL SELECT expires_at FROM compute_report_tokens) t",
         )
         .fetch_one(&mut admin)
         .await?;
-        assert_eq!(live, (3, if keep_tokens { 3 } else { 0 }));
+        assert_eq!(live, (4, if keep_tokens { 4 } else { 0 }));
         let mcp: i64 = sqlx::query_scalar("SELECT count(*) FROM mcp_token_ids")
             .fetch_one(&mut admin)
             .await?;

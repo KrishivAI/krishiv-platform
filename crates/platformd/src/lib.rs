@@ -130,6 +130,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::alert_routes::alert_rule_entries());
     entries.extend(krishiv_platform_records::rule_coverage::rule_coverage_entries());
     entries.extend(krishiv_platform_records::audit::audit_entries());
+    entries.extend(krishiv_platform_records::report_route::report_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
