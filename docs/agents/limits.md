@@ -1,5 +1,5 @@
 ---
-description: "Limits on agents in the Krishiv Platform: queries, memory, scans, results, tool calls and sessions, where they are set and what a refusal says."
+description: "Limits on agents in the Krishiv Data Platform: queries, memory, scans, results, tool calls and sessions, where they are set and what a refusal says."
 ---
 
 # Limits

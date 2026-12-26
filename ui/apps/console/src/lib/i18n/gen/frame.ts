@@ -46,7 +46,7 @@ export const waiting = (values: { count: number }): string => plural("frame", "w
 export const help = (): string => msg("frame", "help", "Help");
 export const helpNotices = (): string => msg("frame", "helpNotices", "Open source notices");
 export const helpSetup = (): string => msg("frame", "helpSetup", "Set up with your agent");
-export const helpVersions = (values: { platform: string | number; api: string | number }): string => msg("frame", "helpVersions", "Krishiv Platform {platform}, API {api}", values);
+export const helpVersions = (values: { platform: string | number; api: string | number }): string => msg("frame", "helpVersions", "Krishiv Data Platform {platform}, API {api}", values);
 export const theme = (): string => msg("frame", "theme", "Theme");
 export const themeSystem = (): string => msg("frame", "themeSystem", "System");
 export const themeLight = (): string => msg("frame", "themeLight", "Light");

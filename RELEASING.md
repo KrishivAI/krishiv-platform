@@ -1,4 +1,4 @@
-# Releasing the Krishiv platform
+# Releasing Krishiv Data Platform
 
 Phase-0 and TA6.24 in practice. **Nothing is published yet.** Two workflows: `release-bundle.yml`, the dry run, is
 inert: started by hand, it builds the release files from one commit and keeps them as a workflow artifact.
