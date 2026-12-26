@@ -1,7 +1,5 @@
 {
-  "edit": "Edit",
   "cancel": "Cancel",
-  "crumbs": "Breadcrumb",
   "backendLocalShort": "a local process",
   "backendDockerShort": "a Docker container",
   "formNewTitle": "New compute",

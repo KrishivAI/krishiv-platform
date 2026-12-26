@@ -7,8 +7,6 @@ import {
   definitionOf,
   emptyJobForm,
   emptyTask,
-  jobForm,
-  patchOf,
   problemsUnder,
   removeTask,
   serverProblems,
@@ -16,6 +14,7 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
+import { jobForm, patchOf } from "./saved-form";
 import type { Job } from "./model";
 
 const JOB: Job = {
