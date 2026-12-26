@@ -3,7 +3,7 @@
 <!-- A run's tasks: the list, what broke first, and beside it the chosen task's attempts, errors, times and queries. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { attemptStateView, type Attempt } from "./model.ts";
   import { runTasks, shownTask } from "./run-tasks.ts";
@@ -34,7 +34,7 @@
 <div class="jb-run">
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.attemptsLabel()}>
-    <table class="k-grid k-grid--cards jb-rows">
+    <table class="k-grid k-grid--rows">
       <thead>
         <tr>
           <th>{m.colTask()}</th>
@@ -49,7 +49,7 @@
             <td class="lead">
               <button class="jb-open" aria-current={t.key === task?.key} onclick={() => choose(t.key)}>{t.key}</button>
             </td>
-            <td data-label={m.colState()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
+            <td class="state"><span class={badgeClass(v.tone)}>{v.word}</span></td>
             <td data-label={m.colTook()}>{span(t.latest.started_at, t.latest.ended_at)}</td>
           </tr>
         {/each}
