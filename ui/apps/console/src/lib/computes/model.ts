@@ -6,8 +6,8 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
 import { SERVED, type ServedPart } from "./served.ts";
-import type { Tone } from "./state.ts";
 
+export { badgeClass } from "./badge.ts";
 export { price, stateView, type Tone } from "./state.ts";
 
 export type Compute = components["schemas"]["Compute"];
@@ -70,11 +70,6 @@ export function detailTabs(
 
 export type DetailTab = "overview" | "sessions" | "workload" | "events" | "settings";
 export const DETAIL_TABS: readonly DetailTab[] = ["overview", "sessions", "workload", "events", "settings"];
-
-/** The badge's classes for a tone (`plain` is the bare badge). */
-export function badgeClass(tone: Tone): string {
-  return tone === "plain" ? "k-badge" : `k-badge k-badge--${tone}`;
-}
 
 /** The sentence for a refusal (the page shows the one it sends). */
 export function refusalText(refusal: StartRefusal): string {

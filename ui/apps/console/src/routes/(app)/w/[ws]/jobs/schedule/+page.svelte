@@ -3,7 +3,7 @@
 <!-- Schedule, `/w/{ws}/jobs/schedule`: the next 7 days of the jobs' scheduled runs (`GET …/jobs/fires`: the server's
      own computation, the console evaluates no cron), in the person's zone (their profile's,
      else the browser's). A calendar with a row for each hour that
-     has a run; a list by day on a screen too narrow for seven columns. One schedule's runs of a day are one entry.
+     has a run; one day at a time on a screen too narrow for seven columns. One schedule's runs of a day are one entry.
      Paused jobs are greyed and say so, and a day on which the clocks change is marked. -->
 <script lang="ts">
   import "#lib/queries/queries.css";
@@ -12,7 +12,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery } from "@tanstack/svelte-query";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as sm from "#lib/i18n/gen/jobs-schedule.ts";
@@ -24,6 +24,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   /** Pages of 1,000 runs read without being asked: a week of one job that runs every minute, and 1,900 more runs. */
   const READ_PAGES = 12;
@@ -77,6 +78,14 @@
   );
   const time = (at: string) => timeText.format(new Date(at));
   const hourLabel = (hour: number) => hourText.format(Date.UTC(2026, 0, 1, hour));
+
+  // A narrow screen shows one day; the choice says how many runs each day has.
+  let shownDay = $state(0);
+  function dayCount(day: WeekDay): string {
+    const count = day.planned.reduce((n, p) => n + p.count, 0);
+    if (day.complete) return count === 0 ? sm.noneThatDay() : sm.dayRuns({ count });
+    return count === 0 ? sm.notRead() : sm.dayRunsLeast({ count });
+  }
 </script>
 
 {#snippet dayMarks(day: WeekDay)}
@@ -116,17 +125,11 @@
 
 <svelte:head><title>{sm.title()} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{sm.title()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{sm.title()}</h1>
-      <p class="sub">{sm.range({ zone: here })}</p>
-    </div>
-  </div>
+  <PageHead
+    title={sm.title()}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
+    help={sm.range({ zone: here })}
+  />
 
   {#if fires.isPending}
     <Loading lines={6} />
@@ -139,11 +142,21 @@
       {/snippet}
     </Empty>
   {:else if narrow.current}
-    {#each days as day, i (day.start)}
-      <section class="jb-day" class:jb-day--none={day.planned.length === 0} aria-labelledby="day-{i}">
-        <h2 id="day-{i}">
+    <div class="jb-pick-day">
+      <label for="jb-day">{sm.day()}</label>
+      <select id="jb-day" class="k-select" bind:value={shownDay}>
+        {#each days as day, i (day.start)}
+          <option value={i}>
+            {i === 0 ? sm.dayToday({ day: dayText.format(day.start) }) : dayText.format(day.start)}: {dayCount(day)}
+          </option>
+        {/each}
+      </select>
+    </div>
+    {@const day = days[shownDay]}
+    {#if day}
+      <section class="jb-day" aria-labelledby="day-shown">
+        <h2 id="day-shown">
           {dayText.format(day.start)}
-          {#if i === 0}<span class="jb-quiet">{sm.today()}</span>{/if}
           {@render dayMarks(day)}
         </h2>
         {#if day.planned.length > 0}
@@ -154,7 +167,7 @@
           <p class="jb-quiet">{day.complete ? sm.noneThatDay() : sm.notRead()}</p>
         {/if}
       </section>
-    {/each}
+    {/if}
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="k-grid-wrap" tabindex="0" role="region" aria-label={sm.calendarLabel()}>

@@ -115,11 +115,11 @@ const PAGES: {
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 21,
+    controls: 24,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 34 : 33 },
   {
     path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
@@ -128,11 +128,11 @@ const PAGES: {
   },
   { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
   { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 28 : 27 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
-  { path: "/w/acme/settings/tags", ready: "Tags", controls: 24 },
-  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 21 },
+  { path: "/w/acme/settings/tags", ready: "Tags", controls: 23 },
+  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 19 },
   { path: "/w/acme/approvals", ready: "Access", controls: 29, overrides: APPROVALS_OVERRIDES },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
@@ -140,43 +140,50 @@ const PAGES: {
     longReady: "update_context_item",
     controls: 18,
   },
-  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 29 },
+  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 21 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
-    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 24 }]
+    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 22 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
   { path: "/org/people", ready: "People", controls: 30 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
-  { path: "/org/teams", ready: "Teams", controls: 22 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 21 },
+  { path: "/org/teams", ready: "Teams", controls: 23 },
   { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 26 },
   { path: "/org/service-principals", ready: "Service principals", controls: 21 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 29,
+    controls: 26,
   },
   { path: "/org/agents", ready: "Agents", controls: 24 },
   {
     path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",
     ready: "sales-helper",
     longReady: "sales-helper",
+    controls: 20,
+  },
+  {
+    // The credentials are on a tab of their own.
+    path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa?tab=credentials",
+    ready: "sales-helper",
+    longReady: "sales-helper",
     controls: 24,
     part: ".k-grid--cards td button",
   },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 26 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
-  { path: "/org/settings", ready: "Settings", controls: 18 },
-  { path: "/org/quotas", ready: "Quotas", controls: 16 },
-  { path: "/org/flags", ready: "Feature flags", controls: 25 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 29 },
-  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 17 : 16 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 23 },
+  { path: "/org/settings", ready: "Settings", controls: 22 },
+  { path: "/org/quotas", ready: "Quotas", controls: 18 },
+  { path: "/org/flags", ready: "Feature flags", controls: 26 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 23 },
+  { path: "/org/audit", ready: "Audit", controls: 30 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 19 : 18 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 25 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
@@ -348,7 +355,7 @@ const PAGES: {
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
@@ -368,13 +375,13 @@ const PAGES: {
     controls: 26,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 27 },
-  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 28 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
     longReady: /daily_device_stats/,
-    controls: 44,
+    controls: 45,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 22, overrides: salesPage() },
@@ -404,7 +411,7 @@ const PAGES: {
     controls: 28,
     overrides: alertPages(),
   },
-  { path: "/w/acme/projects", ready: "Projects", controls: 18 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 19 },
   {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
@@ -415,7 +422,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: 19,
+    controls: 20,
   },
   ...(DRIFT_SERVED
     ? [
@@ -486,6 +493,20 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const doc = document.documentElement;
     if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
+    // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
+    // background): the text it covers is a scroll away, so it is no overlap. Two texts in the same bar still are.
+    const bottomBar = (el: HTMLElement): HTMLElement | null => {
+      for (let e: HTMLElement | null = el; e; e = e.parentElement) {
+        const s = getComputedStyle(e);
+        if (
+          s.position === "sticky" &&
+          s.bottom === "0px" &&
+          !/^rgba\(.*, 0(\.\d+)?\)$|^transparent$/.test(s.backgroundColor)
+        )
+          return e;
+      }
+      return null;
+    };
     for (const el of document.querySelectorAll<HTMLElement>("body *")) {
       if (el.id === "svelte-announcer" || el.closest("#svelte-announcer")) continue;
       const r = el.getBoundingClientRect();
@@ -508,17 +529,25 @@ async function layoutProblems(page: Page): Promise<string[]> {
         out.push(`clipped text: ${el.tagName} "${el.textContent?.slice(0, 40)}"`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) texts.push({ el, r });
     }
+    // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
+    // parts.spec.ts checks that a field with the focus is clear of them.
+    // At the end of the page the bar ends with its form, and lies over nothing.
+    const pinned = (el: Element) => {
+      const bar = el.closest(".k-formpage-actions");
+      const form = bar?.closest("form");
+      return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
+    };
     for (let i = 0; i < texts.length; i++) {
       for (let j = i + 1; j < texts.length; j++) {
         const a = texts[i];
         const b = texts[j];
-        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el) || pinned(a.el) !== pinned(b.el)) continue;
         const overlap =
           a.r.left < b.r.right - 0.5 &&
           b.r.left < a.r.right - 0.5 &&
           a.r.top < b.r.bottom - 0.5 &&
           b.r.top < a.r.bottom - 0.5;
-        if (overlap)
+        if (overlap && bottomBar(a.el) === bottomBar(b.el))
           out.push(
             `overlap: ${a.el.tagName} "${a.el.textContent?.slice(0, 30)}" / ${b.el.tagName} "${b.el.textContent?.slice(0, 30)}"`,
           );
@@ -563,6 +592,28 @@ async function screenProblems(page: Page): Promise<string[]> {
   });
 }
 
+type Violation = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"][number];
+
+/** Axe's findings as text. axe measures the part of a control that shows, so one half under a form's sticky bar of
+ *  buttons is too small where the page happens to be scrolled: each is measured again in the middle of the screen,
+ *  where nothing covers it, and stays a finding when it is too small there too. */
+async function violations(page: Page, found: Violation[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const v of found) {
+    for (const n of v.nodes) {
+      const target = n.target.join(" ");
+      if (v.id === "target-size") {
+        await page.locator(target).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const again = await new AxeBuilder({ page }).include(target).withRules(["target-size"]).analyze();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        if (again.violations.length === 0) continue;
+      }
+      out.push(`${v.id}: ${target}`);
+    }
+  }
+  return out;
+}
+
 for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
   for (const theme of THEMES) {
     // Loaded once as a phone and once as a desktop (some pages choose what is open when they load), then resized.
@@ -597,9 +648,7 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
           const axe = await new AxeBuilder({ page })
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
             .analyze();
-          expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual(
-            [],
-          );
+          expect(await violations(page, axe.violations)).toEqual([]);
           if (width === 390) {
             const small = await page.evaluate((min) => {
               const out: string[] = [];

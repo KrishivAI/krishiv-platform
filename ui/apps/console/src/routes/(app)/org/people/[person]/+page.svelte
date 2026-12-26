@@ -1,18 +1,16 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- One person of the organization, `/org/people/{person}` ( section 3.1, wireframe person.html; identity section 5,
-     section 6a): state, email, when added and the last sign-in; Rename (a merge patch with `If-Match`, a `412` says someone
-     else changed the person); their teams (each linked to its page) and their direct workspace roles; what they own; Suspend (asking who takes
-     over what they own, or nobody), Restore, Resend for an invited person; Reset sign-in (the reset link shown once)
-     and Sign out everywhere. The API lists neither another person's sessions nor their tokens, and has no Remove:
-     the page says the first and leaves the second out. -->
+<!-- One person of the organization, `/org/people/{person}`: state, email, when added and the last sign-in; their
+     direct workspace roles, their teams and what they own, each a tab (`?tab=`). Rename (a merge patch with
+     `If-Match`; a `412` says someone else changed the person) opens in a dialog. Resend, for an invited person, is a
+     button; Sign out everywhere, Reset sign-in (the reset link shown once), Restore and Suspend (asking who takes over
+     what they own, or nobody) are in the menu. The API has no Remove. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
-  import { tick } from "svelte";
+  import { PEOPLE_TEAM_EVENTS, roleWord } from "#lib/people/state.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
@@ -38,10 +36,18 @@
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const personId = $derived(page.params.person ?? "");
+  const tab = $derived.by(() => {
+    const asked = page.url.searchParams.get("tab");
+    return asked === "teams" || asked === "owned" ? asked : "workspaces";
+  });
+  const back = $derived({ href: resolve("/(app)/org/people"), label: m.title() });
   const one = createQuery(() => personQuery(personId));
   $effect(() => getLive()?.watch(PEOPLE_TEAM_EVENTS));
   const owned = createQuery(() => ownedQuery(personId));
@@ -68,14 +74,14 @@
   // Rename: the name only, based on the version read when the form opened (`base`). Someone else's change in
   // between is a 412: the page reads the person again, says so and bases the typed name, which stays in the box, on
   // that read.
+  const forms = () => import("#lib/ui/forms.ts");
   let renaming = $state(false);
   let base = $state<Person | undefined>();
   let newName = $state("");
   let nameError = $state("");
   let stale = $state(false);
-  let nameInput: HTMLInputElement | undefined = $state();
   // Each opening of the form has its own number; a save carries the one it was sent from.
-  let opened = 0;
+  let opened = $state(0);
   type Rename = { person: Person; name: string; form: number };
   const rename = createMutation(() => ({
     mutationFn: async ({ person, name }: Rename) =>
@@ -120,7 +126,7 @@
     }
   });
 
-  async function openRename() {
+  function openRename() {
     if (!p) return;
     base = p;
     newName = p.name;
@@ -129,20 +135,14 @@
     rename.reset();
     opened += 1;
     renaming = true;
-    await tick();
-    nameInput?.select();
   }
 
-  function submitRename(e: SubmitEvent) {
-    e.preventDefault();
+  function submitRename() {
     const from = base;
     if (!from) return;
     const problem = nameProblem(newName);
     nameError = problem ?? "";
-    if (problem) {
-      nameInput?.focus();
-      return;
-    }
+    if (problem) return;
     if (newName.trim() === from.name) {
       renaming = false;
       return;
@@ -239,53 +239,84 @@
   <title>{p?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
-    <a href={resolve("/(app)/org/people")}>{m.title()}</a><span>{p?.name ?? ""}</span>
-  </nav>
   {#if missing}
-    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="users">
+    <PageHead title={m.notFoundTitle()} {back} />
+    <Empty heading={2} title={m.notFoundTitle()} body={m.notFoundBody()} icon="users">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/people")}>{m.backToList()}</a>{/snippet}
     </Empty>
   {:else if one.isError}
-    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <PageHead title={m.title()} {back} />
     <ErrorState error={one.error} onRetry={() => one.refetch()} />
   {:else if !p}
+    <PageHead title={m.title()} {back} />
     <Loading lines={5} />
   {:else}
     {@const tone = stateTone(p.state)}
-    <div class="obj-head">
-      <span class="ic" aria-hidden="true"><Icon name="user" /></span>
-      <div>
-        <h1>
-          {p.name}{#if self}<span class="muted">{m.youAfterName()}</span>{/if}
-        </h1>
-        <div class="meta" role="group" aria-label={m.personMeta()}>
-          <span class="k-badge {tone === 'plain' ? 'k-badge--nodot' : `k-badge--${tone}`}">{stateWord(p.state)}</span>
-          {#if p.needs_reset}<span class="k-badge k-badge--warn k-badge--nodot">{m.needsReset()}</span>{/if}
-          <span>{p.email}</span>
-          <span>{m.addedOn({ date: date.format(Date.parse(p.created_at)) })}</span>
-          <span>{m.signedIn({ when: lastSignIn(p, now, date) })}</span>
-        </div>
-      </div>
-      <div class="actions">
-        {#if !renaming}<button class="k-btn" onclick={openRename}>{m.rename()}</button>{/if}
+    <PageHead
+      title={self ? `${p.name}${m.youAfterName()}` : p.name}
+      {back}
+      help={m.workspacesNote()}
+      tabsLabel={m.views()}
+    >
+      {#snippet badge()}
+        <span class="k-badge {tone === 'plain' ? 'k-badge--nodot' : `k-badge--${tone}`}">{stateWord(p.state)}</span>
+        {#if p.needs_reset}<span class="k-badge k-badge--warn k-badge--nodot">{m.needsReset()}</span>{/if}
+      {/snippet}
+      {#snippet actions()}
         {#if p.state === "pending"}
           <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate({ person: p, to: "resend" })}>
             {m.resend()}
           </button>
         {/if}
-        {#if p.state === "deactivated"}
-          <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate({ person: p, to: "restore" })}>
-            {m.restore()}
-          </button>
-        {:else if !self}
-          <button class="k-btn" disabled={act.isPending} onclick={() => ask("suspend")}>
-            <Icon name="lock" />{m.suspend()}
-          </button>
-        {/if}
-      </div>
-    </div>
+        <MoreMenu name={p.name}>
+          {#snippet items(close)}
+            {@const item = (run: () => void) => () => {
+              close();
+              run();
+            }}
+            <button type="button" role="menuitem" onclick={item(openRename)}>{m.rename()}</button>
+            {#if !self}
+              <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("signout"))}>
+                {m.signOutAll()}
+              </button>
+              {#if p.state !== "pending"}
+                <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("reset"))}>
+                  {m.resetSignIn()}
+                </button>
+              {/if}
+            {/if}
+            {#if p.state === "deactivated"}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={act.isPending}
+                onclick={item(() => act.mutate({ person: p, to: "restore" }))}
+              >
+                {m.restore()}
+              </button>
+            {:else if !self}
+              <button
+                type="button"
+                role="menuitem"
+                class="danger"
+                disabled={act.isPending}
+                onclick={item(() => ask("suspend"))}
+              >
+                {m.suspend()}
+              </button>
+            {/if}
+          {/snippet}
+        </MoreMenu>
+      {/snippet}
+      {#snippet tabs()}
+        {@const here = resolve("/(app)/org/people/[person]", { person: personId })}
+        <a class="k-tab" href={here} aria-current={tab === "workspaces" ? "page" : undefined}>{m.workspaces()}</a>
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
+        <a class="k-tab" href="{here}?tab=teams" aria-current={tab === "teams" ? "page" : undefined}>{m.teams()}</a>
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
+        <a class="k-tab" href="{here}?tab=owned" aria-current={tab === "owned" ? "page" : undefined}>{m.owned()}</a>
+      {/snippet}
+    </PageHead>
 
     {#if done}
       <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
@@ -323,136 +354,108 @@
       </div>
     {/if}
 
-    {#if renaming}
-      <form class="k-card p-form stack" onsubmit={submitRename} aria-labelledby="{id}-r" novalidate>
-        <h2 id="{id}-r">{m.rename()}</h2>
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />{m.renameStale({ name: p.name })}
-          </div>
-        {:else if rename.isError}
-          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
-        {/if}
-        <div class="k-field" class:k-field--error={nameError}>
-          <label for="{id}-name">{m.renameLabel()}</label>
-          <input
-            id="{id}-name"
-            class="k-input"
-            bind:this={nameInput}
-            bind:value={newName}
-            autocomplete="off"
-            aria-invalid={nameError ? "true" : undefined}
-            aria-describedby={nameError ? `${id}-name-e` : undefined}
-          />
-          {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
+    <div role="group" aria-label={m.personMeta()}>
+      <dl class="k-facts">
+        <div>
+          <dt>{m.email()}</dt>
+          <dd>{p.email}</dd>
         </div>
-        <div class="p-form-actions">
-          <button class="k-btn k-btn--primary" disabled={rename.isPending}>
-            {rename.isPending ? m.saving() : m.save()}
-          </button>
-          <button type="button" class="k-btn" disabled={rename.isPending} onclick={() => (renaming = false)}>
-            {m.cancel()}
-          </button>
+        <div>
+          <dt>{m.addedLabel()}</dt>
+          <dd>{date.format(Date.parse(p.created_at))}</dd>
         </div>
-      </form>
-    {/if}
-
-    <div class="cols2">
-      <section class="k-panel" aria-labelledby="{id}-t">
-        <div class="k-panel-head"><h2 id="{id}-t">{m.teams()}</h2></div>
-        <div class="k-panel-body">
-          {#if p.teams.length === 0}
-            <p class="muted">{m.noTeams()}</p>
-          {:else}
-            <ul class="p-roles" aria-label={m.teamsLabel({ name: p.name })}>
-              {#each [...p.teams].sort((a, b) => a.name.localeCompare(b.name)) as t (t.id)}<li>
-                  <a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a>
-                </li>{/each}
-            </ul>
-          {/if}
+        <div>
+          <dt>{m.colSignIn()}</dt>
+          <dd>{lastSignIn(p, now, date)}</dd>
         </div>
-      </section>
-      <section class="k-panel" aria-labelledby="{id}-w">
-        <div class="k-panel-head"><h2 id="{id}-w">{m.workspaces()}</h2></div>
-        <div class="k-panel-body stack">
-          {#if p.workspaces.length === 0}
-            <p class="muted">{m.noWorkspaces()}</p>
-          {:else}
-            <ul class="p-roles">
-              {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
-                <li>
-                  <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
-                    {m.workspaceRole({ workspace: w.name, role: w.role })}
-                  </a>
-                </li>
-              {/each}
-            </ul>
-            <p class="muted">{m.workspacesNote()}</p>
-          {/if}
-        </div>
-      </section>
+      </dl>
     </div>
 
-    <section class="k-panel p-section" aria-labelledby="{id}-o">
-      <div class="k-panel-head">
-        <h2 id="{id}-o">{m.owned()}</h2>
-        {#if owned.data && owned.data.length > 0}
-          <span class="muted">{m.ownedCount({ count: owned.data.length })}</span>
-        {/if}
-      </div>
-      {#if owned.isPending}
-        <div class="k-panel-body"><Loading lines={2} /></div>
-      {:else if owned.isError}
-        <div class="k-panel-body"><ErrorState error={owned.error} onRetry={() => owned.refetch()} /></div>
-      {:else if owned.data.length === 0}
-        <div class="k-panel-body"><p class="muted">{m.noOwned()}</p></div>
+    {#if tab === "workspaces"}
+      {#if p.workspaces.length === 0}
+        <p class="muted">{m.noWorkspaces()}</p>
       {:else}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div
-          class="k-grid-wrap k-grid-wrap--bare"
-          tabindex="0"
-          role="region"
-          aria-label={m.ownedLabel({ name: p.name })}
-        >
-          <table class="k-grid k-grid--cards">
-            <thead>
-              <tr><th>{m.colName()}</th><th>{m.colKind()}</th><th>{m.colWorkspace()}</th></tr>
-            </thead>
-            <tbody>
-              {#each owned.data as o (o.id)}
-                {@const ws = wsName(o.workspace)}
-                <tr>
-                  <td class="lead" data-label={m.colName()}>
-                    {#if o.kind === "compute" && ws}
-                      <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: o.name })}>{o.name}</a>
-                    {:else}
-                      {o.name}
-                    {/if}
-                  </td>
-                  <td data-label={m.colKind()}>{kindWord(o.kind)}</td>
-                  <td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
+        <ul class="p-roles" aria-label={m.workspacesLabel({ name: p.name })}>
+          {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
+            <li>
+              <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
+                {m.workspaceRole({ workspace: w.name, role: roleWord(w.role) })}
+              </a>
+            </li>
+          {/each}
+        </ul>
       {/if}
-    </section>
-
-    <section class="k-panel p-section" aria-labelledby="{id}-s">
-      <div class="k-panel-head"><h2 id="{id}-s">{m.signIn()}</h2></div>
-      <div class="k-panel-body stack">
-        <p class="muted">{m.signInNote()}</p>
-        {#if !self}
-          <div class="p-form-actions">
-            <button class="k-btn" disabled={act.isPending} onclick={() => ask("signout")}>{m.signOutAll()}</button>
-            {#if p.state !== "pending"}
-              <button class="k-btn" disabled={act.isPending} onclick={() => ask("reset")}>{m.resetSignIn()}</button>
-            {/if}
-          </div>
-        {/if}
+    {:else if tab === "teams"}
+      {#if p.teams.length === 0}
+        <p class="muted">{m.noTeams()}</p>
+      {:else}
+        <ul class="p-roles" aria-label={m.teamsLabel({ name: p.name })}>
+          {#each [...p.teams].sort((a, b) => a.name.localeCompare(b.name)) as t (t.id)}
+            <li><a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a></li>
+          {/each}
+        </ul>
+      {/if}
+    {:else if owned.isPending}
+      <Loading lines={2} />
+    {:else if owned.isError}
+      <ErrorState error={owned.error} onRetry={() => owned.refetch()} />
+    {:else if owned.data.length === 0}
+      <p class="muted">{m.noOwned()}</p>
+    {:else}
+      <p class="muted">{m.ownedCount({ count: owned.data.length })}</p>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.ownedLabel({ name: p.name })}>
+        <table class="k-grid k-grid--cards">
+          <thead>
+            <tr><th>{m.colName()}</th><th>{m.colKind()}</th><th>{m.colWorkspace()}</th></tr>
+          </thead>
+          <tbody>
+            {#each owned.data as o (o.id)}
+              {@const ws = wsName(o.workspace)}
+              <tr>
+                <td class="lead" data-label={m.colName()}>
+                  {#if o.kind === "compute" && ws}
+                    <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: o.name })}>{o.name}</a>
+                  {:else}
+                    {o.name}
+                  {/if}
+                </td>
+                <td data-label={m.colKind()}>{kindWord(o.kind)}</td>
+                <td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
       </div>
-    </section>
+    {/if}
+
+    {#if opened > 0}
+      <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
+      <Lazy load={forms}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={renaming}
+            title={m.rename()}
+            action={m.save()}
+            busy={rename.isPending}
+            onsubmit={submitRename}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />{m.renameStale({ name: p.name })}
+                </div>
+              {:else if rename.isError}
+                <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+              {/if}
+            {/snippet}
+            <ui.Field label={m.renameLabel()} error={nameError}>
+              {#snippet control(at)}<input class="k-input" {...at} bind:value={newName} autocomplete="off" />{/snippet}
+            </ui.Field>
+          </ui.FormDialog>
+        {/snippet}
+      </Lazy>
+    {/if}
 
     {#if asking === "suspend"}
       {@const count = owned.data?.length ?? 0}
