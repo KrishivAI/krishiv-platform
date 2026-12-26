@@ -23,10 +23,11 @@ jobs:
     secrets:
       PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
       SCRUB_TERMS: ${{ secrets.SCRUB_TERMS }}
-    # What ci.yml's jobs ask for. `security-review` (pull-requests) and `private-terms` (statuses) run on pull requests
-    # only, but GitHub checks a called workflow's job permissions at load time, even for jobs that `if:` skips, so
+    # What ci.yml's jobs ask for. `security-review` (pull-requests), `private-terms` (statuses) and `pr-policy-result` (checks) run on pull requests
+    # or in the merge queue only, but GitHub checks a called workflow's job permissions at load time, even for jobs that `if:` skips, so
     # the caller grants them too.
     permissions:
+      checks: read
       contents: read
       pull-requests: read
       statuses: read

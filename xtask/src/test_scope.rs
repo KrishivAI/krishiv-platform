@@ -4,7 +4,7 @@
 //! workspace crate that depends on them, by any kind of dependency (a dev-dependency runs the changed code in its
 //! tests). A path outside every crate that is not documentation or the console (the root manifest, the lock file,
 //! `.sqlx/`, `.config/`, toolchain and lint files, workflows, scripts) can change any test, so it gives the whole
-//! workspace. The merge queue and nightly always test the whole workspace; a push to `main` runs no tests.
+//! workspace. The merge queue and nightly always test the whole workspace; a push to `main` runs nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 

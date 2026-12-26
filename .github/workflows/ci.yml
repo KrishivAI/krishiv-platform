@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The PR gate. A push to main runs the light checks only (changes, text-lint, workflow-lint, private-terms, public-scrub and gates-ready): the
-# merge queue ran the whole gate on that same commit, and nightly runs it on main once a day. So `gates-ready` of a push says nothing about the
-# tests, and `cargo xtask release-check` counts the queue's run only.
+# The PR gate. A push to main starts nothing here: the merge queue ran the whole gate on that same commit, and nightly runs it on main once a
+# day. `cargo xtask release-check` counts the queue's run only. The pull request policy is in pr-policy.yml; `pr-policy-result` below waits
+# for it, so `gates-ready` still needs it.
 # Every run uses GitHub-hosted runners (the self-hosted vps2 runner was shut down on 2026-12-15). Before that, a push and a
 # nightly or dispatched run used vps2 and a pull request and the merge queue used
 # GitHub-hosted runners (`workflow-lint` refuses an unguarded vps2 job here): vps2 does one job at a time, and the queue drops an entry whose
@@ -17,8 +17,9 @@
 # tests run in the merge queue and nightly, except on a release pull request (`TEST_TARGETS` in `rust`).
 # Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
 # gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
-# request (base `release/*` or the label `release`). rust-docs and the ui e2e run on a ready (not draft) pull request, in the merge queue
-# and nightly, and gates-ready requires them there (so a ready PR is the last gate).
+# request (base `release/*` or the label `release`). rust-docs runs on a ready (not draft) pull request, in the merge queue
+# and nightly. The ui e2e (Playwright) runs in the merge queue and nightly only, and on a ready pull request into `release/*`, which has no
+# queue (owner, 2026-12-26). gates-ready requires each of them where it runs.
 # Celesto CI trial (a prepaid credit): the 11 light jobs (changes, machete, text-lint, workflow-lint,
 # semgrep, secrets, osv, pr-policy, openapi, generated, gates-ready) of a trusted run (a pull request from a branch
 # of this repository, a push, the merge queue) go to a Celesto microVM (`celesto-memory`, 2 vCPU, 8 GB; xtask
@@ -30,16 +31,14 @@
 name: ci
 on:
   pull_request:
-    # labeled/unlabeled: the `release` label takes effect without a new push. `edited`: a title or body
-    # change reruns the attribution check (pr-policy). ready_for_review/converted_to_draft: the owner's
-    # draft-first rule, below at `changes`.
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+    # No edited/labeled/unlabeled: an edit or a label would cancel the running gate and start it again; pr-policy.yml
+    # takes those. So the `release` label counts from the next run: add it before the pull request is marked ready, or
+    # push after it. ready_for_review/converted_to_draft: the owner's draft-first rule, below at `changes`.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   # The merge queue: `gates-ready` is the ruleset's one required check, so the queue waits for this workflow on the
   # group's head.
   merge_group:
     types: [checks_requested]
-  push:
-    branches: [main]
   # nightly.yml runs this whole gate, every test included.
   workflow_call:
     secrets:
@@ -47,25 +46,25 @@ on:
       PRIVATE_TERMS:
         required: false
       # The term list of the public-tree check (`public-scrub`; nightly.yml passes it, so a nightly run on a public
-      # repository searches the tree with the list, as the push to main does).
+      # repository searches the tree with the list, as the merge queue does).
       SCRUB_TERMS:
         required: false
 permissions: {}
 concurrency:
-  # A pull request run is grouped by its number, never by `github.ref`: once the PR is merged, a late event (a body
-  # edit, a label, a re-run) gets `refs/heads/main` as its ref and would cancel main's run.
+  # A pull request run is grouped by its number, never by `github.ref`: once the PR is merged, a late event (a
+  # re-run) gets `refs/heads/main` as its ref.
   # In a call from nightly.yml, `github.workflow` and `github.event_name` are the caller's. A scheduled or
   # dispatched run gets a group of its own, so nothing cancels it and it cancels nothing.
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
-  # Only a pull request's older run is cancelled: a running push to main finishes, so main gets a verdict.
+  # Only a pull request's older run is cancelled: a merge queue run finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
 jobs:
   changes:
     # A draft pull request runs the fast checks only: `changes` passes with `heavy=false`, so fmt and clippy
-    # (`rust`'s first steps), machete, text-lint, workflow-lint, secrets, private-terms, public-scrub and pr-policy
-    # run, and the heavy work (the database and compute tests, sqlx, rust-docs, openapi, generated, semgrep, osv,
+    # (`rust`'s first steps), machete, text-lint, workflow-lint, secrets, private-terms and public-scrub
+    # run (pr-policy.yml too), and the heavy work (the database and compute tests, sqlx, rust-docs, openapi, generated, semgrep, osv,
     # security-review) is skipped. `gates-ready` stays red on a draft, so a draft never looks merge-ready;
     # `ready_for_review`, and every push to a ready pull request, run the whole gate (owner rule "Draft first").
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
@@ -81,10 +80,14 @@ jobs:
       # (xtask/src/policy.rs `is_text`). Both `true` outside a pull request.
       workflows: ${{ steps.filter.outputs.workflows }}
       text: ${{ steps.filter.outputs.text }}
-      # rust-docs and the ui e2e run: on a ready pull request (opened, synchronize, ready_for_review and the other
-      # types, while not a draft), in the merge queue and nightly. A draft and a push to main keep
-      # the fast set. The same value as `heavy`, kept apart so the e2e switch stays one place.
-      full: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
+      # rust-docs and the console's builds and budgets run: on a ready pull request (opened, synchronize,
+      # ready_for_review and the other types, while not a draft), in the merge queue and nightly. A draft keeps
+      # the fast set.
+      full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+      # The ui e2e (Playwright) runs: in the merge queue and nightly, not on a pull request, where it took the most
+      # runner time of all jobs on every push. A ready pull request into `release/*` still runs it: only `main` has a
+      # merge queue.
+      e2e: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true && startsWith(github.base_ref, 'release/') }}
       # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
       # every crate that depends on them, space-separated; empty is the whole workspace.
       packages: ${{ steps.filter.outputs.packages }}
@@ -93,8 +96,8 @@ jobs:
       # `generated`, `semgrep` and the out-of-scope crates' tests to the queue only once main has a queue. Unset
       # (also the safe side) is the full gate on every pull request, as before the split.
       split: ${{ github.event_name == 'pull_request' && vars.PR_QUEUE_SPLIT == 'on' }}
-      # The heavy set runs: `false` only on a draft pull request and on a push to main (above).
-      heavy: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}
+      # The heavy set runs: `false` only on a draft pull request (above).
+      heavy: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +110,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           EVENT: ${{ github.event_name }}
           QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
-        # A push to main takes the light jobs only: no `rust`, no `ui` (the note at the top).
         # A merge-queue run takes every job, as in the engine: a group's `base_sha` is the entry
         # before it in the queue, not main, so a path filter there would skip `rust` for a group whose last PR is
         # docs-only while the PRs under it changed Rust (review of cd8de3b). `pipefail`: a refused or failed `cargo
@@ -120,8 +122,6 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
             .github/scripts/xtask.sh changes --base "$base" | tee -a "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = push ]; then
-            printf 'rust=false\nui=false\nworkflows=true\ntext=true\npackages=\n' | tee -a "$GITHUB_OUTPUT"
           else
             ui=true
             if [ "$EVENT" = merge_group ]; then
@@ -527,7 +527,7 @@ jobs:
     # the secret PRIVATE_TERMS. The script comes from the base commit, so a PR that edits it does not change the search
     # its own commits get. This repository's own PRs get a warning while PRIVATE_TERMS is not set (the generic patterns
     # still run). A fork's PR never gets the secret, so the job refuses it until a maintainer has searched its head
-    # (status `private-terms/owner-run`, set by github-actions on that sha only). The merge queue, a push to main and
+    # (status `private-terms/owner-run`, set by github-actions on that sha only). The merge queue and
     # nightly search the whole history instead.
     runs-on: ubuntu-latest
     permissions:
@@ -608,7 +608,7 @@ jobs:
     # maintainers' private notes (`.github/scripts/public-scrub-check.sh`). It runs once the repository is public;
     # while it is private the condition is false. Every event runs it then, a call from nightly.yml (schedule or
     # dispatch) included; nightly.yml passes SCRUB_TERMS for that. The term list is the secret SCRUB_TERMS. A fork's
-    # PR gets no secret, so it is searched with the generic patterns only; the push to main after its merge runs the list. On a pull
+    # PR gets no secret, so it is searched with the generic patterns only; the merge queue runs the list. On a pull
     # request the base commit's copy of the script runs, so a PR that edits it does not change the check its own
     # tree gets (the PR's own copy only when the base has none).
     if: github.event.repository.visibility == 'public'
@@ -641,7 +641,7 @@ jobs:
           code=0
           "$script" "$PWD" || code=$?
           if [ "$code" = 3 ] && [ "$FORK" = true ]; then
-            echo "::notice::a fork's PR is searched with the generic patterns only; the push to main runs the term list"
+            echo "::notice::a fork's PR is searched with the generic patterns only; the merge queue runs the term list"
           elif [ "$code" = 3 ]; then
             echo "::error::SCRUB_TERMS is not set: only the generic patterns were searched"
             exit 3
@@ -689,77 +689,39 @@ jobs:
           for l in $locks; do args+=(--lockfile "$l"); done
           "$osv" scan source "${args[@]}"
 
-  pr-policy:
-    if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
+  # The verdict of pr-policy.yml. It is a workflow of its own so that an edit or a label does not restart this one, and the
+  # ruleset names `gates-ready` alone, so this job brings the result here: on a ready pull request for its head, and in
+  # the merge queue again for every pull request of the group as it is then, with `security-review` for one that has the label
+  # `release` (an edit or a label after this workflow turned green reaches only pr-policy.yml). An edit in the last minutes,
+  # after the queue's read, is not seen. After a red `pr-policy` turned green, re-run the failed jobs (CONTRIBUTING.md).
+  pr-policy-result:
+    needs: changes
+    if: github.event_name == 'merge_group' || github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
     permissions:
+      checks: read
       contents: read
-    # 30: the xtask steps below may wait for a build slot on a cache miss (xtask.sh).
-    timeout-minutes: 30
+      pull-requests: read
+    # Longer than pr-policy's own limit of 30.
+    timeout-minutes: 40
     steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/setup
-      - name: the base this run merges onto
+      - name: pr-policy passed
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
-          echo "BASE_SHA=$base" >> "$GITHUB_ENV"
-      - name: no AI attribution
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: .github/scripts/check-ai-attribution.sh "$BASE_SHA" "$HEAD_SHA"
-      - name: AI attribution check cases
-        run: .github/scripts/check-ai-attribution-test.sh
-      - name: commit identities (one of the two pairs, name and email together)
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: .github/scripts/check-identity.sh "$BASE_SHA" "$HEAD_SHA"
-      - name: commit identity check cases
-        run: .github/scripts/check-identity-test.sh
-      - name: commit hook cases
-        run: .github/scripts/pre-commit-test.sh
-      - name: private terms check cases
-        run: .github/scripts/private-terms-test.sh
-      - name: PR base check cases
-        run: .github/scripts/pr-base-test.sh
-      - name: sync-main cases
-        run: .github/scripts/sync-main-test.sh
-      - name: public tree check cases
-        run: .github/scripts/public-scrub-check-test.sh
-      - name: third-party image scan cases
-        run: .github/scripts/third-party-scan-test.sh
-      - name: compute image cases
-        run: deploy/images/compute-image-test.sh
-      - name: egress proxy and sandbox probe image cases
-        run: deploy/images/program-image-test.sh
-      - name: postgres image cases
-        run: deploy/images/postgres-image-cases.sh
-      - name: sample bundle check cases
-        run: deploy/samples/check-test.sh
-      - name: mutation memory guard cases
-        run: .github/scripts/mutants-memory-guard-test.sh
-      - name: scorecard result cases
-        run: .github/scripts/scorecard-result-test.sh
-      - name: artifact digest cases
-        run: .github/scripts/artifact-digests-test.sh
-      - name: target cap cases
-        run: .github/scripts/target-cap-test.sh
-      - name: cached xtask cases
-        run: .github/scripts/xtask-test.sh
-      - name: size report (nothing fails on size)
-        run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
-      - name: changelog fragment
-        run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
-      - name: migrations on the base branch are unchanged
-        run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
-      - name: new migrations are later, unique and set a lock wait
-        run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"
+          GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+          GROUP_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: .github/scripts/pr-policy-result.sh "$EVENT"
 
   # `pr-policy` judged the pull request against the base of that run. The queue merges onto a later one, so the
   # migration rules run again against it: otherwise a migration older than one that landed meanwhile reaches `main`.
@@ -884,18 +846,19 @@ jobs:
 
   ui:
     # The console gate (ui.yml), called here so gates-ready reads it: on a pull request when its paths changed
-    # (`ui` from `changes`), with the Playwright run on a ready pull request, in the merge queue
-    # and nightly (`full`; not on a draft); ui.yml's output `e2e` is that run's result.
+    # (`ui` from `changes`), with the builds and budgets when it is not a draft (`full`), and the Playwright run in the
+    # merge queue and nightly (`e2e`); ui.yml's output `e2e` is that run's result.
     needs: changes
     if: needs.changes.outputs.ui == 'true'
     uses: ./.github/workflows/ui.yml
     with:
       full: ${{ needs.changes.outputs.full == 'true' }}
+      e2e: ${{ needs.changes.outputs.e2e == 'true' }}
     permissions:
       contents: read
 
   gates-ready:
-    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, migrations-queue, security-review, ui]
+    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy-result, migrations-queue, security-review, ui]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
     permissions: {}
@@ -912,17 +875,17 @@ jobs:
         # A draft fails here after the fast checks are read: it is never merge-ready. A ready pull request needs the
         # heavy set: `heavy=true` from `changes`, and the essential checks below passed. `changes` must pass and name
         # both outputs: a job skipped because it failed, or because a filter that printed nothing left its output
-        # empty, is not a filtered job. The PR-only jobs (secrets, pr-policy, security-review) are skipped on a push
-        # to main and in the merge queue: they judged each PR's own head before it could enter the queue. That does not
-        # hold for a check against the base, so `migrations-queue` repeats the migration rules in the queue. The full
-        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead; a push to main
-        # needs the light jobs alone. rust-docs (with `rust=true`) and the ui
-        # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue and
-        # nightly.
+        # empty, is not a filtered job. The PR-only jobs (secrets, security-review) are skipped in the merge queue: they
+        # judged each PR's own head before it could enter the queue. That does not hold for a check against the base, so
+        # `migrations-queue` repeats the migration rules in the queue, nor for a title, body or label edited since, so
+        # `pr-policy-result` reads each PR's verdict again there. The full
+        # forms of `rust`, `private-terms` and `osv` must pass in the queue instead. rust-docs (with `rust=true`)
+        # must pass wherever `full` is true (a ready pull request, the queue and nightly), and the ui e2e (when `ui`
+        # ran) wherever `e2e` is true (the queue, nightly and a ready pull request into `release/*`).
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           [ "$(echo "$NEEDS" | jq -r '.changes.result')" = success ] || { echo "::error::changes did not pass"; exit 1; }
-          for out in rust ui heavy workflows text; do
+          for out in rust ui heavy e2e workflows text; do
             case "$(echo "$NEEDS" | jq -r --arg o "$out" '.changes.outputs[$o] // empty')" in
               true | false) ;;
               *) echo "::error::changes passed without a $out= output"; exit 1 ;;
@@ -937,22 +900,19 @@ jobs:
             echo "::error::draft: the fast checks ran; mark the pull request ready for review to run the whole gate"
             exit 1
           fi
-          if [ "$EVENT" != push ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then
+          if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then
             echo "::error::changes ran without the heavy set on a pull request that is not a draft"; exit 1
           fi
           rust=$(echo "$NEEDS" | jq -r '.changes.outputs.rust')
           if [ "$EVENT" = pull_request ]; then
-            jobs="secrets private-terms pr-policy osv generated semgrep"
+            jobs="secrets private-terms pr-policy-result osv generated semgrep"
             [ "$rust" = true ] && jobs="$jobs rust openapi machete"
             # security-review runs on release pull requests only, and there it must pass.
             [ "$RELEASE_PR" = true ] && jobs="$jobs security-review"
-          elif [ "$EVENT" = push ]; then
-            # The queue ran the rest on this commit. public-scrub, text-lint and workflow-lint are asked for elsewhere here.
-            jobs="private-terms"
           else
             # The jobs a pull request leaves to the queue must run there.
             jobs="rust openapi generated semgrep private-terms osv machete"
-            [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue"
+            [ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue pr-policy-result"
           fi
           full=$(echo "$NEEDS" | jq -r '.changes.outputs.full')
           if [ "$full" = true ]; then
@@ -966,6 +926,6 @@ jobs:
             [ "$(echo "$NEEDS" | jq -r --arg j "$job" '.[$j].result')" = success ] || { echo "::error::$job did not run"; exit 1; }
           done
           # The ui e2e is a job of the called ui.yml: its result is ui.yml's output `e2e`.
-          if [ "$full" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then
+          if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.e2e')" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then
             [ "$(echo "$NEEDS" | jq -r '.ui.outputs.e2e')" = success ] || { echo "::error::the ui e2e did not run"; exit 1; }
           fi
