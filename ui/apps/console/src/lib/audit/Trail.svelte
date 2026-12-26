@@ -44,6 +44,7 @@
     principal,
     people = [],
     me,
+    personHref,
   }: {
     /** The workspace, or "/org": what the cached pages belong to. */
     scope: string;
@@ -58,6 +59,8 @@
     principal?: string;
     people?: { id: string; name: string }[];
     me?: { id: string; name: string } | undefined;
+    /** The page of a person, if there is one the reader may open; without it names are plain text. */
+    personHref?: ((id: string) => string | undefined) | undefined;
   } = $props();
 
   const params = $derived(shownUrl().searchParams);
@@ -153,8 +156,14 @@
 {/snippet}
 
 {#snippet whoCell(e: AuditEntry)}
+  {@const href = e.principal && personHref?.(e.principal.id)}
   <span class="au-wrap">
-    {whoText(e)}
+    {#if href}
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it -->
+      <a {href}>{whoText(e)}</a>
+    {:else}
+      {whoText(e)}
+    {/if}
     {#if e.actor}<span class="au-quiet">{m.through({ name: partyName(e.actor) })}</span>{/if}
   </span>
 {/snippet}
@@ -232,4 +241,4 @@
   {/if}
 {/if}
 
-<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} />
+<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} {personHref} />

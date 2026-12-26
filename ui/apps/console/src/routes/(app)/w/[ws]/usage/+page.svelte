@@ -3,7 +3,8 @@
 <!-- Usage, `/w/{ws}/usage` (the served `GET …/usage`): the totals of a period, one figure for each day as a chart,
      and one table grouped by person, agent, job, compute, team, cost tag or day. Period, group, figure and sort live in
      the address. The server decides whose queries count and its `scope` says which. Compute hours, core hours and cost
-     show where the answer has them, and a line says what is missing from them and why. -->
+     show where the answer has them, and a line says what is missing from them and why. Above it all: this month
+     against its budgets, and what grew most in the last week. -->
 <script lang="ts">
   import "#lib/usage/usage.css";
   import { goto } from "$app/navigation";
@@ -15,15 +16,18 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import { usageKeys as keys } from "#lib/usage/keys.ts";
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
   import DayChart from "#lib/usage/DayChart.svelte";
+  import MonthBudget from "#lib/usage/MonthBudget.svelte";
   import {
     daysOf,
     figureOf,
@@ -46,11 +50,13 @@
     timeText,
     tooOld,
     viewSearch,
+    type GroupKey,
     type Measure,
     type Row,
     type UsageBody,
     type View,
   } from "#lib/usage/model.ts";
+  import { csvName, csvOf, driverGroup, driverOf, highest, shareOf, weeksOf } from "#lib/usage/trend.ts";
 
   const PAGE = 50;
 
@@ -92,6 +98,24 @@
   });
   // The chart's figures. Grouped by day this is the same read, and it is sent once.
   const perDay = createQuery(() => read({ period: view.period, by: "day" }));
+  // What grew most: the last seven whole days against the seven before, whatever period the page shows. It is an extra,
+  // so a failure here says nothing.
+  const weeks = weeksOf(Date.now());
+  const driverBy = $derived(driverGroup(view.by));
+  const week = (range: { from: string; to: string }) => ({
+    queryKey: keys.usage(ws, { by: driverBy, ...range }),
+    queryFn: async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/usage", { params: { path: { ws }, query: { group_by: driverBy, ...range } } }),
+      ),
+  });
+  const lastWeek = createQuery(() => week(weeks.last));
+  const weekBefore = createQuery(() => week(weeks.before));
+  const driver = $derived(
+    lastWeek.data && weekBefore.data ? driverOf(lastWeek.data, weekBefore.data, driverBy, loc) : undefined,
+  );
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   // The tags to group by. Without them the page still works, so a failure here says nothing.
   const tags = createQuery(() => ({
     queryKey: keys.costTags(),
@@ -115,13 +139,17 @@
     const value = figureOf(r.figures, x);
     return value === null ? undefined : measureText(value, x, loc);
   }
-  function hrefOf(r: Row): string | undefined {
+  function hrefOf(r: Row, by: GroupKey = view.by): string | undefined {
     if (!r.known || special(r)) return undefined;
-    if (view.by === "job" && r.figures.job) return resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.figures.job });
-    if (view.by === "compute" && r.figures.compute)
+    if (by === "person" && r.figures.person && mayOpenAccess)
+      return resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: r.figures.person });
+    if (by === "job" && r.figures.job) return resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.figures.job });
+    if (by === "compute" && r.figures.compute)
       return resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: r.figures.compute });
     return undefined;
   }
+  const max = $derived(highest(rows, measure));
+  const percent = $derived(new Intl.NumberFormat(loc, { style: "percent" }));
   const columns = $derived<TableColumn<Row>[]>([
     {
       id: "name",
@@ -141,6 +169,8 @@
       value: (r) => (special(r) ? undefined : figureOf(r.figures, x)),
       text: (r) => figureText(r, x),
     })),
+    // The chart already compares days.
+    ...(view.by === "day" ? [] : [{ id: "share", name: m.share(), kind: "data", wide: true, cell: share } as const]),
   ]);
   // The page sorts all rows and then shows the first of them; the table alone would sort only the rows it is given.
   const complete = $derived(!usage.data?.truncated);
@@ -154,21 +184,40 @@
     desc: true,
   });
   const sort = $derived(parseSort(shownUrl().searchParams, columns, { complete, server: false }) ?? first);
+  // The search is over the rows that are here, and another view starts without it.
+  let typed = $state({ of: "", text: "" });
+  const search = $derived(typed.of === `${ws} ${view.by}` ? typed.text : "");
+  const found = $derived.by(() => {
+    const wanted = search.trim().toLocaleLowerCase(loc);
+    return wanted ? rows.filter((r) => `${r.name} ${r.note}`.toLocaleLowerCase(loc).includes(wanted)) : rows;
+  });
   const sorted = $derived(
     complete
       ? sortRows(
-          rows,
+          found,
           columns.find((c) => c.id === sort.id),
           sort.desc,
           loc,
         )
-      : rows,
+      : found,
   );
   // Back to the first rows whenever the view changes.
   let more = $state({ of: "", pages: 1 });
-  const viewKey = $derived(`${ws} ${view.period} ${view.by}`);
+  const viewKey = $derived(`${ws} ${view.period} ${view.by} ${search}`);
   const pages = $derived(more.of === viewKey ? more.pages : 1);
   const shown = $derived(sorted.slice(0, PAGE * pages));
+
+  function download() {
+    if (!usage.data) return;
+    const url = URL.createObjectURL(
+      new Blob([csvOf(sorted, groupWord(view.by), usage.data)], { type: "text/csv;charset=utf-8" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = csvName(ws, view.by, usage.data);
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   /** Another group has other columns to sort by, so its order starts afresh; the period and the figure keep it. */
   function choose(change: Partial<View>, figure = chosen) {
@@ -192,18 +241,68 @@
   {#if r.note}<br /><span class="muted">{r.note}</span>{/if}
 {/snippet}
 
+{#snippet share(r: Row)}
+  {@const part = shareOf(r, measure, max)}
+  {#if part !== undefined}
+    {@const text = percent.format(part / 100)}
+    <span class="us-share">
+      <progress
+        class="k-bar"
+        max="100"
+        value={part}
+        aria-label={m.shareOf({ name: r.name, percent: text, measure: measureWord(measure) })}
+      ></progress>
+      <span>{text}</span>
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet filters()}
+  <FilterRow
+    label={m.filterRows()}
+    searchLabel={m.searchName()}
+    bind:search={() => search, (text) => (typed = { of: `${ws} ${view.by}`, text })}
+  />
+{/snippet}
+
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
     <h1>{m.title()}</h1>
     <div class="actions">
       <a class="k-btn" href={resolve("/(app)/w/[ws]/usage/budgets", { ws })}>{m.budgets()}</a>
+      <button
+        class="k-btn"
+        type="button"
+        title={m.downloadHelp()}
+        disabled={old || !usage.data || usage.isPlaceholderData || sorted.length === 0}
+        onclick={download}
+      >
+        {m.download()}
+      </button>
       <details class="k-help">
         <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
         <p>{m.help()}</p>
       </details>
     </div>
   </div>
+  <MonthBudget {ws} />
+  {#if driver}
+    {@const to = hrefOf(driver.row, driverBy)}
+    {@const rise = measureText(driver.rise, driver.measure, loc)}
+    <div class="k-callout us-driver">
+      <Icon name="info" />
+      <p>
+        {driver.measure === "cost"
+          ? m.driverCost({ name: driver.row.name, rise })
+          : m.driverCore({ name: driver.row.name, rise })}
+      </p>
+      {#if to}
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in `hrefOf` -->
+        <div class="acts"><a class="k-btn" href={to}>{m.driverOpen({ name: driver.row.name })}</a></div>
+      {/if}
+    </div>
+  {/if}
   <div class="us-filters">
     <label class="us-filter">
       <span>{m.period()}</span>
@@ -325,6 +424,8 @@
           key={(r) => r.key}
           {columns}
           {first}
+          filters={view.by === "day" ? undefined : filters}
+          clearFilters={search ? () => (typed = { of: "", text: "" }) : undefined}
         >
           {#snippet empty()}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />{/snippet}
         </LazyTable>
