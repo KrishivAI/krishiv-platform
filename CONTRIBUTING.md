@@ -67,7 +67,7 @@ The OIDC sign-in tests also need a Keycloak, and fail without one. To leave them
 ```text
 docker run --rm -d --name krishiv-platform-keycloak -p 127.0.0.1:8080:8080 -e KC_HOSTNAME=https://keycloak.test \
   -e KC_HTTP_ENABLED=true -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=dev \
-  quay.io/keycloak/keycloak:26.4 start-dev
+  quay.io/keycloak/keycloak:26.8.3 start-dev
 export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
 export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
 ```
@@ -135,7 +135,7 @@ cargo deny check                             # licences, banned crates, advisori
 cargo xtask precheck                         # layers, lints, file size, licence headers and other repository rules
 "$(.github/scripts/ci-tool.sh typos)"        # spelling
 "$(.github/scripts/ci-tool.sh taplo)" fmt --check
-npx --yes markdownlint-cli2@0.24.2
+npx --yes markdownlint-cli2@0.25.0
 "$(.github/scripts/ci-tool.sh cargo-machete)"  # unused dependencies
 ```
 

@@ -38,8 +38,8 @@ release() {
       echo "$v https://github.com/crate-ci/typos/releases/download/v$v/typos-v$v-x86_64-unknown-linux-musl.tar.gz e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681" ;;
     osv-scanner)
       # renovate: datasource=github-releases depName=google/osv-scanner
-      v=2.7.1
-      echo "$v https://github.com/google/osv-scanner/releases/download/v$v/osv-scanner_linux_amd64 fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8" ;;
+      v=2.8.0
+      echo "$v https://github.com/google/osv-scanner/releases/download/v$v/osv-scanner_linux_amd64 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494" ;;
     scorecard)
       # The OpenSSF Scorecard command-line tool: the release's scan runs it on the tag's commit, because the
       # scorecard-action refuses every ref but the default branch (options.go: errOnlyDefaultBranchSupported).
@@ -52,20 +52,20 @@ release() {
       echo "$v https://github.com/aquasecurity/trivy/releases/download/v$v/trivy_${v}_Linux-64bit.tar.gz c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6" ;;
     hadolint)
       # renovate: datasource=github-releases depName=hadolint/hadolint
-      v=2.16.1
-      echo "$v https://github.com/hadolint/hadolint/releases/download/v$v/hadolint-linux-x86_64 a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244" ;;
+      v=2.17.0
+      echo "$v https://github.com/hadolint/hadolint/releases/download/v$v/hadolint-linux-x86_64 f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3" ;;
     kube-linter)
       # renovate: datasource=github-releases depName=stackrox/kube-linter
       v=0.8.3
       echo "$v https://github.com/stackrox/kube-linter/releases/download/v$v/kube-linter-linux 618d299a3e2839c8ca9d86fce0db617be0fba41f0fecbbbfb7fbf1c04299fae1" ;;
     syft)
       # renovate: datasource=github-releases depName=anchore/syft
-      v=1.57.2
-      echo "$v https://github.com/anchore/syft/releases/download/v$v/syft_${v}_linux_amd64.tar.gz ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b" ;;
+      v=1.58.0
+      echo "$v https://github.com/anchore/syft/releases/download/v$v/syft_${v}_linux_amd64.tar.gz 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8" ;;
     cosign)
       # renovate: datasource=github-releases depName=sigstore/cosign
-      v=3.1.6
-      echo "$v https://github.com/sigstore/cosign/releases/download/v$v/cosign-linux-amd64 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6" ;;
+      v=3.1.7
+      echo "$v https://github.com/sigstore/cosign/releases/download/v$v/cosign-linux-amd64 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe" ;;
     crane)
       # renovate: datasource=github-releases depName=google/go-containerregistry
       v=0.22.1
@@ -76,12 +76,12 @@ release() {
       echo "$v https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.gz 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e" ;;
     cargo-nextest)
       # renovate: datasource=crate depName=cargo-nextest
-      v=0.9.152
-      echo "$v https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$v/cargo-nextest-$v-x86_64-unknown-linux-gnu.tar.gz d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a" ;;
+      v=0.9.154
+      echo "$v https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$v/cargo-nextest-$v-x86_64-unknown-linux-gnu.tar.gz 4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31" ;;
     uv)
       # renovate: datasource=github-releases depName=astral-sh/uv
-      v=0.13.14
-      echo "$v https://github.com/astral-sh/uv/releases/download/$v/uv-x86_64-unknown-linux-gnu.tar.gz 7102a7a85acbd33cd847451ead0b1e955ce28029e17ddb6bcc2bbc35f8fa2595" ;;
+      v=0.14.0
+      echo "$v https://github.com/astral-sh/uv/releases/download/$v/uv-x86_64-unknown-linux-gnu.tar.gz 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9" ;;
     cargo-machete)
       # renovate: datasource=github-releases depName=bnjbvr/cargo-machete
       v=0.10.1

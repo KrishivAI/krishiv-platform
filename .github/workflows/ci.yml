@@ -437,7 +437,7 @@ jobs:
           node-version-file: ui/.node-version
       - name: markdownlint
         # renovate: datasource=npm depName=markdownlint-cli2
-        run: npx --yes markdownlint-cli2@0.24.2
+        run: npx --yes markdownlint-cli2@0.25.0
 
   workflow-lint:
     needs: changes
@@ -487,7 +487,7 @@ jobs:
           # --python 3.13: the runner's default can be a free-threaded 3.14t, where semgrep's ruamel-yaml-clib
           # does not build.
           # renovate: datasource=pypi depName=semgrep
-          uvx --python 3.13 semgrep@1.189.0 scan --metrics=off --error --disable-version-check \
+          uvx --python 3.13 semgrep@1.190.0 scan --metrics=off --error --disable-version-check \
             $(for d in */; do printf -- '--config %s ' "${d%/}"; done) \
             --exclude target --exclude node_modules --exclude '*.gen.ts' "$GITHUB_WORKSPACE"
 
@@ -529,7 +529,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -610,7 +610,7 @@ jobs:
     steps:
       - name: Harden the runner (audit egress)
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

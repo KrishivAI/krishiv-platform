@@ -157,7 +157,7 @@ runs:
         name="krishiv-platform-ci-keycloak-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         echo "KEYCLOAK_CONTAINER=$name" >> "$GITHUB_ENV"
         # Pinned by digest (Keycloak 26.4.7); a bump changes the tag and the digest here.
-        image="quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007"
+        image="quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222"
         # The same port collision as Postgres above: try again.
         for try in 1 2 3; do
           docker run -d --rm --name "$name" -m 1g -p 127.0.0.1::8080 \

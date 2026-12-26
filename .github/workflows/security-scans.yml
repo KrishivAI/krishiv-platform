@@ -197,7 +197,7 @@ jobs:
         env:
           TOKEN: ${{ steps.restored.outputs.token }}
           # renovate: datasource=pypi depName=schemathesis
-          SCHEMATHESIS_VERSION: 4.35.3
+          SCHEMATHESIS_VERSION: 4.36.3
         # --python: the runner's default interpreter may be free-threaded; pin the one ci.yml's semgrep uses.
         run: |
           auth=()
@@ -322,7 +322,7 @@ jobs:
       checks: ${{ steps.result.outputs.checks }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -337,7 +337,7 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: ${{ github.ref == 'refs/heads/main' }}
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: github.ref_type != 'tag'
         with:
           sarif_file: scorecard.sarif
@@ -398,7 +398,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: open or update the scans issue

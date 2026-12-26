@@ -8,7 +8,7 @@
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist", "src"],
-  "packageManager": "pnpm@12.22.0",
+  "packageManager": "pnpm@12.30.1",
   "scripts": {
     "gen": "openapi-typescript ../../openapi.json -o src/schema.gen.ts && node scripts/header.js src/schema.gen.ts",
     "build": "tsc",
