@@ -101,8 +101,15 @@
     if (!paths.includes(path)) return;
     if (!tabs.includes(path)) tabs = [...tabs, path];
     active = path;
-    if (side === "files") side = "none";
+    // What was pressed is about to be hidden, or has done its work: the focus goes on to the file. To its tab, not its
+    // text, which would bring up the keyboard of a phone.
+    const move = side === "files" || at !== undefined;
+    if (side === "files") {
+      side = "none";
+      opener = undefined;
+    }
     await tick();
+    if (move) document.getElementById(`${uid}-panel-tab-${String(tabs.indexOf(path))}`)?.focus();
     const mark = at ?? problems.find((x) => x.file === path && x.line !== undefined);
     if (mark?.line !== undefined) ed?.mark(mark.line, mark.column, at !== undefined);
   }
@@ -143,6 +150,7 @@
     } else if (to !== old) {
       draft = draft.map((f) => (f.path === old ? { ...f, path: to } : f));
       tabs = tabs.map((t) => (t === old ? to : t));
+      problems = problems.map((x) => (x.file === old ? { ...x, file: to } : x));
       active = to;
     }
   }
@@ -287,6 +295,8 @@
 
   let filesPane: HTMLElement | undefined = $state();
   let outlinePane: HTMLElement | undefined = $state();
+  let problemsPane: HTMLElement | undefined = $state();
+  let problemsButton: HTMLElement | undefined = $state();
   async function toggle(what: "files" | "outline", from: HTMLElement | undefined): Promise<void> {
     if (side === what) return shut();
     side = what;
@@ -299,14 +309,22 @@
     opener?.focus();
     opener = undefined;
   }
+  /** Closes the problems of a phone; the focus goes back to their button if it was in them. */
+  function shutProblems(): void {
+    const inside = problemsPane?.contains(document.activeElement);
+    below = false;
+    if (inside) problemsButton?.focus();
+  }
 
   function key(event: KeyboardEvent): void {
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      if (!document.querySelector("dialog[open]")) void save();
+      if (document.querySelector("dialog[open]")) return;
+      if (readOnly) said = m.readOnly();
+      else void save();
     } else if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
       if (side !== "none") shut();
-      else below = false;
+      else shutProblems();
     }
   }
 
@@ -362,7 +380,11 @@
               class="phone"
               onclick={() => {
                 done();
-                void toggle("outline", undefined);
+                // The menu has given the focus back to its button.
+                void toggle(
+                  "outline",
+                  document.activeElement instanceof HTMLElement ? document.activeElement : undefined,
+                );
               }}
             >
               {m.datasets()}
@@ -436,6 +458,7 @@
         class="k-btn k-btn--sm t-problems"
         aria-expanded={below}
         aria-controls="{uid}-problems"
+        bind:this={problemsButton}
         onclick={() => (below = !below)}
       >
         {m.problemsCount({ count: problems.length })}
@@ -518,10 +541,10 @@
     {/if}
   </section>
 
-  <section id="{uid}-problems" class="problems" aria-labelledby="{uid}-problems-h">
+  <section id="{uid}-problems" class="problems" bind:this={problemsPane} aria-labelledby="{uid}-problems-h">
     <div class="pane-head">
       <h2 id="{uid}-problems-h">{m.problems()}</h2>
-      <button class="k-btn k-btn--icon shut" aria-label={m.problemsClose()} onclick={() => (below = false)}>
+      <button class="k-btn k-btn--icon shut" aria-label={m.problemsClose()} onclick={shutProblems}>
         <Icon name="x" small />
       </button>
     </div>
