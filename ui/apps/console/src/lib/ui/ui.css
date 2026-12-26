@@ -2799,25 +2799,6 @@ progress.k-heat::-webkit-progress-value {
   background: var(--border-strong);
 }
 
-/* ---------- Key map ---------- */
-.k-keys {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 4px 24px;
-}
-.k-keys div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-}
-.k-keys span:last-child {
-  display: inline-flex;
-  gap: 4px;
-}
-
 /* ---------- Charts (inline SVG; sizes are attributes, so they pass style-src 'self') ---------- */
 .k-chart {
   width: 100%;

@@ -142,6 +142,16 @@ test("? lists the keys, and is a character while a person types", async ({ page 
     "Close a menu or a dialog",
     "Show this list",
   ]);
+  // A key is on the row of its action.
+  const middles = (role: "term" | "definition") =>
+    keys.getByRole(role).evaluateAll((all) =>
+      all.map((e) => {
+        const box = e.getBoundingClientRect();
+        return box.top + box.height / 2;
+      }),
+    );
+  const actions = await middles("term");
+  for (const [i, y] of (await middles("definition")).entries()) expect(Math.abs(y - (actions[i] ?? 0))).toBeLessThan(3);
   // The dialog has the keys now.
   await page.keyboard.press("n");
   await expect(page.getByRole("menuitem")).toHaveCount(0);
