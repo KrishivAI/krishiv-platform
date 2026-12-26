@@ -37,7 +37,6 @@
   "stop": "[Štöp ·]",
   "startName": "[Štárt {name} ···]",
   "stopName": "[Štöp {name} ···]",
-  "edit": "[Édît ·]",
   "deleteAction": "[Délété ·]",
   "connect": "[Çöññéçt ·]",
   "startFailed": "[{name} dîd ñöt štárt. {reason} ··········]",

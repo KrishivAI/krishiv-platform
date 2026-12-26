@@ -24,6 +24,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const name = $derived(page.params.compute ?? "");
@@ -106,14 +107,13 @@
 
 <svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="k-crumbs" aria-label={m.crumbs()}>
-    <a href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.title()}</a><a
-      href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name })}
-    >
-      {name}
-    </a><span>{m.edit()}</span>
-  </nav>
-  <div class="k-page-head"><h1>{missing ? m.notFoundTitle() : title}</h1></div>
+  <PageHead
+    title={missing ? m.notFoundTitle() : title}
+    crumbs={[
+      { label: m.title(), href: resolve("/(app)/w/[ws]/computes", { ws }) },
+      { label: name, href: resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name }) },
+    ]}
+  />
   {#if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="cpu" />
   {:else if compute.isError}
@@ -128,12 +128,16 @@
     <Empty {title} body={m.noRightEdit()} icon="lock" />
   {:else}
     {@const before = base}
-    {#if conflict}
+    {#snippet changed()}
       <div class="k-callout k-callout--warn stack" role="alert">
-        {#if conflict.both.length > 0}<p>{m.changedBoth({ fields: conflict.both.join("; ") })}</p>{/if}
-        {#if conflict.taken.length > 0}<p>{m.changedTaken({ fields: conflict.taken.join(", ") })}</p>{/if}
+        {#if conflict && conflict.both.length > 0}
+          <p>{m.changedBoth({ fields: conflict.both.join("; ") })}</p>
+        {/if}
+        {#if conflict && conflict.taken.length > 0}
+          <p>{m.changedTaken({ fields: conflict.taken.join(", ") })}</p>
+        {/if}
       </div>
-    {/if}
+    {/snippet}
     <ComputeForm
       bind:values
       initial={formFrom(before)}
@@ -142,6 +146,7 @@
       editing={true}
       busy={save.isPending}
       error={conflict ? null : save.error}
+      notice={conflict ? changed : undefined}
       onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
     >
       {#snippet cancel()}

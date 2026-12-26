@@ -5,7 +5,7 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import { ended } from "#lib/access/ends.ts";
 import { managesQuery } from "#lib/access/manages.ts";
-import { grantsQuery } from "#lib/access/model.ts";
+import { grantsQuery } from "#lib/access/objects.ts";
 import { addressName } from "#lib/catalog/address.ts";
 import { lookupQuery, nameParts } from "#lib/catalog/objects.ts";
 import { shareKeys } from "./keys.ts";

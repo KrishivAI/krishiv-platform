@@ -442,11 +442,12 @@ async fn expired_setup_links_are_removed() -> Result<(), Box<dyn Error>> {
         .await?;
     let hk = worker(&s, store_work(), Housekeeping::TICK)?;
     hk.start().await?;
-    // The store's work runs in name order; the outbox removal (API1-2) and the sign-in sweep find nothing.
+    // The store's work runs in name order; the outbox removal (API1-2) and the other sweeps find nothing.
     assert_eq!(
         hk.pass().await?.finished,
         vec![
             "store.outbox_aged",
+            "store.session_grants_expired",
             "store.setup_links_expired",
             "store.sign_in_expired",
             "store.table_commit_stats_aged",
@@ -492,5 +493,49 @@ async fn every_claim_begins_the_work_once() -> Result<(), Box<dyn Error>> {
         );
         s.clock.advance(PERIOD);
     }
+    Ok(())
+}
+
+/// Work that goes on while the install is held.
+struct Allowed(Arc<Counting>);
+
+impl Work for Allowed {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    fn period(&self) -> SignedDuration {
+        self.0.period()
+    }
+
+    fn runs_while_held(&self) -> bool {
+        true
+    }
+
+    fn run<'a>(
+        &'a self,
+        tx: &'a mut CrossOrgTx,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        self.0.run(tx, now)
+    }
+}
+
+#[tokio::test]
+async fn while_the_install_is_held_only_allowed_work_runs() -> Result<(), Box<dyn Error>> {
+    let s = setup().await?;
+    let (stopped, allowed) = (Counting::new("test.stopped"), Counting::new("test.allowed"));
+    let hk = worker(
+        &s,
+        vec![stopped.clone(), Arc::new(Allowed(allowed.clone()))],
+        Housekeeping::TICK,
+    )?;
+    hk.start().await?;
+    s.db.hold(s.clock.now()).await?;
+    assert_eq!(hk.pass().await?.finished, ["test.allowed"]);
+    assert_eq!(stopped.calls.load(Ordering::SeqCst), 0);
+    s.db.release(s.clock.now()).await?;
+    // It was due all along, so the first pass after the release runs it.
+    assert_eq!(hk.pass().await?.finished, ["test.stopped"]);
     Ok(())
 }

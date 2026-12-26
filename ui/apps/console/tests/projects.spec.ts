@@ -66,6 +66,8 @@ test("a target the caller may not use reads as none", async ({ page }) => {
 test("an admin opens another person's row, and the person stays in the links", async ({ page }) => {
   const stubs = await open(page, "/w/acme/projects/sales/targets/dev");
   await expect(page.getByText("You have not deployed this target yet. Each person has their own.")).toBeVisible();
+  await page.getByRole("link", { name: /^People/ }).click();
+  await expect(page).toHaveURL(/\?tab=people$/);
   await page.getByRole("link", { name: "Priya Shah" }).click();
   await expect(page.getByText("You are looking at Priya Shah's deployments of this target.")).toBeVisible();
   await expect(page.getByRole("link", { name: "d4d4d4d4d4d4" }).first()).toHaveAttribute(
@@ -86,7 +88,8 @@ test("the version before is text, and the deployment a rollback went back to is 
   const back = { json: { ...DETAIL, rollback_to: "pdep_1" } };
   await open(page, `${PROD_PAGE}/deployments/pdep_3`, { [`${PROD_API}/deployments/pdep_3`]: back });
   const facts = page.locator(".jb-facts");
-  await expect(facts).toContainText("The version before it: b2b2b2b2b2b2");
+  await expect(page.locator(".k-facts")).toContainText("Version before");
+  await expect(page.locator(".k-facts")).toContainText("b2b2b2b2b2b2");
   await expect(facts.getByRole("link")).toHaveCount(1);
   await expect(facts.getByRole("link", { name: "The deployment it went back to" })).toHaveAttribute(
     "href",
@@ -127,5 +130,25 @@ test("a job that a project deploys says so, and its Edit page is read-only", asy
   await open(page, "/w/acme/jobs", overrides);
   await expect(page.getByRole("row").filter({ hasText: "daily_device_stats" })).toContainText("Managed by a project");
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  await expect(page.getByRole("textbox").first()).toBeDisabled();
+});
+
+test("the Edit page of a managed job offers a working Reload when its form does not load", async ({ page }) => {
+  const managed = job("daily_device_stats", ["succeeded"], { managed_by: "project:ptgt_1" });
+  // The page asks for the job once its own code is there; the form's code is what it loads after that.
+  let failing = false;
+  let refuse = true;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.endsWith("/jobs/daily_device_stats")) failing = refuse;
+  });
+  const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
+  await page.route(isChunk, (route) => (failing ? route.abort() : route.continue()));
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    [`${API}/jobs`]: { json: { items: [managed] } },
+    [`${API}/jobs/daily_device_stats`]: { json: managed },
+  });
+  await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
+  failing = refuse = false;
+  await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("textbox").first()).toBeDisabled();
 });

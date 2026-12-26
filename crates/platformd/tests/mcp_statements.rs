@@ -20,6 +20,7 @@ use krishiv_platform_computes::statement_api::{
     CancelAnswer, ENGINE_NOT_READ_ONLY, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
     ResultTypes, StatementEngine, Submission, Submitted, Target,
 };
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
@@ -156,6 +157,14 @@ impl StatementEngine for OldEngine {
                 message: "no read-only session".to_owned(),
             }))
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(
@@ -891,6 +900,77 @@ fn socket_dir() -> Result<PathBuf, Box<dyn Error>> {
 
 const STATEMENTS: &str = "/internal/v1/mcp/statements";
 
+#[tokio::test]
+async fn an_activity_row_is_written_only_under_its_own_organization() -> TestResult {
+    let f = fixture().await?;
+    let dir = socket_dir()?;
+    let socket = dir.join("programs.sock");
+    let started = start(&programs_config(&f, &socket)?).await?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(started.run(async move {
+        let _ = stopped.await;
+    }));
+    let agent = Uuid::new_v4();
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', 'g', 'g')",
+    )
+    .bind(f.org)
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let request = |workspace: Uuid, kind: &str, id: String| {
+        json!({
+            "org_id": f.org.to_string(),
+            "workspace_id": workspace.to_string(),
+            "rows": [{
+                "call_id": Uuid::new_v4().simple().to_string(),
+                "event_time": Timestamp::now(),
+                "principal": {"kind": kind, "id": id},
+                "surface": "platform_mcp",
+                "tool": "server_status",
+                "tool_class": "read",
+                "vocabulary_version": "1",
+                "inputs_redacted": "{}",
+                "outcome": "ok",
+                "latency_ms": 1,
+                "support_id": "s",
+            }],
+        })
+        .to_string()
+    };
+    let person = |id: Uuid| PersonId::from_uuid(id).to_string();
+    let own = person(f.person);
+    let agent = ServicePrincipalId::from_uuid(agent).to_string();
+    for (what, body, expected) in [
+        ("its own", request(f.ws, "person", own.clone()), 200),
+        ("an agent of its own", request(f.ws, "agent", agent), 200),
+        (
+            "a stranger's principal",
+            request(f.ws, "person", person(Uuid::new_v4())),
+            422,
+        ),
+        (
+            "another workspace",
+            request(Uuid::new_v4(), "person", own),
+            422,
+        ),
+    ] {
+        let (status, answer) = post(&socket, "/internal/v1/mcp/activity", &body).await?;
+        assert_eq!(status, expected, "{what}: {answer}");
+    }
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_activity")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(kept, 2);
+    let _ = stop.send(());
+    task.await??;
+    Ok(())
+}
+
 /// One `POST /internal/v1/mcp/statements` over the socket: the status and the body.
 async fn post(socket: &Path, route: &str, body: &str) -> Result<(u16, String), Box<dyn Error>> {
     let mut stream = UnixStream::connect(socket).await?;
@@ -944,6 +1024,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
@@ -1538,6 +1619,9 @@ async fn an_agent_files_a_proposal_once() -> TestResult {
     let again = proposals.propose(&request).await?;
     assert_eq!(first.result["state"], "open");
     assert_eq!(again.result["proposal"], first.result["proposal"]);
+    let id = first.result["proposal"].as_str().ok_or("a proposal id")?;
+    let page = format!("/w/{}/approvals/{id}", request.workspace_id);
+    assert_eq!(first.result["url"], page.as_str());
     // A proposal past its time is not the open one, even before the housekeeping expires it.
     f.exec(
         "UPDATE proposals SET expires_at = now() - interval '1 second' WHERE workspace_id = $1",

@@ -197,6 +197,11 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         ],
     },
     InstallWide {
+        table: "restore_epoch",
+        row_security: false,
+        grants: &[(APP, "SELECT"), (XORG, "SELECT")],
+    },
+    InstallWide {
         table: "relay_lease",
         row_security: false,
         grants: &[
@@ -420,6 +425,7 @@ pub const POSITIONED: &[&str] = &[
     "audit_records",
     "org_audit_records",
     "install_audit_records",
+    "agent_activity",
     "lineage_events",
 ];
 
@@ -438,6 +444,7 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("query_history", "ended_at"),
     ("audit_records", "at"),
     ("org_audit_records", "at"),
+    ("agent_activity", "event_time"),
     ("lineage_events", "day"),
 ];
 
@@ -668,6 +675,22 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         ],
     ),
     ("alert_evaluations", &["org_id", "workspace_id"]),
+    // The end of a gone member's sessions and of the grants long not renewed, and their `session.changed`: never a
+    // grant's hash or whom it acts for.
+    (
+        "session_grants",
+        &[
+            "org_id",
+            "workspace_id",
+            "member_id",
+            "id",
+            "version",
+            "session_id",
+            "principal_id",
+            "renewed_at",
+            "closed_at",
+        ],
+    ),
     // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
     // retire step (the secrets' store note, sections 3, 5, 7.2).
     (
@@ -746,6 +769,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "budget_alerts",
         &["org_id", "workspace_id", "budget_id", "month"],
     ),
+    // The retention delete ages a tool call's row by `event_time`; the relay stamps its position (AM-T8).
+    (
+        "agent_activity",
+        &["org_id", "workspace_id", "event_time", "position"],
+    ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
     // The retention delete ages an event by its day and ends its batch at a row's number (LI-1a); the purge's `WHERE`
@@ -776,7 +804,19 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     // other two.
     ("alert_rules", &["org_id", "workspace_id", "enabled"]),
     ("alert_rule_state", &["org_id", "workspace_id"]),
-    ("alert_events", &["org_id", "workspace_id"]),
+    // The table rules' search for events closed 30 days ago, and the trigger of a table that goes.
+    (
+        "alert_events",
+        &[
+            "org_id",
+            "workspace_id",
+            "rule_id",
+            "subject_kind",
+            "resolved_at",
+        ],
+    ),
+    // The purge's `WHERE` and the trigger's.
+    ("table_loads", &["org_id", "workspace_id", "table_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
@@ -927,10 +967,12 @@ pub const DEFINER_TRIGGERS: &[&str] = &[
     "usage_late_record()",
 ];
 
-/// The functions that run with their caller's rights and that trigger functions call, by signature, and the one role
-/// that may execute each. A trigger function runs as the writer, so the writer needs `EXECUTE` on what it calls; the
-/// function gives the role nothing that its own grants and the row policies don't.
+/// The functions that run with their caller's rights and that trigger functions or the platform's own statements call,
+/// by signature, and the one role that may execute each. A trigger function runs as the writer, so the writer needs
+/// `EXECUTE` on what it calls; the function gives the role nothing that its own grants and the row policies don't.
 pub const INVOKER_HELPERS: &[(&str, &str)] = &[
+    ("active_teams_of(uuid)", APP),
+    ("workspace_memberships_of(uuid,uuid)", APP),
     ("lineage_mark_name(uuid,uuid,text,text,text)", APP),
     ("lineage_mark_views(uuid,uuid,uuid[],text)", APP),
 ];

@@ -6,6 +6,7 @@
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { WORKSPACE_MAINTENANCE, WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
@@ -413,6 +414,23 @@ export const USAGE = {
     },
   ],
   truncated: false,
+};
+
+/** The same period by day: day 12 had no query, and day 20 ran on a size without a rate, so its cost is not known. */
+export const USAGE_DAYS = {
+  ...USAGE,
+  group_by: ["day"],
+  groups: Array.from({ length: 31 }, (_, i) => ({
+    kind: "value",
+    day: new Date(Date.UTC(2026, 9, 29 + i)).toISOString(),
+    queries: 400 + ((i * 7) % 11) * 40,
+    wall_ns: (20 + ((i * 7) % 11)) * 1e12,
+    cpu_ns: (60 + ((i * 7) % 11)) * 1e12,
+    bytes_scanned: (80 + ((i * 7) % 11)) * 1024 ** 3,
+    compute_hours: 10 + ((i * 7) % 11),
+    core_hours: 160 + ((i * 7) % 11) * 16,
+    cost: i === 20 ? undefined : 20_000 + ((i * 7) % 11) * 2_000,
+  })).filter((_, i) => i !== 12),
 };
 
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
@@ -1513,6 +1531,47 @@ export const METRIC_VIEW_PAGE: Overrides = {
   ...lookedUp("mv_sales", "metric_view", "main.sales.sales_metrics"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/mv_sales": { json: METRIC_VIEW },
 };
+/** A view and a function as a person who may read, run and manage them sees them. */
+export const VIEW = {
+  ...OBJECT_ORDER,
+  id: "vw_daily",
+  kind: "view",
+  name: "daily_totals",
+  full_name: "main.sales.daily_totals",
+  comment: "Sales by day.",
+  details: {
+    security: "definer",
+    dialects: {
+      duckdb: "SELECT day, sum(amount) FROM main.sales.order GROUP BY ALL",
+      spark: "SELECT day, sum(amount) AS total\nFROM main.sales.order\nGROUP BY day",
+    },
+  },
+};
+export const VIEW_READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vw_daily";
+export const VIEW_PAGE: Overrides = {
+  ...lookedUp("vw_daily", "view", "main.sales.daily_totals"),
+  [VIEW_READ]: { json: VIEW },
+};
+export const FUNCTION = {
+  ...OBJECT_ORDER,
+  id: "fun_tax",
+  kind: "function",
+  name: "tax",
+  full_name: "main.sales.tax",
+  comment: "The tax on an amount.",
+  columns: undefined,
+  details: {
+    language: "sql",
+    security: "invoker",
+    signature: { params: [{ name: "amount", type: "decimal(12,2)" }], returns: "decimal(12,2)" },
+    body: "amount * 0.21",
+  },
+};
+export const FUNCTION_READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/fun_tax";
+export const FUNCTION_PAGE: Overrides = {
+  ...lookedUp("fun_tax", "function", "main.sales.tax"),
+  [FUNCTION_READ]: { json: FUNCTION },
+};
 /** The Files page: the volumes of two schemas, and the files of `main.raw.landing`. */
 const volume = (id: string, schema: string, name: string) => ({
   ...object(id, "volume", name, { managed: true }),
@@ -1837,6 +1896,12 @@ export const HOME: components["schemas"]["HomeBody"] = {
 export const CAPABILITIES_CREATE_COMPUTE = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, compute: ["CREATE"] },
+};
+
+/** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
+export const CAPABILITIES_BUDGETS = {
+  ...CAPABILITIES,
+  verbs: { ...CAPABILITIES.verbs, budget: ["CREATE"] },
 };
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
@@ -2456,6 +2521,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return SERVICE_PRINCIPALS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
         return SECRETS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/certifications":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags":
         return TAGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level":
@@ -2651,7 +2718,20 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return p ? teamMember(p, NOW) : undefined;
   }
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members") {
-    if (method === "GET") return WS_MEMBERS;
+    if (method === "GET") {
+      // As the server: `q` is the start of a name or address, `kind` one kind.
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const kind = url.searchParams.get("kind");
+      const starts = (x: object, key: string) =>
+        String((x as Record<string, unknown>)[key] ?? "")
+          .toLowerCase()
+          .startsWith(q);
+      return {
+        items: WS_MEMBERS.items.filter(
+          (x) => (kind === null || x.principal.kind === kind) && (starts(x, "name") || starts(x, "email")),
+        ),
+      };
+    }
     const sent = (request.postDataJSON() as { principal: string }).principal;
     const p = PEOPLE.items.find((x) => x.id === sent);
     const t = TEAMS.items.find((x) => x.id === sent);
@@ -2667,6 +2747,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
+  if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")
@@ -2713,7 +2794,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
     return url.searchParams.get("group_by") === "person"
       ? USAGE
-      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+      : url.searchParams.get("group_by") === "day"
+        ? USAGE_DAYS
+        : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

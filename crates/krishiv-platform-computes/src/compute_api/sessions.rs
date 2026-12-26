@@ -27,6 +27,7 @@ use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, page};
 use krishiv_platform_engine_client::proto;
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::session_grants::{self, Ended};
 use krishiv_platform_types::{ApiError, ComputeId, PageSize, PageToken, PlatformId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -416,6 +417,15 @@ async fn end_in(
     let answer = answer(tx, reservation, key, &done)
         .await
         .map_err(HttpError)?;
+    // Before the kill, so that the member's own report of this close waits for this transaction and finds it said.
+    session_grants::close(
+        tx,
+        (key.org_id, key.workspace_id, member.id),
+        session,
+        Ended::ClosedBy(caller.principal_id),
+    )
+    .await
+    .map_err(internal)?;
     // Last, so that whatever fails before it leaves the session open. `false` is a session that ended by itself.
     let admin = client(api, member).await?;
     asked(admin.kill_session(session, &operation_id))

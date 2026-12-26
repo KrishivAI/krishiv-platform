@@ -17,6 +17,8 @@ export const jobKeys = {
     ["w", ws, "fires", "preview", zone, expression] as const,
   // A job's runs (`GET …/runs?job=`), a page at a time.
   jobRuns: (ws: string, job: string) => ["w", ws, "run", "list", job] as const,
+  // The runs of every job in the workspace, by the filters asked for; a job's id is a text, so the object cannot be one.
+  allRuns: (ws: string, asked: { state?: string; trigger?: string }) => ["w", ws, "run", "list", asked] as const,
   // A job's backfills (`GET …/jobs/{job}/backfills`) and one backfill's runs (`GET …/runs?backfill=`): a run's change
   // of state moves their counts.
   backfills: (ws: string, job: string) => ["w", ws, "run", "backfills", job] as const,

@@ -182,6 +182,7 @@ mod tests {
                 teams: Vec::new(),
                 org_admin: true,
                 member: true,
+                own_member: true,
                 roles: roles.iter().map(|role| (*role, me)).collect(),
                 agent: false,
                 person: true,

@@ -35,6 +35,7 @@ use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
 use krishiv_platform_catalog::storage::Storage;
 use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
 use krishiv_platform_catalog::storage::locations::mount_external_locations;
+use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -48,6 +49,7 @@ use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
 
 use super::listeners::browser_origin;
@@ -61,14 +63,16 @@ use crate::backup::{health::BackupPart, routes as backup_routes};
 use crate::computes_mount::SetupComputes;
 use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
+use crate::folder_purge::{FolderPurges, TemporaryFiles};
 use crate::install_authority::InstallAuthority;
 use crate::job_grants::HeldOnJobs;
-use crate::managed::STORAGE_ROOT;
+use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::mounts::{self, PublicState};
 use crate::statement_access::DecisionStatements;
 use crate::storage_access::StorageGrants;
 use crate::system_health::{CollectorPart, DatabasePart, DiskPart, KeptRoot, SigningKeyPart};
 use crate::volume_access::PublicCheck;
+use crate::volume_files::VolumeStore;
 use crate::{flag_routes, webhook_routes};
 
 /// The sign-in routes' state, over the install's `computes` and `signer`.
@@ -106,6 +110,7 @@ pub(super) fn auth_api(
             .iter()
             .chain(krishiv_platform_computes::OWNED_KINDS)
             .chain(krishiv_platform_jobs::OWNED_KINDS)
+            .chain(krishiv_platform_pipelines::OWNED_KINDS)
             .copied(),
     );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
@@ -126,7 +131,7 @@ pub(super) fn auth_api(
 }
 
 /// The public router over `table`, with its checks and records, and the frame's, identity's, access', tenancy's and
-/// computes' routes.
+/// computes' routes. Also gives the access check, for the routes mounted later.
 pub(super) fn api_routes(
     table: RouteTable,
     auth: &AuthApi,
@@ -135,7 +140,7 @@ pub(super) fn api_routes(
     limits: RequestLimits,
     events: Option<Arc<Events>>,
     ext: &Extensions,
-) -> Result<ApiRouter<PublicState>, ServeError> {
+) -> Result<(ApiRouter<PublicState>, Arc<dyn AccessCheck>), ServeError> {
     // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
     let access: Arc<dyn AccessCheck> = Arc::new(PublicCheck::new(store));
     let router = ApiRouter::new(table, Listener::Public)
@@ -157,11 +162,12 @@ pub(super) fn api_routes(
         .events(events);
     let router = frame_routes(router, store, limits)?;
     let router = identity_routes(router)?;
-    let router = access_routes(router, store, access)?;
+    let router = access_routes(router, store, Arc::clone(&access))?;
     let router = ext.tenancy.mount(router, store)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
-    Ok(krishiv_platform_computes::compute_api::mount(router)?)
+    let router = krishiv_platform_computes::compute_api::mount(router)?;
+    Ok((router, access))
 }
 
 /// Mounts the jobs', their runs' and the projects' routes; the run logs are also the job loops'.
@@ -187,6 +193,37 @@ pub(super) fn job_routes(
         Limits::default(),
     );
     Ok((mount_projects(router, &projects)?, run_logs))
+}
+
+/// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.
+type FolderWork = (Option<Arc<dyn FolderPurge>>, Option<Arc<dyn Work>>);
+
+/// The removal of purged folders, over the storage root and the volumes' object store this start has, and the removal
+/// of the storage root's old temporary files.
+pub(super) fn folder_purges(
+    config: &ServeConfig,
+    kept_root: Option<&KeptRoot>,
+    volumes: Option<&VolumeStore>,
+) -> FolderWork {
+    let root = config.storage_root.as_ref();
+    let object_store = volumes.and_then(VolumeStore::object_store);
+    let purge_files = (root.is_some() || object_store.is_some()).then(|| {
+        Arc::new(FolderPurges::new(
+            root.map(|root| (root, kept_root.cloned())),
+            object_store,
+            Arc::new(|line: &str| log("trash_purge_files", line)),
+        )) as Arc<dyn FolderPurge>
+    });
+    let swept = root
+        .filter(|_| kept_root.is_some())
+        .and_then(StorageRoot::folder);
+    let temporary_files = swept.map(|folder| {
+        Arc::new(TemporaryFiles::new(
+            folder,
+            Arc::new(|line: &str| log("storage_temporary_files", line)),
+        )) as Arc<dyn Work>
+    });
+    (purge_files, temporary_files)
 }
 
 /// Mounts the samples, the install's health, the backups, the trash and the catalog's browse routes.

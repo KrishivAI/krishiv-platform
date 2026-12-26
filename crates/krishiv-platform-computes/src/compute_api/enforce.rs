@@ -80,9 +80,9 @@ pub(super) async fn load(tx: &mut TenantTx, workspace_id: Uuid) -> Result<Vec<Po
         .collect()
 }
 
-/// The teams `principal` belongs to.
+/// The active teams `principal` belongs to.
 pub(super) async fn teams_of(tx: &mut TenantTx, principal: Uuid) -> Result<Vec<Uuid>, HttpError> {
-    sqlx::query_scalar::<_, Uuid>("SELECT team_id FROM team_members WHERE principal_id = $1")
+    sqlx::query_scalar::<_, Uuid>("SELECT team_id FROM active_teams_of($1)")
         .bind(principal)
         .fetch_all(&mut **tx)
         .await
