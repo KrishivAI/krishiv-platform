@@ -253,6 +253,26 @@ pub async fn record_operation_end(
     .await
 }
 
+/// Writes the record of `action` that work without a request finished for the principal `by`, in the work's transaction.
+///
+/// # Errors
+/// The principal is not in the organization, or the row cannot be written.
+pub async fn record_for(
+    tx: &mut TenantTx,
+    by: Uuid,
+    action: &str,
+    on: &Changed<'_>,
+) -> Result<(), ApiError> {
+    let (kind, principal) = party(tx, by).await?;
+    let mut record = AuditRecord::new(Uuid::new_v4(), on.table, action, Outcome::Allowed);
+    record.principal = Some(Party {
+        id: &principal,
+        name: None,
+        kind,
+    });
+    write(tx, record, on).await
+}
+
 /// The kind of the principal `id`, read from its row, and the id a record names it by.
 pub(crate) async fn party(
     tx: &mut TenantTx,

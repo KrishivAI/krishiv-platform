@@ -429,7 +429,7 @@ test.describe("the Query page", () => {
 
   test("an id the person may not see is one not-found page", async ({ page }) => {
     await open(page, "/w/acme/queries/q_nope");
-    await expect(page.getByRole("heading", { name: "No such query" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "No such query" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to Queries" })).toHaveAttribute("href", "/w/acme/queries");
   });
 });
