@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { type Operation, sampleInstallState } from "./sample";
+import { type Operation, operationQuery, sampleInstallState } from "./sample";
 
 describe("sampleInstallState", () => {
   const op = (state: string) => ({ id: "op_1", state }) as Operation;
@@ -23,6 +23,15 @@ describe("sampleInstallState", () => {
     expect(sampleInstallState(started, { isError: true }, absent)).toBe("unknown");
     expect(sampleInstallState(started, { isError: true, data: op("running") }, absent)).toBe("unknown");
     expect(sampleInstallState(started, { isError: true, data: op("failed") }, absent)).toBe("failed");
+  });
+
+  it("is unknown, and no longer asked about, once an operation ended in a state not known here", () => {
+    const over = { ...op("expired"), finished_at: "2026-12-26T10:00:00Z" } as Operation;
+    const every = (data: Operation) =>
+      operationQuery("ws_1", data).refetchInterval({ state: { data, status: "success" } });
+    expect(sampleInstallState(started, { isError: false, data: over }, absent)).toBe("unknown");
+    expect(sampleInstallState(started, { isError: false, data: op("paused") }, absent)).toBe("installing");
+    expect([every(over), every(op("succeeded")), every(op("paused"))]).toEqual([false, false, 2_000]);
   });
 
   it("is what the catalog says before an install is started, and the install's own result after", () => {
