@@ -3189,6 +3189,8 @@ name = "krishiv-platform-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-http",
  "krishiv-platform-mcp-vocabulary",
@@ -3196,6 +3198,8 @@ dependencies = [
  "krishiv-platform-types",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -4320,6 +4324,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bytes",
+ "getrandom 0.4.3",
  "http",
  "http-body",
  "http-body-util",
@@ -4362,6 +4367,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",

@@ -104,6 +104,10 @@ async fn others(admin: &mut PgConnection, s: &Setup) -> Result<(), sqlx::Error> 
          VALUES ('{0}', '{1}', 'c', 's', 'q', \
              ((now() AT TIME ZONE 'UTC')::date - 8)::timestamp AT TIME ZONE 'UTC' + interval '1 hour', \
              'm', 'finished', 'platform'); \
+         INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, \
+             surface, tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id) \
+         VALUES ('{0}', '{1}', now(), 'c-1', 'p-1', 'agent', 'platform_mcp', 'server_status', 'read', 'v1', '{{}}', \
+             'ok', 1, 's-1'); \
          INSERT INTO org_audit_records (org_id, at, id, source, action, outcome) \
          VALUES ('{0}', now(), gen_random_uuid(), 'platform', 'x.made', 'allowed'); \
          INSERT INTO install_audit_records (at, id, source, action, outcome) \
