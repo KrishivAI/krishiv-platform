@@ -11,6 +11,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import { fileChanges, type FileChange } from "./model.ts";
   import { versionQuery } from "./queries.ts";
   import { stateText, stateTone } from "./text.ts";
@@ -72,21 +73,25 @@
     <div class="pv-choice">
       {#if number > 1}
         <label for="{uid}-view">{m.versionView()}</label>
-        <select id="{uid}-view" class="k-select" bind:value={view}>
-          <option value="files">{m.versionViewFiles()}</option>
-          <option value="changes">{m.versionCompare({ number: String(number - 1) })}</option>
-        </select>
+        <span class="k-select-wrap">
+          <select id="{uid}-view" class="k-select" bind:value={view}>
+            <option value="files">{m.versionViewFiles()}</option>
+            <option value="changes">{m.versionCompare({ number: String(number - 1) })}</option>
+          </select><Icon name="cd" small />
+        </span>
       {/if}
       {#if !comparing && file}
         <label for="{uid}-file">{m.versionFileLabel()}</label>
-        <select
-          id="{uid}-file"
-          class="k-select"
-          value={file.path}
-          onchange={(event) => (chosen = event.currentTarget.value)}
-        >
-          {#each files as f (f.path)}<option value={f.path}>{f.path}</option>{/each}
-        </select>
+        <span class="k-select-wrap">
+          <select
+            id="{uid}-file"
+            class="k-select"
+            value={file.path}
+            onchange={(event) => (chosen = event.currentTarget.value)}
+          >
+            {#each files as f (f.path)}<option value={f.path}>{f.path}</option>{/each}
+          </select><Icon name="cd" small />
+        </span>
       {/if}
     </div>
     {#if !comparing}
@@ -96,6 +101,8 @@
       {/if}
     {:else if before.isError}
       <ErrorState error={before.error} onRetry={() => void before.refetch()} />
+    {:else if before.data && !before.data.files}
+      <p>{m.versionNoFiles()}</p>
     {:else if !changes}
       <Loading lines={6} />
     {:else if changes.length === 0}
@@ -136,7 +143,7 @@
   .pv-edit {
     margin-inline-start: auto;
   }
-  .pv-choice select {
+  .pv-choice .k-select-wrap {
     max-width: 100%;
   }
   .pv-text {

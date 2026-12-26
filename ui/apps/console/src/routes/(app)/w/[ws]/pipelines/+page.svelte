@@ -166,25 +166,29 @@
       >
         <label class="k-filter">
           <span>{m.ownerLabel()}</span>
-          <select
-            class="k-select"
-            value={mine ? "me" : ""}
-            onchange={(event) => filter({ owner: event.currentTarget.value })}
-          >
-            <option value="">{m.ownerAny()}</option>
-            <option value="me">{m.ownerMe()}</option>
-          </select>
+          <span class="k-select-wrap">
+            <select
+              class="k-select"
+              value={mine ? "me" : ""}
+              onchange={(event) => filter({ owner: event.currentTarget.value })}
+            >
+              <option value="">{m.ownerAny()}</option>
+              <option value="me">{m.ownerMe()}</option>
+            </select><Icon name="cd" small />
+          </span>
         </label>
         <label class="k-filter">
           <span>{m.shownLabel()}</span>
-          <select
-            class="k-select"
-            value={deleted ? "deleted" : ""}
-            onchange={(event) => filter({ show: event.currentTarget.value })}
-          >
-            <option value="">{m.shownCurrent()}</option>
-            <option value="deleted">{m.shownDeleted()}</option>
-          </select>
+          <span class="k-select-wrap">
+            <select
+              class="k-select"
+              value={deleted ? "deleted" : ""}
+              onchange={(event) => filter({ show: event.currentTarget.value })}
+            >
+              <option value="">{m.shownCurrent()}</option>
+              <option value="deleted">{m.shownDeleted()}</option>
+            </select><Icon name="cd" small />
+          </span>
         </label>
       </FilterRow>
     {/snippet}

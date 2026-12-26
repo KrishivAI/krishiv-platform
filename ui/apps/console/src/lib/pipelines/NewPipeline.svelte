@@ -65,7 +65,7 @@
   </Field>
   <Field label={m.descriptionLabel()} id="{uid}-description" hint={m.descriptionHint()}>
     {#snippet control(at)}
-      <textarea {...at} class="k-input" rows="3" maxlength="1024" bind:value={description}></textarea>
+      <textarea {...at} class="k-textarea" rows="3" maxlength="1024" bind:value={description}></textarea>
     {/snippet}
   </Field>
   {#if create.isError && !taken}<ErrorState error={create.error} />{/if}

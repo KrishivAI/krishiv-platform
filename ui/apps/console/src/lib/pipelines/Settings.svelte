@@ -85,7 +85,7 @@
     </Field>
     <Field label={m.descriptionLabel()} id="{uid}-description" hint={m.descriptionHint()}>
       {#snippet control(at)}
-        <textarea {...at} class="k-input" rows="3" maxlength="1024" readonly={!editable} bind:value={description}
+        <textarea {...at} class="k-textarea" rows="3" maxlength="1024" readonly={!editable} bind:value={description}
         ></textarea>
       {/snippet}
     </Field>

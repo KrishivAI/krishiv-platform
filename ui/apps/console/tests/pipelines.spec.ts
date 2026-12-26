@@ -134,6 +134,12 @@ test.describe("a pipeline", () => {
     await expect(page.getByRole("link", { name: "Edit from this version" })).toHaveAttribute("href", `${EDIT}?from=3`);
   });
 
+  test("a version before it whose files are not served says so, and does not load for ever", async ({ page }) => {
+    await open(page, `${PAGE}?version=3`, { [`GET ${ONE}/versions/2`]: { json: version(2, "live") } });
+    await page.getByRole("combobox", { name: "What to show" }).selectOption({ label: "Compare with version 2" });
+    await expect(page.getByText("You can read this pipeline but not its files.")).toBeVisible();
+  });
+
   test("a version that is not there says so", async ({ page }) => {
     await open(page, `${PAGE}?version=9`, {
       [`GET ${ONE}/versions/9`]: refusal(404, "KRISHIV_NOT_FOUND", "Not found."),
