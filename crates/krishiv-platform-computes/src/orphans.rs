@@ -15,6 +15,13 @@
 //! - A final member whose `compute.local_users` user is held back is taken even when the backend lists nothing for
 //!   it: the user is free again once [`ComputeBackend::delete_member`] says nothing of the member is left.
 //!
+//! The held-back users are read by backend kind, not by install or host: a database is one install's, and its `local`
+//! members run on one host. A second host with `local` members would answer "nothing left" for the first one's
+//! members and free users their processes may still run as.
+//!
+//! A removal whose record fails (the database went away in between) is recorded by the next sweep of this process. A
+//! process that ends in between loses that event, never a held-back user: its row brings the member back.
+//!
 //! Every copy of the platform sweeps on its own: the deletes are idempotent, and the claim row's lock makes the event
 //! and the freed user one copy's. A sweep may be dropped at any await; the next one starts over. So the list with the
 //! read of the rows, and each removal, are dropped after [`BOUND`]: a backend that never answers fails that step, not
@@ -130,6 +137,8 @@ pub struct Sweeper<'a, B, C> {
     bound: Duration,
     /// When this process first saw each object that has no row.
     seen: HashMap<Uuid, Timestamp>,
+    /// The members whose removal is not written down yet, by the row it was decided on.
+    unrecorded: HashMap<Uuid, Row>,
 }
 
 impl<'a, B, C> Sweeper<'a, B, C>
@@ -153,6 +162,7 @@ where
             metrics,
             bound: BOUND,
             seen: HashMap::new(),
+            unrecorded: HashMap::new(),
         }
     }
 
@@ -180,12 +190,29 @@ where
     /// The backend's list or the read of the member rows failed or took too long: nothing was removed, and the metric
     /// keeps its value.
     pub async fn sweep(&mut self) -> Result<Swept, SweepError> {
-        let (listed, rows) = within(self.bound, self.look()).await?;
+        let (listed, rows) = match within(self.bound, self.look()).await {
+            Ok(read) => read,
+            Err(e) => {
+                self.metrics.compute_orphan_failed("look");
+                return Err(e);
+            }
+        };
         let now = (self.clock)();
         self.seen
             .retain(|id, _| listed.contains_key(id) && !rows.contains_key(id));
 
         let mut swept = Swept::default();
+        // First what an earlier sweep removed and could not write down. A member also found below is left to that
+        // part, which reads its row anew.
+        let owed: Vec<(Uuid, Row)> = self
+            .unrecorded
+            .iter()
+            .filter(|(id, _)| !listed.contains_key(id) && !rows.contains_key(id))
+            .map(|(id, row)| (*id, row.clone()))
+            .collect();
+        for (id, row) in owed {
+            self.write_down(id, &row, &mut swept).await;
+        }
         let members: HashSet<Uuid> = listed.keys().chain(rows.keys()).copied().collect();
         for id in members {
             let row = rows.get(&id);
@@ -198,8 +225,14 @@ where
                 Verdict::Wait => swept.waiting += 1,
                 Verdict::Remove => {
                     match within(self.bound, self.remove(id, listed.get(&id), row)).await {
-                        Ok(()) => swept.removed.push(MemberId(id)),
-                        Err(e) => swept.failed.push((MemberId(id), e)),
+                        Ok(()) => match row {
+                            Some(row) => self.write_down(id, row, &mut swept).await,
+                            None => swept.removed.push(MemberId(id)),
+                        },
+                        Err(e) => {
+                            self.metrics.compute_orphan_failed("remove");
+                            swept.failed.push((MemberId(id), e));
+                        }
                     }
                 }
             }
@@ -207,6 +240,22 @@ where
         self.metrics
             .compute_orphans(u64::try_from(swept.left()).unwrap_or(u64::MAX));
         Ok(swept)
+    }
+
+    /// Writes down that the member's removal is done, and keeps it for the next sweep when that fails.
+    async fn write_down(&mut self, id: Uuid, row: &Row, swept: &mut Swept) {
+        // Before the write: a sweep dropped in it is one that failed.
+        self.unrecorded.insert(id, row.clone());
+        match within(self.bound, self.record(id, row)).await {
+            Ok(()) => {
+                self.unrecorded.remove(&id);
+                swept.removed.push(MemberId(id));
+            }
+            Err(e) => {
+                self.metrics.compute_orphan_failed("record");
+                swept.failed.push((MemberId(id), e));
+            }
+        }
     }
 
     /// The backend's objects by member, then the member rows: in that order (see the module doc).
@@ -269,7 +318,7 @@ where
             .collect())
     }
 
-    /// Removes the member's object and whatever else the backend holds for it, then writes that down.
+    /// Removes the member's object and, when its user is held back, whatever else the backend holds for it.
     async fn remove(
         &self,
         id: Uuid,
@@ -285,14 +334,11 @@ where
             }
             gone(self.backend.delete(r).await)?;
         }
-        let Some(row) = row else {
-            return Ok(());
-        };
-        if row.held_back {
+        if row.is_some_and(|row| row.held_back) {
             // Only this answer says that no process of the member runs as its user.
             gone(self.backend.delete_member(&MemberId(id)).await)?;
         }
-        self.record(id, row).await
+        Ok(())
     }
 
     /// Frees the member's held-back user and writes the compute's event, once per member.
