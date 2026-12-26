@@ -33,7 +33,7 @@ use super::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object
 use crate::credential::ControlKey;
 use crate::manager::{Config, Manager, Parts, invalid};
 use crate::network::WorkspaceNetwork;
-use crate::row::Row;
+use crate::row::{RESTORED, Row};
 use crate::seams::{IdentityError, SettingsUnavailable};
 use crate::store::{self, SessionLimits};
 
@@ -1111,6 +1111,67 @@ async fn the_sweep_deletes_old_rows_and_keeps_their_usage() -> TestResult {
     let error = refused(manager.get(key).await)?;
     assert_eq!(error.code(), ErrorCode::NotFound);
     assert_eq!(bench.intervals().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_keeps_old_rows_while_the_install_is_held() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    manager.stop(key, StopReason::Owner).await?;
+    pass(&manager).await?;
+    bench.advance(31 * 24 * 3600);
+    bench.db.hold(bench.now()).await?;
+    manager.0.sweep().await;
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    bench.db.release(bench.now()).await?;
+    manager.0.sweep().await;
+    let error = refused(manager.get(key).await)?;
+    assert_eq!(error.code(), ErrorCode::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_keeps_sandboxes_without_a_row_while_the_install_is_held() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let id = orphan(&bench, INSTALL, 4000);
+    bench.db.hold(bench.now()).await?;
+    assert_eq!(manager.0.sweep().await, 0);
+    assert!(bench.world.state().objects.contains_key(&id));
+    bench.db.release(bench.now()).await?;
+    assert_eq!(manager.0.sweep().await, 1);
+    assert!(!bench.world.state().objects.contains_key(&id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    bench.db.hold(bench.now()).await?;
+    // What the restore rule of `sandboxes` writes.
+    let mut admin = bench.db.connect_admin().await?;
+    let ended = sqlx::query(
+        "UPDATE sandboxes SET state = 'failed', problem_class = 'KRISHIV_RESTORED', problem = 'restored',
+             claim_owner = NULL, claim_until = NULL",
+    )
+    .execute(&mut admin)
+    .await?;
+    assert_eq!(ended.rows_affected(), 1);
+    bench.advance(60);
+    assert_eq!(pass(&manager).await?, 1);
+    assert_eq!(bench.world.state().objects.len(), 1);
+    // The row can still be read, so it shows as failed.
+    let row = bench.row(key).await?;
+    assert_eq!(row.state, SandboxState::Failed);
+    assert_eq!(row.problem.map(|p| p.class), Some(RESTORED));
+    bench.db.release(bench.now()).await?;
+    bench.advance(60);
+    assert_eq!(pass(&manager).await?, 1);
+    assert!(bench.world.state().objects.is_empty());
     Ok(())
 }
 

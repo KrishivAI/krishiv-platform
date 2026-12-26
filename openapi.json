@@ -14828,7 +14828,7 @@
         "description": "What went wrong with a sandbox.",
         "properties": {
           "class": {
-            "description": "The problem's stable class, `KRISHIV_SANDBOX_…`.",
+            "description": "The problem's stable class, `KRISHIV_…`.",
             "type": "string"
           },
           "message": {
