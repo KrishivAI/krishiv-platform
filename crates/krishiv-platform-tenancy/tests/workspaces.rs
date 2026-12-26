@@ -921,7 +921,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ("compute.default", Value::Null),
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
         ("results.download_max_rows", json!(1_000_000)),
-        ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
         ("owner_team.default", Value::Null),
         ("owner_team.required", json!(false)),
     ] {
@@ -951,12 +950,6 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             StatusCode::BAD_REQUEST,
         ),
         ("results.download_max_rows", json!(5000), StatusCode::OK),
-        ("statement.read_threshold_bytes", json!(0), StatusCode::OK),
-        (
-            "statement.read_threshold_bytes",
-            json!("10 GB"),
-            StatusCode::BAD_REQUEST,
-        ),
         ("owner_team.required", json!(true), StatusCode::OK),
         ("owner_team.required", json!("yes"), StatusCode::BAD_REQUEST),
         ("owner_team.default", Value::Null, StatusCode::OK),
