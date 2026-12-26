@@ -170,6 +170,8 @@ impl StatementRoute for FakeRoute {
                 "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
+            Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
+            Read::GetPipeline { .. } => json!({"id": "pl_1", "name": "nightly"}),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -526,8 +528,10 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
         names,
         [
             "get_compute",
+            "get_pipeline",
             "get_table_context",
             "list_computes",
+            "list_pipelines",
             "list_verified_queries",
             "propose_change",
             "query_history",
@@ -636,8 +640,10 @@ async fn server_status_answers_rule_5() {
         preview,
         [
             "get_compute",
+            "get_pipeline",
             "get_table_context",
             "list_computes",
+            "list_pipelines",
             "list_verified_queries",
             "propose_change",
             "query_history",
@@ -790,6 +796,21 @@ async fn each_read_tool_reaches_the_route_as_the_token_s_person() {
             Read::ListComputes {
                 limit: None,
                 page_token: None,
+            },
+        ),
+        (
+            "list_pipelines",
+            json!({}),
+            Read::ListPipelines {
+                limit: None,
+                page_token: None,
+            },
+        ),
+        (
+            "get_pipeline",
+            json!({"pipeline": "nightly"}),
+            Read::GetPipeline {
+                pipeline: "nightly".into(),
             },
         ),
         (
@@ -1396,8 +1417,10 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             .collect();
         let mut expected = vec![
             "get_compute",
+            "get_pipeline",
             "get_table_context",
             "list_computes",
+            "list_pipelines",
             "list_verified_queries",
             "propose_change",
             "query_history",
