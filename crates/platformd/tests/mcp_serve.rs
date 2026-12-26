@@ -739,6 +739,56 @@ async fn an_agent_signs_in_with_its_own_credential_and_uses_the_tools_until_it_i
     let text = answer.tool_text()?;
     assert!(text.contains("KRISHIV_MCP_NO_COMPUTE"), "{text}");
 
+    // A read through a context tool leaves a row of the agent's activity, and no audit record.
+    let audited = "SELECT count(*) FROM audit_records WHERE principal_kind = 'agent'";
+    let before: i64 = sqlx::query_scalar(audited).fetch_one(&mut admin).await?;
+    let search = json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+        "params": {"name": "search_terms", "arguments": {"query": "orders"}}});
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), search.clone())
+        .await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(
+        answer.json()?["result"]["isError"] != true,
+        "{}",
+        answer.body
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT tool FROM agent_activity WHERE org_id = $1 AND workspace_id = $2 \
+                 AND tool = 'search_terms'",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .fetch_all(&mut admin)
+            .await?;
+            if !rows.is_empty() {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    let after: i64 = sqlx::query_scalar(audited).fetch_one(&mut admin).await?;
+    assert_eq!(after, before);
+
+    // Two calls are made: with a limit of 2 a minute, set now, the next one is refused.
+    sqlx::query(
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, tool_calls_per_minute, set_by) \
+         SELECT org_id, $1, id, 2, id FROM agents WHERE org_id = $2 \
+         ON CONFLICT (org_id, workspace_id, agent_id) DO UPDATE SET tool_calls_per_minute = 2",
+    )
+    .bind(w.ws)
+    .bind(w.org)
+    .execute(&mut admin)
+    .await?;
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), search)
+        .await?;
+    let text = answer.tool_text()?;
+    assert!(text.contains("KRISHIV_AGENT_LIMIT_EXCEEDED"), "{text}");
+
     // Suspended, its token ends at once and its credential buys no other.
     let answer = w.console(&format!("{uri}:suspend"), &json!({})).await?;
     assert_eq!(answer.status, 200, "{}", answer.body);
