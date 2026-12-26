@@ -326,7 +326,68 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     Box::pin(start_parts(config, ext)).await
 }
 
+/// What [`prepare`] builds before the routes are mounted.
+struct Prepared {
+    clock: Arc<dyn Clock>,
+    store: Store,
+    metrics: Arc<Metrics>,
+    authority: Option<Arc<InstallAuthority>>,
+    signer: TokenSignerSlot,
+    assertions: Assertions,
+    engine: Arc<dyn StatementEngine>,
+    agent_sweep: Option<Arc<dyn Work>>,
+    records: Arc<IngestCounters>,
+    ready: Arc<Ready>,
+    ops_router: Router,
+    volumes: Option<VolumeStore>,
+    with_loads: bool,
+    operations: Operations,
+    computes: ComputeApi,
+    sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    frame: FrameConfig,
+    events: Option<events::ProductEvents>,
+    auto_work: Vec<Arc<dyn Work>>,
+}
+
+/// The mounted routes and what [`finish`] still needs from mounting them.
+struct Routed {
+    router: krishiv_platform_api::ApiRouter<PublicState>,
+    access: Arc<dyn krishiv_platform_api::access::AccessCheck>,
+    public_state: PublicState,
+    queries: Queries,
+    view_lineage: ViewLineage,
+    log_retention: Option<LogRetention>,
+    job_loops: Option<JobLoops>,
+    run_logs: RunLogs,
+    pipelines: krishiv_platform_pipelines::pipelines::Pipelines,
+    bundle: Arc<dyn krishiv_platform_catalog::samples::install::SampleData>,
+    storage_health: storage::StorageHealth,
+    browse: krishiv_platform_catalog::api::browse::BrowseRoutes,
+    iceberg_state: krishiv_platform_catalog::iceberg::routes::IcebergState,
+    branch_work: Vec<Arc<dyn Work>>,
+}
+
+/// Builds the start in three stages. Each has its own stack frame: as one function, the locals held while the routes
+/// were mounted overflowed a test thread's stack.
 async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
+    let (prepared, public_table, auth, sandboxes) = Box::pin(prepare(config, ext)).await?;
+    let routed = routes(config, ext, &prepared, public_table, auth, sandboxes)?;
+    Box::pin(finish(config, ext, prepared, routed)).await
+}
+
+/// The settings' checks, the store and the services the routes use.
+async fn prepare(
+    config: &ServeConfig,
+    ext: &Extensions,
+) -> Result<
+    (
+        Box<Prepared>,
+        RouteTable,
+        krishiv_platform_identity::routes::AuthApi,
+        krishiv_platform_sandboxes::sandbox_api::SandboxApi,
+    ),
+    ServeError,
+> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -469,12 +530,57 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let events = product_events(config, ext, &store, &metrics).await?;
     // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
     // pays for.
+    let prepared = Box::new(Prepared {
+        clock,
+        store,
+        metrics,
+        authority,
+        signer,
+        assertions,
+        engine,
+        agent_sweep,
+        records,
+        ready,
+        ops_router,
+        volumes,
+        with_loads,
+        operations,
+        computes,
+        sandbox_manager,
+        frame,
+        events,
+        auto_work,
+    });
+    Ok((prepared, public_table, auth, sandboxes))
+}
+
+/// Mounts the public routes.
+fn routes(
+    config: &ServeConfig,
+    ext: &Extensions,
+    prepared: &Prepared,
+    public_table: RouteTable,
+    auth: krishiv_platform_identity::routes::AuthApi,
+    sandboxes: krishiv_platform_sandboxes::sandbox_api::SandboxApi,
+) -> Result<Box<Routed>, ServeError> {
+    let Prepared {
+        clock,
+        store,
+        metrics,
+        authority,
+        signer,
+        engine,
+        volumes,
+        computes,
+        events,
+        ..
+    } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
     let (router, access) = api_routes(
         public_table,
         &auth,
-        &store,
-        &clock,
+        store,
+        clock,
         config.limits,
         recorder,
         ext,
@@ -500,36 +606,98 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         auth,
         computes.clone(),
         sandboxes,
-        Arc::clone(&engine),
+        Arc::clone(engine),
         webhooks,
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
-    let view_lineage = ViewLineage::over(&store, &statements, &clock);
-    let router = workspace_routes(router, &store, &queries, &signer, statements)?;
-    let task_logs = VolumeLogs::open(&store, volumes.as_ref());
-    let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
+    let view_lineage = ViewLineage::over(store, &statements, clock);
+    let router = workspace_routes(router, store, &queries, signer, statements)?;
+    let task_logs = VolumeLogs::open(store, volumes.as_ref());
+    let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
     let job_loops = job_loops(
         config,
-        &store,
+        store,
         authority.as_ref(),
-        &computes,
-        &clock,
-        &metrics,
+        computes,
+        clock,
+        metrics,
         task_logs.clone(),
     );
-    let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
+    let (router, run_logs) = job_routes(router, store, metrics, task_logs)?;
+    let pipelines = crate::pipelines_mount::pipelines(store, config.storage_root.as_ref());
     let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
         commits,
         bundle,
         health: storage_health,
-    } = ManagedStorage::open(config, &store)?;
+    } = ManagedStorage::open(config, store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
+    Ok(Box::new(Routed {
+        router,
+        access,
+        public_state,
+        queries,
+        view_lineage,
+        log_retention,
+        job_loops,
+        run_logs,
+        pipelines,
+        bundle,
+        storage_health,
+        browse,
+        iceberg_state,
+        branch_work,
+    }))
+}
+
+/// Mounts the rest, binds the listeners and collects what runs.
+async fn finish(
+    config: &ServeConfig,
+    ext: &Extensions,
+    prepared: Box<Prepared>,
+    routed: Box<Routed>,
+) -> Result<Started, ServeError> {
+    let Prepared {
+        clock,
+        store,
+        metrics,
+        authority,
+        signer,
+        assertions,
+        engine,
+        agent_sweep,
+        records,
+        ready,
+        ops_router,
+        volumes,
+        with_loads,
+        operations,
+        computes,
+        sandbox_manager,
+        frame,
+        events,
+        auto_work,
+    } = *prepared;
+    let Routed {
+        router,
+        access,
+        public_state,
+        queries,
+        view_lineage,
+        log_retention,
+        job_loops,
+        run_logs,
+        pipelines,
+        bundle,
+        storage_health,
+        browse,
+        iceberg_state,
+        branch_work,
+    } = *routed;
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let (purge_files, temporary_files) =
