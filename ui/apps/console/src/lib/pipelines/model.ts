@@ -104,6 +104,16 @@ export function problemsOf(details: unknown): Problem[] {
   });
 }
 
+/** The names in the `datasets` of a refusal, given as text or as objects with a `name`; empty when it has none. */
+export function datasetsOf(details: unknown): string[] {
+  if (typeof details !== "object" || details === null || !("datasets" in details)) return [];
+  if (!Array.isArray(details.datasets)) return [];
+  return details.datasets.flatMap((entry: unknown) => {
+    const name = text(typeof entry === "object" && entry !== null && "name" in entry ? entry.name : entry);
+    return name === undefined ? [] : [name];
+  });
+}
+
 /** The 1-based line of `key:` at the root of a YAML text; nothing when it is not there. */
 export function yamlLine(content: string, key: string): number | undefined {
   const at = content.split("\n").findIndex((l) => l.startsWith(`${key}:`));
@@ -140,7 +150,10 @@ export function undecided(plan: PipelinePlan, decisions: Readonly<Record<string,
   return plan.datasets.filter((d) => d.decisions.length > 0 && !d.decisions.includes(decisions[d.name] ?? "")).length;
 }
 
-/** The body of `:deploy`: the decisions with the plan they were made on, or nothing when none was needed. */
+/**
+ * The body of `:deploy`: the plan the person saw, by its fingerprint, and the decisions made on it. The server refuses
+ * the deploy when another version was saved or deployed since.
+ */
 export function deployBody(
   plan: PipelinePlan,
   decisions: Readonly<Record<string, Decision>>,
@@ -153,9 +166,8 @@ export function deployBody(
     }),
   );
   return {
-    ...(Object.keys(made).length > 0
-      ? { decisions: made as NonNullable<Deploy["decisions"]>, fingerprint: plan.fingerprint }
-      : {}),
+    fingerprint: plan.fingerprint,
+    ...(Object.keys(made).length > 0 ? { decisions: made as NonNullable<Deploy["decisions"]> } : {}),
     ...(overDiverged ? { accept_diverged: true } : {}),
   };
 }

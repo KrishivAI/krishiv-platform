@@ -227,6 +227,27 @@ test.describe("the editor", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
+  const THEIRS = FILES.map((f, i) => (i === 1 ? { ...f, content: `${f.content}-- theirs\n` } : f));
+
+  test("a new version of the same files, as a deploy makes, is no conflict", async ({ page }) => {
+    const newer = { ...ORDERS, current_version: 4, version: 8 };
+    const stubs = await open(page, EDIT, {
+      [`PATCH ${ONE}`]: [
+        refusal(412, "KRISHIV_PRECONDITION_FAILED", "The pipeline changed."),
+        { json: { ...newer, current_version: 5, version: 9 } },
+      ],
+      [`GET ${ONE}`]: [{ json: ORDERS }, { json: newer }],
+      [`GET ${ONE}/versions/4`]: { json: { ...version(4, "live"), files: FILES } },
+    });
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved as version 5.")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    const last = stubs.sent.filter((s) => s.method === "PATCH").at(-1);
+    expect(last?.request.headers()["if-match"]).toContain("8");
+  });
+
   test("a version someone else saved keeps the typed text", async ({ page }) => {
     const newer = { ...ORDERS, current_version: 4, version: 8 };
     const stubs = await open(page, EDIT, {
@@ -235,7 +256,7 @@ test.describe("the editor", () => {
         { json: { ...newer, current_version: 5, version: 9 } },
       ],
       [`GET ${ONE}`]: [{ json: ORDERS }, { json: newer }],
-      [`GET ${ONE}/versions/4`]: { json: { ...version(4, "saved"), files: FILES } },
+      [`GET ${ONE}/versions/4`]: { json: { ...version(4, "saved"), files: THEIRS } },
     });
     await files(page).getByText("orders.sql").click();
     await type(page, "sql/orders.sql", "-- mine");
@@ -404,6 +425,117 @@ test.describe("the deploy", () => {
     await expect(go).toBeDisabled();
   });
 
+  // Nothing to choose: the plan's fingerprint alone keeps a version someone saved meanwhile from going live.
+  const CLEAR = { ...PLAN, datasets: PLAN.datasets.map((d) => ({ ...d, decisions: [] })) };
+  const deploys = (stubs: Awaited<ReturnType<typeof start>>["stubs"]) =>
+    stubs.sent.filter((s) => s.path.endsWith(":deploy")).map((s) => s.request);
+
+  test("a version saved after the check is not deployed unseen", async ({ page }) => {
+    const { stubs, dialog, go } = await start(page, {
+      [`POST ${ONE}:validate`]: [{ json: CLEAR }, { json: { ...CLEAR, fingerprint: "fp-2" } }],
+      [`POST ${ONE}:deploy`]: [
+        refusal(409, "KRISHIV_PLAN_STALE", "The pipeline changed since this plan was made."),
+        { json: version(3, "live") },
+      ],
+    });
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("The pipeline changed after this check");
+    await expect(go).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await go.click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    expect(deploys(stubs).map((r) => r.postDataJSON() as unknown)).toEqual([
+      { fingerprint: "fp-1" },
+      { fingerprint: "fp-2" },
+    ]);
+  });
+
+  test("a check that fails from the dialog closes it, so its problem shows", async ({ page }) => {
+    const { dialog, go } = await start(page, {
+      [`POST ${ONE}:validate`]: [
+        { json: CLEAR },
+        refusal(422, "KRISHIV_PIPELINE_GRAPH_INVALID", "The files have a problem.", {
+          problems: [{ message: "The column amount does not exist.", file: "sql/orders.sql", line: 2, column: 13 }],
+        }),
+      ],
+      [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PLAN_STALE", "The pipeline changed."),
+    });
+    await go.click();
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("button", { name: /The column amount does not exist/ })).toBeVisible();
+  });
+
+  test("another deploy in progress can be waited for", async ({ page }) => {
+    const { dialog, go } = await start(page, {
+      [`POST ${ONE}:validate`]: { json: CLEAR },
+      [`POST ${ONE}:deploy`]: [
+        refusal(409, "KRISHIV_PIPELINE_DEPLOY_RUNNING", "A deploy runs."),
+        { json: version(3, "live") },
+      ],
+    });
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("Another deploy of this pipeline is in progress.");
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+  });
+
+  for (const [what, status, name, message, details] of [
+    [
+      "a table in the way",
+      409,
+      "KRISHIV_PIPELINE_TARGET_EXISTS",
+      "A table has the name.",
+      { datasets: ["main.sales.x"] },
+    ],
+    ["someone else's Python code", 403, "KRISHIV_PIPELINE_USER_CODE_REQUIRES_OWNER", "Only Ada may deploy it.", {}],
+    ["a check it cannot run", 422, "KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED", "The check of x cannot stop.", {}],
+    ["a flow it cannot run", 422, "KRISHIV_PIPELINE_FLOW_UNSUPPORTED", "The flow of x is not supported.", {}],
+  ] as const) {
+    test(`${what} is said, and the same deploy is not offered again`, async ({ page }) => {
+      const { dialog, go } = await start(page, {
+        [`POST ${ONE}:validate`]: { json: CLEAR },
+        [`POST ${ONE}:deploy`]: refusal(status, name, message, details),
+      });
+      await go.click();
+      await expect(dialog.getByRole("alert")).toContainText(message);
+      await expect(go).toHaveCount(0);
+      if ("datasets" in details)
+        await expect(dialog.getByRole("list", { name: "Tables in the way" })).toHaveText(/main\.sales\.x/);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "Deploy", exact: true }).click();
+      await expect(go).toBeEnabled();
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+    });
+  }
+
+  test("a try after a lost answer is the same deploy, and a later one is another", async ({ page }) => {
+    const { stubs, dialog, go } = await start(page, { [`POST ${ONE}:validate`]: { json: CLEAR } });
+    let calls = 0;
+    await page.route(`**${ONE}:deploy`, async (route) => {
+      calls += 1;
+      if (calls === 1) await route.abort("connectionreset");
+      else await route.fulfill({ json: version(3, "live") });
+    });
+    const keys: (string | undefined)[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith(":deploy")) keys.push(r.headers()["idempotency-key"]);
+    });
+    await go.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await go.click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Deploy", exact: true }).click();
+    await go.click();
+    await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(deploys(stubs)).toHaveLength(0);
+  });
+
   test("goes over changes made in the engine only when told to", async ({ page }) => {
     const { stubs, dialog, go } = await start(page, {
       [`POST ${ONE}:deploy`]: [
@@ -431,6 +563,19 @@ test.describe("the deploy", () => {
     await dialog.getByRole("button", { name: "Resume" }).click();
     await expect(dialog.getByText("Version 3 is live.")).toBeVisible();
     expect(stubs.sent.filter((s) => s.path.endsWith(":resume-deploy"))).toHaveLength(1);
+  });
+
+  test("a stopped deploy that ended meanwhile asks for a new check", async ({ page }) => {
+    const { dialog, go } = await start(page, {
+      [`POST ${ONE}:validate`]: { json: CLEAR },
+      [`POST ${ONE}:deploy`]: refusal(409, "KRISHIV_PIPELINE_DEPLOY_INTERRUPTED", "A deploy stopped."),
+      [`POST ${ONE}:resume-deploy`]: refusal(409, "KRISHIV_PIPELINE_NO_OPEN_DEPLOY", "No deploy is open."),
+    });
+    await go.click();
+    await dialog.getByRole("button", { name: "Resume" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("The earlier deploy has ended meanwhile.");
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(go).toBeEnabled();
   });
 
   test("a server that cannot deploy yet says so", async ({ page }) => {

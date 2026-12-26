@@ -135,11 +135,25 @@ export const deployPipeline = async (
   ws: string,
   pipeline: string,
   request: Schemas["DeployPipeline"],
+  headers: Record<string, string>,
 ): Promise<PipelineVersion> =>
   body(
-    await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:deploy", { params: { path: { ws, pipeline } }, body: request }),
+    await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:deploy", {
+      params: { path: { ws, pipeline } },
+      body: request,
+      headers,
+    }),
   );
 
 /** Goes on with a deploy that stopped half-way. */
-export const resumeDeploy = async (ws: string, pipeline: string): Promise<PipelineVersion> =>
-  body(await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy", { params: { path: { ws, pipeline } } }));
+export const resumeDeploy = async (
+  ws: string,
+  pipeline: string,
+  headers: Record<string, string>,
+): Promise<PipelineVersion> =>
+  body(
+    await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy", {
+      params: { path: { ws, pipeline } },
+      headers,
+    }),
+  );

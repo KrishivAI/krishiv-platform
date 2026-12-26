@@ -101,6 +101,10 @@ export const deployInterrupted = (): string => msg("pipelines-edit", "deployInte
 export const deployResume = (): string => msg("pipelines-edit", "deployResume", "Resume");
 export const deployStale = (): string => msg("pipelines-edit", "deployStale", "The pipeline changed after this check. Check it again to choose for what is there now.");
 export const deployCheckAgain = (): string => msg("pipelines-edit", "deployCheckAgain", "Check again");
+export const deployNoOpen = (): string => msg("pipelines-edit", "deployNoOpen", "The earlier deploy has ended meanwhile. Check the pipeline again to see what is left to deploy.");
+export const deployRunning = (): string => msg("pipelines-edit", "deployRunning", "Another deploy of this pipeline is in progress. Try again when it has ended.");
+export const deployAgain = (): string => msg("pipelines-edit", "deployAgain", "Try again");
+export const deployTaken = (): string => msg("pipelines-edit", "deployTaken", "Tables in the way");
 export const close = (): string => msg("pipelines-edit", "close", "Close");
 export const cancel = (): string => msg("pipelines-edit", "cancel", "Cancel");
 export const changeOptions = (): string => msg("pipelines-edit", "changeOptions", "Options changed");

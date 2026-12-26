@@ -189,10 +189,14 @@
         if (!(error instanceof ApiError) || error.status !== 412) throw error;
         const fresh = await client.fetchQuery({ ...pipelineQuery(ws, base.id), staleTime: 0 });
         if (fresh.current_version !== base.current_version) {
-          conflict = { pipeline: fresh, files: (await fetchVersion(fresh)).files ?? [] };
-          return false;
+          const theirs = (await fetchVersion(fresh)).files ?? [];
+          if (!sameFiles(theirs, saved)) {
+            conflict = { pipeline: fresh, files: theirs };
+            return false;
+          }
         }
-        // Only the name or the description changed: the files are the ones this text started from.
+        // The files are still the ones this text started from: only the name or the description changed, or a deploy
+        // made a new version of the same files.
         base = fresh;
         made = await send(fresh);
       }
@@ -255,10 +259,28 @@
     }
   }
 
+  /** Follows the version a deploy made of the files this text started from. A failure is left to the next save. */
+  async function follow(): Promise<void> {
+    const was = base;
+    try {
+      const fresh = await client.fetchQuery({ ...pipelineQuery(ws, was.id), staleTime: 0 });
+      if (fresh.current_version !== was.current_version) {
+        if (!sameFiles((await fetchVersion(fresh)).files ?? [], saved)) return;
+      }
+      if (base === was && !saving) base = fresh;
+    } catch {
+      // The next save reads the pipeline again.
+    }
+  }
+
   let deployOpen = $state(false);
   let deployAsked = $state(false);
   async function deploy(): Promise<void> {
     if (await check()) deployOpen = deployAsked = true;
+  }
+  /** Checks again for the open dialog; what a failed check says is on the page behind it. */
+  async function recheck(): Promise<void> {
+    if (!(await check())) deployOpen = false;
   }
 
   // ---- Panes and leaving -------------------------------------------------------------------------------------------
@@ -281,7 +303,7 @@
   function key(event: KeyboardEvent): void {
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      void save();
+      if (!document.querySelector("dialog[open]")) void save();
     } else if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]")) {
       if (side !== "none") shut();
       else below = false;
@@ -569,7 +591,8 @@
       {checking}
       owner={principalText(base.run_as, me)}
       bind:open={deployOpen}
-      onrecheck={() => void check()}
+      onrecheck={() => void recheck()}
+      onended={() => void follow()}
     />
   {:catch error}
     <ErrorState {error} onRetry={() => location.reload()} />

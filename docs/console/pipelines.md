@@ -59,7 +59,11 @@ The dialog offers only the choices that the change allows. Closing it does not s
 
 - **the pipeline changed after the check**: select **Check again**, then choose for what is there now;
 - **the tables were changed outside this pipeline**: tick **Deploy over those changes** to go on;
-- **an earlier deploy stopped half-way**: select **Resume** to finish that one first.
+- **an earlier deploy stopped half-way**: select **Resume** to finish that one first;
+- **another deploy of the pipeline is in progress**: wait for it to end, then select **Try again**;
+- **a table with the same name is in the way**: the dialog lists the tables. Rename the dataset, or rename or drop the
+  table, then check again;
+- **you may not deploy it, or the engine cannot run a part of it**: the dialog says which part, and offers no deploy.
 
 A pipeline runs with the rights of its owner, whoever deploys it. A pipeline with Python code can be deployed only by its
 owner.

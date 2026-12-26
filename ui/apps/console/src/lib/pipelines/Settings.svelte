@@ -3,7 +3,7 @@
 <!-- The settings of a pipeline: its name and description, where it keeps its state, whose rights it has, and Delete. -->
 <script lang="ts">
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import * as l from "#lib/i18n/gen/pipelines-list.ts";
   import * as m from "#lib/i18n/gen/pipelines.ts";
@@ -47,11 +47,14 @@
   const taken = $derived(refusal?.errorClass === "KRISHIV_PIPELINE_NAME_TAKEN" && save.variables?.name === name.trim());
 
   let copy = $state<"no" | "done" | "failed">("no");
+  let copied: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(copied));
   async function copyStorage() {
     try {
       await navigator.clipboard.writeText(pipeline.storage);
       copy = "done";
-      setTimeout(() => (copy = "no"), 2000);
+      clearTimeout(copied);
+      copied = setTimeout(() => (copy = "no"), 2000);
     } catch {
       copy = "failed";
     }

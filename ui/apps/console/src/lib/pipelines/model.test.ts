@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   byFolder,
   changedDatasets,
+  datasetsOf,
   deployBody,
   fieldProblems,
   fileChanges,
@@ -146,13 +147,18 @@ describe("what a deploy needs", () => {
     expect(undecided(p, { key: "keep", def: "full_refresh" })).toBe(0);
   });
 
-  it("sends the decisions with the plan's fingerprint, and nothing when none was needed", () => {
+  it("always sends the plan's fingerprint, with the decisions where some were made", () => {
     expect(deployBody(p, { key: "keep", def: "full_refresh", other: "keep" }, false)).toEqual({
       decisions: { key: "keep", def: "full_refresh" },
       fingerprint: "f1",
     });
-    expect(deployBody(plan(dataset("a", { change: "added" })), {}, false)).toEqual({});
-    expect(deployBody(plan(), {}, true)).toEqual({ accept_diverged: true });
+    expect(deployBody(plan(dataset("a", { change: "added" })), {}, false)).toEqual({ fingerprint: "f1" });
+    expect(deployBody(plan(), {}, true)).toEqual({ fingerprint: "f1", accept_diverged: true });
+  });
+
+  it("reads the datasets a refusal names", () => {
+    expect(datasetsOf({ datasets: ["main.a", { name: "main.b" }, { other: 1 }, 3, ""] })).toEqual(["main.a", "main.b"]);
+    for (const none of [undefined, null, [], {}, { datasets: "main.a" }]) expect(datasetsOf(none)).toEqual([]);
   });
 });
 
