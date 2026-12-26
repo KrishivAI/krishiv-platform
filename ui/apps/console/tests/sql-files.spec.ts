@@ -705,8 +705,19 @@ test("an address with a line opens the file there, and another line of the open 
   // Another change of the address leaves the cursor where the typing put it.
   await followLink(page, "/w/acme/sql/a.sql?line=3&from=search");
   await expect(page).toHaveURL(/from=search$/);
-  // The router takes the focus on every move; a click would place the cursor itself.
+  // The router takes the focus on every move, and clears the selection last, after the address has changed. A click
+  // would place the cursor itself.
+  await expect.poll(() => page.evaluate(() => getSelection()?.rangeCount)).toBe(0);
   await fs.editor.focus();
+  // The browser puts the caret on the first line; the editor moves it to the cursor it kept a moment later.
+  await expect
+    .poll(() =>
+      fs.editor.evaluate((el) => {
+        const root = el.getRootNode() as ShadowRoot & { getSelection(): Selection | null };
+        return root.getSelection()?.anchorNode?.parentElement?.closest(".cm-line")?.textContent;
+      }),
+    )
+    .toBe("there -- line 3");
   await page.keyboard.insertText("again ");
   await expect(page.locator(".cm-line", { hasText: "there again -- line 3" })).toBeVisible();
   // The same file stayed open: it was read once.
