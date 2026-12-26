@@ -17,7 +17,7 @@
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
   import Filters from "./Filters.svelte";
-  import Record from "./Record.svelte";
+  import RecordDetail from "./Record.svelte";
   import {
     addressOf,
     filtersOf,
@@ -232,4 +232,4 @@
   {/if}
 {/if}
 
-<Record entry={opened} onclose={closeRecord} onsearch={go} />
+<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} />
