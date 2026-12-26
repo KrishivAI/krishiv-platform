@@ -298,7 +298,8 @@ mod tests {
         // A member started before the renewal keeps its anchor and its server leaf.
         let anchor = old.program_ca_pem().to_owned();
         let near = start + ISSUER_LIFE - 10 * DAY;
-        let member_leaf = old.issue_member_server("m0", near)?;
+        let member_leaf =
+            old.issue_member_server("m0", &crate::authority::ListenerNames::default(), near)?;
         let before_leaf = old.issue_program("statements", near)?;
 
         assert!(!old.renewal_due(start));
@@ -313,6 +314,8 @@ mod tests {
             "the root is kept"
         );
         assert_ne!(renewed.program_ca_pem(), old.program_ca_pem());
+        // The program TLS listener tells a renewal from a new key by this: its connections stay open.
+        assert_eq!(renewed.program_key_sha256()?, old.program_key_sha256()?);
         assert!(renewed.issuers_not_after() > old.issuers_not_after() + 300 * DAY);
         assert!(!renewed.renewal_due(near));
 
@@ -334,7 +337,11 @@ mod tests {
         );
         assert!(member_takes(renewed.program_ca_pem(), &before_leaf, near)?);
         assert!(platformd_takes(old.root_pem(), &member_leaf, "m0", near)?);
-        let new_member = renewed.issue_member_server("m0", after_old_end)?;
+        let new_member = renewed.issue_member_server(
+            "m0",
+            &crate::authority::ListenerNames::default(),
+            after_old_end,
+        )?;
         assert!(platformd_takes(
             old.root_pem(),
             &new_member,

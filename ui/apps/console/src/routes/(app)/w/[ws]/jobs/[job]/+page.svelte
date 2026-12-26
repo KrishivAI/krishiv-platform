@@ -14,27 +14,16 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/model.ts";
-  import { durationText } from "#lib/format.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
-  import {
-    definitionText,
-    lastRun,
-    nextRun,
-    principalText,
-    runStateView,
-    runTook,
-    triggerKindText,
-    triggerText,
-    type Job,
-    type Run,
-  } from "#lib/jobs/model.ts";
-  import { jobFiresQuery, jobQuery, jobRunsQuery, jobVersionsQuery } from "#lib/jobs/queries.ts";
+  import { lastRun, nextRun, principalText, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
+  import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
+  import { loadPart } from "#lib/nav.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -59,6 +48,11 @@
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
 
   const shareActions = () => import("#lib/share/ShareActions.svelte");
+  // The first tab: its code is asked for with the page, not after the runs are read.
+  const jobRuns = () => import("#lib/jobs/JobRuns.svelte");
+  void loadPart(jobRuns).catch(() => undefined);
+  const jobTab = () => import("#lib/jobs/JobTab.svelte");
+  const runValues = () => import("#lib/jobs/RunValues.svelte");
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
   let backfilled = $state<number | undefined>();
@@ -74,7 +68,6 @@
     versions: m.tabVersions,
     code: m.tabCode,
   };
-  const versions = createInfiniteQuery(() => jobVersionsQuery(ws, name, tab === "versions"));
 
   function onTabKey(e: KeyboardEvent) {
     const i = TABS.indexOf(tab);
@@ -98,10 +91,6 @@
     return () => clearInterval(timer);
   });
   const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
-  const took = (r: Run) => {
-    const ms = runTook(r, now);
-    return ms === undefined ? m.noValue() : durationText(ms, loc);
-  };
 
   // Run now (an Idempotency-Key, the client adds it) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
@@ -156,20 +145,6 @@
   }));
   const failedTitle = (verb: Verb) =>
     verb === "run" ? m.runFailed() : verb === "pause" ? m.pauseFailed() : m.resumeFailed();
-
-  let copied = $state(false);
-  async function copy(text: string) {
-    await navigator.clipboard.writeText(text);
-    copied = true;
-  }
-  function download(job: Job) {
-    const url = URL.createObjectURL(new Blob([definitionText(job)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${job.name}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
 </script>
 
 <svelte:head><title>{j?.name ?? name} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
@@ -233,20 +208,19 @@
       </div>
     </div>
     {#if given}
-      {@const values = given}
-      <form
-        class="k-panel k-panel-body stack jb-form"
-        aria-label={m.runParamsForm()}
-        onsubmit={(e) => {
-          e.preventDefault();
-          act.mutate("run");
-        }}
-      >
-        {#each Object.keys(values) as k (k)}
-          <label class="k-field"><code>{k}</code><input class="k-input mono" bind:value={values[k]} /></label>
-        {/each}
-        <div><button class="k-btn k-btn--primary" disabled={act.isPending}>{m.startRun()}</button></div>
-      </form>
+      {@const defaults = given}
+      <Lazy load={runValues}>
+        {#snippet children(RunValues)}
+          <RunValues
+            {defaults}
+            busy={act.isPending}
+            onrun={(values) => {
+              given = values;
+              act.mutate("run");
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     <div role="status">
       {#if queued}<p class="k-callout">{m.runQueued({ run: queued })}</p>{/if}
@@ -287,150 +261,28 @@
           <Loading lines={4} />
         {:else if runs.isError}
           <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
-        {:else if runList.length === 0}
-          <Empty title={m.noRunsTitle()} body={m.noRunsBody()} icon="jobs" />
         {:else}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.runsLabel()}>
-            <table class="k-grid k-grid--cards">
-              <thead>
-                <tr>
-                  <th>{m.colRun()}</th>
-                  <th>{m.colState()}</th>
-                  <th>{m.colTrigger()}</th>
-                  <th>{m.colQueued()}</th>
-                  <th>{m.colTook()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each runList as r (r.id)}
-                  {@const v = runStateView(r.state)}
-                  <tr>
-                    <td class="lead" data-label={m.colRun()}>
-                      <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: j.id, run: r.id })}>{r.id}</a>
-                    </td>
-                    <td data-label={m.colState()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
-                    <td data-label={m.colTrigger()}>{triggerKindText(r.trigger_kind)}</td>
-                    <td data-label={m.colQueued()}>{time(r.queued_at)}</td>
-                    <td data-label={m.colTook()}>{took(r)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {#if runs.hasNextPage}
-              <div class="k-grid-foot">
-                <button class="k-btn k-btn--sm" disabled={runs.isFetchingNextPage} onclick={() => runs.fetchNextPage()}>
-                  {m.showMore()}
-                </button>
-              </div>
-            {/if}
-          </div>
-        {/if}
-      {:else if tab === "tasks"}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tasksLabel()}>
-          <table class="k-grid k-grid--cards">
-            <thead>
-              <tr>
-                <th>{m.colTask()}</th>
-                <th>{m.colKind()}</th>
-                <th>{m.colAfter()}</th>
-                <th>{m.colRetries()}</th>
-                <th>{m.colTimeout()}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each j.definition.tasks as t (t.key)}
-                <tr>
-                  <td class="lead" data-label={m.colTask()}>
-                    <span class="jb-name">{t.key}</span>
-                    {#if t.kind === "python" && t.file}<span class="jb-quiet">{t.file}</span>{/if}
-                    {#if t.kind === "condition" && t.expression}<span class="jb-quiet mono">{t.expression}</span>{/if}
-                    {#if t.kind === "run_job" && t.job}<span class="jb-quiet mono">{t.job}</span>{/if}
-                    {#if t.kind === "sql"}
-                      <span class="jb-quiet">{m.statementsLine({ count: t.statements?.length ?? 0 })}</span>
-                    {/if}
-                  </td>
-                  <td data-label={m.colKind()}>
-                    {t.kind === "sql"
-                      ? m.kindSql()
-                      : t.kind === "python"
-                        ? m.kindPython()
-                        : t.kind === "condition"
-                          ? m.kindCondition()
-                          : t.kind === "run_job"
-                            ? m.kindRunJob()
-                            : t.kind}
-                  </td>
-                  <td data-label={m.colAfter()}>
-                    {t.after?.length
-                      ? t.after.map((up) => (t.when?.[up] === undefined ? up : `${up} = ${t.when[up]}`)).join(", ")
-                      : m.noValue()}
-                  </td>
-                  <td data-label={m.colRetries()}>{t.retries ?? 0}</td>
-                  <td data-label={m.colTimeout()}>
-                    {t.timeout_seconds ? durationText(t.timeout_seconds * 1000, loc) : m.noValue()}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {:else if tab === "triggers"}
-        {#if j.paused}<p class="k-callout k-callout--warn">{m.pausedNote()}</p>{/if}
-        {#if (j.definition.triggers ?? []).length === 0}
-          <p class="jb-quiet">{m.noTriggers()}</p>
-        {:else}
-          <ul class="jb-triggers">
-            {#each j.definition.triggers ?? [] as t, i (i)}<li>{triggerText(t)}</li>{/each}
-          </ul>
-        {/if}
-      {:else if tab === "versions"}
-        {#if versions.isPending}
-          <Loading lines={3} />
-        {:else if versions.isError}
-          <ErrorState read error={versions.error} onRetry={() => versions.refetch()} />
-        {:else if versions.data}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.versionsLabel()}>
-            <table class="k-grid k-grid--cards">
-              <thead>
-                <tr><th>{m.colVersion()}</th><th>{m.colCreated()}</th><th>{m.colBy()}</th></tr>
-              </thead>
-              <tbody>
-                {#each versions.data.pages.flatMap((p) => p.items) as v (v.number)}
-                  <tr>
-                    <td class="lead" data-label={m.colVersion()}>
-                      {v.number}
-                      {#if v.number === j.current_version}<span class="k-badge">{m.current()}</span>{/if}
-                    </td>
-                    <td data-label={m.colCreated()}>{time(v.created_at)}</td>
-                    <td data-label={m.colBy()}>{principalText(v.created_by)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {#if versions.hasNextPage}
-              <div class="k-grid-foot">
-                <button
-                  class="k-btn k-btn--sm"
-                  disabled={versions.isFetchingNextPage}
-                  onclick={() => versions.fetchNextPage()}
-                >
-                  {m.showMore()}
-                </button>
-              </div>
-            {/if}
-          </div>
+          <Lazy load={jobRuns} loading={Loading}>
+            {#snippet children(JobRuns)}
+              <JobRuns
+                {ws}
+                job={j.id}
+                runs={runList}
+                {now}
+                more={runs.hasNextPage
+                  ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
+                  : undefined}
+              />
+            {/snippet}
+          </Lazy>
         {/if}
       {:else}
-        <div class="jb-code-actions">
-          <button class="k-btn k-btn--sm" onclick={() => copy(definitionText(j))}>
-            {copied ? m.copied() : m.copy()}
-          </button>
-          <button class="k-btn k-btn--sm" onclick={() => download(j)}>{m.download()}</button>
-        </div>
-        <pre class="jb-code" aria-label={m.codeLabel()}>{definitionText(j)}</pre>
+        {@const other = tab}
+        <Lazy load={jobTab} loading={Loading}>
+          {#snippet children(JobTab)}
+            <JobTab {ws} {name} job={j} tab={other} {now} />
+          {/snippet}
+        </Lazy>
       {/if}
     </div>
   {/if}

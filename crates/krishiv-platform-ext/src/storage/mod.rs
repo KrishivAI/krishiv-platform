@@ -37,7 +37,7 @@ use std::time::Duration;
 pub use error::StorageError;
 pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
-pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
+pub use prefix::{BACKUPS_FOLDER, MAX_PREFIX_BYTES, Place, Prefix, Reserved};
 pub use read_url::{ReadUrl, check_read_url};
 pub use record::{KeyCut, KeyRecorder, RecordError};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
@@ -214,7 +214,8 @@ pub trait StorageBackend: Send + Sync {
     /// `sts` a key scoped by lock 1, so not the backend's own; `static` the one configured key ([`KeyGrant::Key`]), the
     /// backend's own, so there only [`check_put_new`] keeps the write in its folder; the folder store no key at all.
     /// Refused with [`StorageError::AlreadyExists`] when the object exists. Cutting the key and writing together take
-    /// at most [`WRITE_TIMEOUT`], then [`StorageError::WriteTimeout`].
+    /// at most [`WRITE_TIMEOUT`], then [`StorageError::KeyTimeout`] while the key is being cut and
+    /// [`StorageError::WriteTimeout`] after it.
     ///
     /// **What a failure leaves** ([`StorageError::write_is_unknown`], for the caller's `refused_commits`): after
     /// `WriteTimeout` and [`StorageError::WriteUnknown`] the object may be there, now or later. After every other
@@ -506,6 +507,41 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
     }
 }
 
+/// The shape of a key `put_new_data` writes, on a folder and on S3: `o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>`,
+/// every segment non-empty, `name` one segment not starting with `.` (so no `.` or `..` and no temporary name).
+/// platformd's `managed::data_key` builds the same shape with UUID segments; change the two together.
+fn check_put_new_data(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "c", catalog, "t", table, "data", name]
+            if [org, ws, catalog, table, name].iter().all(|s| !s.is_empty())
+                && !name.starts_with('.')
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one data file of a catalog table, o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>",
+        })
+    }
+}
+
+/// The shape of a key `put_staged_events` writes, on a folder and on S3: a file directly under
+/// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), its name not starting with `.`.
+fn check_staged_events(key: &Prefix) -> Result<(), StorageError> {
+    let name = key.as_str().strip_prefix(crate::EVENT_STAGING_PREFIX);
+    if name.is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.')) {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one file of staged events, system/product_events/_staging/<name>",
+        })
+    }
+}
+
 /// The check every backend runs first in [`StorageBackend::cut_key`]: the mode is open to the caller (test 11),
 /// and a client key stays out of the volumes' `.staging/` and `.versions/`.
 ///
@@ -519,10 +555,12 @@ pub fn check_put_new(request: &KeyRequest, key: &Prefix) -> Result<(), StorageEr
 /// the backend's**: [`Caller::Client`] does not tell `platformd` from a person (ST-T15g brings the callers that
 /// do). A volume root's own key carries the denies (`policy.rs`).
 ///
+/// No client key of any mode reaches the installation's backups ([`Prefix::is_backups`]).
+///
 /// # Errors
 /// [`StorageError::ModeRefused`] when the caller may not ask for the mode; [`StorageError::ReservedPrefix`] for a
-/// client key above volume roots, inside a volume's reserved folders or in a workspace's `_staging/`, and for an
-/// [`Caller::Ingest`] key on anything but one load attempt's folder.
+/// client key above volume roots, inside a volume's reserved folders, in a workspace's `_staging/` or in the backups'
+/// folder, and for an [`Caller::Ingest`] key on anything but one load attempt's folder.
 pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
     if !request.mode.allowed_from(request.caller) {
         return Err(StorageError::ModeRefused {
@@ -550,6 +588,7 @@ pub fn check_caller(request: &KeyRequest) -> Result<(), StorageError> {
 /// Whether a client's key is refused for the place it names.
 fn client_refused(request: &KeyRequest, place: Place) -> bool {
     match place {
+        _ if request.prefix.is_backups() => true,
         Place::AboveVolumes | Place::LoadStaging | Place::LoadAttempt => true,
         Place::VolumeReserved(folder) => {
             request.prefix.is_folder()

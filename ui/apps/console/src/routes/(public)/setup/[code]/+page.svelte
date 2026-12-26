@@ -25,6 +25,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import { tooLong, tooShort } from "#lib/auth/password.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
@@ -40,6 +41,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import { sessionEndedHref } from "#lib/nav.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const SOON_MS = 5 * 60_000;
@@ -238,12 +240,13 @@
     <h1>{title}</h1>
     <p role="alert">{m.otherKind()}</p>
   {:else}
-    <div>
-      <p class="auth-step">{ONE_TIME_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}</p>
-      <h1>{title}</h1>
-      {#if recover}<p class="muted">{m.recoverBody()}</p>{/if}
+    <AuthHead
+      {title}
+      step={ONE_TIME_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
+      lead={recover ? m.recoverBody() : undefined}
+    >
       {#if expiry}<p class="muted">{expiry}</p>{/if}
-    </div>
+    </AuthHead>
     {#if noPasskey}<p class="k-callout k-callout--warn" role="alert">{auth.passkeyRequired()}</p>{/if}
     {#if closed}
       <div class="k-callout k-callout--warn" role="alert">
@@ -255,70 +258,31 @@
       </div>
     {/if}
     <form class="stack" novalidate onsubmit={submit}>
-      {#if !recover}<div class={["k-field", msgs.organization !== undefined && "k-field--error"]}>
-          <label for="organization">{m.organization()}</label>
-          <input
-            id="organization"
-            class="k-input"
-            autocomplete="organization"
-            bind:value={organization}
-            aria-describedby="organization-help"
-            aria-invalid={msgs.organization !== undefined}
-            required
-          />
-          {#if msgs.organization !== undefined}
-            <p class="k-field-msg" id="organization-help"><Icon name="err" small />{msgs.organization}</p>
-          {:else}
-            <p class="help" id="organization-help">{m.organizationHelp()}</p>
-          {/if}
-        </div>{/if}
-      <div class={["k-field", msgs.name !== undefined && "k-field--error"]}>
-        <label for="name">{m.name()}</label>
-        <input
-          id="name"
-          class="k-input"
-          autocomplete="name"
-          bind:value={name}
-          aria-describedby={msgs.name !== undefined ? "name-msg" : undefined}
-          aria-invalid={msgs.name !== undefined}
-          required
-        />
-        {#if msgs.name !== undefined}<p class="k-field-msg" id="name-msg"><Icon name="err" small />{msgs.name}</p>{/if}
-      </div>
-      <div class={["k-field", msgs.email !== undefined && "k-field--error"]}>
-        <label for="email">{auth.email()}</label>
-        <input
-          id="email"
-          class="k-input"
-          type="email"
-          autocomplete="username"
-          bind:value={email}
-          aria-describedby={msgs.email !== undefined ? "email-msg" : undefined}
-          aria-invalid={msgs.email !== undefined}
-          required
-        />
-        {#if msgs.email !== undefined}
-          <p class="k-field-msg" id="email-msg"><Icon name="err" small />{msgs.email}</p>
-        {/if}
-      </div>
-      <div class={["k-field", msgs.password !== undefined && "k-field--error"]}>
-        <label for="password">{auth.password()}</label>
-        <input
-          id="password"
-          class="k-input"
-          type="password"
-          autocomplete="new-password"
-          bind:value={password}
-          aria-describedby="password-help"
-          aria-invalid={msgs.password !== undefined}
-          required
-        />
-        {#if msgs.password !== undefined}
-          <p class="k-field-msg" id="password-help"><Icon name="err" small />{msgs.password}</p>
-        {:else}
-          <p class="help" id="password-help">{auth.passwordHelp()}</p>
-        {/if}
-      </div>
+      {#if !recover}<Field
+          label={m.organization()}
+          id="organization"
+          help={m.organizationHelp()}
+          error={msgs.organization}
+        >
+          {#snippet control(at)}
+            <input {...at} class="k-input" autocomplete="organization" bind:value={organization} required />
+          {/snippet}
+        </Field>{/if}
+      <Field label={m.name()} id="name" error={msgs.name}>
+        {#snippet control(at)}
+          <input {...at} class="k-input" autocomplete="name" bind:value={name} required />
+        {/snippet}
+      </Field>
+      <Field label={auth.email()} id="email" error={msgs.email}>
+        {#snippet control(at)}
+          <input {...at} class="k-input" type="email" autocomplete="username" bind:value={email} required />
+        {/snippet}
+      </Field>
+      <Field label={auth.password()} id="password" help={auth.passwordHelp()} error={msgs.password}>
+        {#snippet control(at)}
+          <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
+        {/snippet}
+      </Field>
       {#if passkeysAvailable() && ONE_TIME_CODES_SERVED}
         <fieldset class="auth-choice auth-choice--framed">
           <legend class="k-label">{auth.enrolLegend()}</legend>

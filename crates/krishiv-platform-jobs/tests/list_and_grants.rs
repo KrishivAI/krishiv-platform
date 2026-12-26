@@ -155,7 +155,7 @@ impl Fixture {
         .await
     }
 
-    /// Adds an attempt of `task` in `run`.
+    /// Adds an attempt of `task` in `run`, or sets its state: the run starts with the first attempt of each root task.
     async fn attempt(&self, run: Uuid, task: &str, pass: i32, n: i32, state: &str) -> TestResult {
         exec_with(
             &self.db,
@@ -163,7 +163,9 @@ impl Fixture {
             "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
                                         task_kind, job_version_id) \
              SELECT org_id, workspace_id, id, $2, $3::int, $4::int, $5, 'sql', job_version_id FROM runs \
-             WHERE id = $1::uuid",
+             WHERE id = $1::uuid \
+             ON CONFLICT (org_id, workspace_id, run_id, task_key, repair_pass, attempt) \
+             DO UPDATE SET state = EXCLUDED.state",
             &[
                 &run.to_string(),
                 task,
@@ -424,7 +426,15 @@ async fn the_tasks_of_several_runs_come_in_one_answer_with_their_latest_attempt(
     assert_eq!(status, StatusCode::OK, "{body}");
     let items = body["items"].as_array().ok_or("no items")?;
     assert_eq!(items.len(), 2, "{body}");
-    assert_eq!(items[0], json!({"run_id": b.to_string(), "tasks": []}));
+    // Nothing ran the second run: it has the pending attempt of its root task and nothing of the first run's.
+    assert_eq!(items[0]["run_id"], b.to_string());
+    let untouched: Vec<String> = items[0]["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| format!("{} {} {}", t["task_key"], t["state"], t["repair_pass"]))
+        .collect();
+    assert_eq!(untouched, ["\"load\" \"pending\" 0"], "{body}");
     assert_eq!(items[1]["run_id"], a.to_string());
     let states: Vec<String> = items[1]["tasks"]
         .as_array()

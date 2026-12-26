@@ -32,8 +32,10 @@ const create = (page: Page) => page.getByRole("button", { name: "Create alert" }
 
 test("the list says each alert's state, its last evaluation and its owner", async ({ page }) => {
   await open(page, "/w/acme/alerts");
-  await expect(title(page, "Alerts")).toBeVisible();
-  await expect(page.getByRole("navigation").getByRole("link", { name: "Alerts" }).first()).toBeAttached();
+  await expect(title(page, "Activity")).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Alerts" }),
+  ).toHaveAttribute("aria-current", "page");
   const row = (name: string) => page.getByRole("row").filter({ hasText: name });
   await expect(row("Late orders")).toContainText("Triggered");
   await expect(row("Late orders")).toContainText("You");

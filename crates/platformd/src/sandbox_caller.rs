@@ -15,6 +15,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use krishiv_platform_http::internal::Program;
 use krishiv_platform_identity::authority::{
     AuthorityError, ProgramCertificate, ROLE_SANDBOX_CONTROL,
 };
@@ -59,7 +60,9 @@ impl SandboxCaller {
     /// What an agent is told to look for: the one URI name in the manager's certificate.
     #[must_use]
     pub fn name(&self) -> String {
-        self.shared.authority().program_uri(ROLE_SANDBOX_CONTROL)
+        self.shared
+            .authority()
+            .program_uri(Program::Platformd, ROLE_SANDBOX_CONTROL)
     }
 
     /// The certificate to show at `now`.
@@ -194,7 +197,9 @@ mod tests {
         assert!(holds(&pair, &caller.name()));
         assert!(!holds(
             &pair,
-            &one.shared.authority().program_uri(ROLE_STATEMENTS)
+            &one.shared
+                .authority()
+                .program_uri(Program::Platformd, ROLE_STATEMENTS)
         ));
         assert!(taken(&caller.ca_pem(), &pair, now)?);
         assert!(!taken(

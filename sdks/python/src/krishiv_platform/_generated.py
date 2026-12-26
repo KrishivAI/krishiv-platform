@@ -356,6 +356,52 @@ class BackfillRuns(TypedDict):
     succeeded: Required[int]
 
 
+class Backup(TypedDict):
+    """One backup of the install."""
+
+    finished_at: NotRequired[Union[str, None]]
+    id: Required["BackupId"]
+    platform_version: NotRequired[Union[str, None]]
+    reason: NotRequired[Union["BackupReason", None]]
+    requested_at: Required[str]
+    size_bytes: NotRequired[Union[int, None]]
+    started_at: NotRequired[Union[str, None]]
+    state: Required["BackupState"]
+    target: Required[str]
+    trigger: Required["BackupTrigger"]
+    verified_at: NotRequired[Union[str, None]]
+
+
+class BackupSchedule(TypedDict):
+    """When backups are taken, how many are kept and where they go."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    next_at: NotRequired[Union[str, None]]
+    target: Required[str]
+    targets: Required[list["BackupTarget"]]
+    timezone: Required[str]
+    version: Required[int]
+
+
+class BackupScheduleUpdate(TypedDict):
+    """The new schedule, whole."""
+
+    cron: Required[str]
+    enabled: Required[bool]
+    keep: Required[int]
+    target: Required[str]
+    timezone: Required[str]
+
+
+class BackupTarget(TypedDict):
+    """Where backups can go, by the name the host's settings give it."""
+
+    name: Required[str]
+    same_machine: Required[bool]
+
+
 class BeaconBatch(TypedDict):
     """The console's events."""
 
@@ -588,6 +634,12 @@ class ChangeAgent(TypedDict):
 
     purpose: NotRequired[str]
     software: NotRequired[str]
+
+
+class CheckDefinition(TypedDict):
+    """`POST /job-definitions/check`."""
+
+    definition: Required[dict[str, Any]]
 
 
 class ClientConsent(TypedDict):
@@ -1222,6 +1274,12 @@ class Deactivate(TypedDict):
     reassign_to: NotRequired[str]
 
 
+class DefinitionProblems(TypedDict):
+    """The answer of [`CHECK_JOB_DEFINITION`]."""
+
+    problems: Required[list["FieldProblem"]]
+
+
 class DeleteAnswer(TypedDict):
     """The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
     an undelete (`:restore` with `file_id`) names."""
@@ -1685,6 +1743,7 @@ class Job(TypedDict):
     id: Required[str]
     managed_by: Required[str]
     name: Required[str]
+    next_run_at: NotRequired[Union[str, None]]
     owner: Required["JobPrincipal"]
     paused: Required[bool]
     recent_runs: Required[list["RunBrief"]]
@@ -2763,7 +2822,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3010,6 +3069,14 @@ class SchemaItem(TypedDict):
     owner: Required[str]
     personal_of: NotRequired[Union[str, None]]
     version: Required[int]
+
+
+class SearchAnswer(TypedDict):
+    """`GET /search?q=` answer: the visible securables whose name matches, at most `page_size` of them. No visible match is
+    an empty list, whether or not there is one the caller may not see."""
+
+    items: Required[list["LookupItem"]]
+    more: Required[bool]
 
 
 class ServicePrincipal(TypedDict):
@@ -3309,6 +3376,19 @@ class TagPolicy(TypedDict):
     kind: Required["TagPolicyKind"]
     tag: Required[str]
     value: NotRequired[str]
+
+
+class TasksOfRun(TypedDict):
+    """The tasks of one run."""
+
+    run_id: Required[str]
+    tasks: Required[list["Attempt"]]
+
+
+class TasksOfRuns(TypedDict):
+    """The answer of [`LIST_TASKS_OF_RUNS`]."""
+
+    items: Required[list["TasksOfRun"]]
 
 
 class Team(TypedDict):
@@ -3684,6 +3764,14 @@ AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
 
+BackupId: TypeAlias = str
+
+BackupReason: TypeAlias = Union[Literal["target_unreachable", "target_refused", "dump_failed", "disk_full", "interrupted", "timeout"], str]
+
+BackupState: TypeAlias = Union[Literal["queued", "running", "complete", "failed"], str]
+
+BackupTrigger: TypeAlias = Union[Literal["schedule", "manual", "upgrade"], str]
+
 BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
 
 BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
@@ -3794,7 +3882,7 @@ PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "Panel
 
 ParameterType: TypeAlias = Literal["string", "long", "double", "boolean", "date", "timestamp"]
 
-PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low"], str]
+PartReason: TypeAlias = Union[Literal["timeout", "error", "diagnosis_behind", "failures", "compute_failed", "pool_full", "slow", "migrations_behind", "binary_too_old", "not_configured", "not_writable", "not_a_folder", "replaced", "full", "not_installed", "renewal_due", "expired", "not_running", "low", "very_low", "overdue", "kit_outdated"], str]
 
 PersonId: TypeAlias = str
 
@@ -3932,6 +4020,14 @@ __all__ = [
     "BackfillEstimate",
     "BackfillPlan",
     "BackfillRuns",
+    "Backup",
+    "BackupId",
+    "BackupReason",
+    "BackupSchedule",
+    "BackupScheduleUpdate",
+    "BackupState",
+    "BackupTarget",
+    "BackupTrigger",
     "BeaconBatch",
     "BeaconEvent",
     "BranchCreate",
@@ -3964,6 +4060,7 @@ __all__ = [
     "Change",
     "ChangeAgent",
     "ChangeKind",
+    "CheckDefinition",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -4038,6 +4135,7 @@ __all__ = [
     "DashboardRun",
     "DashboardVersion",
     "Deactivate",
+    "DefinitionProblems",
     "DeleteAnswer",
     "DeletedFile",
     "Deprecated",
@@ -4279,6 +4377,7 @@ __all__ = [
     "SchemaCreate",
     "SchemaItem",
     "ScopeState",
+    "SearchAnswer",
     "SecondStepKind",
     "Secret",
     "SecurableKind",
@@ -4326,6 +4425,8 @@ __all__ = [
     "TagPolicy",
     "TagPolicyId",
     "TagPolicyKind",
+    "TasksOfRun",
+    "TasksOfRuns",
     "Team",
     "TeamId",
     "TeamRef",
@@ -4408,12 +4509,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "check_job_definition": ("POST", "/api/v1/w/{ws}/job-definitions/check"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
     "create_alert_rule": ("POST", "/api/v1/w/{ws}/alert-rules"),
+    "create_backup": ("POST", "/api/v1/org/system/backups"),
     "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_budget": ("POST", "/api/v1/w/{ws}/budgets"),
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
@@ -4497,6 +4600,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_alert_rule": ("GET", "/api/v1/w/{ws}/alert-rules/{rule}"),
     "get_audit_record": ("GET", "/api/v1/w/{ws}/audit/{record}"),
     "get_backfill": ("GET", "/api/v1/w/{ws}/backfills/{backfill}"),
+    "get_backup_schedule": ("GET", "/api/v1/org/system/backup-schedule"),
     "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_budget": ("GET", "/api/v1/w/{ws}/budgets/{budget}"),
     "get_budget_status": ("GET", "/api/v1/w/{ws}/budgets/{budget}/status"),
@@ -4574,6 +4678,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_alerts": ("GET", "/api/v1/w/{ws}/alerts"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_backfills": ("GET", "/api/v1/w/{ws}/jobs/{job}/backfills"),
+    "list_backups": ("GET", "/api/v1/org/system/backups"),
     "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_budgets": ("GET", "/api/v1/w/{ws}/budgets"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
@@ -4629,6 +4734,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_tag_assignments": ("GET", "/api/v1/w/{ws}/tags/{tag}/assignments"),
     "list_tag_policies": ("GET", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "list_tags": ("GET", "/api/v1/w/{ws}/tags"),
+    "list_tasks_of_runs": ("GET", "/api/v1/w/{ws}/runs/tasks"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_trust_rules": ("GET", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
@@ -4684,6 +4790,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_names": ("GET", "/api/v1/w/{ws}/search"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_certification": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/certification"),
@@ -4720,6 +4827,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "update_agent_settings": ("PUT", "/api/v1/w/{ws}/settings/agents"),
     "update_alert": ("PATCH", "/api/v1/w/{ws}/alerts/{alert}"),
     "update_alert_rule": ("PATCH", "/api/v1/w/{ws}/alert-rules/{rule}"),
+    "update_backup_schedule": ("PUT", "/api/v1/org/system/backup-schedule"),
     "update_budget": ("PATCH", "/api/v1/w/{ws}/budgets/{budget}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_compute_policy": ("PATCH", "/api/v1/w/{ws}/compute-policies/{policy}"),

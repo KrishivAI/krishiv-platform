@@ -26,6 +26,7 @@ async function open(page: Page, query = "", overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const GRANTS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
+const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Access" }).getByRole("link", { name });
 const members = (page: Page) => page.getByRole("region", { name: "Members of acme" });
 
 test("Members lists who is in the workspace with their role, and an organization admin read-only", async ({ page }) => {
@@ -37,7 +38,7 @@ test("Members lists who is in the workspace with their role, and an organization
   await expect(page.getByRole("combobox", { name: "Role of ci-deploy" })).toHaveValue("");
   const dana = rows.filter({ hasText: "Dana Ito" });
   await expect(dana.getByRole("cell")).toHaveText(["Dana Ito", "Person", "Organization admin", ""]);
-  await expect(page.getByRole("tab", { name: "Members" })).toContainText("6");
+  await expect(tab(page, "Members")).toHaveAttribute("aria-current", "page");
   await page.getByRole("searchbox", { name: "Find a member" }).fill("LENA");
   await expect(rows).toHaveCount(2);
   await page.getByRole("searchbox", { name: "Find a member" }).fill("nobody");
@@ -229,7 +230,7 @@ test("Grants shows an object's rows with their source, the owner and the warning
   page,
 }) => {
   const stubs = await open(page);
-  await page.getByRole("tab", { name: "Grants" }).click();
+  await tab(page, "Grants").click();
   await expect(page.getByText("Pick an object")).toBeVisible();
   const object = page.getByRole("textbox", { name: "Object" });
   await object.fill("main..readings");
@@ -434,6 +435,25 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
 });
 
+test("Back to another object shows that object's name and grants", async ({ page }) => {
+  await open(page, `?tab=grants&object=${OBJECT}`);
+  const field = page.getByRole("textbox", { name: "Object" });
+  await expect(field).toHaveValue(OBJECT);
+  // Another address of the same page, as a link gives it: the page stays, only its query changes.
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = `${location.pathname}?tab=grants&object=table/main.ops.none`;
+    link.textContent = "another object";
+    document.querySelector("main")?.append(link);
+  });
+  await page.getByRole("link", { name: "another object" }).click();
+  await expect(field).toHaveValue("table/main.ops.none");
+  await expect(page.getByText("There is no table main.ops.none, or you cannot see it.")).toBeVisible();
+  await page.goBack();
+  await expect(field).toHaveValue(OBJECT);
+  await expect(page.getByText("There is no table main.ops.none")).toHaveCount(0);
+});
+
 test("an object that is not there is said so", async ({ page }) => {
   await open(page, "?tab=grants&object=table/main.ops.none");
   await expect(page.getByText("There is no table main.ops.none, or you cannot see it.")).toBeVisible();
@@ -458,7 +478,7 @@ test("Check access says why a viewer cannot write a table, and hands the grant t
     { principal: id("Meera Kapoor"), verb: "WRITE", object: OBJECT },
   ]);
   await page.getByRole("button", { name: `Grant WRITE on ${NAMED}` }).click();
-  await expect(page.getByRole("tab", { name: "Grants" })).toHaveAttribute("aria-selected", "true");
+  await expect(tab(page, "Grants")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
   await expect(page.getByRole("combobox", { name: "Verb" })).toHaveValue("WRITE");
 });
@@ -518,9 +538,9 @@ test("a tab whose code does not load says so without reloading the page, and off
     return route.abort();
   });
   await open(page);
-  await expect(page.getByRole("tab", { name: "Check access" })).toBeVisible();
+  await expect(tab(page, "Check access")).toBeVisible();
   failing = true;
-  await page.getByRole("tab", { name: "Check access" }).click();
+  await tab(page, "Check access").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
   expect(refused).toBe(1);
   failing = false;
@@ -572,7 +592,7 @@ test("people added to acme from People show here when the page is next open, wit
   await expect(members(page).getByRole("row", { name: /ana@example\.com/ })).toHaveCount(0);
   const reads = () => sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members").length;
   const before = reads();
-  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Admin" }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Add people" }).click();
