@@ -204,7 +204,7 @@
           <thead>
             <tr>
               <th>{m.colName()}</th>
-              <th>{m.colEvents()}</th>
+              <th class="wide">{m.colEvents()}</th>
               <th>{m.colState()}</th>
               <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>

@@ -81,7 +81,7 @@
           <thead>
             <tr>
               <th>{m.colFlag()}</th>
-              <th>{m.description()}</th>
+              <th class="wide">{m.description()}</th>
               <th>{m.colState()}</th>
               <th>{m.colDefault()}</th>
               <th>{m.colRules()}</th>

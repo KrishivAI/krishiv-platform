@@ -159,7 +159,7 @@
               <th>{m.colKey()}</th>
               <th>{m.colValues()}</th>
               <th>{m.colOwner()}</th>
-              <th>{m.colChanged()}</th>
+              <th class="wide">{m.colChanged()}</th>
               <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>

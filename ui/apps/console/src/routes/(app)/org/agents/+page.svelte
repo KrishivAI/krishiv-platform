@@ -167,7 +167,7 @@
               <tr>
                 <th>{m.colName()}</th>
                 <th>{m.colOwner()}</th>
-                <th>{m.colPurpose()}</th>
+                <th class="wide">{m.colPurpose()}</th>
                 <th>{m.colState()}</th>
                 <th>{m.colMade()}</th>
               </tr>

@@ -145,7 +145,7 @@ const PAGES: {
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 22 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 34, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
@@ -182,7 +182,7 @@ const PAGES: {
   { path: "/org/quotas", ready: "Quotas", controls: 18 },
   { path: "/org/flags", ready: "Feature flags", controls: 26 },
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 23 },
-  { path: "/org/audit", ready: "Audit", controls: 31 },
+  { path: "/org/audit", ready: "Audit", controls: 30 },
   { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 19 : 18 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 25 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home.

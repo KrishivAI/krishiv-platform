@@ -113,7 +113,7 @@
               <th>{m.colTeam()}</th>
               <th>{m.colPeople()}</th>
               <th>{m.colWorkspaces()}</th>
-              <th>{m.colCreated()}</th>
+              <th class="wide">{m.colCreated()}</th>
             </tr>
           </thead>
           <tbody>
