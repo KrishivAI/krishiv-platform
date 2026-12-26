@@ -8,15 +8,16 @@ type Schemas = components["schemas"];
 
 export const PIPELINES = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/pipelines";
 
-const ASHA = { kind: "user", id: "m-1", name: "Asha Rao" } as Schemas["Pipeline"]["owner"];
-const PRIYA = { kind: "user", id: "usr_priya", name: "Priya Shah" } as Schemas["Pipeline"]["owner"];
+/** The person signed in (`ME` in stubs.ts), so the pages call them "You". */
+const ASHA: Schemas["PipelinePrincipal"] = { kind: "person", id: "m-1", name: "Asha Rao" };
+const PRIYA: Schemas["PipelinePrincipal"] = { kind: "person", id: "usr_priya", name: "Priya Shah" };
 
 export const ORDERS: Schemas["Pipeline"] = {
   id: "pl_orders",
   name: "orders_daily",
   description: "Orders by day, for the finance report.",
   storage: "main.sales._pipelines/orders_daily",
-  managed_by: "user",
+  managed_by: "console",
   current_version: 3,
   owner: ASHA,
   run_as: ASHA,
@@ -60,7 +61,7 @@ export const version = (
   state: string,
   extra: Partial<Schemas["PipelineVersion"]> = {},
 ): Schemas["PipelineVersion"] => ({
-  id: `plv_${number}`,
+  id: `${number}`,
   number,
   state: state as Schemas["PipelineVersion"]["state"],
   source: "console",

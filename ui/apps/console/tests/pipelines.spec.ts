@@ -3,7 +3,7 @@
 // Pipelines: the list, a pipeline with its versions and settings, and the editor with its dry run and deploy.
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
-import { FILES, GONE, MANAGED, ORDERS, PIPELINES, PLAN, VERSIONS, version } from "./stubs-pipelines";
+import { FILES, GONE, ORDERS, PIPELINES, PLAN, VERSIONS, version } from "./stubs-pipelines";
 import { fitsEverywhere } from "./widths";
 
 const LIST = "/w/acme/pipelines";
@@ -87,7 +87,7 @@ test.describe("the list", () => {
     const stubs = await open(page, `${LIST}?show=deleted`, {
       [`POST ${PIPELINES}/pl_old:undelete`]: [
         refusal(409, "KRISHIV_PIPELINE_NAME_TAKEN", "The name is in use."),
-        { json: { ...GONE, deleted_at: null } },
+        { json: { ...GONE, deleted_at: undefined } },
       ],
     });
     const restore = async () => {
@@ -99,6 +99,12 @@ test.describe("the list", () => {
     await restore();
     await expect(page.getByText("“orders_old” could not be restored.")).toHaveCount(0);
     expect(stubs.sent.filter((s) => s.path.endsWith(":undelete"))).toHaveLength(2);
+  });
+
+  test("the owner is You for one's own, a name for another's", async ({ page }) => {
+    await open(page, LIST);
+    await expect(page.getByRole("row", { name: /orders_daily/ })).toContainText("You");
+    await expect(page.getByRole("row", { name: /device_events/ })).toContainText("Priya Shah");
   });
 
   test("an empty workspace says so", async ({ page }) => {
@@ -138,6 +144,7 @@ test.describe("a pipeline", () => {
     await open(page, `${PAGE}?version=3`, { [`GET ${ONE}/versions/2`]: { json: version(2, "live") } });
     await page.getByRole("combobox", { name: "What to show" }).selectOption({ label: "Compare with version 2" });
     await expect(page.getByText("You can read this pipeline but not its files.")).toBeVisible();
+    await expect(page.locator(".k-loading")).toHaveCount(0);
   });
 
   test("a version that is not there says so", async ({ page }) => {
@@ -167,12 +174,14 @@ test.describe("a pipeline", () => {
       [`PATCH ${ONE}`]: { json: { ...ORDERS, name: "orders", version: 8 } },
       [`GET ${ONE}`]: [{ json: ORDERS }, { json: { ...ORDERS, name: "orders", version: 8 } }],
     });
+    const runsAs = page.locator(".k-facts > div", { has: page.locator("dt", { hasText: "Runs as" }) });
+    await expect(runsAs.locator("dd")).toHaveText("You");
     await page.getByRole("textbox", { name: "Name" }).fill("orders");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     const sent = stubs.sent.find((s) => s.method === "PATCH");
     expect(sent?.request.postDataJSON()).toEqual({ name: "orders", description: ORDERS.description });
-    expect(sent?.request.headers()["if-match"]).toContain("7");
+    expect(sent?.request.headers()["if-match"]).toBe('"7"');
   });
 
   test("a deleted pipeline offers Restore in place of Edit", async ({ page }) => {
@@ -251,7 +260,7 @@ test.describe("the editor", () => {
     await expect(page.getByText("Saved as version 5.")).toBeVisible();
     await expect(page.getByRole("alert")).toHaveCount(0);
     const last = stubs.sent.filter((s) => s.method === "PATCH").at(-1);
-    expect(last?.request.headers()["if-match"]).toContain("8");
+    expect(last?.request.headers()["if-match"]).toBe('"8"');
   });
 
   test("a version someone else saved keeps the typed text", async ({ page }) => {
@@ -274,7 +283,7 @@ test.describe("the editor", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Saved as version 5.")).toBeVisible();
     const last = stubs.sent.filter((s) => s.method === "PATCH").at(-1);
-    expect(last?.request.headers()["if-match"]).toContain("8");
+    expect(last?.request.headers()["if-match"]).toBe('"8"');
   });
 
   test("a dry run names the problems, and a problem opens its line", async ({ page }) => {
@@ -356,7 +365,6 @@ test.describe("the editor", () => {
     await expect(page.getByText("Read only", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Deploy", exact: true })).toHaveCount(0);
-    expect(MANAGED.managed_by).toBe("project:prj_devices");
   });
 
   test("on a phone the file fills the page and the files open over it", async ({ page }) => {
