@@ -2902,6 +2902,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/lineage/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The lineage around a node, as far as the caller may see it. */
+        get: operations["get_lineage_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/lineage/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a change to a node would reach, as far as the caller may see it. */
+        get: operations["get_lineage_impact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/lookup": {
         parameters: {
             query?: never;
@@ -8207,6 +8241,64 @@ export interface components {
         };
         /** @description What happened to a line. */
         LineKind: ("same" | "added" | "removed") | string;
+        /** @description A source of lineage that is recorded. */
+        LineageCoveredSource: {
+            /** @description Since when it is recorded. */
+            since: string;
+            /** @description `engine`, `pipeline`, `ingest`, `view` or `sync`. */
+            source: string;
+        };
+        /** @description The graph around a node. */
+        LineageGraphAnswer: {
+            /** @description What is recorded: an edge that is missing may be one that nothing records. */
+            coverage: components["schemas"]["LineageCoveredSource"][];
+            /** @description The edges between them. */
+            edges: components["schemas"]["LineageGraphEdge"][];
+            /** @description The nodes the reader may see, the one asked about among them. */
+            nodes: components["schemas"]["LineageGraphNode"][];
+            /** @description Pairs of nodes joined only through objects the reader cannot see. */
+            through_hidden: components["schemas"]["LineageGraphEdge"][];
+            /** @description Whether nodes the reader may see were left out because the answer was full. */
+            truncated: boolean;
+        };
+        /** @description An edge of an answer: data goes from `source` to `target`. */
+        LineageGraphEdge: {
+            /** @description The id of the node the data comes from. */
+            source: string;
+            /** @description The id of the node the data goes to. */
+            target: string;
+        };
+        /** @description A node of an answer. */
+        LineageGraphNode: {
+            /** @description The branch the node is of; absent for the main table. */
+            branch_id?: string | null;
+            /** @description Whether the object is gone. */
+            dropped: boolean;
+            /** @description The node's key, as `node` takes it. */
+            id: string;
+            /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
+            kind: string;
+            /** @description Its full name; for a dropped object, the name it was last recorded under. */
+            name?: string | null;
+        };
+        /** @description What a change to a node would reach. Advisory. */
+        LineageImpactAnswer: {
+            /** @description What is recorded. */
+            coverage: components["schemas"]["LineageCoveredSource"][];
+            /** @description The downstream nodes the reader may see, by kind. */
+            groups: components["schemas"]["LineageImpactGroup"][];
+            /** @description That there may be effects on objects the reader cannot see. The same on every answer. */
+            notice: string;
+            /** @description Whether nodes the reader may see were left out because the answer was full. */
+            truncated: boolean;
+        };
+        /** @description The nodes of one kind that a change would reach. */
+        LineageImpactGroup: {
+            /** @description The kind of the nodes. */
+            kind: string;
+            /** @description The nodes. */
+            nodes: components["schemas"]["LineageGraphNode"][];
+        };
         /** @description A kernel of the workspace's list. */
         ListedKernel: components["schemas"]["Kernel"] & {
             /** @description The compute's name. Absent when the compute no longer exists. */
@@ -22345,6 +22437,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KernelList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_lineage_graph: {
+        parameters: {
+            query?: {
+                /** @description The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it. */
+                node?: string;
+                /** @description Which way to walk; absent, both. */
+                direction?: "up" | "down" | "both";
+                /** @description How many edges to walk, 1 to 10; absent, 3. */
+                depth?: string;
+                /** @description `true` adds the edges that only copy pipelines recorded. */
+                copies?: "true" | "false";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The graph. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageGraphAnswer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_lineage_impact: {
+        parameters: {
+            query?: {
+                /** @description The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it. */
+                node?: string;
+                /** @description The change being considered. */
+                change?: "drop" | "rename" | "drop_column";
+                /** @description The column, with `change=drop_column` only. */
+                column?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The downstream nodes by kind. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageImpactAnswer"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! LI-1c: the lineage graph and the impact of a change, as far as the reader may see.
 //!
-//! [`lineage_walk`](crate::lineage_walk) walks; here is what it walks over (`lineage_edges` and `lineage_view_edges`)
+//! `lineage_walk` walks; here is what it walks over (`lineage_edges` and `lineage_view_edges`)
 //! and the routes. Who sees what is asked of [`LineageSight`], which the server answers from the catalog and the
 //! grants: this module does not depend on either.
 //!
