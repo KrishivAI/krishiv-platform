@@ -15,8 +15,13 @@ describe("the hint of an error class", () => {
     ["INSUFFICIENT_PERMISSIONS", m.access()],
     ["KRISHIV_INSUFFICIENT_PERMISSIONS", m.access()],
     ["FAILED_READ_FILE", m.storage()],
+    ["KRISHIV_SPILL_FILE_CORRUPT", m.storage()],
+    ["INTERNAL_ERROR_NETWORK", m.network()],
+    ["INTERNAL_ERROR_SHUFFLE", m.network()],
+    ["STREAMING_SHUFFLE_WRITER_CONNECTION_TIMEOUT", m.network()],
     ["TABLE_OR_VIEW_NOT_FOUND", m.notFound()],
     ["SCHEMA_NOT_FOUND", m.notFound()],
+    ["COLUMN_NOT_FOUND", m.statement()],
     ["DIVIDE_BY_ZERO", m.data()],
     ["INTERVAL_DIVIDED_BY_ZERO", m.data()],
     ["ARITHMETIC_OVERFLOW", m.data()],
@@ -31,6 +36,11 @@ describe("the hint of an error class", () => {
     expect(errorHint("INTERNAL_ERROR_MEMORY")).toBe(m.memory());
     expect(errorHint("INTERNAL_ERROR_STORAGE")).toBe(m.storage());
     expect(errorHint("INTERNAL_ERROR_BROADCAST")).toBe(m.internal());
+  });
+
+  it("gives the advice on table names to no other missing thing", () => {
+    expect(errorHint("PATH_NOT_FOUND")).toBeUndefined();
+    expect(errorHint("DATA_SOURCE_NOT_FOUND")).toBeUndefined();
   });
 
   it("has none for a class it does not know, or no class", () => {

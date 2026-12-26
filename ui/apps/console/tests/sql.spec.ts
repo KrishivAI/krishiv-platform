@@ -330,6 +330,33 @@ test("an engine error names its class, SQLSTATE and line, and marks the line", a
   await expect(page.locator(".cm-k-error")).toHaveCount(0);
 });
 
+test("the server's own hint replaces the class hint, and a class without advice shows none", async ({ page }) => {
+  const script: Script = {
+    state: () =>
+      statement("failed", {
+        error: {
+          code: "KRISHIV_STATEMENT_FAILED",
+          class: "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+          message: "A column with name `rgn` cannot be resolved.",
+          hint: "Did you mean region?",
+        },
+      }),
+  };
+  await open(page, script);
+  await typeSql(page, "SELECT rgn");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Did you mean region?");
+  await expect(alert).not.toContainText("Correct the statement");
+  script.state = () =>
+    statement("failed", {
+      error: { code: "KRISHIV_STATEMENT_FAILED", class: "SOMETHING_NEW", message: "Something else went wrong." },
+    });
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(alert).toContainText("Something else went wrong.");
+  await expect(alert.locator("p.muted")).toHaveCount(0);
+});
+
 const FAILED_AT_2_8 = () =>
   statement("failed", {
     error: {

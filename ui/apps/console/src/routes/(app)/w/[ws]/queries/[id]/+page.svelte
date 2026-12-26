@@ -145,10 +145,11 @@
     {/if}
 
     {#if q.error}
+      {@const hint = errorHint(q.error.error_class)}
       <section class="qy-error-panel" aria-labelledby="qy-error-title">
         <h2 id="qy-error-title">{m.errorTitle()}</h2>
         {#if q.error.message}<p>{q.error.message}</p>{/if}
-        {#if errorHint(q.error.error_class)}<p>{errorHint(q.error.error_class)}</p>{/if}
+        {#if hint}<p>{hint}</p>{/if}
         <dl class="qy-dl">
           <dt>{m.errorClass()}</dt>
           <dd><code>{q.error.error_class}</code></dd>
