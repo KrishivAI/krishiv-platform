@@ -1,6 +1,5 @@
 {
   "title": "Usage",
-  "intro": "What the queries of {ws} used. A query counts when it ends.",
   "scopeWorkspace": "Everyone's queries, because you are an admin of this workspace.",
   "scopeOwn": "Only your own queries. An admin of this workspace sees everyone's.",
   "period": "Period",
@@ -30,8 +29,6 @@
   "noneJob": "Not from a job",
   "noneCompute": "No compute",
   "hours": "{hours} h {minutes} min",
-  "shownLine": "{shown} of {total}",
-  "showMore": "Show more",
   "truncated": "Only {shown} groups are listed, and not always the largest. The totals count every query.",
   "emptyTitle": "No queries ended in this period",
   "emptyBody": "Choose a longer period, or run a query: it counts here when it ends.",
@@ -58,5 +55,19 @@
   "jobHours": "Compute time is known by job for these kinds of task only: {kinds}. All other time is under no job.",
   "jobNoHours": "Compute time is not measured by job yet: all of it is under no job.",
   "tooOldTitle": "This period is too old to group by {group}",
-  "tooOldBody": "Teams and tags are known for periods that start in the last 35 days. Choose a shorter period or another group."
+  "tooOldBody": "Teams and tags are known for periods that start in the last 35 days. Choose a shorter period or another group.",
+  "helpLabel": "About these figures",
+  "help": "A query counts when it ends. Hours count while a compute runs, also with no query on it. Cost is in the smallest unit of your operator's currency. The last hours can still change. Admins of the workspace see everyone's use; others see their own.",
+  "measure": "Figure",
+  "chartTitle": "{measure} per day",
+  "chartHelp": "{measure} per day. Use the left and right arrow keys to read each day.",
+  "chartError": "The figures per day could not be loaded.",
+  "showTable": "Show as table",
+  "showChart": "Show as chart",
+  "dayColumn": "Day (UTC)",
+  "unitHours": "h",
+  "unitMinutes": "min",
+  "unitSeconds": "s",
+  "tick": "{number} {unit}",
+  "notKnown": "Not known"
 }

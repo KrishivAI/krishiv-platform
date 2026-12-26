@@ -11,7 +11,8 @@
 //!
 //! **Missed fires.** Of the fires due since `next_fire_at`, only the latest inside [`CATCHUP`] runs; each earlier one
 //! is a `skipped` run with reason `missed_window`, at most [`MAX_MISSED_ROWS`] rows, and the rest are one
-//! `run.missed_fires` event with their number.
+//! `run.missed_fires` event with their number. While the install is held after a restore no trigger fires, and every
+//! fire due up to the release counts as missed.
 //!
 //! **Overlap.** One fire of a job at a time: the job's first trigger row is its fire lock, so two triggers of one
 //! job due together do not both see "no active run". A run that must wait for the active one is inserted `queued`
@@ -20,6 +21,7 @@
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::volumes::{NoVolumes, VolumeReader};
 use krishiv_platform_store::records::audit::{Party, PrincipalKind};
+use krishiv_platform_store::restore;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId};
@@ -114,10 +116,19 @@ struct Due {
 }
 
 impl Due {
-    fn new(schedule: &Schedule, first: Timestamp, now: Timestamp) -> Self {
+    fn new(
+        schedule: &Schedule,
+        first: Timestamp,
+        now: Timestamp,
+        released: Option<Timestamp>,
+    ) -> Self {
         let after = |at: Timestamp| schedule.next_after(at).map(|f| f.at);
         // An hour holds at most 3,600 fires, so this walk is short whatever the stop was.
-        let cutoff = now.checked_sub(CATCHUP).unwrap_or(first);
+        let mut cutoff = now.checked_sub(CATCHUP).unwrap_or(first);
+        // Nothing runs for a time at or before the end of a restore's hold.
+        if let Some(released) = released {
+            cutoff = cutoff.max(released + SignedDuration::from_micros(1));
+        }
         let mut at = if first >= cutoff {
             Some(first)
         } else {
@@ -177,6 +188,12 @@ pub async fn pass_with(
     now: Timestamp,
 ) -> Result<Pass, StoreError> {
     let mut done = Pass::default();
+    let mut tx = store.cross_organization().await?;
+    let held = restore::held(&mut tx).await?;
+    tx.rollback().await?;
+    if held {
+        return Ok(done);
+    }
     let mut after = None;
     // By key, not by offset: a trigger that fails again and again does not hold back the ones behind it.
     while let Some((page, last)) = due(store, now, after).await? {
@@ -311,7 +328,8 @@ pub async fn fire(
     let schedule = Schedule::parse(&expression, &time_zone).map_err(|_| unreadable("schedule"))?;
     let first = Timestamp::from_microsecond(row.try_get("at_us")?)
         .map_err(|_| unreadable("next fire time"))?;
-    let due = Due::new(&schedule, first, now);
+    let released = restore::last_release(&mut tx).await?;
+    let due = Due::new(&schedule, first, now, released);
 
     // The job's admission lock, so a fire and a manual run count and order their runs one after the other. Not
     // waited for: a busy job's fire is made by a later pass (`replace` alone may still wait, for the run rows it
@@ -773,6 +791,7 @@ mod tests {
             &hourly,
             at("2026-12-01T02:00:00Z")?,
             at("2026-12-01T02:00:00.4Z")?,
+            None,
         );
         assert_eq!(
             due,
@@ -795,6 +814,7 @@ mod tests {
             &half_hourly,
             at("2026-12-01T00:00:00Z")?,
             at("2026-12-01T01:40:00Z")?,
+            None,
         );
         assert_eq!(due.latest, Some(at("2026-12-01T01:30:00Z")?));
         assert_eq!(
@@ -813,9 +833,9 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let daily = Schedule::parse("0 2 * * *", "UTC")?;
         let first = at("2026-12-01T02:00:00Z")?;
-        let due = Due::new(&daily, first, at("2026-12-01T03:00:00Z")?);
+        let due = Due::new(&daily, first, at("2026-12-01T03:00:00Z")?, None);
         assert_eq!((due.latest, due.missed.len()), (Some(first), 0));
-        let due = Due::new(&daily, first, at("2026-12-01T03:00:01Z")?);
+        let due = Due::new(&daily, first, at("2026-12-01T03:00:01Z")?, None);
         assert_eq!((due.latest, due.missed), (None, vec![first]));
         assert_eq!(due.next, Some(at("2026-12-02T02:00:00Z")?));
         Ok(())
@@ -826,7 +846,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let hourly = Schedule::parse("0 * * * *", "UTC")?;
         let first = at("2026-12-01T01:00:00Z")?;
-        let due = Due::new(&hourly, first, at("2026-12-01T05:00:00.4Z")?);
+        let due = Due::new(&hourly, first, at("2026-12-01T05:00:00.4Z")?, None);
         assert_eq!(due.latest, Some(at("2026-12-01T05:00:00Z")?));
         assert_eq!(due.missed.len(), 4);
         Ok(())
@@ -836,14 +856,14 @@ mod tests {
     fn a_long_stop_is_counted_up_to_its_bound() -> Result<(), Box<dyn std::error::Error>> {
         let minutely = Schedule::parse("* * * * *", "UTC")?;
         let first = at("2026-12-01T00:00:00Z")?;
-        let due = Due::new(&minutely, first, at("2026-12-01T05:00:00Z")?);
+        let due = Due::new(&minutely, first, at("2026-12-01T05:00:00Z")?, None);
         assert_eq!(due.latest, Some(at("2026-12-01T05:00:00Z")?));
         assert_eq!(
             (due.missed.len(), due.more, due.at_least),
             (MAX_MISSED_ROWS, 200, false)
         );
         let secondly = Schedule::parse("* * * * * *", "UTC")?;
-        let due = Due::new(&secondly, first, at("2026-12-20T00:00:00Z")?);
+        let due = Due::new(&secondly, first, at("2026-12-20T00:00:00Z")?, None);
         assert_eq!(due.latest, Some(at("2026-12-20T00:00:00Z")?));
         assert_eq!(
             (due.missed.len() + due.more, due.at_least),

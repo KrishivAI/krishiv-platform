@@ -199,6 +199,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) '
          'VALUES ({org}, {ws}, gen_random_uuid(), now())', 'muted_at = now()',
          false, NULL, false, NULL),
+        ('maintenance_runs', 'org_id', 'workspace',
+         'INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''expiry'', now())', 'error_class = ''renamed''',
+         false, NULL, false, NULL),
+        ('table_loads', 'org_id', 'workspace',
+         'INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), now(), now(), 1)', 'commits = 2',
+         false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
@@ -279,6 +287,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) VALUES ({org}, {ws}, sha256(''t'
          'p''), ''tp'', 2)',
          'stored_at = now()', false, NULL, false, NULL),
+        ('dataset_sources', 'org_id', 'workspace',
+         'INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, '
+         'version) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ''d'', ''own'', 1)',
+         'source_name = ''renamed''', false, NULL, false, NULL),
         -- The claims are the organization's, so there is no {ws}: the claim is for `pl_wa2`, which has none yet.
         ('pipeline_storage_claims', 'org_id', 'organization',
          'INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) '
@@ -429,6 +441,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''person'') '
          'ON CONFLICT (org_id, workspace_id, subject_id) DO UPDATE SET version = compute_policies.version + 1',
          'never_allowed = true', false, NULL, false, NULL),
+        -- One row for the workspace itself, which the fixture already holds.
+        ('maintenance_policies', 'org_id', 'workspace',
+         'INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) VALUES ({org}, {ws}, gen_random_uuid(), 30) '
+         'ON CONFLICT (org_id, workspace_id, object_id) DO UPDATE SET version = maintenance_policies.version + 1',
+         'expiry_enabled = false', false, NULL, false, NULL),
         ('credentials', 'org_id', 'organization',
          'INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''totp'', ''\x00'')',
          'name = ''renamed''', false, NULL, false, NULL),
@@ -919,10 +936,14 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
+    INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'expiry', now() FROM objects WHERE kind = 'table';
     INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans)
     SELECT org_id, workspace_id, id, current_date, 1 FROM objects WHERE kind = 'table';
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at)
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table';
+    INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits)
+    SELECT org_id, workspace_id, id, now(), now(), 1 FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -984,7 +1005,7 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
            450, 'idle_unused'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
-    -- The pipelines module: per workspace a pipeline with its version, a file and its folder's claim.
+    -- The pipelines module: per workspace a pipeline with its version, a file, a dataset's source and its folder's claim.
     INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id,
                            created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), w, w, gen_random_uuid(), 's3://b/' || w,
@@ -996,6 +1017,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size)
     SELECT tap_tests.id(o), tap_tests.id(w), sha256('x'), 'x', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, version)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), gen_random_uuid(), 'd', 's', 1
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- `pl_wa2` has no claim: the claims' own insert makes it.
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id)
@@ -1174,6 +1198,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), 'onboarding.dismissed', 'true'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 30
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), 'person'

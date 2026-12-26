@@ -68,7 +68,11 @@ CREATE UNIQUE INDEX git_operations_live ON git_operations (org_id, workspace_id,
     WHERE state IN ('queued', 'running');
 CREATE INDEX git_operations_of_copy ON git_operations (org_id, workspace_id, copy_id, started_at DESC);
 CREATE INDEX git_operations_ended ON git_operations (ended_at) WHERE ended_at IS NOT NULL;
-SELECT tenancy_apply('git_operations', 'workspace');
+-- Across organizations, housekeeping reads only what finds the workspaces with an old operation; it deletes inside
+-- each workspace.
+SELECT tenancy_apply('git_operations', 'workspace',
+                     xorg_select => ARRAY['org_id', 'workspace_id', 'state', 'started_at', 'ended_at',
+                                          'put_back_pending']);
 
 -- What a path of the work tree was before an operation first wrote it: the first record wins. Kept until the copy's
 -- next operation starts. No `version_seq`: the path had no file.
@@ -109,6 +113,3 @@ CREATE TABLE git_conflicts (
     CHECK (mine_size IS NOT NULL OR theirs_size IS NOT NULL)
 );
 SELECT tenancy_apply('git_conflicts', 'workspace');
-
--- Housekeeping finds the workspaces with an old operation to delete; it deletes inside each workspace.
-GRANT SELECT (org_id, workspace_id, state, started_at, ended_at, put_back_pending) ON git_operations TO krishiv_platform_xorg;

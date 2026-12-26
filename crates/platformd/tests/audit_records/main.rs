@@ -287,15 +287,22 @@ impl World {
     /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
     /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
     /// the cap of denied records a principal writes.
-    async fn second_reader(&mut self) -> Result<String, Box<dyn Error>> {
+    async fn another_reader(&mut self, name: &str) -> Result<String, Box<dyn Error>> {
+        let (key, email) = (
+            name.to_lowercase(),
+            format!("{}@example.com", name.to_lowercase()),
+        );
         let mira = Uuid::now_v7();
         let mut tx = self.db.store.organization(self.org).await?;
         sqlx::query(
             "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+             VALUES ($1, $2, 'person', $3, $4, $5, $5, 'active')",
         )
         .bind(self.org)
         .bind(mira)
+        .bind(name)
+        .bind(key)
+        .bind(email)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
@@ -469,7 +476,11 @@ fn action(entry: &RouteEntry) -> &'static str {
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
     // A token that may only read is refused every change; an audited read is refused to who has no role.
-    let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
+    let readers = [
+        w.token(TokenScope::Read).await?,
+        w.another_reader("Mira").await?,
+        w.another_reader("Noor").await?,
+    ];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
     for (n, (operation, entry)) in operations().into_iter().enumerate() {

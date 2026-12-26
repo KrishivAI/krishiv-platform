@@ -9,6 +9,7 @@ register("catalog", { "en-XA": () => import("./catalog.en-XA.json") });
 export const explorerTitle = (): string => msg("catalog", "explorerTitle", "Catalog");
 export const explorerIntro = (values: { ws: string | number }): string => msg("catalog", "explorerIntro", "Catalogs, schemas, tables, views, functions and volumes you can use in {ws}.", values);
 export const objectNotFound = (): string => msg("catalog", "objectNotFound", "Not found, or not visible to you");
+export const backToCatalog = (): string => msg("catalog", "backToCatalog", "Back to Catalog");
 export const alsoNamed = (): string => msg("catalog", "alsoNamed", "Also with this name:");
 export const tabColumns = (): string => msg("catalog", "tabColumns", "Columns");
 export const tabSample = (): string => msg("catalog", "tabSample", "Sample data");
@@ -99,8 +100,6 @@ export const restoreBody = (): string => msg("catalog", "restoreBody", "This sta
 export const restoreCopy = (): string => msg("catalog", "restoreCopy", "Copy statement");
 export const restoreCopied = (): string => msg("catalog", "restoreCopied", "Statement copied.");
 export const explorerCatalogs = (): string => msg("catalog", "explorerCatalogs", "Catalogs");
-export const browse = (): string => msg("catalog", "browse", "Browse");
-export const browseClose = (): string => msg("catalog", "browseClose", "Close");
 export const listName = (): string => msg("catalog", "listName", "Name");
 export const listType = (): string => msg("catalog", "listType", "Type");
 export const listComment = (): string => msg("catalog", "listComment", "Comment");

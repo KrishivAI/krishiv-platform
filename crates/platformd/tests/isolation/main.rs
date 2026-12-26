@@ -244,6 +244,9 @@ struct Side {
     table: Uuid,
     /// A branch of that table.
     branch: Uuid,
+    /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
+    /// the days its workspace keeps snapshots. The table keeps them one day more.
+    figure: i64,
     /// A connection of the workspace.
     connection: Uuid,
     /// A storage credential of the workspace, and the external location on it.
@@ -462,9 +465,20 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
-            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
-                                             operation) \
-             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
+            "INSERT INTO table_quality_state (org_id, workspace_id, table_id, base_count, late_after_at) \
+             VALUES ($1, $2, $4, 1, now())",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits, operations) \
+             VALUES ($1, $2, $4, now(), now(), 1, ARRAY[$4::text])",
+            vec![table],
+        ),
+        (
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             VALUES ($1, $2, $4::uuid::text, 'Late', 'table_late', now(), 'table', $4::uuid::text, \
+                     jsonb_build_object('last_commit_at', $4::uuid::text))",
             vec![table],
         ),
         (
@@ -508,6 +522,39 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         binds.extend(ids);
         exec(db, org, Some(ws), sql, &binds).await?;
     }
+    let figure = if name == "alpha" { 111 } else { 222 };
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_data_files) \
+         VALUES ($1, $2, $3, 1, 1, 2, $3::text, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(figure)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), NULL, NULL, $4), ($1, $2, gen_random_uuid(), $3, 'table', $4 + 1)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(i32::try_from(figure)?)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'expiry', now())",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -595,6 +642,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         schema,
         table,
         branch,
+        figure,
         connection,
         storage_credential,
         location,
@@ -913,15 +961,43 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
-/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
-/// capabilities are kinds, pages and verbs.
+/// The routes whose answer names no object at all, so it cannot show one of the caller's own: the capabilities are
+/// kinds, pages and verbs.
 const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
+    // The settings are numbers and flags, each with where it comes from.
+    "/api/v1/w/{ws}/maintenance",
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    // The grades and figures of the table the path names.
+    "/api/v1/w/{ws}/tables/{id}/health",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.
     "/api/v1/w/{ws}/settings/agents",
 ];
+
+/// An answer of [`NAMES_NO_OBJECT`] shows no id of the other side, and the caller's own number where it has one.
+fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what: &str) {
+    assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
+    let shown = match path {
+        "/api/v1/w/{ws}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![(&days["value"], me.figure)]
+        }
+        "/api/v1/w/{ws}/tables/{id}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![
+                (&days["value"], me.figure + 1),
+                (&days["inherited"], me.figure),
+            ]
+        }
+        "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        _ => Vec::new(),
+    };
+    for (number, own) in shown {
+        assert_eq!(number, &json!(own), "{what}: {answer}");
+    }
+}
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
@@ -996,7 +1072,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 );
                 let what = format!("GET {} own", uri(&me.ws_id()));
                 if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
-                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                    assert_own_figures(entry.path, &own, me, other, &what);
                 } else {
                     assert_own_only(&own, me, other, &what);
                 }
@@ -1028,7 +1104,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 21, "the workspace GETs served");
+    assert_eq!(tested, 23, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

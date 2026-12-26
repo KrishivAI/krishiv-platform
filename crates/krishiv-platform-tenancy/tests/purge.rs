@@ -158,7 +158,7 @@ impl Fixture {
 }
 
 /// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog with a policy, a
-/// certification, and a table when `table` is true.
+/// certification, the workspace's cleanup settings, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -224,6 +224,14 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .execute(&mut *tx)
     .await?;
     sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), 30)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
         "INSERT INTO tag_policies (org_id, workspace_id, id, tag_id, kind, expression, created_by) \
          SELECT $1, $2, gen_random_uuid(), id, 'mask', 'NULL', $3 FROM tags WHERE workspace_id = $2",
     )
@@ -271,6 +279,15 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     )
     .bind(f.org)
     .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, \
+         version) VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 'd', 's', 1)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(pipeline)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -326,6 +343,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     f.run(&job).await?;
     for table in [
         "saved_queries",
+        "maintenance_policies",
         "certifications",
         "tag_assignments",
         "tag_policies",
@@ -336,6 +354,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "pipelines",
         "pipeline_versions",
         "pipeline_files",
+        "dataset_sources",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
@@ -359,7 +378,7 @@ async fn an_object_with_files_stays_with_its_schema_and_catalog() -> TestResult 
     for table in ["objects", "schemas", "catalogs"] {
         assert_eq!(f.count(ws, table).await?, 1, "{table}");
     }
-    assert!(said(&held)[0].contains("folder purge"));
+    assert!(said(&held)[0].contains("deletes no files yet"));
     Ok(())
 }
 
