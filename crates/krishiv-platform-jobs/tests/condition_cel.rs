@@ -3,7 +3,7 @@
 //! The `condition` grammar against `cel` as the reference: it is meant to be a strict subset of CEL, so every
 //! expression it gives a result for has the same result in CEL. Where it gives an error, CEL may differ.
 
-#![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
+#![expect(clippy::unwrap_used, reason = "tests")]
 
 use std::collections::HashMap;
 
@@ -34,6 +34,7 @@ impl Run {
                 ("name", json!("eu")),
                 ("tags", json!(["a", "b"])),
                 ("none", Value::Null),
+                ("object", json!({"a": 1})),
             ]),
         }
     }
@@ -85,7 +86,11 @@ fn cel_value(value: &Value) -> Cel {
             .map_or_else(|| Cel::Float(n.as_f64().unwrap()), Cel::Int),
         Value::String(s) => Cel::from(s.as_str()),
         Value::Array(a) => Cel::from(a.iter().map(cel_value).collect::<Vec<_>>()),
-        Value::Object(_) => panic!("the run holds no objects"),
+        Value::Object(o) => Cel::from(
+            o.iter()
+                .map(|(k, v)| (k.clone(), cel_value(v)))
+                .collect::<HashMap<String, Cel>>(),
+        ),
     }
 }
 
@@ -130,6 +135,22 @@ fn examples_have_the_result_cel_gives() {
         "'B' < 'a'",
         "'\u{ffff}' < '\u{10000}'",
         "9223372036854775807 > -9223372036854775807",
+        // Forms the generator below does not write.
+        "1 && false",
+        "null || true",
+        "'a' in [null, 'a']",
+        "true in [true]",
+        "null in [null]",
+        "1.5 in [1.5]",
+        "tasks.load.values.ok in [true]",
+        "tasks.load.values.object == null",
+        "tasks.load.values.object in [null]",
+        "007 == 7",
+        "00.5 < 1.0",
+        "-0.05 < 0.0",
+        "true\t&&\r\ntrue",
+        "size('né') == 2",
+        "size(tasks.load.state) == 9",
     ] {
         // Every example has a result here, so that none passes by being an error.
         assert!(
