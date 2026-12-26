@@ -29,7 +29,12 @@
     {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
     {#snippet items(close)}
       {#each DOWNLOAD_FORMATS as f (f)}
-        <a role="menuitem" href={downloadHref(workspace, statement, f)} download={downloadName(file, f)} onclick={close}>
+        <a
+          role="menuitem"
+          href={downloadHref(workspace, statement, f)}
+          download={downloadName(file, f)}
+          onclick={close}
+        >
           {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
         </a>
       {/each}
