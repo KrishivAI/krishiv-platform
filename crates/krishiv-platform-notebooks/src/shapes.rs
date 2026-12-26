@@ -248,3 +248,10 @@ pub struct NotebookPresence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
 }
+
+/// The keys notebook tickets verify against (RFC 7517).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct NotebookTicketKeys {
+    /// Each a P-256 public key: `kid`, `kty`, `crv`, `x`, `y`, `alg` `ES256`, `use` `sig`.
+    pub keys: Vec<std::collections::BTreeMap<String, String>>,
+}

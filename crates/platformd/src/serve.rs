@@ -590,6 +590,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     );
     let tls_reads: Arc<dyn McpReads> = mcp_reads.clone();
     let tls_metrics = Arc::clone(&metrics);
+    let relay_notebooks = crate::notebooks_mount::notebooks(&store, signer.clone());
     let program_routes = programs_router(
         &store,
         Arc::clone(&engine),
@@ -597,6 +598,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         Arc::clone(&metrics),
         Arc::new(peers),
         true,
+        &relay_notebooks,
     )?;
     let spool = match &config.mcp_spool_dir {
         Some(dir) => {
@@ -634,6 +636,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             tls_metrics,
             Arc::new(CertPrograms::new(authority.install_id())),
             false,
+            &relay_notebooks,
         )?),
         (Some(_), None) => {
             return Err(ServeError::Config(format!(

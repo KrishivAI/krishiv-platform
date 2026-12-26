@@ -11,12 +11,13 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
 };
+use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
@@ -130,6 +131,10 @@ impl TicketMint for Fakes {
     fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
         self.with(|around| around.minted.push(claims.clone()));
         Ok("ticket".to_owned())
+    }
+
+    fn key_set(&self) -> Result<String, ApiError> {
+        Ok(json!({ "keys": [{ "kid": "one" }] }).to_string())
     }
 }
 
@@ -364,4 +369,48 @@ fn text<'a>(value: &'a Value, name: &str) -> TestResult<&'a str> {
         .get(name)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("no text {name} in {value}").into())
+}
+
+/// Proves one fixed program caller.
+#[derive(Debug)]
+struct AsProgram(Program, &'static str);
+
+impl InternalAuth for AsProgram {
+    fn caller(&self, _request: &axum::extract::Request) -> Result<InternalCaller, ApiError> {
+        Ok(InternalCaller::Program(ProgramCaller {
+            program: self.0,
+            role: self.1.to_owned(),
+            install_id: Uuid::nil(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
+    let world = world().await?;
+    let cases = [
+        (Program::Dataplane, "default", StatusCode::OK),
+        (Program::Platformd, "platform-mcp", StatusCode::OK),
+        (Program::Platformd, "statements", StatusCode::FORBIDDEN),
+        (Program::Router, "default", StatusCode::FORBIDDEN),
+    ];
+    for (program, role, expected) in cases {
+        let table = RouteTable::new(internal::entries()).map_err(|p| format!("{p:?}"))?;
+        let router = ApiRouter::internal(
+            table,
+            Listener::ProgramInternal,
+            Arc::new(AsProgram(program, role)),
+        )?;
+        let router: Router =
+            internal::mount(router, &world.notebooks)?.finish((), FrameConfig::default())?;
+        let request = Request::get("/internal/v1/notebook-ticket-keys").body(Body::empty())?;
+        let response = router.oneshot(request).await?;
+        assert_eq!(response.status(), expected, "{program:?} {role}");
+        if expected == StatusCode::OK {
+            let bytes = to_bytes(response.into_body(), 1 << 16).await?;
+            let keys: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(keys["keys"][0]["kid"], "one");
+        }
+    }
+    Ok(())
 }
