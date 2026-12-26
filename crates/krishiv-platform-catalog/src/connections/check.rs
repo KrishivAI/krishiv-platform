@@ -5,6 +5,7 @@
 //!
 //! No problem that this module reports quotes a value: a person can paste a password into the wrong field.
 
+use std::collections::BTreeMap;
 use std::net::Ipv6Addr;
 
 use krishiv_platform_types::{ApiError, FieldProblem};
@@ -15,17 +16,36 @@ use crate::names::{Name, NameLevel};
 /// The options of a connection, by name. Only the ones that somebody set.
 pub type Options = Map<String, Value>;
 
+/// The secrets that a request names, by slot: the full name of each, or `None` for a slot that it empties.
+pub type SecretNames = BTreeMap<&'static str, Option<String>>;
+
 /// One kind of connection.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Manifest {
     /// The kind, as the API names it.
     pub kind: &'static str,
+    /// The version of this manifest. It goes up when a client that knows the older one would send something wrong. A
+    /// new optional field or slot leaves the stored connections as they are.
+    pub version: u32,
     /// The options that it takes.
     pub options: &'static [OptionField],
-    /// The slot of the secret that signs it in.
-    pub secret_slot: &'static str,
+    /// The secrets that it takes, by slot.
+    pub secrets: &'static [SecretSlot],
+    /// The ways to load a table that the kind has. Whether one table can be loaded so is known per table.
+    pub modes: &'static [&'static str],
+    /// The checks that a test of a connection of this kind makes, in their order.
+    pub checks: &'static [&'static str],
     /// The options that a caller with `USE` alone sees: which database this is, and not how it is read.
     pub open: &'static [&'static str],
+}
+
+/// A place for one secret of a kind. A connection holds which secret is in it, and never the secret's value.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SecretSlot {
+    /// Its name.
+    pub name: &'static str,
+    /// Whether a connection must have a secret here.
+    pub required: bool,
 }
 
 /// One option of a kind.
@@ -37,7 +57,7 @@ pub struct OptionField {
     pub kind: OptionKind,
     /// What an option that is not set means.
     pub unset: Unset,
-    /// Whether the stored password goes somewhere else, or goes there less safely, when this option changes. Such a
+    /// Whether the stored secrets go somewhere else, or go there less safely, when this option changes. Such a
     /// change needs `READ` on the secret.
     pub moves_secret: bool,
 }
@@ -94,12 +114,13 @@ const fn moving(name: &'static str, kind: OptionKind, unset: Unset) -> OptionFie
 
 /// PostgreSQL limits a name to 63 bytes in its usual build; other builds allow more.
 const MAX_PG_NAME: usize = 255;
-const MAX_HOST: usize = 253;
+pub(super) const MAX_HOST: usize = 253;
 const MAX_ROWS: i64 = 1_000_000_000_000;
 
 /// PostgreSQL, and the databases that speak its protocol.
 pub static POSTGRES: Manifest = Manifest {
     kind: "postgres",
+    version: 1,
     options: &[
         moving("host", OptionKind::Host, Unset::Required),
         moving("port", OptionKind::Number(1, 65_535), Unset::Number(5432)),
@@ -143,12 +164,38 @@ pub static POSTGRES: Manifest = Manifest {
             Unset::Word("managers"),
         ),
     ],
-    secret_slot: "password",
+    secrets: &[
+        SecretSlot {
+            name: "password",
+            required: true,
+        },
+        // The password of the role that follows changes. That role may drop any replication slot of the server, so it
+        // is never the one that queries and batch loads sign in with.
+        SecretSlot {
+            name: "replication_password",
+            required: false,
+        },
+    ],
+    modes: &["full", "append", "merge", "cdc"],
+    checks: &[
+        "reach",
+        "tls",
+        "login",
+        "version",
+        "read_tables",
+        "cdc_setup",
+    ],
     open: &["host", "port", "database"],
 };
 
 /// The kinds of this release.
 static MANIFESTS: &[&Manifest] = &[&POSTGRES];
+
+/// The manifests of this release, in the order of their kinds.
+#[must_use]
+pub fn manifests() -> &'static [&'static Manifest] {
+    MANIFESTS
+}
 
 impl Manifest {
     /// The manifest of a kind.
@@ -159,8 +206,19 @@ impl Manifest {
 
     /// `given` laid over `old`: an option that is given replaces the old one, `null` puts it back to its default, and
     /// the others stay. Every problem is reported, each on its own option.
-    fn merged(&self, old: &Options, given: Options, problems: &mut Vec<FieldProblem>) -> Options {
+    /// `given` is read here and not by the request's type, because a refusal of that type quotes what it was given,
+    /// and a person can send a connection string with the password in it.
+    fn merged(&self, old: &Options, given: Value, problems: &mut Vec<FieldProblem>) -> Options {
         let mut options = old.clone();
+        let Value::Object(given) = given else {
+            let text = format!(
+                "It must be an object with the options of the connection, not a connection string. The options are: \
+                 {}.",
+                self.names()
+            );
+            problems.push(problem("options", &text));
+            return options;
+        };
         for (name, value) in given {
             let Some(field) = self.options.iter().find(|f| f.name == name) else {
                 // The name is the client's text, so it is not quoted either.
@@ -197,6 +255,51 @@ impl Manifest {
         options
     }
 
+    /// The secrets that `given` names. A new connection needs every required slot; a change may leave any slot out.
+    /// `given` is read here and not by the request's type, because a refusal of that type quotes what it was given,
+    /// and a person can send the password itself.
+    fn secrets(&self, given: &Value, new: bool, problems: &mut Vec<FieldProblem>) -> SecretNames {
+        let slots: Vec<&str> = self.secrets.iter().map(|s| s.name).collect();
+        let Some(given) = given.as_object() else {
+            let text = format!(
+                "It must be an object with the full name of a secret for each slot, not the secret's value. The \
+                 slots are: {}.",
+                slots.join(", ")
+            );
+            problems.push(problem("secret_refs", &text));
+            return SecretNames::new();
+        };
+        if given.keys().any(|name| !slots.contains(&name.as_str())) {
+            let text = format!(
+                "A connection of kind {} has these secrets only: {}.",
+                self.kind,
+                slots.join(", ")
+            );
+            problems.push(problem("secret_refs", &text));
+        }
+        let mut names = SecretNames::new();
+        for slot in self.secrets {
+            let text = match given.get(slot.name) {
+                None if new && slot.required => "It is required.",
+                None => continue,
+                Some(Value::Null) if slot.required => {
+                    "It is required: it can be replaced and not removed."
+                }
+                Some(Value::Null) => {
+                    names.insert(slot.name, None);
+                    continue;
+                }
+                Some(Value::String(name)) => {
+                    names.insert(slot.name, Some(name.clone()));
+                    continue;
+                }
+                Some(_) => "It must be the full name of a secret, as text.",
+            };
+            problems.push(problem(&format!("secret_refs.{}", slot.name), text));
+        }
+        names
+    }
+
     fn names(&self) -> String {
         let names: Vec<&str> = self.options.iter().map(|f| f.name).collect();
         names.join(", ")
@@ -213,7 +316,7 @@ impl Manifest {
             .collect()
     }
 
-    /// Whether `new` sends the password elsewhere than `old`, or less safely.
+    /// Whether `new` sends the connection's secrets elsewhere than `old`, or less safely.
     #[must_use]
     pub fn moves_secret(&self, old: &Options, new: &Options) -> bool {
         self.options
@@ -340,6 +443,8 @@ pub struct Checked {
     pub manifest: &'static Manifest,
     /// The options that are set.
     pub options: Options,
+    /// The secrets that the request names. Whether the caller may read them is not checked yet.
+    pub secrets: SecretNames,
 }
 
 fn named(name: &str, problems: &mut Vec<FieldProblem>) -> Option<Name> {
@@ -352,17 +457,25 @@ fn named(name: &str, problems: &mut Vec<FieldProblem>) -> Option<Name> {
 ///
 /// # Errors
 /// `400` with every field that cannot be used.
-pub fn new(name: &str, kind: &str, options: Options) -> Result<Checked, ApiError> {
+pub fn new(
+    name: &str,
+    kind: &str,
+    options: Value,
+    secret_refs: &Value,
+) -> Result<Checked, ApiError> {
     let mut problems = Vec::new();
     let name = named(name, &mut problems);
     let manifest = Manifest::of(kind);
-    let options = match manifest {
-        Some(manifest) => manifest.merged(&Options::new(), options, &mut problems),
+    let (options, secrets) = match manifest {
+        Some(manifest) => (
+            manifest.merged(&Options::new(), options, &mut problems),
+            manifest.secrets(secret_refs, true, &mut problems),
+        ),
         None => {
             let kinds: Vec<&str> = MANIFESTS.iter().map(|m| m.kind).collect();
             let text = format!("It must be one of: {}.", kinds.join(", "));
             problems.push(problem("kind", &text));
-            options
+            (Options::new(), SecretNames::new())
         }
     };
     match (name, manifest) {
@@ -371,6 +484,7 @@ pub fn new(name: &str, kind: &str, options: Options) -> Result<Checked, ApiError
             name_key: name.key,
             manifest,
             options,
+            secrets,
         }),
         _ => Err(ApiError::invalid_fields(
             "The request has a field that cannot be used.",
@@ -386,7 +500,8 @@ pub fn new(name: &str, kind: &str, options: Options) -> Result<Checked, ApiError
 pub fn changed(
     old: Checked,
     name: Option<&str>,
-    options: Option<Options>,
+    options: Option<Value>,
+    secret_refs: Option<&Value>,
 ) -> Result<Checked, ApiError> {
     let mut problems = Vec::new();
     let mut next = old;
@@ -398,6 +513,10 @@ pub fn changed(
     if let Some(options) = options {
         next.options = next.manifest.merged(&next.options, options, &mut problems);
     }
+    next.secrets = match secret_refs {
+        Some(given) => next.manifest.secrets(given, false, &mut problems),
+        None => SecretNames::new(),
+    };
     refused(problems)?;
     Ok(next)
 }
@@ -418,6 +537,24 @@ mod tests {
 
     fn orders() -> Options {
         options(json!({"host": "DB.example.com.", "database": "orders", "user": "reader"}))
+    }
+
+    /// A new connection with a secret in its required slot.
+    fn new(name: &str, kind: &str, options: Options) -> Result<Checked, ApiError> {
+        super::new(
+            name,
+            kind,
+            Value::Object(options),
+            &json!({"password": "main.ops.orders"}),
+        )
+    }
+
+    fn changed(
+        old: Checked,
+        name: Option<&str>,
+        options: Option<Options>,
+    ) -> Result<Checked, ApiError> {
+        super::changed(old, name, options.map(Value::Object), None)
     }
 
     fn problems<T>(checked: Result<T, ApiError>) -> Vec<FieldProblem> {
@@ -564,6 +701,125 @@ mod tests {
             assert_eq!(POSTGRES.moves_secret(&old, &next.options), moves, "{text}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_secret_is_named_by_its_slot() -> Result<(), ApiError> {
+        let made = super::new(
+            "Orders",
+            "postgres",
+            Value::Object(orders()),
+            &json!({"password": "main.ops.orders", "replication_password": "main.ops.cdc"}),
+        )?;
+        assert_eq!(
+            made.secrets,
+            SecretNames::from([
+                ("password", Some("main.ops.orders".to_owned())),
+                ("replication_password", Some("main.ops.cdc".to_owned())),
+            ])
+        );
+        // What the request does not name is not a change, and only an optional slot can be emptied.
+        let next = super::changed(
+            made,
+            None,
+            None,
+            Some(&json!({"replication_password": null})),
+        )?;
+        assert_eq!(
+            next.secrets,
+            SecretNames::from([("replication_password", None)])
+        );
+        let next = super::changed(next, Some("Sales"), None, None)?;
+        assert!(next.secrets.is_empty());
+        let found = problems(super::changed(
+            next,
+            None,
+            None,
+            Some(&json!({"password": null})),
+        ));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].field, "secret_refs.password");
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_refuses_a_slot_that_the_kind_does_not_have() -> Result<(), ApiError> {
+        let old = new("Orders", "postgres", orders())?;
+        let secret = "hunter2-in-the-wrong-field";
+        let found = problems(super::changed(
+            old,
+            None,
+            None,
+            Some(&json!({ secret: "main.ops.orders" })),
+        ));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].field, "secret_refs");
+        assert!(!format!("{found:?}").contains(secret), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn options_that_are_no_object_are_refused_and_not_quoted() -> Result<(), ApiError> {
+        let secret = "postgres://reader:hunter2@db.example.com/orders";
+        let refs = json!({"password": "main.ops.orders"});
+        for given in [json!(secret), json!([secret]), json!(7), json!(null)] {
+            let made = super::new("Orders", "postgres", given.clone(), &refs);
+            let old = new("Orders", "postgres", orders())?;
+            let next = super::changed(old, None, Some(given.clone()), None);
+            for found in [problems(made), problems(next)] {
+                let fields: Vec<&str> = found.iter().map(|p| p.field.as_str()).collect();
+                assert_eq!(fields, ["options"], "{given}");
+                assert!(!format!("{found:?}").contains("hunter2"), "{found:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_secret_in_the_wrong_place_is_refused_and_not_quoted() {
+        let secret = "hunter2-in-the-wrong-field";
+        for (given, field) in [
+            (json!(secret), "secret_refs"),
+            (json!([secret]), "secret_refs"),
+            (json!(null), "secret_refs"),
+            (json!({"password": "a.b.c", secret: "a.b.c"}), "secret_refs"),
+            (
+                json!({"password": {"value": secret}}),
+                "secret_refs.password",
+            ),
+            (json!({"password": null}), "secret_refs.password"),
+            (json!({}), "secret_refs.password"),
+            (
+                json!({"password": "a.b.c", "replication_password": [secret]}),
+                "secret_refs.replication_password",
+            ),
+        ] {
+            let found = problems(super::new(
+                "Orders",
+                "postgres",
+                Value::Object(orders()),
+                &given,
+            ));
+            let fields: Vec<&str> = found.iter().map(|p| p.field.as_str()).collect();
+            assert_eq!(fields, [field], "{given}");
+            assert!(!format!("{found:?}").contains(secret), "{found:?}");
+        }
+        // It is told together with the other problems of the request.
+        let found = problems(super::new("Orders", "postgres", json!({}), &json!({})));
+        assert_eq!(found.len(), 4, "{found:?}");
+    }
+
+    #[test]
+    fn every_kind_is_found_and_names_its_own_fields() {
+        for manifest in manifests() {
+            assert_eq!(Manifest::of(manifest.kind), Some(*manifest));
+            assert!(manifest.version >= 1);
+            for open in manifest.open {
+                assert!(manifest.options.iter().any(|f| f.name == *open), "{open}");
+            }
+        }
+        assert!(manifests().is_sorted_by(|a, b| a.kind < b.kind));
+        assert_eq!(Manifest::of("mysql"), None);
     }
 
     fn refused_fields(extra: serde_json::Value) -> Vec<String> {
