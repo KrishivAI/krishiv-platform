@@ -327,6 +327,16 @@
 </div>
 
 <style>
+  /* The head's only action is the small menu: it stays beside the title at every width. */
+  .k-page > :global(.k-page-head) {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+  .k-page > :global(.k-page-head .actions) {
+    flex: none;
+    width: auto;
+    margin-left: auto;
+  }
   .ob-intro {
     max-width: 72ch;
   }
@@ -420,6 +430,21 @@
   .ob-head button:focus-visible::after {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+  }
+  /* A finger's height for the name itself; the margin keeps the line as it is. The state is under the name in every
+     step, whatever the name's length. */
+  @media (pointer: coarse), (max-width: 767px) {
+    .ob-head {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+    .ob-head button {
+      display: inline-flex;
+      align-items: center;
+      min-width: var(--ctl-h-touch);
+      min-height: var(--ctl-h-touch);
+      margin-block: -9px;
+    }
   }
   /* Above the line's own press area. */
   .ob-body {
