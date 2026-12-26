@@ -3,9 +3,10 @@
 # Copyright 2026 Krishiv AI
 #
 # Installs both charts on a kind cluster and checks that what they install works: platformd answers `/readyz` against
-# a migrated database, and the operator refuses a compute whose image is off its allow-list. The images are made here
-# from BIN_DIR's binaries under the names the chart gives them by default (`<images.registry>/<program>`), so only
-# `images.tag` is set: a chart that names an image nobody builds fails here.
+# a migrated database, the operator refuses a compute whose image is off its allow-list, and an upgrade is refused
+# while a compute's object of an older `platformd` is left. The images are made here from BIN_DIR's binaries under the
+# names the chart gives them by default (`<images.registry>/<program>`), so only `images.tag` is set: a chart that names
+# an image nobody builds fails here.
 #
 # usage: KIND_CLUSTER=<name> k8s-install.sh BIN_DIR
 #   BIN_DIR       `platformd` and `krishiv-operator` for the cluster's architecture, built against glibc 2.36 or older
@@ -183,6 +184,14 @@ reason="$(k -n "$computes" get krishivcompute m-foreign \
   -o jsonpath='{.status.conditions[?(@.type=="SpecAccepted")].reason}')"
 [ "$reason" = ImageNotAllowed ] || fail "refused with reason '$reason', not ImageNotAllowed"
 [ -z "$(k -n "$computes" get pods -o name)" ] || fail "the refused compute has a Pod"
+
+step "an upgrade is refused while an older platformd's KrishivCompute is left, and only then"
+upgrade() { helm --kube-context "$context" upgrade krishiv charts/krishiv -n "$ns" --reuse-values --dry-run=server; }
+upgrade >/dev/null || fail "an object made by hand stops the upgrade"
+k -n "$computes" label krishivcompute m-foreign krishiv.ai/compute=cmp_foreign
+if upgrade >/dev/null 2>"$tmp/upgrade.err"; then fail "the upgrade was not refused"; fi
+grep -q 'cannot stop: m-foreign' "$tmp/upgrade.err" \
+  || { cat "$tmp/upgrade.err" >&2; fail "the upgrade failed for another reason"; }
 
 step "nothing restarted"
 restarts="$(k -n "$ns" get pods -l app.kubernetes.io/instance=krishiv \

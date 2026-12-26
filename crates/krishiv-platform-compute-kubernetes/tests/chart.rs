@@ -5,6 +5,7 @@
 //!
 //! - the CRD revisions the chart's preflight needs are this crate's [`crd::CRD_REVISION`] and
 //!   [`engine_cluster::CRD_REVISION`], and `platformd`'s Role has the rights on `KrishivCluster` it needs;
+//! - the preflight looks for `KrishivCompute` objects an older `platformd` made, by the labels it gave them;
 //! - the operator's Role has no right on Secrets (the kubelet mounts the Secrets a Pod names) and no wildcard,
 //!   quoted or not, names no Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is
 //!   `compute.krishiv.ai`;
@@ -17,7 +18,9 @@
 
 use std::path::PathBuf;
 
-use krishiv_platform_compute_kubernetes::backend::{ADMIN_PORT, CONNECT_PORT, MEMBER_LABEL};
+use krishiv_platform_compute_kubernetes::backend::{
+    ADMIN_PORT, COMPUTE_LABEL, CONNECT_PORT, MEMBER_LABEL,
+};
 use krishiv_platform_compute_kubernetes::{crd, engine_cluster};
 
 fn read(rel: &str) -> Result<String, String> {
@@ -77,6 +80,26 @@ fn platformd_may_write_clusters_and_no_older_compute_kind() -> Result<(), String
     }
     if text.contains("krishivcomputes") {
         return Err("platformd's Role still names krishivcomputes".to_owned());
+    }
+    Ok(())
+}
+
+/// `.github/scripts/k8s-install.sh` checks on a cluster that such an object stops an upgrade.
+#[test]
+fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/preflight.yaml")?;
+    for part in [
+        format!(
+            "lookup \"{}/{}\" \"KrishivCompute\" $namespace \"\"",
+            crd::GROUP,
+            crd::VERSION
+        ),
+        format!("index $labels \"{}\"", crd::INSTALL_LABEL),
+        format!("hasKey $labels \"{COMPUTE_LABEL}\""),
+    ] {
+        if !text.contains(&part) {
+            return Err(format!("preflight.yaml does not have: {part}"));
+        }
     }
     Ok(())
 }

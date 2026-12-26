@@ -101,10 +101,13 @@ The commands below run in the root of the checkout, on the cluster of your curre
 
    If the wait runs out, `kubectl -n krishiv logs job/migrate` says why.
 
-5. **Install the charts**, the resource definitions first:
+5. **Install the charts**, the resource definitions first. The `krishiv` chart also needs the definition of
+   `KrishivCluster`, which comes from the engine's repository. The engine's chart has the same name as the platform's,
+   so its release gets another one here. `ENGINE` is the path of a checkout of the engine:
 
    ```sh
    helm install krishiv-crds charts/krishiv-crds -n krishiv --wait
+   helm install krishiv-engine-crds ENGINE/charts/krishiv-crds -n krishiv --wait
    helm install krishiv charts/krishiv -n krishiv --wait \
      --set images.registry=REGISTRY --set images.tag=TAG \
      --set installId=my-install \
@@ -113,7 +116,7 @@ The commands below run in the root of the checkout, on the cluster of your curre
    ```
 
 `--wait` ends when `platformd` answers `/readyz`. The repository's CI runs these steps on a `kind` cluster; it does not
-go through the first sign-in.
+go through the first sign-in, and it uses a stand-in for the engine's definition.
 
 ## What you must close yourself
 
@@ -148,8 +151,18 @@ The operator makes no Pod for a `KrishivCompute` that it refuses; the object's p
 
 ## Upgrade and uninstall
 
-- **Upgrade:** run the new version's migration (step 4, after deleting the old Job), then upgrade `krishiv-crds`, then
-  `krishiv`. A migration takes only a database of the minor version before it. The `krishiv` chart refuses to install
-  over resource definitions that are missing or too old.
+- **Upgrade:** run the new version's migration (step 4, after deleting the old Job), then upgrade `krishiv-crds` and
+  `krishiv-engine-crds`, then `krishiv`. A migration takes only a database of the minor version before it. The
+  `krishiv` chart refuses to install over resource definitions that are missing or too old.
+- **Upgrade from a version that made `KrishivCompute` objects for computes:** stop every compute in the console before
+  the upgrade, and start them again after it. The new `platformd` has no rights on those objects, so it could not stop
+  a member that still runs. List what is left, and delete the objects of stopped computes:
+
+  ```sh
+  kubectl -n krishiv-computes get krishivcomputes -l krishiv.ai/compute
+  ```
+
+  The `krishiv` chart refuses the upgrade while this install has such an object. Objects that you made yourself,
+  without the label `krishiv.ai/compute`, may stay.
 - **Uninstall:** the volume `krishiv-platformd-data` and the resource definitions stay. The volume holds the keys that
   belong to this database. `platformd` does not start over the same database without them, so keep both or delete both.

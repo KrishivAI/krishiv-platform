@@ -405,18 +405,20 @@ async fn a_member_the_operator_refused_is_suspended_by_a_stop() -> Result<(), Ba
         let r = b.create(&spec(10)).await?;
         let name = object_name(&r).unwrap_or_default();
         // No Pod, and a refusal of the current spec: a later operator setting could let the member start.
-        if let Some(status) = fake
+        let refused = fake
             .state()
             .objects
             .get_mut(&name)
             .and_then(|o| o.status.as_mut())
-        {
-            status.coordinators.clear();
-            for ready in &mut status.conditions {
-                ready.status = "False".to_owned();
-                ready.reason = "ImageNotAllowed".to_owned();
-            }
-        }
+            .map(|status| {
+                status.coordinators.clear();
+                for ready in &mut status.conditions {
+                    ready.status = "False".to_owned();
+                    ready.reason = "ImageNotAllowed".to_owned();
+                }
+                status.conditions.len()
+            });
+        assert!(refused > Some(0), "no condition to refuse: {refused:?}");
         if graceful {
             b.signal_stop(&r).await?;
         } else {
