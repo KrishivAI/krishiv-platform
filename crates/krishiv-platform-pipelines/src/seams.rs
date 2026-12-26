@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What this module asks of storage. `platformd` implements the trait, so this crate depends on no other module.
+//! What this module asks of storage, the engine and the catalog. `platformd` implements the traits, so this crate
+//! depends on no other module.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 
 use krishiv_platform_api::Caller;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::ApiError;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
+use crate::project::Files;
 use crate::storage::StorageUri;
+
+/// The class of files that make no graph.
+pub const GRAPH_INVALID: &str = "KRISHIV_PIPELINE_GRAPH_INVALID";
 
 /// The answer of a seam.
 pub type SeamFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
@@ -33,4 +41,297 @@ pub trait Storage: Send + Sync + 'static {
         workspace: Uuid,
         folder: &'a StorageUri,
     ) -> SeamFuture<'a, bool>;
+}
+
+/// The pipeline a seam is asked about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subject {
+    /// Its organization.
+    pub org_id: Uuid,
+    /// Its workspace.
+    pub workspace_id: Uuid,
+    /// Its id.
+    pub pipeline_id: Uuid,
+    /// Its name now.
+    pub name: String,
+    /// The folder of its state: its identity in the engine.
+    pub storage: String,
+    /// Whose rights it reads and writes with.
+    pub owner: Uuid,
+}
+
+/// The engine's deployment record of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deployed {
+    /// What the engine calls the pipeline.
+    pub engine_pipeline_id: Uuid,
+    /// Its live version. It only grows.
+    pub version: u64,
+    /// The fingerprint of its graph.
+    pub fingerprint: String,
+    /// The deploy that made this version, where the engine keeps it.
+    pub deploy_id: Option<Uuid>,
+}
+
+/// What a dataset is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatasetKind {
+    /// Computed anew, or kept up to date, from its whole query.
+    MaterializedView,
+    /// Appended to by its flows.
+    StreamingTable,
+    /// Written to a place outside the catalog.
+    Sink,
+    /// Seen only inside the pipeline; nothing is stored.
+    TemporaryView,
+}
+
+/// How a dataset differs from the engine's live version, as the engine's dry run says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DatasetClass {
+    /// Not at all.
+    Unchanged,
+    /// Only in options that keep its data.
+    OptionsChanged,
+    /// The files its table is written in.
+    FormatChanged,
+    /// It is new.
+    Added,
+    /// The new definition no longer has it.
+    Removed,
+    /// Its query.
+    DefinitionChanged,
+    /// Its key.
+    KeyChanged,
+}
+
+impl DatasetClass {
+    /// Whether someone must say what happens to the data it has.
+    #[must_use]
+    pub fn needs_decision(self) -> bool {
+        matches!(
+            self,
+            Self::FormatChanged | Self::DefinitionChanged | Self::KeyChanged
+        )
+    }
+}
+
+/// What happens to the data of a changed dataset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    /// The data stays, and the new definition applies to what comes.
+    Keep,
+    /// The data is computed again from the start.
+    FullRefresh,
+}
+
+/// A column of a dataset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DatasetColumn {
+    /// Its name.
+    pub name: String,
+    /// Its Iceberg type.
+    pub data_type: Value,
+    /// Its comment.
+    pub doc: Option<String>,
+}
+
+/// One dataset of a dry run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    /// Its name in the graph.
+    pub name: String,
+    /// What it is.
+    pub kind: DatasetKind,
+    /// How it differs from the live version.
+    pub class: DatasetClass,
+    /// Whether its stateful operators are those of the live version, so that its state can be used on.
+    pub operators_match: bool,
+    /// Why the engine would compute it anew.
+    pub reasons: Vec<String>,
+    /// What the engine warns about.
+    pub lints: Vec<String>,
+    /// Its columns.
+    pub columns: Vec<DatasetColumn>,
+    /// The names its flows read, as the graph has them.
+    pub reads: Vec<String>,
+    /// Whether it runs code of the user: Python, or `foreachBatch`.
+    pub user_code: bool,
+    /// The actions of its data checks.
+    pub check_actions: Vec<String>,
+    /// Whether a flow of it is `AUTO CDC`.
+    pub auto_cdc: bool,
+    /// The connections it reads or writes through.
+    pub connections: Vec<String>,
+}
+
+impl Member {
+    /// Whether it has a table in the catalog.
+    #[must_use]
+    pub fn has_table(&self) -> bool {
+        matches!(
+            self.kind,
+            DatasetKind::MaterializedView | DatasetKind::StreamingTable
+        ) && self.class != DatasetClass::Removed
+    }
+}
+
+/// A problem that keeps the files of a pipeline from making a graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraphProblem {
+    /// What is wrong, one English sentence.
+    pub message: String,
+    /// The Krishiv or Spark error class, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// The path of the file it is in, as the version has it; absent where the engine does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The line in the file, from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The column in the line, in characters from 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// The dataset it concerns, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dataset: Option<String>,
+}
+
+/// The refusal of files that make no graph: `422` with `details.problems`. [`Engine::dry_run`] answers it.
+#[must_use]
+pub fn graph_refused(problems: &[GraphProblem]) -> ApiError {
+    let message = match problems {
+        [only] => only.message.clone(),
+        _ => format!("The pipeline's files have {} problems.", problems.len()),
+    };
+    let mut facts = serde_json::Map::new();
+    facts.insert("problems".to_owned(), serde_json::json!(problems));
+    ApiError::unprocessable(message)
+        .with_class(GRAPH_INVALID, None)
+        .with_facts(facts)
+}
+
+/// The answer of a dry run. The engine has registered the graph, and a deploy of `graph` takes exactly that one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DryRun {
+    /// The registered graph.
+    pub graph: String,
+    /// Its fingerprint.
+    pub fingerprint: String,
+    /// The live version it was compared with.
+    pub compared_with: Option<u64>,
+    /// Its datasets.
+    pub members: Vec<Member>,
+}
+
+/// A deploy to ask the engine for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeployAsk {
+    /// What names this deploy in the engine's record.
+    pub deploy_id: Uuid,
+    /// The live version it must follow.
+    pub parent: Option<u64>,
+    /// The registered graph.
+    pub graph: String,
+    /// Its fingerprint.
+    pub fingerprint: String,
+    /// What happens to the data of each changed dataset.
+    pub decisions: BTreeMap<String, Decision>,
+}
+
+/// The engine that runs the pipelines.
+pub trait Engine: Send + Sync + 'static {
+    /// The live version of `subject`, or `None` where the engine has no record of it.
+    ///
+    /// An engine that cannot be asked is an error, never `None`: no record is a statement about the pipeline.
+    fn live<'a>(&'a self, subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>>;
+
+    /// Registers the graph of `files` as `caller`, whose rights its Python code runs with, and compares it with the
+    /// live version. It changes nothing that runs. Files that make no graph are refused with [`graph_refused`].
+    fn dry_run<'a>(
+        &'a self,
+        caller: &'a Caller,
+        subject: &'a Subject,
+        files: &'a Files,
+    ) -> SeamFuture<'a, DryRun>;
+
+    /// Deploys a registered graph. It starts no run.
+    fn deploy<'a>(&'a self, subject: &'a Subject, ask: &'a DeployAsk) -> SeamFuture<'a, Deployed>;
+}
+
+/// A source that a dataset's data comes from, through every level of views and datasets.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Source {
+    /// The dataset.
+    pub dataset: String,
+    /// The table's row in the catalog; absent for a source outside it.
+    pub table_id: Option<Uuid>,
+    /// Its full name, or what a source outside the catalog is called.
+    pub name: String,
+    /// Its canonical address.
+    pub path: Option<String>,
+    /// The version of the policies that were read with it.
+    pub policy_version: i64,
+}
+
+/// What the catalog knows about the sources of pipelines.
+pub trait Sources: Send + Sync + 'static {
+    /// Every source of every dataset of `run`.
+    ///
+    /// Refused unless `caller` may read each source, make or change each target and use each connection. A source with
+    /// a filter or a mask is refused, and so is one whose answer is not known.
+    fn resolve<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        subject: &'a Subject,
+        run: &'a DryRun,
+    ) -> SeamFuture<'a, Vec<Source>>;
+
+    /// Takes the organization's lock on table locations (shared) and then the catalog rows of `sources` in the order of
+    /// their ids, and checks again that none has a filter or a mask and that no path touches a registered table. The
+    /// locks last until `tx` ends.
+    fn hold<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        subject: &'a Subject,
+        sources: &'a [Source],
+    ) -> SeamFuture<'a, ()>;
+}
+
+/// The tables of the catalog that datasets fill.
+pub trait Tables: Send + Sync + 'static {
+    /// The datasets among `names` whose table name is taken by a table that is not this pipeline's.
+    fn taken<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        subject: &'a Subject,
+        engine_pipeline_id: Option<Uuid>,
+        names: &'a [String],
+    ) -> SeamFuture<'a, Vec<String>>;
+
+    /// The datasets among `names` whose table `caller` may see. One without a table is not among them.
+    fn visible<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        subject: &'a Subject,
+        names: &'a [String],
+    ) -> SeamFuture<'a, Vec<String>>;
+
+    /// Makes the empty table of `member`, owned by the pipeline's owner and tagged with `engine_pipeline_id`, and
+    /// answers its id. A table that already has the tags is left as it is.
+    ///
+    /// # Errors
+    /// A `Conflict` when another's table has the name.
+    fn make<'a>(
+        &'a self,
+        subject: &'a Subject,
+        engine_pipeline_id: Uuid,
+        member: &'a Member,
+    ) -> SeamFuture<'a, Uuid>;
 }

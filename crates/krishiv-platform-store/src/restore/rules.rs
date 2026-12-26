@@ -203,6 +203,12 @@ pub const RULES: &[TableRule] = &[
          greatest(started_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL AND \
          state IN ('queued', 'running')",
     ]),
+    // A failed run covers no commit, so the planner queues the table again for its next slot.
+    table("maintenance_runs", Rule::End).restore(&[
+        "UPDATE maintenance_runs SET state = 'failed', error_class = 'KRISHIV_RESTORED', lease_until = \
+         NULL, claim_id = NULL, finished_at = greatest(created_at, e.restored_to) FROM restore_epoch e \
+         WHERE e.released_at IS NULL AND state IN ('queued', 'held', 'running')",
+    ]),
     // As an idle stop, so that a statement can still start it while the install is held.
     table("computes", Rule::Stop).restore(&[
         "UPDATE computes SET desired_state = 'stopped', stop_reason = 'IdleStop', generation = \
@@ -358,6 +364,7 @@ pub const RULES: &[TableRule] = &[
     table("cost_tag_values", Rule::Keep),
     table("credentials", Rule::Keep),
     table("dashboards", Rule::Keep),
+    table("dataset_sources", Rule::Keep),
     table("endpoint_labels", Rule::Keep),
     table("external_locations", Rule::Keep),
     table("flag_rules", Rule::Keep),
@@ -379,6 +386,7 @@ pub const RULES: &[TableRule] = &[
     table("lineage_view_edges", Rule::Keep),
     table("lineage_views", Rule::Keep),
     table("lineage_writers", Rule::Keep),
+    table("maintenance_policies", Rule::Keep),
     table("managed_objects", Rule::Keep),
     table("member_preferences", Rule::Keep),
     table("metric_views", Rule::Keep),
@@ -433,6 +441,7 @@ pub const RULES: &[TableRule] = &[
     table("storage_credentials", Rule::Keep),
     table("system_exports", Rule::Keep),
     table("table_commit_stats", Rule::Keep),
+    table("table_loads", Rule::Keep),
     table("table_quality_state", Rule::Keep),
     table("table_scan_stats", Rule::Keep),
     table("tag_assignments", Rule::Keep),

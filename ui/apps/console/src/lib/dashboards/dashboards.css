@@ -357,7 +357,6 @@
   }
   .db-chip.db-range-pick {
     display: flex;
-    flex: 1 1 100%;
   }
   .db-panel-head {
     padding: 12px 8px 0 16px;

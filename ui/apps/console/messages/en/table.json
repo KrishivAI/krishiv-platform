@@ -1,0 +1,14 @@
+{
+  "columns": "Columns",
+  "defaultColumns": "Back to the usual columns",
+  "sortBy": "Sort",
+  "ascending": "{column}, ascending",
+  "descending": "{column}, descending",
+  "actions": "Actions",
+  "noValue": "—",
+  "showMore": "Show more",
+  "shown": { "one": "{count} row shown", "other": "{count} rows shown" },
+  "noMatch": "No match",
+  "noMatchBody": "Nothing in this list fits the search and the filters.",
+  "clearFilters": "Clear filters"
+}
