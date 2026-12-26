@@ -12,7 +12,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Cost from "./Cost.svelte";
-  import { readQuery } from "./document.ts";
+  import { readQuery } from "./query.ts";
   import { queryVersionQuery } from "./queries.ts";
   import SqlDiff from "./SqlDiff.svelte";
 

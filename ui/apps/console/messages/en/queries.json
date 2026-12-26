@@ -40,6 +40,10 @@
   "runAgainFailed": "Could not open the query in the SQL editor. {reason}",
   "runAgainNoText": "Its record holds no text.",
   "againMasked": "The text as the query's record keeps it: its values are masked. Check them before you run it.",
+  "newRows": {
+    "one": "{count} new query",
+    "other": "{count} new queries"
+  },
   "finishedTitle": "Finished queries",
   "listLabel": "List of finished queries",
   "colStatus": "Status",

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The alert form's values, what is wrong with them, and the document they make.
-import { readAlert, type OnNoData, type Operator, type QueryParameter, type Raw, type Reduce } from "./document.ts";
+import { readAlert, type OnNoData, type Operator, type Raw, type Reduce } from "./document.ts";
+import type { QueryParameter } from "./query.ts";
 
 /** Numbers are kept as the person typed them. */
 export type AlertValues = {

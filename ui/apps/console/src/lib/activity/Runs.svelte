@@ -17,6 +17,7 @@
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import DataTable from "#lib/ui/DataTable.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
 
   const TRIGGERS = ["cron", "manual", "backfill"] as const;
@@ -103,21 +104,31 @@
   {#snippet filters()}
     <label class="c-filter">
       {m.filterState()}
-      <select class="k-select" value={runState ?? ""} onchange={(e) => ask({ state: e.currentTarget.value, trigger })}>
-        <option value="">{m.any()}</option>
-        {#each RUN_STATES as s (s)}<option value={s}>{runStateView(s).word}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={runState ?? ""}
+          onchange={(e) => ask({ state: e.currentTarget.value, trigger })}
+        >
+          <option value="">{m.any()}</option>
+          {#each RUN_STATES as s (s)}<option value={s}>{runStateView(s).word}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="c-filter">
       {m.filterTrigger()}
-      <select
-        class="k-select"
-        value={trigger ?? ""}
-        onchange={(e) => ask({ state: runState, trigger: e.currentTarget.value })}
-      >
-        <option value="">{m.any()}</option>
-        {#each TRIGGERS as t (t)}<option value={t}>{triggerKindText(t)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={trigger ?? ""}
+          onchange={(e) => ask({ state: runState, trigger: e.currentTarget.value })}
+        >
+          <option value="">{m.any()}</option>
+          {#each TRIGGERS as t (t)}<option value={t}>{triggerKindText(t)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
   {/snippet}
   {#snippet empty()}
