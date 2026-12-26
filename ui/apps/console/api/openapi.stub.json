@@ -9626,7 +9626,7 @@
             }
           },
           {
-            "description": "A compute's id: queries on that compute.",
+            "description": "A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on that compute.",
             "in": "query",
             "name": "compute",
             "required": false,

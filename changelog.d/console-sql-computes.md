@@ -4,3 +4,5 @@
 - Changed: the Computes, Queries and Query pages have one head, one row of facts and links as tabs; the Query page puts
   the SQL first, with where it ran and what it is connected to beside it.
 - Fixed: opening a tab that is a link keeps the keyboard focus on that tab and the page where it was scrolled to.
+- Fixed: the query list and a query's page take a compute's id from the computes list (`cmp_`) as well as the stored
+  id of the records, so filtering queries by compute finds them.

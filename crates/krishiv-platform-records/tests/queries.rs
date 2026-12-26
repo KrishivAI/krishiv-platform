@@ -16,8 +16,10 @@ use krishiv_platform_api::openapi::{Surface, document};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_records::queries::{FixedManaged, Queries, mount_queries, query_entries};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, StatementId, WorkspaceId};
-use serde_json::Value;
+use krishiv_platform_types::{
+    ComputeId, PersonId, PlatformId, ServicePrincipalId, StatementId, WorkspaceId,
+};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -742,6 +744,23 @@ async fn a_query_names_the_statement_that_ran_it() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{one}");
     assert_eq!(one["statement_id"], want.as_str());
+    // The id the computes list gives names the same compute as the UUID its records hold.
+    let public = ComputeId::from_uuid(compute);
+    let (status, same) = get(
+        &app,
+        &format!("/api/v1/w/{ws}/queries/{operation}?compute={public}&session={session}"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{same}");
+    assert_eq!(same["statement_id"], want.as_str());
+    let mut listed = Vec::new();
+    for id in [compute.to_string(), public.to_string()] {
+        let (status, page) = get(&app, &format!("/api/v1/w/{ws}/queries?compute={id}")).await?;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_ne!(page["items"], json!([]), "{id}: {page}");
+        listed.push(page["items"].clone());
+    }
+    assert_eq!(listed[0], listed[1]);
     Ok(())
 }
 

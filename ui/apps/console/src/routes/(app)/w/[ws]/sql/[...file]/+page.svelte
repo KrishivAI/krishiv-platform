@@ -362,8 +362,10 @@
   });
 
   // Another line of the file that is open already. A file still opening goes to its line itself.
+  // Read as text: another change of the address (a tab, a panel) is not another line, and must not move the cursor.
+  const placeKey = $derived(place && `${place.line}:${place.column ?? ""}`);
   $effect(() => {
-    if (!place) return;
+    if (!placeKey) return;
     untrack(() => {
       if (!opening && file !== "" && save?.path === file) toPlace();
     });

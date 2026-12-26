@@ -25067,7 +25067,7 @@ export interface operations {
                 person?: string;
                 /** @description `queued` or `running` lists live queries in that state; `finished`, `failed` or `cancelled` ended ones in that state; absent, both (live first). */
                 status?: "queued" | "running" | "finished" | "failed" | "cancelled";
-                /** @description A compute's id: queries on that compute. */
+                /** @description A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on that compute. */
                 compute?: string;
                 /** @description `job_run`: run for a job run; `agent`: the principal or the actor is an agent, or sent by an agent; `sql_editor`, `notebook`, `bi_tool`: the client its record names; `other`: any other. */
                 source?: "sql_editor" | "notebook" | "job_run" | "bi_tool" | "agent" | "other";
@@ -25117,7 +25117,7 @@ export interface operations {
     get_query: {
         parameters: {
             query?: {
-                /** @description The compute's id (the record's `compute_id`): only a query on that compute. */
+                /** @description The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a query on that compute. */
                 compute?: string;
                 /** @description The session's id (the record's `session_id`): only a query of that session. With `compute`, the query key names exactly one query. */
                 session?: string;

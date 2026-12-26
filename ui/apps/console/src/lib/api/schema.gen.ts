@@ -15009,7 +15009,7 @@ export interface operations {
         person?: string;
         /** @description `queued` or `running` lists live queries in that state; `finished`, `failed` or `cancelled` ended ones in that state; absent, both (live first). */
         status?: "queued" | "running" | "finished" | "failed" | "cancelled";
-        /** @description A compute's id: queries on that compute. */
+        /** @description A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on that compute. */
         compute?: string;
         /** @description `job_run`: run for a job run; `agent`: the principal or the actor is an agent, or sent by an agent; `sql_editor`, `notebook`, `bi_tool`: the client its record names; `other`: any other. */
         source?: "sql_editor" | "notebook" | "job_run" | "bi_tool" | "agent" | "other";
