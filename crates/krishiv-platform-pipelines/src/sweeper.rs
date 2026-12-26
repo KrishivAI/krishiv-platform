@@ -6,6 +6,7 @@
 use krishiv_platform_api::audited::{Changed, record_for};
 use krishiv_platform_api::store_error;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::restore;
 use krishiv_platform_types::{ApiError, PipelineId, PlatformId as _};
 use uuid::Uuid;
 
@@ -38,6 +39,7 @@ impl Pipelines {
     /// Settles every pipeline with a deploy that has not moved for `idle`, or with a live version.
     ///
     /// One that cannot be settled does not keep the others from it. A deploy that waits for a person is left alone.
+    /// While the install is held after a restore it settles nothing: the engine may be the one another install uses.
     ///
     /// # Errors
     /// The database cannot be asked which pipelines there are.
@@ -48,6 +50,10 @@ impl Pipelines {
         };
         let idle = i64::try_from(idle.as_micros()).unwrap_or(i64::MAX);
         let mut tx = self.store.cross_organization().await.map_err(store_error)?;
+        if restore::held(&mut tx).await.map_err(store_error)? {
+            tx.rollback().await.map_err(store_error)?;
+            return Ok(swept);
+        }
         let found: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
             "SELECT DISTINCT v.org_id, v.workspace_id, v.pipeline_id FROM pipeline_versions v \
              JOIN pipelines p ON p.org_id = v.org_id AND p.workspace_id = v.workspace_id AND p.id = v.pipeline_id \
