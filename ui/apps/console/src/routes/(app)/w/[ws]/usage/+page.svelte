@@ -12,6 +12,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -192,7 +193,7 @@
   {#if r.note}<br /><span class="muted">{r.note}</span>{/if}
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
     <h1>{m.title()}</h1>

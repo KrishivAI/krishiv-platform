@@ -65,15 +65,16 @@ export function teamsText(p: Person): string {
 }
 
 /** The workspaces column, one `workspace: role` per direct membership, by
- * workspace name. */
-export function workspaceRoles(p: Person): string[] {
+ * workspace name; the role alone where workspaces are not `named`. */
+export function workspaceRoles(p: Person, named = true): string[] {
   return [...p.workspaces]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }));
+    .map((w) => (named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role)));
 }
 
-/** Suspend's new owner, for its refusals: their name, and a workspace's name by id (the id when unknown). */
-export type Reassign = { target?: string; wsName?: (id: string) => string | undefined };
+/** Suspend's new owner, for its refusals: their name, a workspace's name by id (the id when unknown), and whether
+ * workspaces are named at all. */
+export type Reassign = { target?: string; wsName?: (id: string) => string | undefined; named?: boolean };
 
 /**
  * The workspaces a `409 reassign_not_member` names. The key is not pinned in the API yet, so `workspaces` may
@@ -106,7 +107,7 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   const target = reassign.target ?? m.theNewOwner();
   if (error.code === "reassign_not_member") {
     const where = notMemberOf(error, reassign.wsName);
-    if (where.length === 0) return m.reassignNotMemberAny({ target, name });
+    if (where.length === 0 || reassign.named === false) return m.reassignNotMemberAny({ target, name });
     return m.reassignNotMember({ target, name, workspaces: where.join(", ") });
   }
   if (error.code === "reassign_inactive") return m.reassignInactive({ target, name });
@@ -290,9 +291,10 @@ export function joinSteps(j: Joining): JoinStep[] {
   return steps;
 }
 
-/** A failed step as the callout names it. */
-export function joinStepWord(s: JoinStep): string {
+/** A failed step as the callout names it, without the workspace's name where workspaces are not `named`. */
+export function joinStepWord(s: JoinStep, named = true): string {
   if (s.kind === "team") return m.joinTeam({ team: s.name });
-  if (s.kind === "workspace") return m.joinWorkspace({ workspace: s.name });
+  if (s.kind === "workspace") return named ? m.joinWorkspace({ workspace: s.name }) : m.joinOnlyWorkspace();
+  if (!named) return m.joinOnlyRole({ role: addRoleWord(s.role) });
   return m.joinRole({ role: addRoleWord(s.role), workspace: s.name });
 }

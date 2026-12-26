@@ -17,6 +17,7 @@
   import { type EditGroup, formFrom, mergeEdit, patchBody, sameEdit, type FormValues } from "#lib/computes/form.ts";
   import { minutesText, rights, type Compute } from "#lib/computes/model.ts";
   import { computeQuery, computeSizesQuery } from "#lib/computes/queries.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as shared from "#lib/i18n/gen/compute.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -105,7 +106,7 @@
   const title = $derived(m.formEditTitle({ name }));
 </script>
 
-<svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={missing ? m.notFoundTitle() : title}
@@ -142,7 +143,6 @@
       bind:values
       initial={formFrom(before)}
       sizes={sizes.data.items}
-      {ws}
       editing={true}
       busy={save.isPending}
       error={conflict ? null : save.error}

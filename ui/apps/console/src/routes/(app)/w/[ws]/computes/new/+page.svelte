@@ -13,6 +13,7 @@
   import ComputeForm from "#lib/computes/ComputeForm.svelte";
   import { createBody, emptyForm, type FormValues } from "#lib/computes/form.ts";
   import { computeSizesQuery } from "#lib/computes/queries.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -47,7 +48,7 @@
   }));
 </script>
 
-<svelte:head><title>{m.formNewTitle()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.formNewTitle()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={m.formNewTitle()}
@@ -64,7 +65,6 @@
     <ComputeForm
       bind:values
       sizes={sizes.data.items}
-      {ws}
       editing={false}
       busy={create.isPending}
       error={create.error}

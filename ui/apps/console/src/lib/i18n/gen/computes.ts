@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("computes", { "en-XA": () => import("./computes.en-XA.json") });
 
 export const title = (): string => msg("computes", "title", "Computes");
-export const countLine = (values: { count: number; ws: string | number }): string => plural("computes", "countLine", {"one":"{count} compute in {ws}.","other":"{count} computes in {ws}."} as { other: string }, values);
+export const countLine = (values: { count: number }): string => plural("computes", "countLine", {"one":"{count} compute in this workspace.","other":"{count} computes in this workspace."} as { other: string }, values);
 export const newCompute = (): string => msg("computes", "newCompute", "New compute");
 export const filterName = (): string => msg("computes", "filterName", "Filter by name");
 export const filterNameLabel = (): string => msg("computes", "filterNameLabel", "Filter computes by name");
@@ -143,7 +143,7 @@ export const nameInvalid = (): string => msg("computes", "nameInvalid", "Use 1 t
 export const nameReserved = (): string => msg("computes", "nameReserved", "The name default is kept for the workspace's first compute.");
 export const nameTaken = (): string => msg("computes", "nameTaken", "A compute with this name exists in this workspace.");
 export const size = (): string => msg("computes", "size", "Size");
-export const sizeHelp = (values: { ws: string | number }): string => msg("computes", "sizeHelp", "Sizes your admin allows in {ws}.", values);
+export const sizeHelp = (): string => msg("computes", "sizeHelp", "Sizes your admin allows in this workspace.");
 export const sizeHelpEdit = (): string => msg("computes", "sizeHelpEdit", "Change the size from the command line for now: krishiv compute resize.");
 export const sizeOption = (values: { line: string | number }): string => msg("computes", "sizeOption", "{line}", values);
 export const sizeOptionPrice = (values: { line: string | number; price: string | number }): string => msg("computes", "sizeOptionPrice", "{line}, {price} an hour", values);

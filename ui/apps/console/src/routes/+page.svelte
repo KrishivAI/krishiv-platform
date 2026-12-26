@@ -8,6 +8,7 @@
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { ApiError, api, body } from "#lib/api/client.ts";
   import { productName } from "#lib/i18n/gen/frame.ts";
+  import { workspacesShown } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/opening.ts";
   import { lastWorkspace } from "#lib/prefs.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -57,7 +58,7 @@
   <h1 class="sr-only">{productName()}</h1>
   {#if creating}
     <Empty
-      title={m.creatingTitle({ name: creating.name })}
+      title={workspacesShown(workspaces) ? m.creatingTitle({ name: creating.name }) : m.creatingOnlyTitle()}
       body={admin ? `${m.creatingBody()} ${m.creatingStuck()}` : m.creatingBody()}
       icon="folder"
     >

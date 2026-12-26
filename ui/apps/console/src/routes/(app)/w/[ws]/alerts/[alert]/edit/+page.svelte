@@ -13,6 +13,7 @@
   import NotScheduled from "#lib/alerts/NotScheduled.svelte";
   import { alertKey, alertQuery, alertsKey, saveAlert } from "#lib/alerts/queries.ts";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/alerts.ts";
   import * as e from "#lib/i18n/gen/alerts-edit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -68,7 +69,7 @@
   <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: id })}>{e.read()}</a>
 {/snippet}
 
-<svelte:head><title>{title || m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title || m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <nav class="k-crumbs" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{m.title()}</a>

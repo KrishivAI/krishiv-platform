@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("requests", { "en-XA": () => import("./requests.en-XA.json") });
 
 export const title = (values: { name: string | number }): string => msg("requests", "title", "You need access to {name}", values);
-export const ownedBy = (values: { owner: string | number; ws: string | number }): string => msg("requests", "ownedBy", "Owned by {owner}, in {ws}.", values);
+export const ownedBy = (values: { owner: string | number }): string => msg("requests", "ownedBy", "Owned by {owner}, in this workspace.", values);
 export const ask = (): string => msg("requests", "ask", "Ask for");
 export const message = (): string => msg("requests", "message", "Message (optional)");
 export const count = (values: { n: string | number; max: string | number }): string => msg("requests", "count", "{n} of {max} characters", values);
@@ -20,7 +20,7 @@ export const sentTitle = (): string => msg("requests", "sentTitle", "Access requ
 export const sentBody = (values: { level: string | number; name: string | number }): string => msg("requests", "sentBody", "You asked for “{level}” on {name}. The answer shows under Access, Requests.", values);
 export const home = (): string => msg("requests", "home", "Go to Home");
 export const listTitle = (): string => msg("requests", "listTitle", "Access requests");
-export const listIntro = (values: { ws: string | number }): string => msg("requests", "listIntro", "Who asked for access in {ws}: to what you manage, and what you asked for yourself.", values);
+export const listIntro = (): string => msg("requests", "listIntro", "Who asked for access in this workspace: to what you manage, and what you asked for yourself.");
 export const toAnswer = (): string => msg("requests", "toAnswer", "To answer");
 export const toAnswerNone = (): string => msg("requests", "toAnswerNone", "No open requests");
 export const sent = (): string => msg("requests", "sent", "Your requests");

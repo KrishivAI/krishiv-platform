@@ -26,6 +26,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { badgeClass } from "#lib/computes/model.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as list from "#lib/i18n/gen/alerts.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -91,7 +92,7 @@
   const busy = $derived(turn.isPending || remove.isPending);
 </script>
 
-<svelte:head><title>{title || list.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title || list.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{list.title()}</a>

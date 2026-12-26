@@ -46,6 +46,7 @@ import {
   type Overrides,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  WORKSPACE,
   onboarding,
 } from "./stubs";
 import { WAITING_UPDATE } from "./stubs-proposals";
@@ -804,5 +805,25 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
       ]);
       expect(started).toEqual([]);
     });
+  });
+}
+
+// An installation with one workspace never says its name: not in the title, the text, or a label or hint. Every page
+// above is asked, so a new page is too. `/` with no workspace has no name to say, and
+// the pages that manage workspaces are not there (`frame.spec.ts`).
+const NAME = new RegExp(`(?<![\\w/.@-])${WORKSPACE.name}(?![\\w/.@-])`);
+const ONE_WORKSPACE = { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } };
+for (const { path, ready, part, overrides } of PAGES.filter((p) => p.path !== "/" && !p.path.startsWith("/org/workspaces"))) {
+  test(`${path} does not name the only workspace`, async ({ page }) => {
+    await open(page, path, ready, { ...overrides, ...ONE_WORKSPACE }, part);
+    const said = await page.evaluate(() => [
+      document.title,
+      ...[...document.querySelectorAll("body, body *")].flatMap((el) => [
+        ...[...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ""),
+        ...["aria-label", "title", "placeholder", "alt"].map((a) => el.getAttribute(a) ?? ""),
+      ]),
+    ]);
+    expect(said.filter((t) => NAME.test(t))).toEqual([]);
+    await expect(page.locator('a[href="/org/workspaces"]')).toHaveCount(0);
   });
 }

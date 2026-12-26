@@ -12,6 +12,7 @@ export const noWorkspaceBody = (): string => msg("opening", "noWorkspaceBody", "
 export const noWorkspaceAdminBody = (): string => msg("opening", "noWorkspaceAdminBody", "This organization has no workspace yet. Create the first one on the Workspaces page.");
 export const openWorkspaces = (): string => msg("opening", "openWorkspaces", "Open Workspaces");
 export const creatingTitle = (values: { name: string | number }): string => msg("opening", "creatingTitle", "{name} is still being created", values);
+export const creatingOnlyTitle = (): string => msg("opening", "creatingOnlyTitle", "The workspace is still being created");
 export const creatingBody = (): string => msg("opening", "creatingBody", "This page opens it when it is ready, usually within a few minutes.");
 export const creatingStuck = (): string => msg("opening", "creatingStuck", "If it takes longer, start the creation again.");
 export const createAgain = (): string => msg("opening", "createAgain", "Start again");

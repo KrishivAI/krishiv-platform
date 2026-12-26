@@ -32,6 +32,7 @@
     valueWord,
   } from "#lib/flags/model.ts";
   import { organizationQuery } from "#lib/frame/admin.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/flags.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import "#lib/people/people.css";
@@ -58,7 +59,10 @@
   const f = $derived(one.data);
   const status = $derived(one.error instanceof ApiError ? one.error.status : undefined);
   const shipped = $derived(valueWord(f?.declared_default ?? false));
-  const names = $derived(workspaces.data?.items ?? []);
+  // The only workspace has no name on any page.
+  const names = $derived(
+    (workspaces.data?.items ?? []).map(({ id, name }) => ({ id, name: severalWorkspaces() ? name : m.theWorkspace() })),
+  );
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
   // One form at a time: the default and the description, or one place's value. `base` is the flag as it was when the

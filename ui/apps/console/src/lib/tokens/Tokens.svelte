@@ -13,6 +13,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { keys } from "#lib/query.ts";
   import { SECRET } from "#lib/api/secret.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -39,6 +40,8 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   let {
     source,
@@ -231,14 +234,16 @@
       </select>
     {/snippet}
   </Field>
-  <Field label={m.workspace()}>
-    {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={workspace}>
-        <option value="">{texts.allWorkspaces}</option>
-        {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-      </select>
-    {/snippet}
-  </Field>
+  {#if several}
+    <Field label={m.workspace()}>
+      {#snippet control(at)}
+        <select class="k-select" {...at} bind:value={workspace}>
+          <option value="">{texts.allWorkspaces}</option>
+          {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+        </select>
+      {/snippet}
+    </Field>
+  {/if}
   <Field label={m.lifetime()} help={limit}>
     {#snippet control(at)}
       <select class="k-select" {...at} bind:value={days}>
@@ -276,7 +281,7 @@
               <span class="t-prefix mono">{t.prefix}…</span>
               {#if t.kind === "cli"}<span class="k-badge k-badge--nodot">{m.kindCli()}</span>{/if}
             </td>
-            <td class="t-wrap">{canText(t, names)}</td>
+            <td class="t-wrap">{canText(t, names, several)}</td>
             <td class="t-wrap" data-label={m.colLastUsed()}>{lastUsedText(t, dateTime)}</td>
             <td data-label={m.colExpires()}>
               {#if ends.tone === "plain"}{ends.text}{:else}

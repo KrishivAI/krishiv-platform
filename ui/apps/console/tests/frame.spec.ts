@@ -72,7 +72,7 @@ test.describe("/ and workspaces that cannot be opened yet", () => {
     const overrides: Overrides = { ...MEMBER, [LIST]: CREATING };
     await stubApi(page, overrides);
     await page.goto("/");
-    await expect(page.getByText("acme is still being created")).toBeVisible();
+    await expect(page.getByText("The workspace is still being created")).toBeVisible();
     await expect(page.getByRole("button", { name: "Start again" })).toHaveCount(0);
     await expect(page).toHaveURL(/\/$/);
     overrides[LIST] = { json: { items: [acme] } };
@@ -144,10 +144,9 @@ test.describe("the Admin area", () => {
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
-    // No search, compute picker or "+ New": help and the user menu only.
-    await expect(header.getByRole("button")).toHaveCount(2);
-    for (const name of ["Help", "Signed in as Asha Rao. Profile and sign out"])
-      await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
+    // No search, compute picker or "+ New": the user menu only.
+    await expect(header.getByRole("button")).toHaveCount(1);
+    await expect(header.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" })).toBeVisible();
     expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
   });
 
@@ -569,6 +568,63 @@ test("the top bar names the workspace, with no menu of workspaces and no theme b
   await expect(header.getByText("acme", { exact: true })).toHaveAttribute("title", "acme");
   await expect(header.getByRole("button", { name: /^acme/ })).toHaveCount(0);
   await expect(header.getByRole("button", { name: "Theme" })).toHaveCount(0);
+});
+
+test("help is in the pages and in the user menu's Docs link: the top bar has no button for it", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await expect(page.getByRole("banner").getByRole("button", { name: "Help" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
+  await expect(page.getByRole("menuitem", { name: "Docs" })).toHaveAttribute("href", "https://krishiv.ai/docs");
+});
+
+test.describe("one workspace or several", () => {
+  const LIST = "GET /api/v1/org/workspaces";
+  const ONE = { json: { items: [WORKSPACE] } };
+  const PAGE = `/org/workspaces/${WORKSPACE.id}`;
+  const admin = (page: Page) => page.getByRole("navigation", { name: "Admin" });
+
+  test("with one, Admin has no Workspaces, its pages are not found and the address still opens it", async ({ page }) => {
+    await stubApi(page, { [LIST]: ONE });
+    await page.goto("/org/people");
+    await expect(admin(page).getByRole("link", { name: "People" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to the workspace" })).toHaveAttribute("href", "/w/acme");
+    await expect(page.getByRole("link", { name: "Workspaces" })).toHaveCount(0);
+    for (const path of ["/org/workspaces", PAGE]) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
+    }
+    await page.goto("/w/acme/catalog");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Catalog");
+    await expect(page).toHaveTitle("Catalog · Krishiv Console");
+    await expect(page.getByRole("banner").getByText("acme")).toHaveCount(0);
+    await expect(page.locator("#k-nav").getByText("acme")).toHaveCount(0);
+  });
+
+  test("with two, Admin has Workspaces and the names are shown", async ({ page }) => {
+    await stubApi(page);
+    await page.goto("/org/people");
+    await admin(page).getByRole("link", { name: "Workspaces" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workspaces");
+    await expect(page.getByRole("main").getByRole("link", { name: "acme" })).toBeVisible();
+    await page.goto("/w/acme/catalog");
+    await expect(page).toHaveTitle("Catalog · acme · Krishiv Console");
+    // From 1280 px the side menu names it, under that the top bar.
+    await expect(page.locator("#k-nav").getByText("acme", { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await expect(page.getByRole("banner").getByText("acme", { exact: true })).toBeVisible();
+  });
+
+  test("a list with a next page, or one that cannot be read, hides nothing", async ({ page }) => {
+    const overrides: Overrides = { [LIST]: { json: { items: [WORKSPACE], next_page_token: "p2" } } };
+    await stubApi(page, overrides);
+    await page.goto("/org/people");
+    await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    overrides[LIST] = { status: 403, json: {} };
+    await page.reload();
+    await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+  });
 });
 
 test("a refused theme save keeps the server's theme", async ({ page }) => {

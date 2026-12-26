@@ -26,6 +26,7 @@
     type ComputeState,
   } from "#lib/computes/model.ts";
   import { computeSizesQuery, computesQuery } from "#lib/computes/queries.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -107,12 +108,12 @@
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
     <div>
       <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.countLine({ count: items.length, ws })}</p>{/if}
+      {#if list.data}<p class="sub">{m.countLine({ count: items.length })}</p>{/if}
     </div>
     {#if canCreate}
       <div class="actions">

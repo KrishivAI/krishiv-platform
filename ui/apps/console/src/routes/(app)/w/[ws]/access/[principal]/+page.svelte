@@ -14,6 +14,7 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { NO_FILTERS } from "#lib/audit/search.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -149,7 +150,8 @@
 </script>
 
 <svelte:head>
-  <title>{missing ? frame.notFoundTitle() : (member?.name ?? m.title())} · {ws} · {frame.productName()}</title>
+  <title>{missing ? frame.notFoundTitle() : (member?.name ?? m.title())} · {inWorkspace(ws)}{frame.productName()}</title
+  >
 </svelte:head>
 
 <div class="k-page">
@@ -169,7 +171,7 @@
     />
   {:else if !member}
     <PageHead title={m.notMemberTitle()} />
-    <Empty title={m.notMemberTitle()} body={m.notMemberBody({ ws })} icon="users">
+    <Empty title={m.notMemberTitle()} body={m.notMemberBody()} icon="users">
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/access", { ws })}>{m.title()}</a>
       {/snippet}
@@ -196,7 +198,7 @@
                 leaveOpen = true;
               }}
             >
-              {m.removeFrom({ ws })}
+              {m.removeFrom()}
             </button>
           {/snippet}
         </MoreMenu>
@@ -273,7 +275,7 @@
         {#snippet children(Confirm)}
           <Confirm
             bind:open={leaveOpen}
-            title={m.removeTitle({ name: who.name, ws })}
+            title={m.removeTitle({ name: who.name })}
             action={m.remove()}
             danger
             busy={leave.isPending}

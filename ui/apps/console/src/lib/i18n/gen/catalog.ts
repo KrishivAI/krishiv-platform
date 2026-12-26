@@ -7,7 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("catalog", { "en-XA": () => import("./catalog.en-XA.json") });
 
 export const explorerTitle = (): string => msg("catalog", "explorerTitle", "Catalog");
-export const explorerIntro = (values: { ws: string | number }): string => msg("catalog", "explorerIntro", "Catalogs, schemas, tables, views, functions and volumes you can use in {ws}.", values);
+export const explorerIntro = (): string => msg("catalog", "explorerIntro", "Catalogs, schemas, tables, views, functions and volumes you can use in this workspace.");
 export const objectNotFound = (): string => msg("catalog", "objectNotFound", "Not found, or not visible to you");
 export const backToCatalog = (): string => msg("catalog", "backToCatalog", "Back to Catalog");
 export const alsoNamed = (): string => msg("catalog", "alsoNamed", "Also with this name:");

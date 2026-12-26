@@ -1,8 +1,8 @@
 {
   "title": "[Çömpütéš ··]",
   "countLine": {
-    "one": "[{count} çömpüté îñ {ws}. ········]",
-    "other": "[{count} çömpütéš îñ {ws}. ········]"
+    "one": "[{count} çömpüté îñ thîš wörkšpáçé. ············]",
+    "other": "[{count} çömpütéš îñ thîš wörkšpáçé. ············]"
   },
   "newCompute": "[Ñéw çömpüté ···]",
   "filterName": "[Fîltér bý ñámé ····]",
@@ -142,7 +142,7 @@
   "nameReserved": "[Thé ñámé défáült îš képt för thé wörkšpáçé'š fîršt çömpüté. ······················]",
   "nameTaken": "[Å çömpüté wîth thîš ñámé éxîštš îñ thîš wörkšpáçé. ··················]",
   "size": "[Šîzé ·]",
-  "sizeHelp": "[Šîzéš ýöür ádmîñ állöwš îñ {ws}. ···········]",
+  "sizeHelp": "[Šîzéš ýöür ádmîñ állöwš îñ thîš wörkšpáçé. ···············]",
   "sizeHelpEdit": "[Çháñgé thé šîzé fröm thé çömmáñd lîñé för ñöw: krîšhîv çömpüté réšîzé. ··························]",
   "sizeOption": "[{line} ·]",
   "sizeOptionPrice": "[{line}, {price} áñ höür ········]",

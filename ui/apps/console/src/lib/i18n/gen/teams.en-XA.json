@@ -73,6 +73,8 @@
   "workspaces": "[Wörkšpáçéš ··]",
   "noWorkspaces": "[Thé téám îš ñöt á mémbér öf áñý wörkšpáçé. ···············]",
   "workspacesNote": "[Évérý mémbér háš thé téám'š wörkšpáçé röléš. Örgáñîzátîöñ ádmîñš çháñgé thé téám; á wörkšpáçé ádmîñ çháñgéš îtš rölé îñ thát wörkšpáçé'š áççéšš šéttîñgš. ····························································]",
+  "role": "[Rölé ·]",
+  "noRole": "[Thé téám háš ñö rölé. ·······]",
   "notFoundTitle": "[Ñö šüçh téám ···]",
   "notFoundBody": "[Ît máý hávé bééñ délétéd, ör thé lîñk îš wröñg. ·················]",
   "backToList": "[Åll téámš ··]"

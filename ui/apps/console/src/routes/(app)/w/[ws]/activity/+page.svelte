@@ -7,6 +7,7 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { activityTabs } from "#lib/activity/tabs.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/activity.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
@@ -26,7 +27,7 @@
   });
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head"><h1>{m.title()}</h1></div>
   {#if caps.data && !first}

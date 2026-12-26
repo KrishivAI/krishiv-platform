@@ -57,6 +57,7 @@
   "saved": "{flag} is saved.",
   "rules": "Set for the organization or a workspace",
   "rulesHelp": "A workspace’s own value comes first, then the organization’s, then the default.",
+  "theWorkspace": "The workspace",
   "rulesEmpty": "Nothing is set: the default applies everywhere.",
   "rulesLabel": "Where {flag} is set",
   "colPlace": "Where",

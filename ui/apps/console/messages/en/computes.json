@@ -1,8 +1,8 @@
 {
   "title": "Computes",
   "countLine": {
-    "one": "{count} compute in {ws}.",
-    "other": "{count} computes in {ws}."
+    "one": "{count} compute in this workspace.",
+    "other": "{count} computes in this workspace."
   },
   "newCompute": "New compute",
   "filterName": "Filter by name",
@@ -142,7 +142,7 @@
   "nameReserved": "The name default is kept for the workspace's first compute.",
   "nameTaken": "A compute with this name exists in this workspace.",
   "size": "Size",
-  "sizeHelp": "Sizes your admin allows in {ws}.",
+  "sizeHelp": "Sizes your admin allows in this workspace.",
   "sizeHelpEdit": "Change the size from the command line for now: krishiv compute resize.",
   "sizeOption": "{line}",
   "sizeOptionPrice": "{line}, {price} an hour",

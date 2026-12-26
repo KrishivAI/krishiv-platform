@@ -37,7 +37,7 @@ const viewer = {
 test("the list shows state, size, load, idle stop and engine, as the wireframe", async ({ page }) => {
   await open(page, "/w/acme/computes");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
-  await expect(page.getByText("3 computes in acme.")).toBeVisible();
+  await expect(page.getByText("3 computes in this workspace.")).toBeVisible();
   const rows = page.getByRole("region", { name: "Computes" }).getByRole("row");
   await expect(rows.nth(1)).toContainText(["etl-m"]);
   await expect(rows.nth(1).getByRole("cell")).toHaveText([
@@ -659,7 +659,7 @@ test("a list of two pages shows every compute: the count, the filter and the pic
   });
   // This route answers the picker's read too, so the stubs' `settled` never sees it: wait on the page instead.
   await page.goto("/w/acme/computes");
-  await expect(page.getByText(`${COMPUTES.items.length + 1} computes in acme.`)).toBeVisible();
+  await expect(page.getByText(`${COMPUTES.items.length + 1} computes in this workspace.`)).toBeVisible();
   await page.getByRole("searchbox", { name: "Filter computes by name" }).fill("late");
   await expect(page.getByRole("region", { name: "Computes" }).getByRole("link")).toHaveText(["late-page"]);
   await page.getByRole("button", { name: /Change compute$/ }).click();

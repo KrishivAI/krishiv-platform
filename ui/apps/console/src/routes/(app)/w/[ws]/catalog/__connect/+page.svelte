@@ -22,6 +22,7 @@
     type ConnectionForm,
   } from "#lib/catalog/external.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -102,7 +103,7 @@
   const ROWS: ConnectionField[][] = [["name"], ["host", "port"], ["database", "user"], ["secret"]];
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 
 {#snippet field(
   id: string,

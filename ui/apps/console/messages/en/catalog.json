@@ -1,6 +1,6 @@
 {
   "explorerTitle": "Catalog",
-  "explorerIntro": "Catalogs, schemas, tables, views, functions and volumes you can use in {ws}.",
+  "explorerIntro": "Catalogs, schemas, tables, views, functions and volumes you can use in this workspace.",
   "objectNotFound": "Not found, or not visible to you",
   "backToCatalog": "Back to Catalog",
   "alsoNamed": "Also with this name:",

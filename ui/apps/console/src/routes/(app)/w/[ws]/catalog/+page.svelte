@@ -13,6 +13,7 @@
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -52,9 +53,9 @@
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
 </script>
 
-<svelte:head><title>{m.explorerTitle()} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{m.explorerTitle()} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page k-page--wide">
-  <PageHead title={m.explorerTitle()} lead={m.explorerIntro({ ws })} tabsLabel={m.explorerPages()}>
+  <PageHead title={m.explorerTitle()} lead={m.explorerIntro()} tabsLabel={m.explorerPages()}>
     {#snippet actions()}
       {#if canConnect}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>

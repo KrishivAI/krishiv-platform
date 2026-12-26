@@ -15,6 +15,7 @@
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/people.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import "#lib/people/people.css";
@@ -41,6 +42,8 @@
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   const personId = $derived(page.params.person ?? "");
   const tab = $derived.by(() => {
@@ -256,7 +259,7 @@
       title={self ? `${p.name}${m.youAfterName()}` : p.name}
       {back}
       help={m.workspacesNote()}
-      tabsLabel={m.views()}
+      tabsLabel={several ? m.views() : m.viewsOnly()}
     >
       {#snippet badge()}
         <span class="k-badge {tone === 'plain' ? 'k-badge--nodot' : `k-badge--${tone}`}">{stateWord(p.state)}</span>
@@ -310,7 +313,9 @@
       {/snippet}
       {#snippet tabs()}
         {@const here = resolve("/(app)/org/people/[person]", { person: personId })}
-        <a class="k-tab" href={here} aria-current={tab === "workspaces" ? "page" : undefined}>{m.workspaces()}</a>
+        <a class="k-tab" href={here} aria-current={tab === "workspaces" ? "page" : undefined}>
+          {several ? m.workspaces() : m.role()}
+        </a>
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
         <a class="k-tab" href="{here}?tab=teams" aria-current={tab === "teams" ? "page" : undefined}>{m.teams()}</a>
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
@@ -322,7 +327,7 @@
       <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
     {/if}
     {#if failed}
-      {@const refused = refusal(failed, p.name, { target: failedTarget, wsName })}
+      {@const refused = refusal(failed, p.name, { target: failedTarget, wsName, named: several })}
       {#if refused}
         <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
       {:else}
@@ -373,13 +378,13 @@
 
     {#if tab === "workspaces"}
       {#if p.workspaces.length === 0}
-        <p class="muted">{m.noWorkspaces()}</p>
+        <p class="muted">{several ? m.noWorkspaces() : m.noRole()}</p>
       {:else}
-        <ul class="p-roles" aria-label={m.workspacesLabel({ name: p.name })}>
+        <ul class="p-roles" aria-label={several ? m.workspacesLabel({ name: p.name }) : m.roleLabel({ name: p.name })}>
           {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
             <li>
               <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
-                {m.workspaceRole({ workspace: w.name, role: roleWord(w.role) })}
+                {several ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role)}
               </a>
             </li>
           {/each}
@@ -407,7 +412,9 @@
       <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.ownedLabel({ name: p.name })}>
         <table class="k-grid k-grid--cards">
           <thead>
-            <tr><th>{m.colName()}</th><th>{m.colKind()}</th><th>{m.colWorkspace()}</th></tr>
+            <tr>
+              <th>{m.colName()}</th><th>{m.colKind()}</th>{#if several}<th>{m.colWorkspace()}</th>{/if}
+            </tr>
           </thead>
           <tbody>
             {#each owned.data as o (o.id)}
@@ -421,7 +428,7 @@
                   {/if}
                 </td>
                 <td data-label={m.colKind()}>{kindWord(o.kind)}</td>
-                <td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>
+                {#if several}<td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>{/if}
               </tr>
             {/each}
           </tbody>

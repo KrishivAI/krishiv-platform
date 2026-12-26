@@ -55,7 +55,7 @@ export default defineConfig({
                 {
                   name: "frame",
                   priority: 2,
-                  test: /[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
+                  test: /[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|frame[\\/]several\.svelte|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
                 },
                 { name: "page", priority: 1, test: /[\\/](ErrorState\.svelte|createQuery\.js)$/ },
               ],

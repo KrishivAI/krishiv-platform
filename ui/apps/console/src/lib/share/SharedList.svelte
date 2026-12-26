@@ -9,6 +9,7 @@
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -65,7 +66,7 @@
   }
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
   <SharedHead {ws} open={direction} help={mine ? m.byMeHelp() : m.withMeHelp()} />
   <div class="row kinds">

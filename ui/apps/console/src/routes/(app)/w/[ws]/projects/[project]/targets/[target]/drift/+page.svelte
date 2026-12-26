@@ -11,6 +11,7 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/drift.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as pm from "#lib/i18n/gen/projects.ts";
@@ -147,7 +148,7 @@
   {/if}
 {/snippet}
 
-<svelte:head><title>{m.title()} · {project} / {target} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {project} / {target} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={missing ? pm.notFoundTitle() : m.title()}

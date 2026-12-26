@@ -12,6 +12,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/model.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -94,7 +95,7 @@
 </script>
 
 <svelte:head>
-  <title>{q ? titleOf(q) : m.detailTitle({ id })} · {ws} · {frame.productName()}</title>
+  <title>{q ? titleOf(q) : m.detailTitle({ id })} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
