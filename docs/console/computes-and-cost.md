@@ -67,6 +67,9 @@ command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
 
 A query still running after those 5 minutes is ended.
 
+> **Draft.** A running compute does not see a catalog that was made after it started. Choose **Stop**, then **Start**, to
+> use the new catalog in SQL.
+
 A compute that stopped by itself because it was idle starts again on the next query. One that a person stopped does
 not.
 

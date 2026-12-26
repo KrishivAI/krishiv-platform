@@ -40,6 +40,7 @@ mod cursor;
 mod definite;
 mod engine;
 mod housekeeping;
+mod load;
 mod mcp;
 mod one_query;
 mod params;
@@ -48,6 +49,7 @@ mod refusals;
 mod rows;
 mod run;
 mod session_mode;
+mod start_row;
 mod starts;
 mod task_sessions;
 mod wire;
@@ -81,9 +83,12 @@ pub use engine::{
     StatementSigner, Submission, Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
+pub use load::{
+    LOAD_START_MAX, LoadEnd, LoadPlace, TableLoad, load_place, load_submitted, run_load,
+};
 pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
 pub use one_query::is_one_query;
-pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
+pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN, load_page};
 #[cfg(feature = "bench")]
 #[doc(hidden)]
 pub use rows::convert_all;
@@ -319,6 +324,27 @@ pub static RESULT: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The page.", schema::<ResultPage>)],
 });
 
+/// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: here because its rows are a statement's.
+pub static LOAD_PREVIEW: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/table-loads/{operation}/preview",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.preview()
+.cost(1, 3)
+.query(&[QueryParam::optional(
+    "page_token",
+    "The previous page's `next_page_token`; none for the first page.",
+)])
+.doc(Doc {
+    operation_id: "get_table_load_preview",
+    summary: "One page of the rows of the caller's own table-load preview, read from its compute and never kept.",
+    request: None,
+    answers: &[Answer::json(200, "The page.", schema::<ResultPage>)],
+});
+
 /// `POST /api/v1/w/{ws}/statements/{statement}:cancel`.
 pub static CANCEL: RouteEntry = RouteEntry::new(
     Method::Post,
@@ -340,6 +366,24 @@ pub static CANCEL: RouteEntry = RouteEntry::new(
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![&RUN, &STATE, &RESULT, &CANCEL]
+}
+
+/// The table loads' own entry, for an install whose files the engine can read; mounted by [`mount_load_preview`].
+#[must_use]
+pub fn load_entries() -> Vec<&'static RouteEntry> {
+    vec![&LOAD_PREVIEW]
+}
+
+/// Mounts [`load_entries`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount_load_preview<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    StatementApi: FromRef<S>,
+{
+    router.mount(&LOAD_PREVIEW, read::load_preview)
 }
 
 /// Mounts the routes on a router whose state gives a [`StatementApi`].
@@ -513,6 +557,9 @@ fn body(s: &Statement, compute: &str, live: Live) -> StatementBody {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_api::access::capped;
+    use krishiv_platform_api::{CapScope, TokenCap};
+
     use super::*;
 
     // A row read after its engine's message is gone: the whole text, as a person reads it.
@@ -522,14 +569,30 @@ mod tests {
             fixed_message(READ_ONLY, None),
             "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
              or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
-             the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
-             last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not \
-             last to the next statement. If the request had a \
+             the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart a \
+             compute that was started before the last upgrade. Each statement runs in a session of its own, so a \
+             setting or a temporary view would not last to the next statement. If the request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );
         let kept = serde_json::json!({ "message": "kept" });
         assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
         assert_eq!(fixed_message(NOT_BY_NAME, None), NOT_BY_NAME_MESSAGE);
+    }
+
+    // The token rule knows the run and the cancel by their audit actions: a renamed action would shut out every token
+    // without the scope `write`.
+    #[test]
+    fn a_token_of_every_scope_passes_the_gate_of_every_statement_route() {
+        for scope in [CapScope::Read, CapScope::Run, CapScope::Write] {
+            let cap = TokenCap {
+                scope,
+                workspaces: Arc::from([]),
+            };
+            for entry in entries() {
+                let refused = capped(&cap, entry, "use", "workspace", &[]);
+                assert!(refused.is_none(), "{scope:?} on {}", entry.path);
+            }
+        }
     }
 }

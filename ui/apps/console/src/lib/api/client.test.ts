@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, ifMatch, makeClient, retryAfterSeconds } from "./client";
+import { ApiError, ifMatch, makeClient, retryAfterSeconds, serverAnswers } from "./client";
 import { dataPlane } from "./data-plane";
 import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 
@@ -156,5 +156,19 @@ describe("data plane", () => {
       (e: unknown) => e,
     );
     expect(err).toMatchObject({ status: 409, code: "KRISHIV_FILE_CHANGED" });
+  });
+});
+
+describe("serverAnswers", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is true for any answer, also an error", async () => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    expect(await serverAnswers()).toBe(true);
+  });
+
+  it("is false when the request fails", async () => {
+    vi.stubGlobal("fetch", async () => Promise.reject(new TypeError("Failed to fetch")));
+    expect(await serverAnswers()).toBe(false);
   });
 });

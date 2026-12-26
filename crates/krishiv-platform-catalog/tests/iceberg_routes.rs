@@ -1785,8 +1785,16 @@ struct Table {
     token: Option<CallerToken>,
 }
 
-/// `(seq, snapshot, moved, operation, total records)`.
-type StatsRow = (i64, i64, Option<String>, Option<String>, Option<i64>);
+/// `(seq, snapshot, moved, operation, total records, data files, delete files)`.
+type StatsRow = (
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
 
 impl Table {
     async fn new() -> Result<Self, Box<dyn Error>> {
@@ -1887,7 +1895,8 @@ impl Table {
     async fn stats(&self) -> Result<Vec<StatsRow>, Box<dyn Error>> {
         let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
         Ok(sqlx::query_as(
-            "SELECT seq, snapshot_id, moved, operation, total_records FROM table_commit_stats ORDER BY seq",
+            "SELECT seq, snapshot_id, moved, operation, total_records, total_data_files, total_delete_files \
+             FROM table_commit_stats ORDER BY seq",
         )
         .fetch_all(&mut *tx)
         .await?)
@@ -2236,7 +2245,8 @@ async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
     let snapshot = |id: i64, parent: Option<i64>, total: &str| {
         json!({"snapshot-id": id, "parent-snapshot-id": parent, "sequence-number": id, "timestamp-ms": 1000,
                "manifest-list": format!("{}/metadata/snap-{id}.avro", t.location), "schema-id": 0,
-               "summary": {"operation": "append", "added-records": "1", "total-records": total}})
+               "summary": {"operation": "append", "added-records": "1", "total-records": total,
+                           "total-data-files": format!("{total}0"), "total-delete-files": format!("{total}00")}})
     };
     {
         let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
@@ -2272,6 +2282,8 @@ async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
             Some(moved.to_owned()),
             Some("append".to_owned()),
             Some(total),
+            Some(total * 10),
+            Some(total * 100),
         )
     };
     assert_eq!(

@@ -233,6 +233,8 @@ pub struct NewStatement {
     pub idempotency_key: String,
     /// SHA-256 of the request as the route canonicalises it.
     pub request_hash: [u8; 32],
+    /// Its session is to be one that may write, if the member takes such sessions. [`submitting`] records what it is.
+    pub may_write: bool,
     /// The caller's clock at the commit: the resubmit window's start.
     pub created_at: Timestamp,
 }
@@ -258,7 +260,8 @@ pub struct Statement {
     pub session_id: Uuid,
     /// `operation_id`.
     pub operation_id: Uuid,
-    /// `writes`: what its session may do, once it names a member (before that [`SessionMode::Read`]).
+    /// `writes`: what its session may do, once it names a member; before that what it is to be
+    /// ([`NewStatement::may_write`]).
     pub mode: SessionMode,
     /// `engine_handle`.
     pub engine_handle: Option<String>,
@@ -570,9 +573,9 @@ pub async fn insert(
     let done = sqlx::query!(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
                                          session_id, operation_id, idempotency_key, request_hash, created_at, \
-                                         updated_at, expires_at) \
+                                         updated_at, expires_at, writes) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
-                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0)) \
+                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0), $14) \
          ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
         owner.org_id,
         owner.workspace_id,
@@ -587,6 +590,7 @@ pub async fn insert(
         &s.request_hash[..],
         s.created_at.as_microsecond(),
         expires.as_microsecond(),
+        s.may_write,
     )
     .execute(&mut *tx)
     .await?;
@@ -1900,6 +1904,10 @@ impl Work for StatementHousekeeping {
 
     fn period(&self) -> SignedDuration {
         HOUSEKEEPING_PERIOD
+    }
+
+    fn runs_while_held(&self) -> bool {
+        true
     }
 
     fn run<'a>(

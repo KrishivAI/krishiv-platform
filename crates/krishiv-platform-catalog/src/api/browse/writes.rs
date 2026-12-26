@@ -54,7 +54,7 @@ impl Write<'_> {
     }
 }
 
-const SYSTEM: &str = "Nobody changes what lies in the `system` catalog.";
+pub(super) const SYSTEM: &str = "Nobody changes what lies in the `system` catalog.";
 
 impl BrowseRoutes {
     /// A transaction for a write, its locks waiting [`LOCK_WAIT`] at most, and the caller's rights read under the

@@ -39,7 +39,7 @@ test("the menu shows only what the capability report names and this build has a 
   // The top bar cuts a long name; its title holds the whole one.
   await expect(page.locator(".k-ws").first()).toHaveAttribute("title", "acme");
   await page.getByRole("button", { name: "New" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Load data"]);
 });
 
 test("/ opens the workspace used last", async ({ page }) => {
@@ -784,6 +784,19 @@ test("a page read the server does not serve says it is not available yet, with a
   await expect(state.getByRole("link", { name: "Go to the start page" })).toBeVisible();
 });
 
+test("a page opened with no connection says so, inside the console", async ({ page, context }) => {
+  const stubs = await stubApi(page);
+  const chunks = await refuseNewChunks(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  chunks.failing = true;
+  await context.setOffline(true);
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
+  await expect(page.getByText("You are offline. Check your connection, then reload this page.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to the start page" })).toBeVisible();
+});
+
 test("a read that got no answer says to check the connection; a long wait is in minutes", async ({ page }) => {
   await stubApi(page);
   await page.route(/\/api\/v1\/org\/teams/, (route) => route.abort());
@@ -856,7 +869,7 @@ test("an action that answers 404 keeps its own words, not the not-available-yet 
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]:
       NOT_SERVED,
   });
-  await page.goto("/w/acme/access");
+  await page.goto("/w/acme/access?tab=groups");
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("viewer", { timeout: 15_000 });
   await expect(page.getByText(/The role of data-eng was not changed/)).toBeVisible();
   await expect(page.getByText("Not available yet", { exact: true })).toHaveCount(0);
