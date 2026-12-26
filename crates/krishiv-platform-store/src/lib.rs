@@ -43,6 +43,7 @@ pub mod records;
 pub mod report_token;
 pub mod restore;
 pub mod roles;
+pub mod session_grants;
 mod session_lock;
 pub mod settings;
 mod store;

@@ -3669,3 +3669,131 @@ async fn a_backfill_refuses_a_bad_range_and_an_unknown_id() -> Result<(), Box<dy
     assert_eq!(count(&f, "backfills").await?, 0);
     Ok(())
 }
+
+/// The plan of a backfill of `range` of the job `name`.
+async fn plan_of(
+    app: &Router,
+    ws: &str,
+    name: &str,
+    mut range: Value,
+) -> Result<Value, Box<dyn Error>> {
+    range["dry_run"] = json!(true);
+    let uri = format!("/api/v1/w/{ws}/jobs/{name}:backfill");
+    let plan = send(app, "POST", &uri, Some(range), None).await?;
+    assert_eq!(plan.status, StatusCode::OK, "{}", plan.body);
+    Ok(plan.body)
+}
+
+#[tokio::test]
+async fn a_backfill_needs_run_on_the_job_and_a_range() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    let start = format!("{jobs}/Nightly:backfill");
+
+    let reader = app(&f, &f.other, &["read"])?;
+    let refused = send(&reader, "POST", &start, Some(three_days()), None).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert!(
+        refused
+            .body
+            .to_string()
+            .contains("Backfilling this job needs RUN"),
+        "{}",
+        refused.body
+    );
+
+    let empty = send(&owner, "POST", &start, None, None).await?;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{}", empty.body);
+    assert!(empty.body.to_string().contains("start"), "{}", empty.body);
+    assert_eq!(count(&f, "backfills").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plan_says_how_the_cron_fires_were_used_and_has_no_estimate_without_runs()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    for (name, triggers) in [
+        ("by_hand", json!([])),
+        // Mondays: of 1 to 3 March 2026, only the 2nd.
+        (
+            "weekly",
+            json!([{"kind": "cron", "expression": "0 2 * * 1", "time_zone": "Europe/Berlin"}]),
+        ),
+        (
+            "minutely",
+            json!([{"kind": "cron", "expression": "* * * * *", "time_zone": "UTC"}]),
+        ),
+    ] {
+        let mut job = sql_job(name);
+        job["definition"]["triggers"] = triggers;
+        created(&app, &jobs, job).await?;
+    }
+
+    let plan = plan_of(&app, &f.ws, "by_hand", three_days()).await?;
+    assert_eq!(plan["fire_match"], "no_cron", "{plan}");
+    assert!(plan["steps_without_fire"].is_null(), "{plan}");
+    assert!(plan["estimate"].is_null(), "{plan}");
+
+    let plan = plan_of(&app, &f.ws, "weekly", three_days()).await?;
+    assert_eq!(plan["fire_match"], "used", "{plan}");
+    assert_eq!(plan["steps_without_fire"], 2, "{plan}");
+
+    // Over 100,000 fires: they are not looked at.
+    let long = json!({"start": "2026-01-01T00:00:00Z", "end": "2026-04-01T00:00:00Z"});
+    let plan = plan_of(&app, &f.ws, "minutely", long).await?;
+    assert_eq!(plan["fire_match"], "skipped_too_many_fires", "{plan}");
+    assert!(plan["steps_without_fire"].is_null(), "{plan}");
+    assert_eq!(plan["runs"], 90, "{plan}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plan_estimates_from_the_runs_that_succeeded() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs, sql_job("Nightly")).await?;
+    let run = run_now(&app, &format!("{jobs}/Nightly")).await?;
+    start(&f, &run).await?;
+    end_run(&f, &run, "succeeded", "started_at + interval '90 s'").await?;
+    // A longer run that failed does not count.
+    let failed = run_now(&app, &format!("{jobs}/Nightly")).await?;
+    start(&f, &failed).await?;
+    end_run(&f, &failed, "failed", "started_at + interval '600 s'").await?;
+
+    // Three runs of 90 seconds, two at a time.
+    let plan = plan_of(&app, &f.ws, "Nightly", three_days()).await?;
+    assert_eq!(plan["estimate"]["duration_seconds"], 135, "{plan}");
+    assert_eq!(plan["estimate"]["basis_runs"], 1, "{plan}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_backfills_of_a_job_are_paged_newest_first() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let app = app(&f, &f.owner, &["run"])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    created(&app, &jobs, sql_job("Nightly")).await?;
+    let older = backfilled(&app, &f.ws, three_days()).await?;
+    let newer = backfilled(&app, &f.ws, three_days()).await?;
+    assert_ne!(older, newer);
+
+    let list = format!("{jobs}/Nightly/backfills?page_size=1");
+    let first = send(&app, "GET", &list, None, None).await?;
+    assert_eq!(first.body["items"][0]["id"], newer, "{}", first.body);
+    let token = first.body["next_page_token"].as_str().ok_or("no token")?;
+    let next = format!("{list}&page_token={token}");
+    let second = send(&app, "GET", &next, None, None).await?;
+    assert_eq!(second.body["items"][0]["id"], older, "{}", second.body);
+    assert!(second.body["next_page_token"].is_null(), "{}", second.body);
+
+    let bad = format!("{list}&page_token=nonsense");
+    let refused = send(&app, "GET", &bad, None, None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    Ok(())
+}

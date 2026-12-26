@@ -8,6 +8,7 @@
 //! this member's name under another install's root. With the catalogs wired (J6-E4, Postgres), a member declares
 //! its own workspace's live catalogs and `samples`, confined to its managed folder.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -157,58 +158,67 @@ fn key() -> ComputeKey {
 #[tokio::test]
 async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestResult {
     let certificates = certificates()?;
-    let (key, row) = (key(), member(Uuid::new_v4(), None, None));
-    let config = async |access_check: bool| -> Result<Vec<(String, String)>, Box<dyn Error>> {
-        let specs = PlatformSpecs::new(
-            MemberEngine {
-                artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
-                version: "0.4.0".into(),
-                member_id: true,
-                catalogs: false,
-                access_check,
-                statements: false,
-            },
-            SizeList::open_default(),
-            certificates.clone(),
-            Arc::new(Fixed),
-            ListenerNames::default(),
-        );
-        let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
-        Ok(spec.engine_config)
-    };
-    let (without, with) = (config(false).await?, config(true).await?);
-    assert!(with.is_sorted(), "{with:?}");
-    let added: Vec<(&str, &str)> = with
-        .iter()
-        .filter(|setting| !without.contains(setting))
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    assert_eq!(
-        added,
-        [
-            (
-                "krishiv.auth.program.confirmedRoles",
-                "krishiv-dataplane/platform-mcp"
-            ),
-            ("krishiv.auth.program.trustedRoles", "platformd/statements"),
-            ("krishiv.platform.accessCheck.tokenFile", "<member-token>"),
-            (
-                "krishiv.platform.accessCheck.url",
-                "<compute-internal-url>/internal/compute/v1/access:check"
-            ),
-        ]
-    );
-    assert_eq!(
-        with.len(),
-        without.len() + added.len(),
-        "nothing else changes"
-    );
-    // The check's question names the compute: set once, with the flag and without it.
-    for config in [&without, &with] {
+    // Under either admin trust a member records, none (both) and the manager's alone.
+    for recorded in [None, Some(AdminTrust::Manager)] {
+        let (key, mut row) = (key(), member(Uuid::new_v4(), None, None));
+        row.admin_trust = recorded;
+        let config = async |access_check: bool| -> Result<Vec<(String, String)>, Box<dyn Error>> {
+            let specs = PlatformSpecs::new(
+                MemberEngine {
+                    artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+                    version: "0.4.0".into(),
+                    member_id: true,
+                    catalogs: false,
+                    access_check,
+                    statements: false,
+                },
+                SizeList::open_default(),
+                certificates.clone(),
+                Arc::new(Fixed),
+                ListenerNames::default(),
+            );
+            let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
+            Ok(spec.engine_config)
+        };
+        let (without, with) = (config(false).await?, config(true).await?);
+        assert!(with.is_sorted(), "{recorded:?}: {with:?}");
+        let added: Vec<(&str, &str)> = with
+            .iter()
+            .filter(|setting| !without.contains(setting))
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
         assert_eq!(
-            config.iter().filter(|(k, _)| k == COMPUTE_ID_KEY).count(),
-            1
+            added,
+            [
+                (
+                    "krishiv.auth.program.confirmedRoles",
+                    "krishiv-dataplane/platform-mcp"
+                ),
+                ("krishiv.auth.program.trustedRoles", "platformd/statements"),
+                ("krishiv.platform.accessCheck.tokenFile", "<member-token>"),
+                (
+                    "krishiv.platform.accessCheck.url",
+                    "<compute-internal-url>/internal/compute/v1/access:check"
+                ),
+            ],
+            "{recorded:?}"
         );
+        assert_eq!(
+            with.len(),
+            without.len() + added.len(),
+            "{recorded:?}: nothing else changes"
+        );
+        // No setting is given twice, and the check's question names the compute.
+        for config in [&without, &with] {
+            let keys: BTreeSet<&str> = config.iter().map(|(k, _)| k.as_str()).collect();
+            assert_eq!(keys.len(), config.len(), "{recorded:?}: {config:?}");
+            assert!(keys.contains(COMPUTE_ID_KEY), "{recorded:?}");
+            // The recorded trust's settings are all there.
+            let trust = recorded.unwrap_or(AdminTrust::Both);
+            for setting in certificates.authority().member_trust(trust).settings {
+                assert!(config.contains(&setting), "{recorded:?}: {setting:?}");
+            }
+        }
     }
     Ok(())
 }

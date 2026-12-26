@@ -37,6 +37,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         sandboxes: None,
         admission: Admission::default(),
         backup: platformd::backup::targets::BackupSettings::default(),

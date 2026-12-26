@@ -263,35 +263,6 @@ export async function purge(ws: string, item: Pick<DroppedObject, "id" | "kind">
 export type ObjectItem = components["schemas"]["ObjectItem"];
 export type CatalogColumn = components["schemas"]["CatalogColumn"];
 
-/** One line of an object's Details tab: the field as the catalog API names it, its value as text. */
-export type DetailRow = { key: string; value: string };
-
-/** Fields a table page shows first, in this order (`details`); any other field follows by name. */
-const DETAIL_ORDER = ["format", "managed", "location", "size_bytes", "snapshots", "time_travel_days"];
-
-/**
- * The Details tab's lines from an object's `details` (each kind's own fields): known fields first, then the rest
- * by name; a byte count through `bytes`, a nested value as JSON, an absent or null value left out.
- */
-export function detailRows(details: Record<string, unknown>, bytes: (n: number) => string): DetailRow[] {
-  const rank = (k: string) => {
-    const at = DETAIL_ORDER.indexOf(k);
-    return at < 0 ? DETAIL_ORDER.length : at;
-  };
-  return Object.entries(details)
-    .filter(([, v]) => v !== null && v !== undefined)
-    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
-    .map(([key, v]) => ({
-      key,
-      value:
-        typeof v === "number" && key.endsWith("_bytes")
-          ? bytes(v)
-          : typeof v === "object"
-            ? JSON.stringify(v)
-            : String(v),
-    }));
-}
-
 /** Whether a table can be branched: a managed one (Iceberg). One whose details do not say is left to the server. */
 export const branchable = (details: Record<string, unknown> | undefined): boolean => details?.managed !== false;
 

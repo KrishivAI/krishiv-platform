@@ -9,6 +9,8 @@ use std::future::Future;
 
 use krishiv_platform_types::PrincipalRef;
 
+use crate::vocabulary::ToolDef;
+
 /// The audience an MCP token must carry for workspace `workspace_id`: `krishiv:ws:<id>:mcp` (TM10).
 #[must_use]
 pub fn mcp_audience(workspace_id: &str) -> String {
@@ -20,6 +22,49 @@ pub fn mcp_audience(workspace_id: &str) -> String {
 #[must_use]
 pub fn is_mcp_audience(audience: &str, workspace_id: &str) -> bool {
     audience == mcp_audience(workspace_id)
+}
+
+/// What a workspace's `mcp_data_tools` setting leaves its MCP callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataTools {
+    /// Every tool.
+    On,
+    /// No tool that returns data.
+    MetadataOnly,
+    /// No data tool.
+    Off,
+}
+
+impl DataTools {
+    /// The stored setting. A value this release does not know allows the least.
+    #[must_use]
+    pub fn from_setting(value: &str) -> Self {
+        match value {
+            "on" => Self::On,
+            "metadata_only" => Self::MetadataOnly,
+            _ => Self::Off,
+        }
+    }
+
+    /// The setting's name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::MetadataOnly => "metadata_only",
+            Self::Off => "off",
+        }
+    }
+
+    /// Whether `tool` is served under this setting. `off` is never wider than `metadata_only`.
+    #[must_use]
+    pub fn allows(self, tool: &ToolDef) -> bool {
+        match self {
+            Self::On => true,
+            Self::MetadataOnly => tool.returns_data == "no",
+            Self::Off => tool.returns_data == "no" && tool.group != "data",
+        }
+    }
 }
 
 /// A token the identity module verified (signature, expiry, revocation of its `jti`).
@@ -39,6 +84,8 @@ pub struct VerifiedToken {
     pub jti: String,
     /// The token's `aud`, as issued.
     pub audience: String,
+    /// The workspace's `mcp_data_tools`, read with the token.
+    pub data_tools: DataTools,
 }
 
 impl std::fmt::Debug for VerifiedToken {
@@ -101,6 +148,19 @@ mod tests {
             " krishiv:ws:ws_1:mcp",
         ] {
             assert!(!is_mcp_audience(wrong, "ws_1"), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_setting_that_is_not_known_serves_no_data_tool() {
+        for (stored, read) in [
+            ("on", DataTools::On),
+            ("metadata_only", DataTools::MetadataOnly),
+            ("off", DataTools::Off),
+            ("", DataTools::Off),
+            ("ON", DataTools::Off),
+        ] {
+            assert_eq!(DataTools::from_setting(stored), read, "{stored:?}");
         }
     }
 }

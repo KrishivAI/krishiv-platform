@@ -1,0 +1,20 @@
+{
+  "kindFile": "[Fîlé ·]",
+  "kindNotebook": "[Ñötéböök ··]",
+  "kindDashboard": "[Dášhböárd ··]",
+  "kindSavedQuery": "[Šávéd qüérý ···]",
+  "kindJob": "[Jöb ·]",
+  "kindWorkspace": "[Wörkšpáçé ··]",
+  "kindTag": "[Tág ·]",
+  "kindCatalog": "[Çátálög ·]",
+  "kindForeignCatalog": "[Föréîgñ çátálög ····]",
+  "kindSchema": "[Šçhémá ·]",
+  "kindTable": "[Táblé ·]",
+  "kindView": "[Vîéw ·]",
+  "kindMetricView": "[Métrîç vîéw ···]",
+  "kindMaterializedView": "[Mátérîálîzéd vîéw ·····]",
+  "kindStreamingTable": "[Štréámîñg táblé ····]",
+  "kindFunction": "[Füñçtîöñ ··]",
+  "kindVolume": "[Völümé ·]",
+  "kindSecret": "[Šéçrét ·]"
+}
