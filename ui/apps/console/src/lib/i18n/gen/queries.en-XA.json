@@ -40,6 +40,10 @@
   "runAgainFailed": "[Çöüld ñöt öpéñ thé qüérý îñ thé ŠQL édîtör. {reason} ···················]",
   "runAgainNoText": "[Îtš réçörd höldš ñö téxt. ········]",
   "againMasked": "[Thé téxt áš thé qüérý'š réçörd kéépš ît: îtš válüéš áré máškéd. Çhéçk thém béföré ýöü rüñ ît. ····································]",
+  "newRows": {
+    "one": "[{count} ñéw qüérý ·····]",
+    "other": "[{count} ñéw qüérîéš ······]"
+  },
   "finishedTitle": "[Fîñîšhéd qüérîéš ·····]",
   "listLabel": "[Lîšt öf fîñîšhéd qüérîéš ········]",
   "colStatus": "[Štátüš ·]",

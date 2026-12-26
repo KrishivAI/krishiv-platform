@@ -736,6 +736,20 @@ test("Schedule takes the text as typed: the move waits for the save", async ({ p
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
 });
 
+test("opening the menu writes the text, so Schedule in a new tab starts from it", async ({ page }) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  await expect(saved(page)).toHaveText("Saved");
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  // The clock stands still: the write after 2 s without a keystroke never comes.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1));
+  await page.keyboard.insertText(" + 1");
+  await expect(saved(page)).toHaveText("Not saved yet");
+  await page.getByRole("button", { name: "More actions: a.sql" }).click();
+  await expect(page.getByRole("menuitem", { name: "Schedule" })).toBeVisible();
+  await expect.poll(() => fs.puts.map((p) => p.text)).toEqual(["SELECT 1 + 1"]);
+});
+
 test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {
   const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
   fs.failRead.add("a.sql");

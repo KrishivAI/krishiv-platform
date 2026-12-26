@@ -7,6 +7,7 @@
 // for the engine's GetQuery route (the page leaves them out until the record holds them).
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const MONITOR = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
@@ -246,6 +247,54 @@ test("a query that ends on its own leaves the live block and enters the finished
   });
   await expect(page.getByRole("heading", { name: "Running and queued" })).toContainText("0", { timeout: 15_000 });
   await expect(grid.getByRole("row").filter({ hasText: "percentile" })).toBeVisible();
+});
+
+test("a query that ends above the ones shown waits behind a button and moves no row", async ({ page }) => {
+  await open(page, "/w/acme/queries");
+  const finished = page.getByRole("region", { name: "Finished queries", exact: true });
+  const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
+  await expect(grid.getByRole("row")).toHaveCount(5);
+  const before = await grid.getByRole("row").allInnerTexts();
+  // Its end puts it first, as the server lists the newest first.
+  const wait = QUERIES.find((r) => r.query_id === "q_wait1");
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
+    const list = queryList(new URL(route.request().url()).searchParams);
+    const rest = list.items.filter((r) => r.query_id !== "q_wait1");
+    const ended = wait ? [{ ...wait, phase: "history", state: "finished", ended_at: NOW }] : [];
+    await route.fulfill({ json: { items: [...ended, ...rest] } });
+  });
+  const more = finished.getByRole("button", { name: "1 new query" });
+  await expect(more).toBeVisible({ timeout: 15_000 });
+  expect(await grid.getByRole("row").allInnerTexts()).toEqual(before);
+  await fitsEverywhere(page, more);
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(finished.getByRole("heading", { level: 2 })).toBeFocused();
+  await expect(grid.getByRole("row").nth(1)).toContainText("percentile");
+  await expect(grid.getByRole("row")).toHaveCount(6);
+});
+
+test("a query that starts above the live ones waits too, and the heading counts the rows shown", async ({ page }) => {
+  await open(page, "/w/acme/queries");
+  const live = page.getByRole("region", { name: "Running and queued" });
+  const count = live.getByRole("heading", { level: 2 }).locator(".k-badge");
+  await expect(live.getByRole("listitem")).toHaveCount(1);
+  await expect(count).toHaveText("1");
+  const wait = QUERIES.find((r) => r.query_id === "q_wait1");
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const list = queryList(params);
+    const later = { id: "q_wait2", query_id: "q_wait2", submitted_at: "2026-11-28T17:40:50Z" };
+    const above = wait && params.get("status") === "queued" ? [{ ...wait, ...later }] : [];
+    await route.fulfill({ json: { items: [...above, ...list.items] } });
+  });
+  const more = live.getByRole("button", { name: "1 new query" });
+  await expect(more).toBeVisible({ timeout: 15_000 });
+  await expect(live.getByRole("listitem")).toHaveCount(1);
+  await expect(count).toHaveText("1");
+  await more.click();
+  await expect(live.getByRole("listitem")).toHaveCount(2);
+  await expect(count).toHaveText("2");
 });
 
 test("ended queries stay reachable behind pages of live ones", async ({ page }) => {

@@ -87,6 +87,7 @@
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
@@ -892,7 +893,12 @@
                 {m.shareQuery()}
               </button>
               {#if file !== ""}
-                <a role="menuitem" href="{resolve('/(app)/w/[ws]/jobs/new', { ws })}?file={encodeURIComponent(file)}">
+                <!-- Opened in a new tab, no leave of this page writes the text first: it is written as the menu opens. -->
+                <a
+                  role="menuitem"
+                  href="{resolve('/(app)/w/[ws]/jobs/new', { ws })}?file={encodeURIComponent(file)}"
+                  {@attach () => untrack(() => void save?.flush())}
+                >
                   {m.schedule()}
                 </a>
               {/if}
@@ -953,7 +959,7 @@
           {:else if stopped && runError}
             {@const compute = stopped}
             {@const failure = runError}
-            <Lazy load={stoppedRunPart}>
+            <Lazy load={stoppedRunPart} loading={Loading}>
               {#snippet children(StoppedRun)}
                 <StoppedRun {ws} {compute} {failure} onStarted={() => void run(lastRun)} />
               {/snippet}

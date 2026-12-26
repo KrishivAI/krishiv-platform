@@ -25,6 +25,7 @@
     type RuleLife,
     TOKEN_MINUTES,
   } from "#lib/trustrules/model.ts";
+  import Icon from "#lib/ui/Icon.svelte";
 
   let {
     pending,
@@ -124,10 +125,13 @@
 {#snippet startedBy(label: string, key: "event" | "source", usual: string, events: readonly string[])}
   <div class="k-field">
     <label for="{id}-{key}">{label}</label>
-    <select id="{id}-{key}" class="k-select" bind:value={draft[key]}>
-      <option value="">{usual}</option>
-      {#each events as event (event)}<option value={event}>{EVENT_TEXT[event]?.() ?? event}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select id="{id}-{key}" class="k-select" bind:value={draft[key]}>
+        <option value="">{usual}</option>
+        {#each events as event (event)}<option value={event}>{EVENT_TEXT[event]?.() ?? event}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
   </div>
 {/snippet}
 
@@ -137,14 +141,17 @@
   <div class="k-field">
     <label for="{id}-provider">{m.provider()}</label>
     <!-- svelte-ignore a11y_autofocus -->
-    <select
-      id="{id}-provider"
-      class="k-select"
-      bind:value={() => draft.provider, (next) => ((draft.provider = next), changeProvider())}
-      autofocus
-    >
-      {#each PROVIDERS as p (p)}<option value={p}>{providerName(p)}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select
+        id="{id}-provider"
+        class="k-select"
+        bind:value={() => draft.provider, (next) => ((draft.provider = next), changeProvider())}
+        autofocus
+      >
+        {#each PROVIDERS as p (p)}<option value={p}>{providerName(p)}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
   </div>
 
   {#if draft.provider === "github"}
@@ -162,10 +169,13 @@
     {#if draft.ref.trim() !== ""}
       <div class="k-field">
         <label for="{id}-refType">{m.refType()}</label>
-        <select id="{id}-refType" class="k-select" bind:value={draft.refType}>
-          <option value="branch">{m.branch()}</option>
-          <option value="tag">{m.tag()}</option>
-        </select>
+        <span class="k-select-wrap">
+          <select id="{id}-refType" class="k-select" bind:value={draft.refType}>
+            <option value="branch">{m.branch()}</option>
+            <option value="tag">{m.tag()}</option>
+          </select>
+          <Icon name="cd" small />
+        </span>
       </div>
       <div>
         <label class="k-check">
@@ -198,30 +208,42 @@
 
   <div class="k-field">
     <label for="{id}-scope">{tk.scope()}</label>
-    <select id="{id}-scope" class="k-select" bind:value={draft.scope} aria-describedby="{id}-scope-h">
-      {#each SCOPES as scope (scope)}<option value={scope}>{scopeWord(scope)}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select id="{id}-scope" class="k-select" bind:value={draft.scope} aria-describedby="{id}-scope-h">
+        {#each SCOPES as scope (scope)}<option value={scope}>{scopeWord(scope)}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
     <p class="help" id="{id}-scope-h">{m.scopeHelp()}</p>
   </div>
   <div class="k-field">
     <label for="{id}-ws">{m.workspace()}</label>
-    <select id="{id}-ws" class="k-select" bind:value={draft.workspace} aria-describedby="{id}-ws-h">
-      <option value="">{m.allWorkspaces()}</option>
-      {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select id="{id}-ws" class="k-select" bind:value={draft.workspace} aria-describedby="{id}-ws-h">
+        <option value="">{m.allWorkspaces()}</option>
+        {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
     <p class="help" id="{id}-ws-h">{m.workspaceHelp()}</p>
   </div>
   <div class="k-field">
     <label for="{id}-minutes">{m.minutes()}</label>
-    <select id="{id}-minutes" class="k-select" bind:value={draft.minutes}>
-      {#each TOKEN_MINUTES as count (count)}<option value={count}>{m.minutesCount({ count })}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select id="{id}-minutes" class="k-select" bind:value={draft.minutes}>
+        {#each TOKEN_MINUTES as count (count)}<option value={count}>{m.minutesCount({ count })}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
   </div>
   <div class="k-field">
     <label for="{id}-life">{m.life()}</label>
-    <select id="{id}-life" class="k-select" bind:value={draft.life}>
-      {#each lives as life (life)}<option value={life}>{lifeLabel(life)}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select id="{id}-life" class="k-select" bind:value={draft.life}>
+        {#each lives as life (life)}<option value={life}>{lifeLabel(life)}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
   </div>
   <div class="t-form-actions">
     <button class="k-btn k-btn--primary" disabled={pending}>{pending ? m.creating() : m.create()}</button>
