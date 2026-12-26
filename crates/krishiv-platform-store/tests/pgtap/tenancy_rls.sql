@@ -283,6 +283,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) VALUES ({org}, {ws}, sha256(''t'
          'p''), ''tp'', 2)',
          'stored_at = now()', false, NULL, false, NULL),
+        ('dataset_sources', 'org_id', 'workspace',
+         'INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, '
+         'version) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), ''d'', ''own'', 1)',
+         'source_name = ''renamed''', false, NULL, false, NULL),
         -- The claims are the organization's, so there is no {ws}: the claim is for `pl_wa2`, which has none yet.
         ('pipeline_storage_claims', 'org_id', 'organization',
          'INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) '
@@ -981,7 +985,7 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), now(), 'idle_timeout', 600,
            450, 'idle_unused'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
-    -- The pipelines module: per workspace a pipeline with its version, a file and its folder's claim.
+    -- The pipelines module: per workspace a pipeline with its version, a file, a dataset's source and its folder's claim.
     INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, current_version_id,
                            created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pl_' || w), w, w, gen_random_uuid(), 's3://b/' || w,
@@ -993,6 +997,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size)
     SELECT tap_tests.id(o), tap_tests.id(w), sha256('x'), 'x', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, version)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), gen_random_uuid(), 'd', 's', 1
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- `pl_wa2` has no claim: the claims' own insert makes it.
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id)

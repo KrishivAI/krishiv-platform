@@ -48,6 +48,7 @@ krishiv-platform-pipelines = { workspace = true }
 krishiv-platform-projects = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-sandbox-docker = { workspace = true }
 krishiv-platform-sandbox-local = { workspace = true }
 krishiv-platform-sandboxes = { workspace = true }
 krishiv-platform-store = { workspace = true }
@@ -82,6 +83,7 @@ zeroize = { workspace = true }
 
 [dev-dependencies]
 aws-lc-rs = { workspace = true }
+zeroize = { workspace = true }
 axum = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }

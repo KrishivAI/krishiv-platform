@@ -21,6 +21,7 @@ use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
+use krishiv_platform_identity::authority::ListenerNames;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -34,6 +35,7 @@ use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
 use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
+use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
 use platformd::settings_file::JobSettings;
 use serde_json::{Value, json};
@@ -302,6 +304,17 @@ impl Install {
             .map(|files| StorageRoot::parse(&format!("file://{}/volumes", files.0.display())))
             .transpose()?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
+        // The MCP endpoint is served only with the listener a compute's programs use.
+        let programs_tls = files
+            .as_ref()
+            .map(|files| {
+                ListenerNames::parse("platformd-programs").map(|names| ProgramsTlsConfig {
+                    addr: any,
+                    names,
+                    root_file: Some(files.0.join("root.pem")),
+                })
+            })
+            .transpose()?;
         let started = start(&ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
@@ -316,7 +329,7 @@ impl Install {
             programs_socket: None,
             mcp_spool_dir: None,
             compute_internal: None,
-            programs_tls: None,
+            programs_tls,
             sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
             computes,
@@ -547,7 +560,8 @@ impl Install {
             .await
     }
 
-    async fn exchange(
+    /// A request with `with` as further headers; a `Host` among them takes the place of `localhost`.
+    pub(crate) async fn exchange(
         &self,
         method: Method,
         path: &str,
@@ -555,13 +569,17 @@ impl Install {
         body: Body,
         with: &[(HeaderName, &str)],
     ) -> Result<Answer, Box<dyn Error>> {
+        let host = with
+            .iter()
+            .find(|(name, _)| *name == header::HOST)
+            .map_or("localhost", |(_, value)| *value);
         let mut request = Request::builder()
             .method(method)
             .uri(path)
-            .header(header::HOST, "localhost")
+            .header(header::HOST, host)
             .header(header::CONTENT_TYPE, content_type)
             .header("Idempotency-Key", Uuid::new_v4().to_string());
-        for (name, value) in with {
+        for (name, value) in with.iter().filter(|(name, _)| *name != header::HOST) {
             request = request.header(name, *value);
         }
         let request = request.body(body)?;
@@ -577,7 +595,9 @@ impl Install {
         let body = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes)?
+            // A refusal of the MCP endpoint is plain text.
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         Ok(Answer {
             status,
