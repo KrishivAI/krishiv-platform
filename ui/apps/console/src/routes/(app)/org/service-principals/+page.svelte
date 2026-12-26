@@ -25,7 +25,10 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import TextField from "#lib/agents/TextField.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => servicePrincipalsQuery());
   const client = useQueryClient();
@@ -44,7 +47,6 @@
   let formOpen = $state(false);
   let name = $state("");
   let nameError = $state("");
-  let nameInput: HTMLInputElement | undefined = $state();
   const create = createMutation(() => ({
     mutationFn: async (n: string) => body(await api.POST("/api/v1/org/service-principals", { body: { name: n } })),
     onSuccess: async (made: ServicePrincipal) => {
@@ -61,77 +63,33 @@
     nameError = "";
     create.reset();
     formOpen = true;
-    queueMicrotask(() => nameInput?.focus());
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     const problem = nameProblem(name);
     nameError = problem ?? "";
-    if (problem) {
-      nameInput?.focus();
-      return;
-    }
-    create.mutate(name.trim());
+    if (!problem) create.mutate(name.trim());
   }
 </script>
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.intro({ count: all.length })}</p>{/if}
-    </div>
-    {#if !formOpen && !forbidden}
-      <div class="actions">
+  <PageHead title={m.title()} lead={list.data ? m.intro({ count: all.length }) : undefined}>
+    {#snippet actions()}
+      {#if !forbidden}
         <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.newOne()}</button>
-      </div>
-    {/if}
-  </div>
-
-  {#if formOpen}
-    <form class="k-card p-form stack" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-      <h2 id="{id}-f">{m.formTitle()}</h2>
-      {#if refused}
-        <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
-      {:else if create.isError}
-        <ErrorState error={create.error} title={m.createFailed({ reason: reason(create.error) })} />
       {/if}
-      <div class="k-field" class:k-field--error={nameError}>
-        <label for="{id}-name">{m.nameLabel()}</label>
-        <input
-          id="{id}-name"
-          class="k-input"
-          bind:this={nameInput}
-          bind:value={name}
-          autocomplete="off"
-          spellcheck="false"
-          aria-invalid={nameError ? "true" : undefined}
-          aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-        />
-        <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-        {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
-      </div>
-      <div class="p-form-actions">
-        <button class="k-btn k-btn--primary" disabled={create.isPending}>
-          {create.isPending ? m.creating() : m.create()}
-        </button>
-        <button type="button" class="k-btn" disabled={create.isPending} onclick={() => (formOpen = false)}>
-          {m.cancel()}
-        </button>
-      </div>
-    </form>
-  {/if}
+    {/snippet}
+  </PageHead>
 
   {#if list.isPending}
     <Loading lines={4} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if all.length === 0}
-    <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="key" />
+    <Empty heading={2} title={m.emptyTitle()} body={m.emptyBody()} icon="key" />
   {:else}
     <div class="p-filters">
       <div class="p-search">
@@ -148,11 +106,11 @@
       </div>
     </div>
     {#if shown.length === 0}
-      <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="search" />
+      <Empty heading={2} title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="search" />
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th>{m.colName()}</th>
@@ -163,12 +121,12 @@
           <tbody>
             {#each shown as s (s.id)}
               <tr>
-                <td class="lead" data-label={m.colName()}>
+                <td class="lead">
                   <a href={resolve("/(app)/org/service-principals/[service_principal]", { service_principal: s.id })}>
                     {s.name}
                   </a>
                 </td>
-                <td data-label={m.colState()}>
+                <td class="state">
                   <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
                     {s.deactivated ? m.stateDeactivated() : m.stateActive()}
                   </span>
@@ -181,4 +139,21 @@
       </div>
     {/if}
   {/if}
+
+  <FormDialog
+    bind:open={formOpen}
+    title={m.formTitle()}
+    action={create.isPending ? m.creating() : m.create()}
+    busy={create.isPending}
+    onsubmit={submit}
+  >
+    {#snippet notice()}
+      {#if refused}
+        <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
+      {:else if create.isError}
+        <ErrorState error={create.error} title={m.createFailed({ reason: reason(create.error) })} />
+      {/if}
+    {/snippet}
+    <TextField bind:value={name} label={m.nameLabel()} help={m.nameHelp()} error={nameError} />
+  </FormDialog>
 </div>

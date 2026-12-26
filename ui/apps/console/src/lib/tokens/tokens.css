@@ -10,6 +10,12 @@
   gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
+/* A heading with its help beside it. */
+.t-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
 .t-head h2,
 .t-head h3 {
   font: var(--t-section);

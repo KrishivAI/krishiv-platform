@@ -4,7 +4,6 @@
      the workspace since the target was deployed, each field as deployed and as it is now. The server compares when
      asked; the page asks again while a deployment is being applied. -->
 <script lang="ts">
-  /* eslint-disable svelte/no-navigation-without-resolve -- resolve() makes each address; personSearch adds `?person=` */
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
@@ -23,6 +22,8 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const project = $derived(page.params.project ?? "");
@@ -59,6 +60,14 @@
   {/if}
 {/snippet}
 
+{#snippet checked()}
+  <span role="status">{d ? startedText(d.checked_at, now, loc) : ""}</span>
+{/snippet}
+
+{#snippet again()}
+  <button class="k-btn" disabled={read.isFetching} onclick={() => read.refetch()}>{m.checkAgain()}</button>
+{/snippet}
+
 {#snippet found(answer: Drift)}
   {#if !answer.deployment}
     <p class="jb-quiet">{m.notDeployed()}</p>
@@ -68,10 +77,12 @@
     {:else if answer.deployment.state === "partial"}
       <p class="k-callout k-callout--warn">{m.partial()}</p>
     {/if}
-    <ul class="jb-facts">
-      <li>{m.against({ version: shortVersion(answer.deployment.version) })}</li>
-      <li><span role="status">{m.checked({ time: startedText(answer.checked_at, now, loc) })}</span></li>
-    </ul>
+    <Facts
+      items={[
+        { label: m.against(), value: shortVersion(answer.deployment.version) },
+        { label: m.checked(), value: checked },
+      ]}
+    />
     {#if rows.length === 0}
       <Empty title={m.noneTitle()} body={m.noneBody()} icon="check" />
     {:else}
@@ -138,24 +149,15 @@
 
 <svelte:head><title>{m.title()} · {project} / {target} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{pm.title()}</a>
-    <span aria-hidden="true">/</span>
-    <a href={resolve(up, { ws, project, target }) + personSearch(person)}>{project} / {target}</a>
-    <span aria-hidden="true">/</span>
-    <span>{m.title()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{missing ? pm.notFoundTitle() : m.title()}</h1>
-      {#if !missing}<p class="sub">{m.intro({ project, target })}</p>{/if}
-    </div>
-    {#if d?.deployment && !missing}
-      <div class="actions">
-        <button class="k-btn" disabled={read.isFetching} onclick={() => read.refetch()}>{m.checkAgain()}</button>
-      </div>
-    {/if}
-  </div>
+  <PageHead
+    title={missing ? pm.notFoundTitle() : m.title()}
+    help={missing ? undefined : m.help()}
+    crumbs={[
+      { href: resolve("/(app)/w/[ws]/projects", { ws }), label: pm.title() },
+      { href: resolve(up, { ws, project, target }) + personSearch(person), label: `${project} / ${target}` },
+    ]}
+    actions={d?.deployment && !missing ? again : undefined}
+  />
 
   {#if missing}
     <Empty title={pm.notFoundTitle()} body={pm.notFoundBody()} icon="search">

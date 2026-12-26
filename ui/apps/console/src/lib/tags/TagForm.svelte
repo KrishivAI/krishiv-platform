@@ -3,8 +3,9 @@
 <!-- A new tag, or another tag's values and description. The key is fixed once the tag is made. -->
 <script lang="ts">
   import { createMutation, type InfiniteData, useQueryClient } from "@tanstack/svelte-query";
-  import { onMount, tick } from "svelte";
   import * as m from "#lib/i18n/gen/tags.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import {
     changeBody,
@@ -12,7 +13,7 @@
     createBody,
     type Draft,
     draftOf,
-    type Field,
+    type Field as Named,
     overwrites,
     problems,
     refusal,
@@ -33,7 +34,6 @@
     onsaved: (said: string) => void;
   } = $props();
 
-  const id = $props.id();
   const client = useQueryClient();
   // svelte-ignore state_referenced_locally
   const opened = tag;
@@ -41,10 +41,7 @@
   let seen = opened;
   // svelte-ignore state_referenced_locally
   const draft = $state(draftOf(tag));
-  let wrong = $state.raw<Partial<Record<Field, string>>>({});
-  let form: HTMLFormElement | undefined = $state();
-  const focus = (selector: string) => form?.querySelector<HTMLElement>(selector)?.focus();
-  onMount(() => focus("input, textarea"));
+  let wrong = $state.raw<Partial<Record<Named, string>>>({});
 
   const save = createMutation(() => ({
     mutationFn: async (sent: Draft) => {
@@ -66,75 +63,56 @@
   }));
   const refused = $derived(save.isError ? refusal(save.error, !tag, tag?.key ?? save.variables?.key.trim() ?? "") : "");
 
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
-    if (save.isPending) return;
+  function submit() {
     wrong = problems(draft, opened);
-    if (Object.keys(wrong).length === 0) return save.mutate({ ...draft });
-    await tick();
-    focus("[aria-invalid='true']");
+    if (Object.keys(wrong).length === 0) save.mutate({ ...draft });
   }
 </script>
 
-{#snippet notes(field: Field, help: string)}
-  <p class="help" id="{id}-{field}-h">{help}</p>
-  {#if wrong[field]}<p class="k-field-msg" id="{id}-{field}-e">{wrong[field]}</p>{/if}
-{/snippet}
-
-<form class="k-panel tg-form" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-  <h2 id="{id}-f">{tag ? m.editTitle({ key: tag.key }) : m.newTitle()}</h2>
-  {#if refused}
-    <div class="k-callout k-callout--warn" role="alert">
-      <Icon name="warn" />
-      <p>{refused}</p>
-    </div>
-  {/if}
+<FormDialog
+  open
+  title={tag ? m.editTitle({ key: tag.key }) : m.newTitle()}
+  action={tag ? (save.isPending ? m.saving() : m.save()) : save.isPending ? m.creating() : m.create()}
+  busy={save.isPending}
+  onsubmit={submit}
+  {onclose}
+  notice={refused ? notice : undefined}
+>
   {#if !tag}
-    <div class="k-field" class:k-field--error={wrong.key}>
-      <label for="{id}-key">{m.keyLabel()}</label>
-      <input
-        id="{id}-key"
-        class="k-input"
-        bind:value={draft.key}
-        readonly={save.isPending}
-        autocomplete="off"
-        spellcheck="false"
-        aria-invalid={wrong.key ? "true" : undefined}
-        aria-describedby={wrong.key ? `${id}-key-h ${id}-key-e` : `${id}-key-h`}
-      />
-      {@render notes("key", m.keyHelp())}
-    </div>
+    <Field label={m.keyLabel()} hint={m.keyHint()} help={m.keyHelp()} error={wrong.key}>
+      {#snippet control(at)}
+        <input
+          class="k-input"
+          {...at}
+          bind:value={draft.key}
+          readonly={save.isPending}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      {/snippet}
+    </Field>
   {/if}
-  <div class="k-field" class:k-field--error={wrong.values}>
-    <label for="{id}-values">{m.valuesLabel()}</label>
-    <textarea
-      id="{id}-values"
-      class="k-textarea"
-      rows="5"
-      bind:value={draft.values}
-      readonly={save.isPending}
-      spellcheck="false"
-      aria-invalid={wrong.values ? "true" : undefined}
-      aria-describedby={wrong.values ? `${id}-values-h ${id}-values-e` : `${id}-values-h`}></textarea>
-    {@render notes("values", m.valuesHelp())}
+  <Field label={m.valuesLabel()} hint={m.valuesHint()} help={m.valuesHelp()} error={wrong.values}>
+    {#snippet control(at)}
+      <textarea
+        class="k-textarea"
+        {...at}
+        rows="5"
+        bind:value={draft.values}
+        readonly={save.isPending}
+        spellcheck="false"></textarea>
+    {/snippet}
+  </Field>
+  <Field label={m.descriptionLabel()} help={m.descriptionHelp()} error={wrong.description}>
+    {#snippet control(at)}
+      <textarea class="k-textarea" {...at} rows="3" bind:value={draft.description} readonly={save.isPending}></textarea>
+    {/snippet}
+  </Field>
+</FormDialog>
+
+{#snippet notice()}
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />
+    <p>{refused}</p>
   </div>
-  <div class="k-field" class:k-field--error={wrong.description}>
-    <label for="{id}-description">{m.descriptionLabel()}</label>
-    <textarea
-      id="{id}-description"
-      class="k-textarea"
-      rows="3"
-      bind:value={draft.description}
-      readonly={save.isPending}
-      aria-invalid={wrong.description ? "true" : undefined}
-      aria-describedby={wrong.description ? `${id}-description-h ${id}-description-e` : `${id}-description-h`}
-    ></textarea>
-    {@render notes("description", m.descriptionHelp())}
-  </div>
-  <div class="tg-acts">
-    <button class="k-btn k-btn--primary" type="submit" disabled={save.isPending}>
-      {#if tag}{save.isPending ? m.saving() : m.save()}{:else}{save.isPending ? m.creating() : m.create()}{/if}
-    </button>
-    <button class="k-btn" type="button" onclick={onclose}>{m.cancel()}</button>
-  </div>
-</form>
+{/snippet}

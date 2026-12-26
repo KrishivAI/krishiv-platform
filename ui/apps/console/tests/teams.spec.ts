@@ -25,6 +25,12 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
+/** Picks an item of the team's menu. */
+async function choose(page: Page, team: string, item: string) {
+  await page.getByRole("button", { name: `More actions: ${team}` }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
 test("the list shows each team's members, workspace roles and when it was made, by name", async ({ page }) => {
   await open(page, "/org/teams");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Teams");
@@ -111,19 +117,18 @@ test("the team page shows its members with kind and state, and its workspaces wi
   await open(page, `/org/teams/${DATA_ENG?.id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
   const meta = page.getByRole("group", { name: "About this team" });
-  await expect(meta).toContainText("3 members");
-  await expect(meta).toContainText("2 workspaces");
-  await expect(meta).toContainText("Created Sep 15, 2026");
+  await expect(meta).toContainText(/Members\s*3/);
+  await expect(meta).toContainText(/Workspaces\s*2/);
+  await expect(meta).toContainText(/Created\s*Sep 15, 2026/);
   const rows = page.getByRole("region", { name: "Members of data-eng" }).getByRole("row");
-  await expect(rows.nth(1).getByRole("cell").nth(0)).toHaveText("ci-deploy");
-  await expect(rows.nth(1).getByRole("cell").nth(1)).toHaveText("Service principal");
+  await expect(rows.nth(1).getByRole("cell").nth(0)).toHaveText(/ci-deploy\s*Service principal/);
   await expect(rows.nth(2).getByRole("cell").nth(0)).toContainText("Lena Fischer");
-  await expect(rows.nth(2).getByRole("cell").nth(2)).toHaveText("Suspended");
+  await expect(rows.nth(2).getByRole("cell").nth(1)).toHaveText("Suspended");
   await expect(rows.nth(3).getByRole("link", { name: "Priya Shah" })).toHaveAttribute(
     "href",
     `/org/people/${PRIYA?.id}`,
   );
-  await expect(rows.nth(3).getByRole("cell").nth(3)).toHaveText("Oct 3, 2026");
+  await expect(rows.nth(3).getByRole("cell").nth(2)).toHaveText("Oct 3, 2026");
   await expect(page.getByRole("list", { name: "Workspaces" }).getByRole("listitem")).toHaveText([
     "acme: Operator",
     "samples: Admin",
@@ -173,7 +178,7 @@ test("Remove asks first, naming the member, then takes them out", async ({ page 
 
 test("Rename sends the name with the version read; a name taken and a stale version are said", async ({ page }) => {
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`);
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "data-eng", "Rename");
   const name = page.getByRole("textbox", { name: "New name" });
   await expect(name).toHaveValue("data-eng");
   await name.fill("PLATFORM");
@@ -193,7 +198,7 @@ test("a rename made stale by someone else's change says so and reads the team ag
   });
   const reads = () => sentTo(stubs, "GET", `/api/v1/org/teams/${DATA_ENG?.id}`).length;
   const before = reads();
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "data-eng", "Rename");
   await page.getByRole("textbox", { name: "New name" }).fill("data-platform");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed data-eng");
@@ -205,7 +210,7 @@ test("after a stale rename the next save sends the team's version read again", a
   const key = `PATCH /api/v1/org/teams/${DATA_ENG?.id}`;
   const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`, overrides);
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "data-eng", "Rename");
   await page.getByRole("textbox", { name: "New name" }).fill("data-platform");
   overrides[`GET /api/v1/org/teams/${DATA_ENG?.id}`] = { json: { ...DATA_ENG, version: 7 } };
   await page.getByRole("button", { name: "Save" }).click();
@@ -223,7 +228,7 @@ test("after a stale rename the next save sends the team's version read again", a
 
 test("Delete asks first, sends the version read and goes back to the list", async ({ page }) => {
   const stubs = await open(page, `/org/teams/${DATA_ENG?.id}`);
-  await page.getByRole("button", { name: "Delete" }).click();
+  await choose(page, "data-eng", "Delete");
   const dialog = page.getByRole("dialog", { name: "Delete the team data-eng?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Its 3 members lose the roles and grants the team gave");
@@ -238,7 +243,7 @@ test("a delete made stale says so and stays on the team", async ({ page }) => {
   await open(page, `/org/teams/${DATA_ENG?.id}`, {
     [`DELETE /api/v1/org/teams/${DATA_ENG?.id}`]: { status: 412, json: ERROR("precondition_failed") },
   });
-  await page.getByRole("button", { name: "Delete" }).click();
+  await choose(page, "data-eng", "Delete");
   await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed data-eng since you opened it");
   await expect(page).toHaveURL(`/org/teams/${DATA_ENG?.id}`);
@@ -248,12 +253,12 @@ test("an empty team says so, and its delete says nobody is in it", async ({ page
   await open(page, `/org/teams/${ON_CALL?.id}`);
   await expect(page.getByText("Nobody is in this team yet.")).toBeVisible();
   await expect(page.getByText("The team is not a member of any workspace.")).toBeVisible();
-  await page.getByRole("button", { name: "Delete" }).click();
+  await choose(page, "on-call", "Delete");
   await expect(page.getByRole("dialog")).toContainText("Nobody is in it;");
 });
 
 test("a team on a person's page opens the team", async ({ page }) => {
-  await open(page, `/org/people/${PRIYA?.id}`);
+  await open(page, `/org/people/${PRIYA?.id}?tab=teams`);
   await page.getByRole("list", { name: "Teams of Priya Shah" }).getByRole("link", { name: "data-eng" }).click();
   await expect(page).toHaveURL(`/org/teams/${DATA_ENG?.id}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
@@ -280,7 +285,7 @@ test("a rename that answers after its page went to another team leaves that team
   await page.getByRole("link", { name: "Teams" }).first().click();
   await page.getByRole("region", { name: "Teams" }).getByRole("link", { name: "data-eng" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "data-eng", "Rename");
   await page.getByRole("textbox", { name: "New name" }).fill("data-platform");
   const renaming = page.waitForRequest((r) => r.method() === "PATCH");
   await page.getByRole("button", { name: "Save" }).click();
@@ -288,7 +293,7 @@ test("a rename that answers after its page went to another team leaves that team
   // Straight to the other's page, which is cached: the same page instance, without the list between.
   await page.evaluate(() => history.go(-2));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("on-call");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "on-call", "Rename");
   const name = page.getByRole("textbox", { name: "New name" });
   await name.fill("on-call-eu");
   release();
@@ -315,12 +320,12 @@ test("a stale rename refused after its page went to another team says nothing on
   await page.getByRole("link", { name: "Teams" }).first().click();
   await page.getByRole("region", { name: "Teams" }).getByRole("link", { name: "data-eng" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "data-eng", "Rename");
   await page.getByRole("textbox", { name: "New name" }).fill("data-platform");
   await page.getByRole("button", { name: "Save" }).click();
   await page.evaluate(() => history.go(-2));
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("on-call");
-  await page.getByRole("button", { name: "Rename" }).click();
+  await choose(page, "on-call", "Rename");
   // onSettled reads the open page's holder again; the 412's onError has run before it.
   const reads = () => sentTo(stubs, "GET", `/api/v1/org/teams/${ON_CALL?.id}`).length;
   const before = reads();

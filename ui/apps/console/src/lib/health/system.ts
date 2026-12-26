@@ -52,6 +52,17 @@ const known = (table: Record<string, () => string>, key: string) =>
 
 export const systemPart = (part: string): string => known(PARTS, part) ?? part;
 
+const ORDER = ["failing", "attention"];
+
+/** The parts that did not pass: failed first, then those that need attention, then those that could not be read. */
+export const needLook = <P extends Pick<Part, "state">>(parts: readonly P[]): P[] => {
+  const rank = (p: P) => {
+    const at = ORDER.indexOf(p.state);
+    return at === -1 ? ORDER.length : at;
+  };
+  return parts.filter((p) => p.state !== "ok").sort((a, b) => rank(a) - rank(b));
+};
+
 /** Why a part is in its state; the reasons every health page shares come from the Monitoring page's list. */
 export const systemReason = (p: Partial<Pick<Part, "part">> & Pick<Part, "reason" | "counts">): string | undefined =>
   (p.reason

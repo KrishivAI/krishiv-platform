@@ -7,6 +7,7 @@
   import * as m from "#lib/i18n/gen/agents.ts";
   import { peopleQuery } from "#lib/people/state.ts";
   import { teamsQuery } from "#lib/teams/query.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   let {
@@ -22,7 +23,6 @@
     select?: HTMLSelectElement | undefined;
   } = $props();
 
-  const id = $props.id();
   const people = createQuery(() => peopleQuery());
   const teams = createQuery(() => teamsQuery());
   const active = $derived((people.data ?? []).filter((p) => p.state === "active"));
@@ -37,40 +37,32 @@
   }
 </script>
 
-<div class="k-field" class:k-field--error={error}>
-  <label for="{id}-o">{m.ownerLabel()}</label>
-  <div class="k-select-wrap">
-    <select
-      id="{id}-o"
-      class="k-select"
-      bind:this={select}
-      bind:value
-      aria-invalid={error ? "true" : undefined}
-      aria-describedby={error ? `${id}-e ${id}-h` : `${id}-h`}
-    >
-      <option value="">{loading ? m.ownerLoading() : m.ownerPick()}</option>
-      {#if active.length}
-        <optgroup label={m.ownerPeople()}>
-          {#each active as p (p.id)}<option value="person:{p.id}">{p.name}</option>{/each}
-        </optgroup>
-      {/if}
-      {#if teams.data?.length}
-        <optgroup label={m.ownerTeams()}>
-          {#each teams.data as t (t.id)}<option value="team:{t.id}">{t.name}</option>{/each}
-        </optgroup>
-      {/if}
-    </select>
-    <Icon name="cd" small />
-  </div>
-  <p class="help" id="{id}-h">{help}</p>
-  {#if error}<p class="k-field-msg" id="{id}-e">{error}</p>{/if}
-  {#if failed}
-    <div class="k-callout k-callout--warn" role="alert">
-      <Icon name="warn" />
-      <div class="stack">
-        <p>{m.ownerFailed({ reason: failed instanceof ApiError ? failed.message : String(failed) })}</p>
-        <div><button type="button" class="k-btn k-btn--sm" onclick={retry}>{m.retry()}</button></div>
-      </div>
+<Field label={m.ownerLabel()} {help} {error}>
+  {#snippet control(at)}
+    <div class="k-select-wrap">
+      <select {...at} class="k-select" bind:this={select} bind:value>
+        <option value="">{loading ? m.ownerLoading() : m.ownerPick()}</option>
+        {#if active.length}
+          <optgroup label={m.ownerPeople()}>
+            {#each active as p (p.id)}<option value="person:{p.id}">{p.name}</option>{/each}
+          </optgroup>
+        {/if}
+        {#if teams.data?.length}
+          <optgroup label={m.ownerTeams()}>
+            {#each teams.data as t (t.id)}<option value="team:{t.id}">{t.name}</option>{/each}
+          </optgroup>
+        {/if}
+      </select>
+      <Icon name="cd" small />
     </div>
-  {/if}
-</div>
+  {/snippet}
+</Field>
+{#if failed}
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />
+    <div class="stack">
+      <p>{m.ownerFailed({ reason: failed instanceof ApiError ? failed.message : String(failed) })}</p>
+      <div><button type="button" class="k-btn k-btn--sm" onclick={retry}>{m.retry()}</button></div>
+    </div>
+  </div>
+{/if}

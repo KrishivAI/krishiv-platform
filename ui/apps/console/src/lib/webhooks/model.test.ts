@@ -64,9 +64,9 @@ describe("the form", () => {
 
 describe("a refusal", () => {
   it("says nothing was made only when the server itself has no store", () => {
-    expect(refusal(failure(503, "unavailable"), true, "d").text).toContain("Nothing was made");
+    expect(refusal(failure(503, "unavailable"), true, "d").text).toContain("Nothing was created");
     for (const error of [failure(503), failure(500), new TypeError("network")])
-      expect(refusal(error, true, "d").text).toContain("may or may not be made");
+      expect(refusal(error, true, "d").text).toContain("may or may not be created");
     expect(refusal(failure(503, "unavailable"), false, "d").text).toContain("d may or may not be changed");
   });
 

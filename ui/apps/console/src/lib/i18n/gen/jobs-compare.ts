@@ -7,7 +7,9 @@ import { msg, plural, register } from "../runtime.svelte";
 register("jobs-compare", { "en-XA": () => import("./jobs-compare.en-XA.json") });
 
 export const title = (): string => msg("jobs-compare", "title", "Compare runs");
-export const intro = (values: { job: string | number }): string => msg("jobs-compare", "intro", "What differs between two runs of {job}. Engine version and cost are not compared.", values);
+export const sameRule = (): string => msg("jobs-compare", "sameRule", "A task counts as the same when its outcome and definition are the same, and its time is within 10% or less than 1 second apart.");
+export const pythonNote = (): string => msg("jobs-compare", "pythonNote", "A Python task is compared by the name of its file. A change inside the file is not shown.");
+export const notCompared = (): string => msg("jobs-compare", "notCompared", "Engine version and cost are not compared.");
 export const runA = (): string => msg("jobs-compare", "runA", "Run A");
 export const runB = (): string => msg("jobs-compare", "runB", "Run B");
 export const choose = (): string => msg("jobs-compare", "choose", "Choose a run");

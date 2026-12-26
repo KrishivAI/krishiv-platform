@@ -7,10 +7,10 @@ import { msg, plural, register } from "../runtime.svelte";
 register("drift", { "en-XA": () => import("./drift.en-XA.json") });
 
 export const title = (): string => msg("drift", "title", "Changes outside the project");
-export const intro = (values: { project: string | number; target: string | number }): string => msg("drift", "intro", "Where the workspace differs from what was last deployed to {project}, target {target}.", values);
+export const help = (): string => msg("drift", "help", "The server compares what was last deployed with what is in the workspace now, each time you check.");
 export const checkAgain = (): string => msg("drift", "checkAgain", "Check again");
-export const checked = (values: { time: string | number }): string => msg("drift", "checked", "Checked {time}", values);
-export const against = (values: { version: string | number }): string => msg("drift", "against", "Current deployment: {version}", values);
+export const checked = (): string => msg("drift", "checked", "Checked");
+export const against = (): string => msg("drift", "against", "Compared with");
 export const notDeployed = (): string => msg("drift", "notDeployed", "Nothing is deployed here yet, so there is nothing to compare with.");
 export const applying = (): string => msg("drift", "applying", "A deployment is being applied. This page checks again until it ends.");
 export const partial = (): string => msg("drift", "partial", "The last deployment ended partly applied. Each object is compared with what was last applied to it.");

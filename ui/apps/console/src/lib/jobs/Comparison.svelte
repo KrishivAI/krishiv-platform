@@ -3,7 +3,7 @@
 <!-- What differs between two runs (Compare runs): one sentence, the runs side by side and the tasks (only what
      differs, unless asked) and the changed parts of the definition. -->
 <script lang="ts">
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
   import * as cm from "#lib/i18n/gen/jobs-comparison.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -39,7 +39,11 @@
   let onlyDiffer = $state(true);
   const f = $derived(factsOf(c));
   const s = $derived(sentence(f));
-  const shown = $derived(c.tasks.filter((t) => !onlyDiffer || taskDiffers(t, c.definition)));
+  // The tasks that differ first, each part in the order of the job.
+  const shown = $derived.by(() => {
+    const differ = c.tasks.filter((t) => taskDiffers(t, c.definition));
+    return onlyDiffer ? differ : [...differ, ...c.tasks.filter((t) => !taskDiffers(t, c.definition))];
+  });
   // The rows of the runs table, those that differ first. The outcome and the time taken always show.
   type Row = { key: string; label: string; changed: boolean; always?: boolean; values?: [string, string] };
   const rows = $derived.by(() => {
@@ -185,7 +189,6 @@
     {/if}
     <p class="jb-quiet jc-rule">
       {f.tasks === 0 ? cm.noneDiffer() : cm.differCount({ n: f.tasks, total: c.tasks.length })}
-      {cm.sameRule()}
     </p>
   {/if}
 </section>
@@ -196,4 +199,3 @@
     <DefinitionDiff differences={c.definition} />
   </section>
 {/if}
-{#if c.tasks.some((t) => (t.a ?? t.b)?.task_kind === "python")}<p class="jb-quiet">{cm.pythonNote()}</p>{/if}
