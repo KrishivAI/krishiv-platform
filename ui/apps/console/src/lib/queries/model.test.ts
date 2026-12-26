@@ -16,7 +16,7 @@ import {
   summaryOf,
   type QueryRecord,
 } from "./model.ts";
-import { startedText } from "./time.ts";
+import { startedText } from "./live.ts";
 import { firstLine, zoneText } from "./words.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");

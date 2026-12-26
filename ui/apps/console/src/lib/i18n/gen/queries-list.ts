@@ -28,12 +28,6 @@ export const colStarted = (): string => msg("queries-list", "colStarted", "Start
 export const colDuration = (): string => msg("queries-list", "colDuration", "Duration");
 export const colRows = (): string => msg("queries-list", "colRows", "Rows read");
 export const colRead = (): string => msg("queries-list", "colRead", "Data read");
-export const colActions = (): string => msg("queries-list", "colActions", "Actions");
-export const shownLine = (values: { shown: string | number; window: string | number }): string => msg("queries-list", "shownLine", "{shown} in the {window}", values);
-export const showMore = (): string => msg("queries-list", "showMore", "Show more");
 export const zoneLine = (values: { zone: string | number }): string => msg("queries-list", "zoneLine", "Times in {zone}", values);
 export const emptyTitle = (): string => msg("queries-list", "emptyTitle", "No queries yet");
 export const emptyBody = (): string => msg("queries-list", "emptyBody", "Queries you run from the SQL editor, a notebook, a job, a BI tool or an agent are listed here.");
-export const noMatchTitle = (): string => msg("queries-list", "noMatchTitle", "No queries match");
-export const noMatchBody = (): string => msg("queries-list", "noMatchBody", "Widen the time or clear the filters.");
-export const clearFilters = (): string => msg("queries-list", "clearFilters", "Clear filters");

@@ -9,7 +9,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { definitionText, principalText, triggerText, type Job } from "#lib/jobs/model.ts";
   import { jobVersionsQuery } from "#lib/jobs/queries.ts";
-  import { startedText } from "#lib/queries/time.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 

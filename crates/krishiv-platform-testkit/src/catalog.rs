@@ -197,6 +197,11 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         ],
     },
     InstallWide {
+        table: "restore_epoch",
+        row_security: false,
+        grants: &[(APP, "SELECT"), (XORG, "SELECT")],
+    },
+    InstallWide {
         table: "relay_lease",
         row_security: false,
         grants: &[
@@ -799,7 +804,19 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     // other two.
     ("alert_rules", &["org_id", "workspace_id", "enabled"]),
     ("alert_rule_state", &["org_id", "workspace_id"]),
-    ("alert_events", &["org_id", "workspace_id"]),
+    // The table rules' search for events closed 30 days ago, and the trigger of a table that goes.
+    (
+        "alert_events",
+        &[
+            "org_id",
+            "workspace_id",
+            "rule_id",
+            "subject_kind",
+            "resolved_at",
+        ],
+    ),
+    // The purge's `WHERE` and the trigger's.
+    ("table_loads", &["org_id", "workspace_id", "table_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],

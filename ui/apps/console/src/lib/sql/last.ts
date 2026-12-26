@@ -4,7 +4,7 @@
 // closed, and nothing of it is kept in browser storage, so the query history is what still knows it.
 import { api, body } from "#lib/api/client.ts";
 import { type QueryRecord } from "#lib/queries/model.ts";
-import { LIVE_POLL_MS } from "#lib/queries/time.ts";
+import { LIVE_POLL_MS } from "#lib/queries/live.ts";
 import { keys } from "#lib/query.ts";
 
 /** Older queries are not offered here: the Queries page has them. */

@@ -10,6 +10,7 @@
 //! - [`cost_tags`]: the cost tag keys an organization declares, and the rules for tags on objects and queries.
 //! - [`doctor`]: the database checks of `platformd doctor`.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
+//! - [`restore`]: what a restored database's rows become, table by table, and the hold that follows.
 //! - [`roles`]: the five database roles and the SQL that makes them.
 //! - [`migrate`](mod@migrate): the embedded, forward-only migrations and the schema's compatibility row.
 //! - [`queue`]: leases with a fencing epoch, and the one housekeeping loop other areas register work in.
@@ -18,6 +19,7 @@
 //! - [`listen`]: wake-ups from `LISTEN` for a loop that crosses organizations, with its own timer beside them.
 //! - [`owned`]: the kinds of object a principal owns, which modules register and identity lists and moves.
 //! - [`records`]: the records tables' housekeeping work (the denial counter sweeps, the day partitions).
+//! - [`SessionLock`]: the lock of work that takes several transactions, on a connection of its own.
 //! - [`settings`]: the workspace settings that more than one module reads.
 //! - [`table_stats`]: the removal of old table statistics.
 //! - [`ways_in`]: who has a way to sign in under the organization's setting, and the locks of the changes that ask.
@@ -39,7 +41,9 @@ pub mod owner_team;
 pub mod queue;
 pub mod records;
 pub mod report_token;
+pub mod restore;
 pub mod roles;
+mod session_lock;
 pub mod settings;
 mod store;
 pub mod table_stats;
@@ -48,6 +52,7 @@ pub mod webhooks;
 
 pub use error::StoreError;
 pub use listen::{OnPayload, Wakes};
+pub use session_lock::SessionLock;
 pub use store::{
     AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PoolFigures, PositionTx, Store,
     StoreConfig, TenantTx,

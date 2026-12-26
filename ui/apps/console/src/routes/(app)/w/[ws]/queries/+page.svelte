@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Queries, `/w/{ws}/queries` (wireframe queries.html; the served `GET …/queries`): the live
+<!-- Activity, Queries, `/w/{ws}/queries` (the served `GET …/queries`): the live
      block (running and queued; read every 5 s while visible), five filters that live in the address (person "me"
      first, "everyone" only with Monitor somewhere), and the ended list a page at a time with "Show more". A live
      query your console statement runs offers Cancel (at once: it is your own); someone else's has no cancel route
@@ -11,7 +11,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
-  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
   import { computesQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
@@ -74,12 +74,21 @@
     (caps.isSuccess || isNotServed(caps.error)) && me.isSuccess && (!filters.compute || !computes.isPending),
   );
   const live = createQuery(() => liveQuery(ws, filters, ids, ready && showsLive(filters)));
-  const finished = createInfiniteQuery(() => finishedQuery(ws, filters, ids, ready && showsFinished(filters)));
+  const finished = createInfiniteQuery(() => ({
+    ...finishedQuery(ws, filters, ids, ready && showsFinished(filters)),
+    placeholderData: keepPreviousData,
+  }));
   const nameOf = $derived(new Map((computes.data?.items ?? []).map((c) => [c.id, c.name])));
   const row = (r: QueryRecord) => summaryOf(r, me.data?.id, (id) => nameOf.get(id));
   const liveRows = $derived(dedupe((live.data ?? []).map(row)));
-  const finishedRows = $derived(dedupe(finished.data?.pages.flatMap((p) => p.items).map(row) ?? []));
+  const finishedRows = $derived(finished.data && dedupe(finished.data.pages.flatMap((p) => p.items).map(row)));
   const filtered = $derived(filterSearch(filters) !== "");
+
+  // Pages of live rows alone may come before the ended ones: read on until there is a row to show.
+  $effect(() => {
+    if (finishedRows?.length === 0 && finished.hasNextPage && !finished.isFetching && !finished.isError)
+      void finished.fetchNextPage();
+  });
 
   // A query that ends on its own leaves the live answer; read the finished list again so it shows there.
   let seenLive: { key: string; rows: Set<string> } | undefined;
@@ -103,11 +112,11 @@
   function setFilter<K extends keyof Filters>(key: K, value: Filters[K]) {
     const next = { ...filters, [key]: value };
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
-    void goto(resolve("/(app)/w/[ws]/queries", { ws }) + filterSearch(next), { replace: true });
+    void goto(resolve("/(app)/w/[ws]/queries", { ws }) + filterSearch(next), { replace: true, reset: false });
   }
 
   function clearFilters() {
-    void goto(resolve("/(app)/w/[ws]/queries", { ws }), { replace: true });
+    void goto(resolve("/(app)/w/[ws]/queries", { ws }), { replace: true, reset: false });
   }
 
   let notice = $state<Notice | undefined>();
@@ -115,24 +124,9 @@
   const lists = () => import("#lib/queries/Lists.svelte");
   void loadPart(lists).catch(() => undefined);
 
-  // A failed capabilities or `/me` read is the page's failed read: the lists wait on both and would otherwise stay
-  // pending.
+  // The lists wait on the capabilities and on `/me`: a failed read of either is the page's failed read.
   // An unserved capability report (404) is not a failure: the lists are read without it.
-  const capsFailed = $derived(caps.isError && !isNotServed(caps.error));
-  const pending = $derived(
-    !capsFailed &&
-      !me.isError &&
-      ((showsLive(filters) && live.isPending) ||
-        (showsFinished(filters) && finished.isPending) ||
-        caps.isPending ||
-        me.isPending),
-  );
-  const failedRead = $derived(
-    (capsFailed ? caps : undefined) ??
-      (me.isError ? me : undefined) ??
-      (showsLive(filters) && live.isError ? live : undefined) ??
-      (finished.isError ? finished : undefined),
-  );
+  const failedRead = $derived(caps.isError && !isNotServed(caps.error) ? caps : me.isError ? me : undefined);
 </script>
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
@@ -217,9 +211,7 @@
     <ErrorState error={notice.error} title={notice.title} />
   {/if}
 
-  {#if pending}
-    <Loading lines={5} />
-  {:else if failedRead}
+  {#if failedRead}
     <ErrorState read error={failedRead.error} onRetry={() => failedRead.refetch()} />
   {:else}
     <Lazy load={lists} loading={Loading}>
@@ -229,6 +221,7 @@
           {filters}
           {liveRows}
           {finishedRows}
+          {live}
           {finished}
           {now}
           {filtered}

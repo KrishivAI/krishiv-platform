@@ -21,13 +21,7 @@
   "colDuration": "[Dürátîöñ ··]",
   "colRows": "[Röwš réád ··]",
   "colRead": "[Dátá réád ··]",
-  "colActions": "[Åçtîöñš ·]",
-  "shownLine": "[{shown} îñ thé {window} ········]",
-  "showMore": "[Šhöw möré ··]",
   "zoneLine": "[Tîméš îñ {zone} ····]",
   "emptyTitle": "[Ñö qüérîéš ýét ····]",
-  "emptyBody": "[Qüérîéš ýöü rüñ fröm thé ŠQL édîtör, á ñötéböök, á jöb, á BÎ tööl ör áñ ágéñt áré lîštéd héré. ····································]",
-  "noMatchTitle": "[Ñö qüérîéš mátçh ·····]",
-  "noMatchBody": "[Wîdéñ thé tîmé ör çléár thé fîltérš. ·············]",
-  "clearFilters": "[Çléár fîltérš ····]"
+  "emptyBody": "[Qüérîéš ýöü rüñ fröm thé ŠQL édîtör, á ñötéböök, á jöb, á BÎ tööl ör áñ ágéñt áré lîštéd héré. ····································]"
 }

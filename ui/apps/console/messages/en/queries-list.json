@@ -21,13 +21,7 @@
   "colDuration": "Duration",
   "colRows": "Rows read",
   "colRead": "Data read",
-  "colActions": "Actions",
-  "shownLine": "{shown} in the {window}",
-  "showMore": "Show more",
   "zoneLine": "Times in {zone}",
   "emptyTitle": "No queries yet",
-  "emptyBody": "Queries you run from the SQL editor, a notebook, a job, a BI tool or an agent are listed here.",
-  "noMatchTitle": "No queries match",
-  "noMatchBody": "Widen the time or clear the filters.",
-  "clearFilters": "Clear filters"
+  "emptyBody": "Queries you run from the SQL editor, a notebook, a job, a BI tool or an agent are listed here."
 }

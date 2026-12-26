@@ -12,6 +12,7 @@
   import * as m from "#lib/i18n/gen/queries.ts";
   import * as lm from "#lib/i18n/gen/queries-list.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
   import {
     showsFinished,
@@ -21,11 +22,14 @@
     type Notice,
     type QuerySummary,
   } from "#lib/queries/model.ts";
-  import { startedText } from "#lib/queries/time.ts";
-  import { firstLine, listText, sourceText, windowWord, zoneText } from "#lib/queries/words.ts";
-  import { cancelQuery, openAgain } from "#lib/queries/queries.ts";
-  import { encodePath } from "#lib/sql/saved.ts";
+  import { startedText } from "#lib/queries/live.ts";
+  import { firstLine, listText, sourceText, zoneText } from "#lib/queries/words.ts";
+  import { cancelQuery } from "#lib/queries/queries.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import DataTable from "#lib/ui/DataTable.svelte";
+  import type { TableColumn } from "#lib/ui/table.ts";
 
   type Row = QuerySummary & { key: string };
   let {
@@ -33,6 +37,7 @@
     filters,
     liveRows,
     finishedRows,
+    live,
     finished,
     now,
     filtered,
@@ -42,8 +47,18 @@
     ws: string;
     filters: Filters;
     liveRows: Row[];
-    finishedRows: Row[];
-    finished: { hasNextPage: boolean; isFetchingNextPage: boolean; fetchNextPage: () => unknown };
+    /** Nothing until the first page is read. */
+    finishedRows: Row[] | undefined;
+    live: { isSuccess: boolean; isError: boolean; error: unknown; refetch: () => unknown };
+    finished: {
+      hasNextPage: boolean;
+      isFetchingNextPage: boolean;
+      isPlaceholderData: boolean;
+      isFetchNextPageError: boolean;
+      error: unknown;
+      fetchNextPage: () => unknown;
+      refetch: () => unknown;
+    };
     now: number;
     filtered: boolean;
     clearFilters: () => void;
@@ -82,17 +97,70 @@
 
   const again = createMutation(() => ({
     // Never a run from here: the record's text is masked, so the SQL editor opens it for the person to check.
-    mutationFn: (q: QuerySummary) => openAgain(ws, q),
+    // Loaded on the click: it brings the editor's files and drafts along, which these lists do not need (U5).
+    mutationFn: async (q: QuerySummary) => {
+      const { openAgain, encodePath } = await loadPart(() => import("#lib/queries/again.ts"));
+      return encodePath(await openAgain(ws, q));
+    },
     onMutate: () => onfailed(undefined),
-    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
+    onSuccess: (file: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file })),
     onError: (error: unknown) => onfailed({ title: lm.runAgainFailed({ reason: reason(error) }), error }),
   }));
+
+  const columns: TableColumn<QuerySummary>[] = $derived([
+    { id: "status", name: lm.colStatus(), kind: "state", show: "always", cell: statusCell },
+    { id: "query", name: lm.colQuery(), kind: "lead", show: "always", cell: queryCell },
+    { id: "source", name: lm.colSource(), wide: true, text: (q) => sourceText(q.source, q.source_name) },
+    { id: "compute", name: lm.colCompute(), wide: true, text: (q) => q.compute },
+    { id: "started", name: lm.colStarted(), text: (q) => startedText(q.started_at ?? q.submitted_at ?? "", now, loc) },
+    {
+      id: "duration",
+      name: lm.colDuration(),
+      kind: "num",
+      text: (q) => (q.wall_ms == null ? undefined : durationText(q.wall_ms, loc)),
+    },
+    {
+      id: "rows",
+      name: lm.colRows(),
+      kind: "num",
+      wide: true,
+      text: (q) => (q.rows == null ? undefined : nf.format(q.rows)),
+    },
+    {
+      id: "read",
+      name: lm.colRead(),
+      kind: "num",
+      wide: true,
+      text: (q) => (q.bytes_read == null ? undefined : dataBytes(q.bytes_read, loc)),
+    },
+    ...(filters.person === "everyone"
+      ? [{ id: "person", name: m.filterPerson(), text: (q: QuerySummary) => q.person }]
+      : []),
+  ]);
 </script>
 
-{#snippet more()}
-  {#if finished.hasNextPage}
-    <button class="k-btn k-btn--sm" disabled={finished.isFetchingNextPage} onclick={() => finished.fetchNextPage()}>
-      {lm.showMore()}
+{#snippet statusCell(q: QuerySummary)}
+  {@const view = stateView(q.state)}
+  <span class={badgeClass(view.tone)}>{view.word}</span>
+{/snippet}
+
+{#snippet queryCell(q: QuerySummary)}
+  <a class="k-row-link qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
+    {listText(q.text) || q.id}
+  </a>
+  {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
+  {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
+{/snippet}
+
+{#snippet rowActs(q: QuerySummary)}
+  {#if q.state === "cancelled" && q.mine && !q.text_hidden}
+    <button
+      class="k-btn k-btn--sm"
+      aria-label={lm.runAgainName({ query: firstLine(q.text) })}
+      disabled={again.isPending}
+      onclick={() => again.mutate(q)}
+    >
+      {lm.runAgain()}
     </button>
   {/if}
 {/snippet}
@@ -100,9 +168,14 @@
 {#if showsLive(filters)}
   <section class="qy-live" aria-labelledby="qy-live-title">
     <h2 id="qy-live-title">
-      {lm.liveTitle()} <span class="k-badge">{nf.format(liveRows.length)}</span>
+      {lm.liveTitle()}
+      {#if live.isSuccess}<span class="k-badge">{nf.format(liveRows.length)}</span>{/if}
     </h2>
-    {#if liveRows.length === 0}
+    {#if live.isError}
+      <ErrorState read error={live.error} onRetry={() => live.refetch()} />
+    {:else if !live.isSuccess}
+      <Loading lines={2} />
+    {:else if liveRows.length === 0}
       <p class="qy-quiet">{lm.liveEmpty()}</p>
     {:else}
       <ul class="qy-live-list">
@@ -140,89 +213,28 @@
 {/if}
 
 {#if showsFinished(filters)}
-  <section aria-labelledby="qy-finished-title">
+  <section class="qy-finished" aria-labelledby="qy-finished-title">
     <h2 id="qy-finished-title">{lm.finishedTitle()}</h2>
-    {#if finishedRows.length === 0}
-      <!-- Pages of live rows alone may come before the ended ones: "Show more" reads on even with none shown. -->
-      {#if filtered}
-        <Empty title={lm.noMatchTitle()} body={lm.noMatchBody()} icon="search">
-          {#snippet actions()}
-            <button class="k-btn" onclick={clearFilters}>{lm.clearFilters()}</button>
-            {@render more()}
-          {/snippet}
-        </Empty>
-      {:else if finished.hasNextPage}
-        <Empty title={lm.emptyTitle()} body={lm.emptyBody()} icon="hist">
-          {#snippet actions()}{@render more()}{/snippet}
-        </Empty>
-      {:else}
+    <DataTable
+      label={lm.listLabel()}
+      id="activity-queries"
+      key={(q: QuerySummary) => q.key}
+      {columns}
+      acts={rowActs}
+      list={{
+        rows: finishedRows,
+        complete: false,
+        loading: finished.isFetchingNextPage || finished.isPlaceholderData,
+        error: finished.error ?? undefined,
+        retry: () => void (finished.isFetchNextPageError ? finished.fetchNextPage() : finished.refetch()),
+        more: finished.hasNextPage ? () => void finished.fetchNextPage() : undefined,
+      }}
+      clearFilters={filtered ? clearFilters : undefined}
+    >
+      {#snippet empty()}
         <Empty title={lm.emptyTitle()} body={lm.emptyBody()} icon="hist" />
-      {/if}
-    {:else}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={lm.listLabel()}>
-        <table class="k-grid k-grid--cards qy-list">
-          <thead>
-            <tr>
-              <th>{lm.colStatus()}</th>
-              <th>{lm.colQuery()}</th>
-              <th class="c-opt">{lm.colSource()}</th>
-              <th class="c-opt">{lm.colCompute()}</th>
-              <th>{lm.colStarted()}</th>
-              <th class="num">{lm.colDuration()}</th>
-              <th class="num c-opt2">{lm.colRows()}</th>
-              <th class="num c-opt2">{lm.colRead()}</th>
-              <th><span class="sr-only">{lm.colActions()}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each finishedRows as q (q.key)}
-              {@const view = stateView(q.state)}
-              <tr>
-                <td data-label={lm.colStatus()}><span class={badgeClass(view.tone)}>{view.word}</span></td>
-                <td class="lead qy-cell-text" data-label={lm.colQuery()}>
-                  <a class="qy-text" href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q.id })}>
-                    {listText(q.text) || q.id}
-                  </a>
-                  {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
-                  {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
-                </td>
-                <td class="c-opt" data-label={lm.colSource()}>{sourceText(q.source, q.source_name)}</td>
-                <td class="c-opt" data-label={lm.colCompute()}>{q.compute}</td>
-                <td data-label={lm.colStarted()}>{startedText(q.started_at ?? q.submitted_at ?? "", now, loc)}</td>
-                <td class="num" data-label={lm.colDuration()}>
-                  {q.wall_ms == null ? m.noValue() : durationText(q.wall_ms, loc)}
-                </td>
-                <td class="num c-opt2" data-label={lm.colRows()}>
-                  {q.rows == null ? m.noValue() : nf.format(q.rows)}
-                </td>
-                <td class="num c-opt2" data-label={lm.colRead()}>
-                  {q.bytes_read == null ? m.noValue() : dataBytes(q.bytes_read, loc)}
-                </td>
-                <td data-label={lm.colActions()}>
-                  {#if q.state === "cancelled" && q.mine && !q.text_hidden}
-                    <button
-                      class="k-btn k-btn--sm"
-                      aria-label={lm.runAgainName({ query: firstLine(q.text) })}
-                      disabled={again.isPending}
-                      onclick={() => again.mutate(q)}
-                    >
-                      {lm.runAgain()}
-                    </button>
-                  {/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-        <div class="k-grid-foot">
-          <span>
-            {lm.shownLine({ shown: nf.format(finishedRows.length), window: windowWord(filters.time) })}
-          </span>
-          {@render more()}
-          <span class="qy-zone">{lm.zoneLine({ zone: zoneText(now) })}</span>
-        </div>
-      </div>
-    {/if}
+      {/snippet}
+    </DataTable>
+    {#if finishedRows?.length}<p class="qy-zone">{lm.zoneLine({ zone: zoneText(now) })}</p>{/if}
   </section>
 {/if}

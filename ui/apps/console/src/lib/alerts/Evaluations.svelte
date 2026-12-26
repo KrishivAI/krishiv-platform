@@ -9,7 +9,7 @@
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/time.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -21,6 +21,17 @@
   const list = createInfiniteQuery(() => evaluationsQuery(ws, alert, live));
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const STRIP = 60;
+  /** The table starts with the newest ones only; "Show more" adds what was read already, then reads on. */
+  const FIRST = 10;
+  /** The alert whose whole list was asked for: another alert starts with its newest again. */
+  let opened = $state<string>();
+  const listed = $derived(opened === alert ? shown : shown.slice(0, FIRST));
+  const more = $derived(listed.length < shown.length || list.hasNextPage);
+  function showMore() {
+    const held = listed.length < shown.length;
+    opened = alert;
+    if (!held) void list.fetchNextPage();
+  }
   // The time of each reading, not of the page's load: a page left open past midnight dates yesterday's evaluations.
   const at = (iso: string): string => startedText(iso, Date.now(), locale());
 </script>
@@ -52,7 +63,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each shown as e (e.id)}
+          {#each listed as e (e.id)}
             {@const state = stateView(e.state)}
             <tr>
               <td class="lead" data-label={m.colTime()}>{at(e.started_at)}</td>
@@ -75,9 +86,9 @@
           {/each}
         </tbody>
       </table>
-      {#if list.hasNextPage}
+      {#if more}
         <div class="k-grid-foot">
-          <button class="k-btn k-btn--sm" disabled={list.isFetchingNextPage} onclick={() => list.fetchNextPage()}>
+          <button class="k-btn k-btn--sm" disabled={list.isFetchingNextPage} onclick={showMore}>
             {m.showMore()}
           </button>
         </div>

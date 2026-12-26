@@ -41,8 +41,4 @@ export const sourceOther = (): string => msg("queries", "sourceOther", "Other");
 export const sourceNamed = (values: { source: string | number; name: string | number }): string => msg("queries", "sourceNamed", "{source} {name}", values);
 export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "Its record holds no text.");
 export const againMasked = (): string => msg("queries", "againMasked", "The text as the query's record keeps it: its values are masked. Check them before you run it.");
-export const windowHour = (): string => msg("queries", "windowHour", "last hour");
-export const windowDay = (): string => msg("queries", "windowDay", "last 24 hours");
-export const windowWeek = (): string => msg("queries", "windowWeek", "last 7 days");
-export const windowMonth = (): string => msg("queries", "windowMonth", "last 30 days");
 export const noValue = (): string => msg("queries", "noValue", "—");

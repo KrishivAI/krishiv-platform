@@ -17,7 +17,7 @@
   import * as dm from "#lib/i18n/gen/queries-detail.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { stateView, type QueryState } from "#lib/queries/model.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/time.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { sourceText } from "#lib/queries/words.ts";
   import { heat, hottest, profileRows, shareText, titleOf } from "#lib/queries/profile.ts";
   import { detailOf, ranOn, readRecord, type QueryRecord } from "#lib/queries/record.ts";
@@ -111,12 +111,13 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={dm.notFoundTitle()} body={dm.notFoundBody()} icon="search">
+    <Empty title={dm.notFoundTitle()} body={dm.notFoundBody()} icon="search" heading={1}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws })}>{dm.backToList()}</a>
       {/snippet}
     </Empty>
   {:else if record.isError}
+    <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read error={record.error} onRetry={() => record.refetch()} />
   {:else if q}
     {@const view = stateView(q.state as QueryState)}

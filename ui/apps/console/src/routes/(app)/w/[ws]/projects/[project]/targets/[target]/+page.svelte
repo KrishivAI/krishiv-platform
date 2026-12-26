@@ -28,7 +28,7 @@
   } from "#lib/projects/model.ts";
   import { deploymentsQuery, targetQuery } from "#lib/projects/queries.ts";
   import { DRIFT_SERVED } from "#lib/projects/served.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/time.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";

@@ -30,7 +30,7 @@
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/time.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { may } from "#lib/rights.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -176,7 +176,6 @@
               <dd>{m.panelOf({ dashboard: doc.dashboard })}</dd>
             {/if}
           </dl>
-          <p class="help">{m.nothingSent()}</p>
         </div>
       </section>
 

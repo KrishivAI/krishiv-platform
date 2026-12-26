@@ -34,9 +34,5 @@
   "sourceNamed": "{source} {name}",
   "runAgainNoText": "Its record holds no text.",
   "againMasked": "The text as the query's record keeps it: its values are masked. Check them before you run it.",
-  "windowHour": "last hour",
-  "windowDay": "last 24 hours",
-  "windowWeek": "last 7 days",
-  "windowMonth": "last 30 days",
   "noValue": "—"
 }

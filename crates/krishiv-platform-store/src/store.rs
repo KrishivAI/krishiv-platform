@@ -507,6 +507,13 @@ impl Store {
         &self.app
     }
 
+    /// One connection of the application role outside the pool, checked as the pool's are, for a lock of a session.
+    pub(crate) async fn app_connection(&self) -> Result<PgConnection, StoreError> {
+        let mut conn = PgConnection::connect_with(&self.app.connect_options()).await?;
+        check_identity(&mut conn, Role::App).await?;
+        Ok(conn)
+    }
+
     /// The cross-organization pool, for the queue's `LISTEN` connection only.
     pub(crate) fn cross_org_pool(&self) -> &PgPool {
         &self.cross_org

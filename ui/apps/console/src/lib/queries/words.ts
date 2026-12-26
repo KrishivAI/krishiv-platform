@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The words of a query's row: its text cut for a list, its source with the name, and the list's foot line. Apart from
+// The words of a query's row: its text cut for a list, its source with the name, and the zone of its times. Apart from
 // the model, because the Queries page loads its lists after its filters.
 import * as m from "#lib/i18n/gen/queries.ts";
-import { sourceWord, type QuerySource, type TimeWindow } from "#lib/queries/model.ts";
+import { sourceWord, type QuerySource } from "#lib/queries/model.ts";
 
 /** The first line of the text that holds anything, a leading comment included (it is often the query's name). */
 export function firstLine(text: string): string {
@@ -38,16 +38,4 @@ export function zoneText(at: number): string {
   const hh = String(Math.floor(abs / 60)).padStart(2, "0");
   const mm = String(abs % 60).padStart(2, "0");
   return `UTC${sign}${hh}:${mm}`;
-}
-
-const WINDOW_WORD: Record<TimeWindow, () => string> = {
-  "1h": m.windowHour,
-  "24h": m.windowDay,
-  "7d": m.windowWeek,
-  "30d": m.windowMonth,
-};
-
-/** `last 24 hours`: the window in the list's foot line. */
-export function windowWord(t: TimeWindow): string {
-  return WINDOW_WORD[t]();
 }
