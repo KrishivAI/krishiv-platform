@@ -65,6 +65,7 @@ fn batch(lines: &[(u64, u64, String)], through: Position, final_batch: bool) -> 
         final_batch,
         read_through: None,
         lost: None,
+        buffer_full: false,
     }
 }
 

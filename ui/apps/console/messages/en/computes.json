@@ -201,6 +201,7 @@
   "rootsNote": "This compute's certificate comes from the install, not a public authority. The snippets trust the install's roots ({file}) for this connection only. Those roots vouch for every server of the install.",
   "rootsAsk": "Ask your administrator for this file.",
   "rootsAdmin": "This server's certificate is its administrator's. If a public authority did not issue it, ask them for its root.",
+  "recordsBufferFullNote": "The records collector’s buffer is full, so it has stopped reading. Query records arrive late until the platform takes what is waiting.",
   "unreachableNote": "The platform's health check cannot reach this server: {reason}. Clients may still reach it; its administrator can tell.",
   "endpointsNotRegistered": "Its administrator registered no Flight SQL address, so only Spark Connect is shown.",
   "viewNotRunning": "Shown while it runs; it is {state} now.",

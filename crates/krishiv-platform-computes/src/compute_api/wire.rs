@@ -31,6 +31,9 @@ pub struct Compute {
     pub state: String,
     /// A `registered` compute's health word while `unreachable`; null while `running` and for every other backend.
     pub health_reason: Option<String>,
+    /// `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so
+    /// records arrive late; null otherwise.
+    pub records_reason: Option<String>,
     /// Why the last member failed, while the state is `failed` or `failed_restarting`; null otherwise and for a
     /// `registered` compute.
     pub last_failure: Option<LastFailure>,

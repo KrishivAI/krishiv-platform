@@ -900,6 +900,8 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "enforcement",
         "statements",
         "wake",
+        // OP1-e: why query records arrive late, while a member's collector buffer is full.
+        "records_reason",
         "engine_setting",
         "engine_version",
         "spark_version",

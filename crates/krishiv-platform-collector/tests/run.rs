@@ -238,6 +238,8 @@ fn a_full_buffer_stops_reading_and_loses_nothing() -> Result<(), Box<dyn std::er
     }
     assert!(c.counts().buffer_full >= 1);
     assert!(!c.is_buffer_full());
+    assert!(c.post_ref().sent.iter().any(|b| b.buffer_full));
+    assert!(c.post_ref().sent.last().is_some_and(|b| !b.buffer_full));
     let all: Vec<_> = c.post_ref().sent.iter().flat_map(seqs).collect();
     assert_eq!(all, (1..=10).map(|n| (1, n)).collect::<Vec<_>>());
     Ok(())
@@ -311,6 +313,7 @@ fn the_batch_body_names_final() -> Result<(), Box<dyn std::error::Error>> {
         final_batch: true,
         read_through: None,
         lost: None,
+        buffer_full: false,
     };
     let json = serde_json::to_value(&batch)?;
     assert_eq!(

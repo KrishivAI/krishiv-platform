@@ -72,6 +72,10 @@ pub struct IngestBatch {
     /// What was lost between the batch before this one and this one's first line (its end, when it has no line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<Loss>,
+    /// The buffer is full and reading has stopped: the member shows `records_buffer_full`. It stays set while
+    /// the backlog refills the buffer after each accepted batch; a batch without it clears the member.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buffer_full: bool,
 }
 
 /// Why a post was not accepted.
@@ -335,6 +339,7 @@ impl<P: Post> Collector<P> {
             final_batch,
             read_through,
             lost,
+            buffer_full: self.buffer.is_full(),
         };
         match self.post.post(&batch) {
             Ok(()) => {
