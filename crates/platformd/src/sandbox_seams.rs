@@ -605,7 +605,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_route_gets_the_token_of_its_attempt_and_an_ingest_gets_none() -> TestResult {
+    async fn a_route_gets_a_token_and_an_ingest_gets_none() -> TestResult {
         let dir = tempfile::tempdir()?;
         let keys = dir.path().join("authority");
         std::fs::create_dir(&keys)?;

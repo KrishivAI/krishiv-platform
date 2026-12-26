@@ -190,4 +190,11 @@ async fn no_network_left_for_the_firewall_check_is_a_warning() {
     fake.state().pools_used_up = true;
     let checks = look(&fake, &config, MANY).await;
     found(&checks, "wall", CheckState::Warning, "address pool");
+    assert!(
+        checks.iter().any(|check| check
+            .fix
+            .as_deref()
+            .is_some_and(|fix| fix.contains("default-address-pools"))),
+        "{checks:?}"
+    );
 }
