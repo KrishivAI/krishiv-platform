@@ -8,7 +8,7 @@
   "overallUnavailable": "Nothing could be read, so the state is not known.",
   "overallOther": "State: {state}",
   "overallPartial": "Not every part could be read.",
-  "checkedAt": "Checked at {time}. The page reads this again every 30 seconds.",
+  "checkedAt": "Checked at {time}.",
   "stale": "The last check could not be read, so these figures may be old.",
   "noParts": "The server reports no parts for this workspace.",
   "stateOk": "OK",

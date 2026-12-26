@@ -145,14 +145,18 @@ impl Started {
                 self.store.clone(),
             ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::quality::quality_work(&self.store))
             .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
                 &self.store,
             ))
+            .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(crate::trash::trash_purge(|held| {
-                log("trash_purge_held", held)
-            })) as _])
+            .chain([
+                Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
+                    log("trash_purge_held", held)
+                })) as _,
+            ])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(removal_work(
                 &self.store,
@@ -388,6 +392,10 @@ impl Started {
             }
         });
         let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
+        let mut pipeline_deploys = tokio::spawn(crate::pipelines_mount::sweep_deploys(
+            self.pipelines,
+            at(staged.clone(), 1),
+        ));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -468,6 +476,9 @@ impl Started {
         }
         if let Err(e) = (&mut view_lineage).await {
             log("view_lineage_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut pipeline_deploys).await {
+            log("pipeline_deploys_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

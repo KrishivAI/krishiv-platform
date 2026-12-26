@@ -23,7 +23,8 @@ use crate::config::console_url;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
 use crate::programs_tls::ProgramsTlsConfig;
-use crate::sandbox_loop::LocalSandboxSettings;
+use crate::sandbox_loop::SandboxSettings;
+use crate::sandbox_wall;
 use crate::settings_file::{JobSettings, Settings};
 
 /// The file holding the application role's database URL.
@@ -154,7 +155,7 @@ pub struct ServeConfig {
     pub computes: Option<Computes>,
     /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
     /// sandbox asked to start stays starting.
-    pub sandboxes: Option<LocalSandboxSettings>,
+    pub sandboxes: Option<SandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -223,7 +224,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
-        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
+        let sandboxes = SandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -255,7 +256,7 @@ impl ServeConfig {
             root.check_store(object_store.as_ref()).map_err(bad_root)?;
         }
         let settings = Settings::from_vars(&var)?;
-        Ok(Self {
+        let mut config = Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
             position: url(POSITION_URL_FILE)?,
@@ -287,7 +288,18 @@ impl ServeConfig {
             jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
-        })
+        };
+        // The ports to keep sandboxes off follow from every other setting.
+        let ports = match &config.sandboxes {
+            Some(SandboxSettings::Docker(docker)) => {
+                sandbox_wall::wall_ports(docker.install, &config, &docker.extra_ports)?
+            }
+            Some(SandboxSettings::Local(_)) | None => Vec::new(),
+        };
+        if let Some(SandboxSettings::Docker(docker)) = &mut config.sandboxes {
+            docker.wall_ports = ports;
+        }
+        Ok(config)
     }
 }
 

@@ -82,11 +82,14 @@ use axum::Router;
 use axum::http::HeaderValue;
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
+use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{OpsProbe, bind_unix, ops_entries, ops_router};
 use krishiv_platform_api::{FrameConfig, Metrics, RouteTable};
 use krishiv_platform_catalog::samples::route::Samples;
+use krishiv_platform_catalog::table_loads::route::TableLoads;
+use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
@@ -124,7 +127,8 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::ProgramsTls;
-use crate::sandbox_loop::LocalSandboxSettings;
+use crate::sandbox_loop::SandboxSettings;
+use crate::table_loads::{self, StatementLoads};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
 use crate::view_lineage::ViewLineage;
@@ -133,8 +137,8 @@ use crate::{compute_internal, mcp_mount, webhook_routes};
 
 use events::product_events;
 use parts::{
-    api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
-    proposal_routes, with_console,
+    api_routes, auth_api, catalog_routes, connection_routes, finished_api, folder_purges,
+    job_routes, proposal_routes, with_console,
 };
 use sign_in::{rp_id, sign_in_host};
 use storage::ManagedStorage;
@@ -244,17 +248,21 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Deletes the files of purged tables and volumes; `None` without a store for either.
+    purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
     /// The sandbox manager's settings and clock; `run` starts it only with an authority.
-    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
+    sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.
     view_lineage: ViewLineage,
+    /// The pipelines whose deploys the sweep finishes.
+    pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -398,15 +406,26 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     if volumes.is_none() {
         volume_files::leave_out(&mut entries);
     }
-    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
-    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
-    let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
         .computes
         .as_ref()
         .map_or(local::KIND, Computes::backend);
+    let with_loads =
+        backend == local::KIND && volumes.as_ref().is_some_and(VolumeStore::has_folder);
+    if !with_loads {
+        table_loads::leave_out(&mut entries);
+    }
+    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
+    // `workspace.create` and a sandbox's stop are not registered: the housekeeping loop's runner (see `Started::run`)
+    // and the sandbox manager end them.
+    let operations = Operations::new(store.clone())
+        .kind(
+            krishiv_platform_catalog::table_loads::KIND,
+            CancelRule::Never,
+        )
+        .listen()
+        .await;
     let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
@@ -444,7 +463,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
     // pays for.
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
-    let router = api_routes(
+    let (router, access) = api_routes(
         public_table,
         &auth,
         &store,
@@ -506,6 +525,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let branch_work = branch_work(&iceberg_state);
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
+    let (purge_files, temporary_files) =
+        folder_purges(config, storage_health.kept_root.as_ref(), volumes.as_ref());
     let router = catalog_routes(
         router,
         config,
@@ -518,7 +539,16 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
-            let (router, copies) = volumes.mount(router, &store).await?;
+            let (router, copies, files) = volumes.mount(router, &store).await?;
+            let router = match files.filter(|_| with_loads) {
+                Some(files) => {
+                    let runner = StatementLoads::new(public_state.statements(), store.clone());
+                    let loads =
+                        TableLoads::new(iceberg_state.clone(), files, Arc::new(runner), access);
+                    table_loads::mount(router, &loads).await?
+                }
+                None => router,
+            };
             (router, Some(copies))
         }
         None => {
@@ -647,6 +677,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
@@ -670,12 +701,14 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             .storage_root
             .as_ref()
             .and_then(|r| r.folder().map(std::path::Path::to_owned)),
+        purge_files,
         signer,
         sandbox_manager,
         ingest,
         admission: config.admission,
         job_loops,
         view_lineage,
+        pipelines,
         run_logs,
     })
 }
