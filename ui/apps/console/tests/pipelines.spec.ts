@@ -299,6 +299,26 @@ test.describe("the editor", () => {
     await expect(page.getByText("Line 2: The column amount does not exist.")).toBeVisible();
   });
 
+  test("a problem stays with its file when the file gets a new name", async ({ page }) => {
+    await open(page, EDIT, {
+      [`POST ${ONE}:validate`]: refusal(422, "KRISHIV_PIPELINE_GRAPH_INVALID", "The files have a problem.", {
+        problems: [{ message: "The column amount does not exist.", file: "sql/orders.sql", line: 2, column: 13 }],
+      }),
+    });
+    await files(page).getByText("orders.sql").click();
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    const problems = page.getByRole("region", { name: "Problems", exact: true });
+    await expect(problems.getByRole("button", { name: /sql\/orders\.sql, line 2/ })).toBeVisible();
+    await page.getByRole("button", { name: /^More actions/ }).click();
+    await page.getByRole("menuitem", { name: "Rename file" }).click();
+    const path = page.getByRole("dialog").getByRole("textbox", { name: "Path" });
+    await path.fill("sql/sales.sql");
+    await path.press("Enter");
+    await expect(page.getByText("Line 2: The column amount does not exist.")).toBeVisible();
+    await problems.getByRole("button", { name: /sql\/sales\.sql, line 2/ }).click();
+    await expect(editorText(page, "sql/sales.sql")).toBeFocused();
+  });
+
   test("a clean dry run fills the datasets", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await open(page, EDIT, { [`POST ${ONE}:validate`]: { json: PLAN } });
@@ -365,6 +385,8 @@ test.describe("the editor", () => {
     await expect(page.getByText("Read only", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Deploy", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Control+s");
+    await expect(page.getByRole("status").filter({ hasText: "Read only" })).toBeVisible();
   });
 
   test("on a phone the file fills the page and the files open over it", async ({ page }) => {
@@ -375,6 +397,30 @@ test.describe("the editor", () => {
     await files(page).getByText("orders.sql").click();
     await expect(files(page)).toBeHidden();
     await expect(editorText(page, "sql/orders.sql")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "orders.sql" })).toBeFocused();
+  });
+
+  test("on a phone a closed pane gives the focus back to what opened it", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await open(page, EDIT);
+    const more = page.getByRole("button", { name: /^More actions/ });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Datasets" }).click();
+    await page.getByRole("button", { name: "Close datasets" }).click();
+    await expect(more).toBeFocused();
+
+    const problems = page.getByRole("button", { name: /^Problems/ });
+    for (const close of ["button", "Escape"]) {
+      await problems.click();
+      const shut = page.getByRole("button", { name: "Close problems" });
+      if (close === "button") await shut.click();
+      else {
+        await shut.focus();
+        await page.keyboard.press("Escape");
+      }
+      await expect(shut).toBeHidden();
+      await expect(problems).toBeFocused();
+    }
   });
 
   test("fits every size", async ({ page }) => {
