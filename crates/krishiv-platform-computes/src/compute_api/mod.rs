@@ -57,6 +57,7 @@ mod job;
 mod network;
 mod policies;
 mod read;
+mod report_tokens;
 mod sessions;
 mod setup;
 mod sizes;
@@ -107,6 +108,9 @@ pub use network::{
     NetworkAllowlistMode, NetworkAllowlistPut, NetworkAllowlistTest, NetworkAllowlistTested,
 };
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
+pub use report_tokens::{
+    CreateReportToken, CreatedReportToken, ReportToken, ReportTokens, ReportsSeen,
+};
 pub use sessions::{ComputeSession, ComputeSessionList, SessionPrincipal};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
@@ -571,6 +575,55 @@ const WORKSPACE_MANAGE: Credential = Credential::Needs {
     resource_kind: "workspace",
 };
 
+/// `GET /api/v1/w/{ws}/computes/{compute}/report-tokens`.
+pub static REPORT_TOKEN_LIST: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "list_compute_report_tokens",
+    summary: "The tokens a registered compute reports its queries with (MANAGE), without their text, and what it reported.",
+    request: None,
+    answers: &[Answer::json(200, "The tokens.", schema::<ReportTokens>)],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}/report-tokens`.
+pub static REPORT_TOKEN_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens",
+    WORKSPACE_USE,
+    Audit::Action("compute.report_token_create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_compute_report_token",
+    summary: "Makes a token a registered compute reports its queries with (MANAGE); its text is shown once.",
+    request: Some(schema::<CreateReportToken>),
+    answers: &[Answer::json(
+        201,
+        "The token and its text.",
+        schema::<CreatedReportToken>,
+    )],
+});
+
+/// `DELETE /api/v1/w/{ws}/computes/{compute}/report-tokens/{token}`.
+pub static REPORT_TOKEN_REVOKE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}",
+    WORKSPACE_USE,
+    Audit::Action("compute.report_token_revoke"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "revoke_compute_report_token",
+    summary: "Revokes a report token (MANAGE): the next report made with it is refused.",
+    request: None,
+    answers: &[Answer::empty(204, "Revoked.")],
+});
+
 /// `GET /api/v1/w/{ws}/compute-policies`.
 pub static POLICY_LIST: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -756,6 +809,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &ALLOWLIST,
         &ALLOWLIST_PUT,
         &ALLOWLIST_TEST,
+        &REPORT_TOKEN_LIST,
+        &REPORT_TOKEN_CREATE,
+        &REPORT_TOKEN_REVOKE,
     ]
 }
 
@@ -794,7 +850,10 @@ where
         .mount(&POLICY_DELETE, policies::delete)?
         .mount(&ALLOWLIST, network::get)?
         .mount(&ALLOWLIST_PUT, network::put)?
-        .mount(&ALLOWLIST_TEST, network::test)
+        .mount(&ALLOWLIST_TEST, network::test)?
+        .mount(&REPORT_TOKEN_LIST, report_tokens::list)?
+        .mount(&REPORT_TOKEN_CREATE, report_tokens::create)?
+        .mount(&REPORT_TOKEN_REVOKE, report_tokens::revoke)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {

@@ -168,6 +168,24 @@ test("a failed read says why", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("The range is too long.");
 });
 
+test("what computes reported themselves is named apart, in no total", async ({ page }) => {
+  await stubApi(page, {
+    [READ]: {
+      json: {
+        ...USAGE,
+        reported_by_computes: [
+          { id: "cmp-7", name: "corp-spark", queries: 12, cpu_ns: 4e12 },
+          { id: "cmp-8", name: "lab", queries: 1, cpu_ns: 1e9 },
+        ],
+      },
+    },
+  });
+  await page.goto("/w/acme/usage");
+  await expect(
+    page.getByText("in no total here: corp-spark (12 queries) and lab (1 query).", { exact: false }),
+  ).toBeVisible();
+});
+
 test("the chart shows core hours for each day, read with the arrow keys or as a table", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");

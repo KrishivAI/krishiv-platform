@@ -98,6 +98,12 @@ export const computeSessionsQuery = (ws: string, compute: string, enabled: boole
   staleTime: 0,
 });
 
+export const computeReportsQuery = (ws: string, compute: string) => ({
+  queryKey: keys.computeReports(ws, compute),
+  queryFn: async () =>
+    body(await api.GET("/api/v1/w/{ws}/computes/{compute}/report-tokens", { params: { path: { ws, compute } } })),
+});
+
 export const computeEventsQuery = (ws: string, compute: string, enabled: boolean) => ({
   queryKey: keys.computeEvents(ws, compute),
   queryFn: async () =>

@@ -15,7 +15,7 @@
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";

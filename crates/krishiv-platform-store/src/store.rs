@@ -501,6 +501,12 @@ impl Store {
         })
     }
 
+    /// The application role's pool, for the report token's lookup only: it runs before the organization is known, so no
+    /// tenant transaction can hold it.
+    pub(crate) fn app_pool(&self) -> &PgPool {
+        &self.app
+    }
+
     /// One connection of the application role outside the pool, checked as the pool's are, for a lock of a session.
     pub(crate) async fn app_connection(&self) -> Result<PgConnection, StoreError> {
         let mut conn = PgConnection::connect_with(&self.app.connect_options()).await?;

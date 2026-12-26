@@ -12,6 +12,8 @@
 
 pub mod api;
 pub mod backfill;
+pub mod charge;
+mod cost;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
@@ -25,6 +27,7 @@ pub mod logs;
 pub mod loops;
 mod metrics;
 pub mod model;
+mod new_run;
 pub mod outcome;
 pub mod python_task;
 pub mod reaper;

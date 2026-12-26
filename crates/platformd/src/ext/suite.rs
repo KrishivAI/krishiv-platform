@@ -13,6 +13,7 @@ use std::sync::Arc;
 use axum::body::{Body, to_bytes};
 use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode, header};
+use krishiv_platform_http::Credential;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
@@ -291,7 +292,8 @@ async fn send(
     Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
-/// Every `/api/v1/w/{ws}` route of `other` answers the member `404`; other path parameters get a fresh id.
+/// Every `/api/v1/w/{ws}` route of `other` answers the member `404`; other path parameters get a fresh id. A route
+/// that reads its own token (`Credential::Public`: a compute's report) answers `401`, as to any other token.
 async fn isolated(
     router: &axum::Router,
     ext: &Extensions,
@@ -319,15 +321,23 @@ async fn isolated(
         let method = Method::from_bytes(entry.method.to_string().as_bytes())
             .map_err(step("an entry's method"))?;
         let (status, _) = send(router, method, &uri, member).await?;
-        if status != StatusCode::NOT_FOUND {
-            wrong.push(format!("{} {} {status}", entry.method, entry.path));
+        let expected = if entry.credential == Credential::Public {
+            StatusCode::UNAUTHORIZED
+        } else {
+            StatusCode::NOT_FOUND
+        };
+        if status != expected {
+            wrong.push(format!(
+                "{} {} {status}, not {expected}",
+                entry.method, entry.path
+            ));
         }
     }
     if wrong.is_empty() {
         Ok(())
     } else {
         Err(SuiteError::Failed(format!(
-            "a member of another workspace gets no 404 from: {}",
+            "a member of another workspace is not refused by: {}",
             wrong.join(", ")
         )))
     }

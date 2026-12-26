@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::definition::JobDefinition;
 use crate::model::{AttemptState, RunState};
@@ -26,6 +26,14 @@ pub struct CreateJob {
     /// checked (A2).
     #[serde(default)]
     pub run_as: Option<String>,
+    /// The team its cost belongs to (`team_…`): one the caller is in, or any for an admin of the workspace. When absent
+    /// or `null`, the workspace's `owner_team.default`; with none and `owner_team.required` on, `400`
+    /// `KRISHIV_OWNER_TEAM_REQUIRED`.
+    #[serde(default)]
+    pub owner_team_id: Option<String>,
+    /// Its cost tags. Each key is one that the organization declared.
+    #[serde(default)]
+    pub cost_tags: BTreeMap<String, String>,
 }
 
 /// `PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
@@ -45,6 +53,36 @@ pub struct PatchJob {
     /// version, and runs already made keep their principal.
     #[serde(default)]
     pub run_as: Option<String>,
+    /// The team its cost belongs to, as at a create; `null` takes the team away, or gives the default one where
+    /// `owner_team.required` is on. It makes no version, and runs already made keep their team.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub owner_team_id: Option<Option<String>>,
+    /// Cost tags to set, by key; `null` takes one away, and the keys that are not sent stay. It makes no version, and
+    /// runs already made keep their tags.
+    #[serde(default)]
+    pub cost_tags: BTreeMap<String, Option<String>>,
+}
+
+/// Reads a field that is there, so that `null` is not the same as a field that is absent.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// The team a job's cost belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct JobTeam {
+    /// `team_…`.
+    pub id: String,
+    /// Its name today.
+    pub name: String,
 }
 
 /// A principal as a job names it.
@@ -89,6 +127,12 @@ pub struct Job {
     pub owner: JobPrincipal,
     /// The principal its runs execute as.
     pub run_as: JobPrincipal,
+    /// The team its cost belongs to; absent when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub owner_team: Option<JobTeam>,
+    /// Its cost tags, by key. A key that the organization no longer declares can still be here; it does not count.
+    pub cost_tags: BTreeMap<String, String>,
     /// `console`, or the project that manages it.
     pub managed_by: String,
     /// When it was created (RFC 3339).
@@ -205,6 +249,12 @@ pub struct Run {
     pub started_at: Option<String>,
     /// When it ended.
     pub ended_at: Option<String>,
+    /// What the run's computes cost, at today's rates, in the smallest unit of the operator's currency: its job
+    /// compute's whole running time, and its queries' share of other computes. It grows until the usage hours are
+    /// final. `None` while a size that ran has no rate, while nothing is charged to the run yet, once its usage hours
+    /// are gone (35 days after it was queued), and in the answer of a change (only `GET /runs` and `GET /runs/{run}`
+    /// work it out).
+    pub cost: Option<i64>,
 }
 
 #[expect(

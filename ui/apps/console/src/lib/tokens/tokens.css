@@ -10,7 +10,8 @@
   gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
-.t-head h2 {
+.t-head h2,
+.t-head h3 {
   font: var(--t-section);
 }
 .t-secret .stack {

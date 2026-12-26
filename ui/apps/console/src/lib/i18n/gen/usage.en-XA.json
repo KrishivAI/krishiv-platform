@@ -48,6 +48,11 @@
   "rowNotAttributedNote": "[Çömpüté tîmé whöšé qüérîéš áré ñöt kñöwñ ··············]",
   "notMetered": "[Ñöt météréd ···]",
   "notMeteredLine": "[Ñöt météréd, šö îñ ñö höürš áñd ñö çöšt héré: {names}. ····················]",
+  "reportedLine": "[Répörtéd bý çömpütéš thé plátförm döéš ñöt rüñ, šö ñöt çhéçkéd áñd îñ ñö tötál héré: {names}. ····································]",
+  "reportedOne": {
+    "one": "[{name} ({count} qüérý) ·······]",
+    "other": "[{name} ({count} qüérîéš) ········]"
+  },
   "costLine": "[Çöšt îš át tödáý'š rátéš, îñ thé šmálléšt üñît öf ýöür öpérátör'š çürréñçý. ····························]",
   "notFinal": "[Thé lášt höürš öf thîš pérîöd çáñ štîll çháñgé. ·················]",
   "coresMissing": "[Šömé çöré höürš áré mîššîñg, béçáüšé thé çöréš öf théšé šîzéš áré ñöt kñöwñ: {sizes}. ································]",

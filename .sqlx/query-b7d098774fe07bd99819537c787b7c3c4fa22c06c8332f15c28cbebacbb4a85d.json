@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO compute_report_tokens (org_id, workspace_id, compute_id, id, token_hash, created_by, expires_at) VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::bigint / 1000000.0)) RETURNING id, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", (extract(epoch FROM expires_at) * 1000000)::bigint AS expires_us, NULL::bigint AS last_used_us",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_report_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "created_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "expires_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "last_used_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Bytea",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "b7d098774fe07bd99819537c787b7c3c4fa22c06c8332f15c28cbebacbb4a85d"
+}
