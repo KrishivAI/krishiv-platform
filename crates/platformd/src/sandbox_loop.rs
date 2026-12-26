@@ -572,6 +572,11 @@ mod tests {
             Some(SandboxSettings::Docker(_))
         ));
         assert_eq!(SandboxSettings::from_vars(&|_| None).ok(), Some(None));
+        let only_local = |name: &str| local.get(name).map(|value| (*value).to_owned());
+        assert!(matches!(
+            SandboxSettings::from_vars(&only_local).map_err(|e| e.to_string())?,
+            Some(SandboxSettings::Local(_))
+        ));
         Ok(())
     }
 
@@ -642,6 +647,27 @@ mod tests {
         local.root = base.join("sbx");
         let settings = SandboxSettings::Local(local);
         assert!(start(&deps, &settings).await?.is_some());
+
+        // The task of the manager ends at `stop`: with an authority, without one and without sandboxes.
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        for (setup, authority) in [
+            (
+                Some((settings.clone(), Arc::clone(&clock))),
+                Some(Arc::clone(&deps.authority)),
+            ),
+            (Some((settings, clock)), None),
+            (None, None),
+        ] {
+            let task = spawn(
+                setup,
+                authority,
+                deps.store.clone(),
+                TokenSignerSlot::default(),
+                Arc::clone(&deps.metrics),
+                std::future::ready(()),
+            );
+            tokio::time::timeout(WAIT_INSTALL, task).await??;
+        }
 
         // The `docker` backend asks the engine at its socket, and there is none here.
         let docker = SandboxSettings::from_vars(&docker_vars(&base))?.ok_or("no settings")?;

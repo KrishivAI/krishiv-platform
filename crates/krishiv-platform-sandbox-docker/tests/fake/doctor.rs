@@ -173,3 +173,21 @@ async fn listeners_out_of_reach_are_a_failure_with_the_reason() {
     found(&checks, "host_ports", CheckState::Failure, "15002");
     found(&checks, "bridge", CheckState::Ok, "");
 }
+
+#[tokio::test]
+async fn a_firewall_with_nothing_to_check_it_with_is_said() {
+    for (install, state) in [(ONE, CheckState::Warning), (MANY, CheckState::Failure)] {
+        let (fake, config) = proxied();
+        let checks = look(&fake, &config, install).await;
+        found(&checks, "wall", state, "no ports of this machine");
+        assert_eq!(of(&checks, "listeners"), None);
+    }
+}
+
+#[tokio::test]
+async fn no_network_left_for_the_firewall_check_is_a_warning() {
+    let (fake, config) = walled(CLOSED);
+    fake.state().pools_used_up = true;
+    let checks = look(&fake, &config, MANY).await;
+    found(&checks, "wall", CheckState::Warning, "address pool");
+}
