@@ -171,7 +171,14 @@ impl StatementRoute for FakeRoute {
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
             Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
-            Read::GetPipeline { .. } => json!({"id": "pl_1", "name": "nightly"}),
+            Read::GetPipeline { .. } => json!({
+                "id": "pl_1", "name": "nightly", "description": "", "storage": "pl_1",
+                "managed_by": "console", "current_version": 1,
+                "owner": {"kind": "user", "id": "usr_alice"},
+                "run_as": {"kind": "user", "id": "usr_alice"},
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                "version": 1
+            }),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -540,7 +547,10 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
             "server_status"
         ]
     );
-    let run_query = &tools[6];
+    let run_query = tools
+        .iter()
+        .find(|t| t["name"] == "run_query")
+        .unwrap_or_else(|| unreachable!("listed"));
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
