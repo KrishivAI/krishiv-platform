@@ -19,7 +19,9 @@ case "$*" in
   metadata*) for f in deps/*; do grep -q -x -F "$(cat "$f")" Cargo.lock || cat "$f" >>Cargo.lock; done ;;
   nextest*) if [ "${KRISHIV_PLATFORM_BLESS:-}" = 1 ]; then cat routes/* >openapi.json; cat routes/* >openapi.internal.json
     else cat routes/* | cmp -s - openapi.json; fi ;;
-  "xtask compat") cat routes/* | wc -l >compat.json ;;
+  "xtask compat") cat routes/* | wc -l >compat.json
+    if [ -n "${NEW_FILE:-}" ]; then echo new >"$NEW_FILE"; mkdir -p .pnpm-store; echo store >.pnpm-store/f; fi
+    exit "${COMPAT_EXIT:-0}" ;;
 esac
 STUB
 # The generators of the console and the TypeScript SDK, run from their folders: a schema is a copy of its input.
@@ -155,6 +157,30 @@ PATH="$dir/bin-fails:$PATH" check "unattended, a generator fails with 2: exit 1,
 git merge -q --no-ff --no-commit main >/dev/null 2>&1 || true
 check "unattended, a merge in progress is refused and kept" test "$("$script" --unattended main >/dev/null 2>&1; echo $?)" = 1
 check "that merge is still there" git rev-parse -q --verify MERGE_HEAD
+repo unattended-new
+echo mine >mine.txt
+NEW_FILE='new é[1].json' check "a generator creates a file: merged" "$script" --unattended main
+check "the created file is committed" git --literal-pathspecs ls-files --error-unmatch 'new é[1].json'
+check "a file that was there and pnpm's store are not" test "$(git status --porcelain | tr '\n' ,)" = \
+  "?? .pnpm-store/,?? mine.txt,"
+repo unattended-new-fails
+echo .pnpm-store >.git/info/exclude
+NEW_FILE=new.json COMPAT_EXIT=3 check "a generator creates a file and fails: exit 1, undone" unattended 1
+repo unattended-dirty
+echo changed >hand.txt
+check "unattended, changed files are refused" test "$("$script" --unattended main >/dev/null 2>&1; echo $?)" = 1
+check "the change is kept" test "$(cat hand.txt)" = changed
+repo unattended-names
+git checkout -q main
+echo theirs >'händ 1.txt'
+git add -A
+git commit -q -m theirs
+git checkout -q topic
+echo ours >'händ 1.txt'
+git add -A
+git commit -q -m ours
+check "unattended, a conflict in a file with an odd name" unattended 2
+check "its name is printed as it is" test "$(cat "$dir/out")" = 'händ 1.txt'
 
 # json NAME BASE OURS THEIRS: a stub with these three versions, on the topic branch.
 stub=ui/apps/console/api/openapi.stub.json
