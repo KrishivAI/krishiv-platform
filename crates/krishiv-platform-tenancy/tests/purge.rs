@@ -158,7 +158,7 @@ impl Fixture {
 }
 
 /// A catalog and a schema of `ws` with a view, two saved queries, a tag on the catalog with a policy, a
-/// certification, and a table when `table` is true.
+/// certification, the workspace's cleanup settings, and a table when `table` is true.
 async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     let catalog: Uuid = sqlx::query_scalar(
@@ -221,6 +221,14 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(ws)
     .bind(f.person)
     .bind(catalog.to_string())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), 30)",
+    )
+    .bind(f.org)
+    .bind(ws)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -335,6 +343,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     f.run(&job).await?;
     for table in [
         "saved_queries",
+        "maintenance_policies",
         "certifications",
         "tag_assignments",
         "tag_policies",
@@ -369,7 +378,7 @@ async fn an_object_with_files_stays_with_its_schema_and_catalog() -> TestResult 
     for table in ["objects", "schemas", "catalogs"] {
         assert_eq!(f.count(ws, table).await?, 1, "{table}");
     }
-    assert!(said(&held)[0].contains("folder purge"));
+    assert!(said(&held)[0].contains("deletes no files yet"));
     Ok(())
 }
 
