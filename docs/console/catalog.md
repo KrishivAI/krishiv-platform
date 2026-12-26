@@ -49,8 +49,8 @@ An object opens on **Overview**; a volume opens on **Files**. It shows:
 
 ### Certified and deprecated
 
-A table or view can carry a mark that tells people whether to rely on it. The mark is shown beside the name, and
-**Overview** says who set it, when and why.
+A table, view, materialized view or streaming table can carry a mark that tells people whether to rely on it. The mark
+is shown beside the name, and **Overview** says who set it, when and why.
 
 | Mark | Meaning |
 |---|---|
@@ -77,7 +77,6 @@ A metric view defines measures, such as revenue, and the dimensions to group the
 - **Source**: the table, view or query the measures are computed from, with a link to each object you may see.
 - **Filter**: the condition on the source's rows, if the metric view has one.
 - **Definition as YAML**: the text the metric view was created from.
-- **Where used**: not tracked yet.
 
 You need `READ` on the metric view to see its definition. Without it, the tab shows only how many dimensions and
 measures there are. To query the metric view, you also need access to read its source.
