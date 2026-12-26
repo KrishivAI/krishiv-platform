@@ -1,9 +1,10 @@
 {
   "title": "Teams",
-  "intro": {
-    "one": "Give a role to a team once, instead of to each person. {count} team in the organization.",
-    "other": "Give a role to a team once, instead of to each person. {count} teams in the organization."
+  "lead": {
+    "one": "{count} team in the organization.",
+    "other": "{count} teams in the organization."
   },
+  "help": "Give a role to a team once, instead of to each person. Organization admins make and change teams; a workspace admin gives a team its role in that workspace.",
   "newTeam": "New team",
   "formTitle": "New team",
   "nameLabel": "Name",
@@ -11,9 +12,7 @@
   "nameRequired": "Enter a name for the team.",
   "nameTaken": "There is already a team named {name}. Pick another name.",
   "create": "Create team",
-  "creating": "Creating…",
   "createFailed": "The team was not created. {reason}",
-  "cancel": "Cancel",
   "search": "Find a team",
   "searchPlaceholder": "Team name",
   "listLabel": "Teams",
@@ -28,24 +27,13 @@
   "noneMatchBody": "Try another name, or clear the search.",
   "forbiddenTitle": "Only organization admins manage teams",
   "forbiddenBody": "Ask an organization admin to add you to a team or to change one.",
-  "crumbs": "Breadcrumb",
   "teamMeta": "About this team",
-  "memberCount": {
-    "one": "{count} member",
-    "other": "{count} members"
-  },
-  "workspaceCount": {
-    "one": "{count} workspace",
-    "other": "{count} workspaces"
-  },
-  "madeOn": "Created {date}",
   "rename": "Rename",
   "renameLabel": "New name",
   "renameStale": "Someone else changed {name} while you were renaming it. Here it is as it is now; save again to rename it.",
   "renameFailed": "The team was not renamed. {reason}",
   "renamed": "Renamed to {name}.",
   "save": "Save",
-  "saving": "Saving…",
   "deleteTeam": "Delete",
   "deleteTitle": "Delete the team {name}?",
   "deleteBody": {
@@ -59,7 +47,6 @@
   "membersLabel": "Members of {name}",
   "noMembers": "Nobody is in this team yet. Add people to give them its roles.",
   "colName": "Name",
-  "colKind": "Kind",
   "colState": "State",
   "colAdded": "Added",
   "colActions": "Actions",
@@ -73,7 +60,6 @@
   "addHelp": "Active and invited people who are not members yet.",
   "addNobody": "Everyone who can be added is already a member.",
   "add": "Add",
-  "adding": "Adding…",
   "added": "Added {name} to {team}.",
   "addFailed": "{name} was not added. {reason}",
   "addRequired": "Choose a person to add.",
@@ -86,7 +72,7 @@
   "removeFailed": "{name} was not removed. {reason}",
   "workspaces": "Workspaces",
   "noWorkspaces": "The team is not a member of any workspace.",
-  "workspacesNote": "Every member has these roles. A workspace admin changes the team's role in that workspace's access settings.",
+  "workspacesNote": "Every member has the team's workspace roles. Organization admins change the team; a workspace admin changes its role in that workspace's access settings.",
   "notFoundTitle": "No such team",
   "notFoundBody": "It may have been deleted, or the link is wrong.",
   "backToList": "All teams"

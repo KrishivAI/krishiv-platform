@@ -230,7 +230,7 @@ test("what the page is about is said on a press", async ({ page }) => {
   await open(page);
   const help = page.getByText("Reading another person's records is itself recorded.");
   await expect(help).toBeHidden();
-  await page.getByLabel("What Audit shows").click();
+  await page.getByRole("button", { name: "Help: Audit" }).click();
   await expect(help).toBeVisible();
 });
 

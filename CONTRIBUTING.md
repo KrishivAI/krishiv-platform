@@ -72,12 +72,12 @@ export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
 export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
 ```
 
-CI on a pull request leaves out the slow database and compute test binaries, among them the store's slowest three
-tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,
-step `tests`); they run after the merge and nightly. It also skips the console's Playwright run (policy, page gates,
-screenshots), which runs in the merge queue, nightly, and on a ready pull request into `release/*`. A failure there takes
-your pull request out of the queue, so when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before
-you mark it ready.
+CI on a pull request runs clippy (over every target) and the unit tests only (`--lib --bins`); the integration tests,
+the tenant-isolation and row-security ones among them, run in the merge queue and nightly
+(`.github/workflows/ci.yml`, job `rust`). A release pull request also runs the integration tests, without the slow
+database and compute binaries. CI also skips the console's Playwright run (policy, page gates, screenshots), which runs
+in the merge queue, nightly, and on a ready pull request into `release/*`. A failure there takes your pull request out
+of the queue, so when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.
 That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in
 the pull request ([`ui/README.md`](ui/README.md), "Screen sizes").
 When you change `crates/krishiv-platform-store` (migrations, policies) or add or change

@@ -32,7 +32,6 @@
   "creating": "[Çréátîñg… ··]",
   "createFailed": "[Thé ágéñt wáš ñöt çréátéd. {reason} ············]",
   "createNote": "[Å ñéw ágéñt háš ñö çrédéñtîál áñd îš îñ ñö wörkšpáçé. ····················]",
-  "cancel": "[Çáñçél ·]",
   "search": "[Fîñd áñ ágéñt ····]",
   "searchPlaceholder": "[Ñámé, pürpöšé ör öwñér ·······]",
   "stateLabel": "[Štáté ·]",
@@ -55,7 +54,6 @@
   "missingTitle": "[Ñö šüçh ágéñt ····]",
   "missingBody": "[Ît máý hávé bééñ délétéd, ör thé lîñk îš wröñg. ·················]",
   "all": "[Åll ágéñtš ··]",
-  "crumbs": "[Bréádçrümb ··]",
   "made": "[Çréátéd {date} ····]",
   "change": "[Çháñgé ·]",
   "changeTitle": "[Çháñgé thé ágéñt ·····]",
@@ -100,8 +98,6 @@
   "suspendedReason": "[Réášöñ: {reason} ·····]",
   "tokensEnd": "[Å çömpüté máý štîll táké á tökéñ ît höldš üñtîl {time}. ····················]",
   "history": "[Hîštörý ·]",
-  "historyBody": "[Whö çréátéd, çháñgéd, šüšpéñdéd ör réšüméd thîš ágéñt îñ thé lášt 30 dáýš. ····························]",
-  "historyOpen": "[Öpéñ îñ thé áüdît lög ·······]",
   "credentials": "[Çrédéñtîálš ···]",
   "credentialsIntro": "[Thé ágéñt trádéš á çrédéñtîál för šhört tökéñš. Twö çáñ lîvé át öñçé, šö ýöü çáñ répláçé öñé wîthöüt á gáp. ·········································]",
   "credentialsLabel": "[Çrédéñtîálš öf {name} ·······]",
@@ -136,5 +132,6 @@
   "credentialDeleted": "[Thé çrédéñtîál {id} îš délétéd. ···········]",
   "credentialDeleteFailed": "[Thé çrédéñtîál wáš ñöt délétéd. {reason} ··············]",
   "noCredentials": "[Ñö çrédéñtîálš ····]",
-  "noCredentialsBody": "[Çréáté öñé whéñ thé ágéñt îš réádý tö šîgñ îñ. ·················]"
+  "noCredentialsBody": "[Çréáté öñé whéñ thé ágéñt îš réádý tö šîgñ îñ. ·················]",
+  "views": "[Vîéwš öf thé ágéñt ······]"
 }

@@ -63,12 +63,6 @@
   overflow: auto;
   padding: var(--space-2);
 }
-/* Five tabs: longer words wrap to a second row on a phone instead of scrolling out of sight. */
-@media (max-width: 767px) {
-  .jb-tabs {
-    flex-wrap: wrap;
-  }
-}
 .jb-failure {
   border: 1px solid var(--err);
   border-radius: 8px;
@@ -161,35 +155,22 @@
   color: var(--muted);
 }
 
-/* On a phone each row is two lines: the name with its state, then the rest, small. */
+/* A run's time wraps as one piece, under its state. */
+.jb-wide {
+  display: inline-block;
+}
+
 @media (max-width: 767px) {
-  .jb-rows tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 2px 12px;
-    align-items: center;
-  }
-  .jb-rows td.lead {
-    padding: 0;
-    overflow-wrap: anywhere;
-  }
-  .jb-rows td {
-    width: auto;
-    padding: 0;
-    font-size: 13px;
-  }
-  .jb-rows td[data-label]::before {
-    font-size: 13px;
-  }
-  .jb-rows td:nth-child(2)::before {
+  .jb-wide,
+  .k-grid--rows td.jb-recent {
     display: none;
   }
-  .jb-rows td:nth-child(3) {
-    justify-content: start;
+  /* A row is one card here: the bar goes on its edge, clear of the text. */
+  .jb-chosen {
+    box-shadow: inset 3px 0 0 var(--accent);
   }
-  .jb-rows .jb-wide,
-  .jb-rows td.c-opt {
-    display: none;
+  .jb-chosen td:first-child {
+    box-shadow: none;
   }
 }
 
@@ -264,17 +245,10 @@
   font-size: 15px;
   margin: 0 0 var(--space-2);
 }
-/* A day without runs is one line. */
-.jb-day--none {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0 var(--space-3);
-}
-.jb-day--none h2,
-.jb-day--none p {
-  margin: 0;
+.jb-pick-day {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
 }
 .jb-cut {
   align-items: center;
@@ -287,6 +261,50 @@
 /* ---------- Job editor (JobForm.svelte) ---------- */
 .jb-form {
   max-width: 720px;
+}
+/* What the form holds so far, in view beside it from 1280 px; below that the form itself is all there is room for. */
+.jb-summary {
+  display: none;
+}
+@media (min-width: 1280px) {
+  .jb-form {
+    max-width: calc(720px + var(--space-4) + 300px);
+  }
+  .jb-summary {
+    display: block;
+    position: sticky;
+    top: var(--space-4);
+  }
+}
+@media (min-width: 1600px) {
+  .jb-form {
+    max-width: calc(720px + var(--space-4) + 380px);
+  }
+}
+.jb-summary dl {
+  margin: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.jb-summary dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.jb-summary dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+/* Cancel and Save stay in view on a long form; a field that takes focus scrolls clear of them. */
+.jb-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  padding-block: var(--space-3);
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+}
+.jb-form :is(input, select, textarea, button, summary) {
+  scroll-margin-bottom: 88px;
 }
 /* Only the inline margin: a block margin here would outrank `.stack > * + *` and close the gap above a nested
    fieldset (Runs after, Parameters, the next task). */
@@ -309,11 +327,11 @@
 .jb-add {
   justify-self: start;
 }
-.jb-task {
+.jb-form .jb-form-task {
   padding: var(--space-3) 0;
   border-bottom: 1px solid var(--border);
 }
-.jb-task:last-of-type {
+.jb-form .jb-form-task:last-of-type {
   border-bottom: 0;
 }
 .jb-task-head {
@@ -388,16 +406,16 @@
 }
 
 /* ---------- Repair and Replay (Rerun.svelte) ---------- */
-.jb-pick {
+.jb-rerun-from {
   border: 0;
   margin-inline: 0;
   padding: 0;
   min-width: 0;
 }
-.jb-pick legend {
+.jb-rerun-from legend {
   padding: 0;
 }
-.jb-pick .c-radios {
+.jb-rerun-from .c-radios {
   display: grid;
 }
 /* Fifty tasks scroll inside the dialog, so its buttons stay in sight. */
@@ -456,4 +474,12 @@
 .jb-counts dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.jb-definition {
+  margin-top: var(--space-6);
+}
+.jb-definition summary {
+  cursor: pointer;
+  font-weight: 600;
 }

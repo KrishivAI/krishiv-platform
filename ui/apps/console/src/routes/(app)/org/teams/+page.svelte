@@ -20,7 +20,10 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { filterTeams, nameProblem, nameRefusal, type Team, teamsQuery, workspaceRoles } from "#lib/teams/model.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const list = createQuery(() => teamsQuery());
   $effect(() => getLive()?.watch(PEOPLE_TEAM_EVENTS));
@@ -38,7 +41,6 @@
   let formOpen = $state(false);
   let name = $state("");
   let nameError = $state("");
-  let nameInput: HTMLInputElement | undefined = $state();
   const create = createMutation(() => ({
     mutationFn: async (n: string) => body(await api.POST("/api/v1/org/teams", { body: { name: n } })),
     onSuccess: async (made: Team) => {
@@ -55,68 +57,27 @@
     nameError = "";
     create.reset();
     formOpen = true;
-    queueMicrotask(() => nameInput?.focus());
   }
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     const problem = nameProblem(name);
     nameError = problem ?? "";
-    if (problem) {
-      nameInput?.focus();
-      return;
-    }
+    if (problem) return;
     create.mutate(name.trim());
   }
 </script>
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      {#if list.data}<p class="sub">{m.intro({ count: teams.length })}</p>{/if}
-    </div>
-    {#if !formOpen && !forbidden}
-      <div class="actions">
-        <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.newTeam()}</button>
-      </div>
-    {/if}
-  </div>
-
-  {#if formOpen}
-    <form class="k-card p-form stack" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-      <h2 id="{id}-f">{m.formTitle()}</h2>
-      {#if refused}
-        <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
-      {:else if create.isError}
-        <ErrorState error={create.error} title={m.createFailed({ reason: reason(create.error) })} />
-      {/if}
-      <div class="k-field" class:k-field--error={nameError}>
-        <label for="{id}-name">{m.nameLabel()}</label>
-        <input
-          id="{id}-name"
-          class="k-input"
-          bind:this={nameInput}
-          bind:value={name}
-          autocomplete="off"
-          spellcheck="false"
-          aria-invalid={nameError ? "true" : undefined}
-          aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-        />
-        <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-        {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
-      </div>
-      <div class="p-form-actions">
-        <button class="k-btn k-btn--primary" disabled={create.isPending}>
-          {create.isPending ? m.creating() : m.create()}
-        </button>
-        <button type="button" class="k-btn" disabled={create.isPending} onclick={() => (formOpen = false)}>
-          {m.cancel()}
-        </button>
-      </div>
-    </form>
-  {/if}
+  {#snippet newTeam()}
+    <button class="k-btn k-btn--primary" onclick={openForm}><Icon name="plus" />{m.newTeam()}</button>
+  {/snippet}
+  <PageHead
+    title={m.title()}
+    help={m.help()}
+    lead={list.data ? m.lead({ count: teams.length }) : undefined}
+    actions={forbidden ? undefined : newTeam}
+  />
 
   {#if list.isPending}
     <Loading lines={4} />
@@ -146,19 +107,19 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th>{m.colTeam()}</th>
               <th>{m.colPeople()}</th>
               <th>{m.colWorkspaces()}</th>
-              <th>{m.colCreated()}</th>
+              <th class="wide">{m.colCreated()}</th>
             </tr>
           </thead>
           <tbody>
             {#each shown as t (t.id)}
               <tr>
-                <td class="lead" data-label={m.colTeam()}>
+                <td class="lead">
                   <a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a>
                 </td>
                 <td data-label={m.colPeople()}>{t.member_count}</td>
@@ -169,7 +130,7 @@
                     </ul>
                   {/if}
                 </td>
-                <td data-label={m.colCreated()}>{date.format(Date.parse(t.created_at))}</td>
+                <td class="wide">{date.format(Date.parse(t.created_at))}</td>
               </tr>
             {/each}
           </tbody>
@@ -177,4 +138,19 @@
       </div>
     {/if}
   {/if}
+
+  <FormDialog bind:open={formOpen} title={m.formTitle()} action={m.create()} busy={create.isPending} onsubmit={submit}>
+    {#snippet notice()}
+      {#if refused}
+        <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
+      {:else if create.isError}
+        <ErrorState error={create.error} title={m.createFailed({ reason: reason(create.error) })} />
+      {/if}
+    {/snippet}
+    <Field label={m.nameLabel()} help={m.nameHelp()} error={nameError}>
+      {#snippet control(at)}
+        <input class="k-input" {...at} bind:value={name} autocomplete="off" spellcheck="false" />
+      {/snippet}
+    </Field>
+  </FormDialog>
 </div>

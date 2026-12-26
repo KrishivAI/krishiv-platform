@@ -25,10 +25,12 @@
   import { runStateView, type Run } from "#lib/jobs/model.ts";
   import { jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { jobVersionQuery } from "#lib/jobs/rerun.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const jobName = $derived(page.params.job ?? "");
@@ -156,32 +158,41 @@
   </div>
 {/snippet}
 
+{#snippet help()}
+  <p>{cm.sameRule()}</p>
+  <p>{cm.pythonNote()}</p>
+  <p>{cm.notCompared()}</p>
+{/snippet}
+{#snippet actions()}
+  <button class="k-btn" onclick={() => show(b, a)}>{cm.swap()}</button>
+  <MoreMenu name={cm.title()}>
+    {#snippet items(close)}
+      {#each [["A", a], ["B", b]] as const as [side, run] (side)}
+        {#if run}
+          <a
+            role="menuitem"
+            href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run })}
+            onclick={close}
+          >
+            {cm.open({ name: side })}
+          </a>
+        {/if}
+      {/each}
+    {/snippet}
+  </MoreMenu>
+{/snippet}
+
 <svelte:head><title>{cm.title()} · {name} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobName })}>{name}</a>
-    <span aria-hidden="true">/</span>
-    <span>{cm.title()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{cm.title()}</h1>
-      <p class="sub">{cm.intro({ job: name })}</p>
-    </div>
-    {#if a && b}
-      <div class="actions">
-        <button class="k-btn" onclick={() => show(b, a)}>{cm.swap()}</button>
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run: a })}>
-          {cm.open({ name: "A" })}
-        </a>
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: jobName, run: b })}>
-          {cm.open({ name: "B" })}
-        </a>
-      </div>
-    {/if}
-  </div>
+  <PageHead
+    title={cm.title()}
+    crumbs={[
+      { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() },
+      { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobName }), label: name },
+    ]}
+    {help}
+    actions={a && b ? actions : undefined}
+  />
 
   {#if job.isPending || (job.data && runs.isPending)}
     <Loading lines={6} />

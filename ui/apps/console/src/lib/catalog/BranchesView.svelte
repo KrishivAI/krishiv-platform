@@ -190,7 +190,7 @@
           <th scope="col">{b.colState()}</th>
           <th scope="col">{b.colTables()}</th>
           <th scope="col">{b.colEnds()}</th>
-          <th scope="col">{b.warehouse()}</th>
+          <th scope="col" class="wide">{b.warehouse()}</th>
           <th scope="col" class="acts"><span class="sr-only">{b.colActions()}</span></th>
         </tr>
       </thead>

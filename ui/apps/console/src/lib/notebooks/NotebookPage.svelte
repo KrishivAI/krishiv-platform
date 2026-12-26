@@ -94,6 +94,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const props: { ws: string; file: string } = $props();
   // Fixed for this page's life: a save or a release that ends after the person left is still this notebook's.
@@ -793,7 +794,7 @@
 <svelte:head>
   <title>{title} · {ws} · {frame.productName()}</title>
 </svelte:head>
-<div class="k-page nb-page">
+<div class="k-page k-page--wide">
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />
@@ -807,11 +808,7 @@
     <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read title={m.openFailed()} error={openError} onRetry={() => void open()} />
   {:else if nb && meta}
-    <div class="k-page-head nb-head">
-      <div>
-        <h1>{title}</h1>
-        <p class="nb-where">{m.inVolume({ path: meta.path, volume: meta.volume })}</p>
-      </div>
+    {#snippet saved()}
       {#if editable || saveState.kind !== "saved"}
         <span class="nb-saved" role="status" aria-live="polite">
           {#if saveState.kind === "saved"}
@@ -825,7 +822,8 @@
           {/if}
         </span>
       {/if}
-    </div>
+    {/snippet}
+    <PageHead {title} lead={m.inVolume({ path: meta.path, volume: meta.volume })} badge={saved} />
 
     {#if saveState.kind === "changed"}
       <div class="k-callout k-callout--warn nb-alert" role="alert">
@@ -947,61 +945,63 @@
           {#if cost}<span class="nb-cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
           {#if py && (py.kernel || nb.cells.some((c) => c.kind === "python"))}<KernelBar kernel={py} />{/if}
         {/if}
-        {#if editable}
-          <span class="nb-add">
-            <span class="nb-add-label">{m.addCell()}</span>
-            <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
-            <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
-            <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
-          </span>
-        {/if}
-        <Dropdown label={m.more()}>
-          {#snippet button()}<Icon name="more" small />{/snippet}
-          {#snippet items(close)}
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                void clearOut();
-              }}
-            >
-              {m.clearAll()}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                void downloadMine();
-              }}
-            >
-              {m.downloadMine()}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                versionsOpen = true;
-              }}
-            >
-              {m.versions()}
-            </button>
-            {#if place}
+        <div class="nb-tools">
+          {#if editable}
+            <span class="nb-add">
+              <span class="nb-add-label">{m.addCell()}</span>
+              <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
+              <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
+              <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
+            </span>
+          {/if}
+          <Dropdown label={m.more()}>
+            {#snippet button()}<Icon name="more" small />{/snippet}
+            {#snippet items(close)}
               <button
                 type="button"
                 role="menuitem"
                 onclick={() => {
                   close();
-                  gitOpen = true;
+                  void clearOut();
                 }}
               >
-                {m.git()}
+                {m.clearAll()}
               </button>
-            {/if}
-          {/snippet}
-        </Dropdown>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  void downloadMine();
+                }}
+              >
+                {m.downloadMine()}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  versionsOpen = true;
+                }}
+              >
+                {m.versions()}
+              </button>
+              {#if place}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    gitOpen = true;
+                  }}
+                >
+                  {m.git()}
+                </button>
+              {/if}
+            {/snippet}
+          </Dropdown>
+        </div>
       </div>
       {#if moveFailed}
         <p class="k-callout k-callout--warn nb-note" role="alert">

@@ -47,17 +47,20 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await page.getByLabel("Only what differs").uncheck();
   await expect(runs.getByRole("row").last()).toContainText("Queued");
   await expect(tasks.getByRole("row").filter({ hasText: "prepare" })).not.toContainText("Changed");
+  await expect(tasks.getByRole("row").last()).toContainText("prepare");
 
   const diff = page.getByRole("region", { name: "Change of Task extract: statements" });
   await expect(diff.locator(".del")).toHaveText("  try_divide(sum(temp_c), count(*)) AS avg_temp");
   await expect(diff.locator(".add")).toHaveText("  sum(temp_c) / count(*) AS avg_temp");
   await expect(diff.locator(".ctx")).toHaveCount(2);
+  await page.getByRole("button", { name: "Help: Compare runs" }).click();
   await expect(page.getByText("A change inside the file is not shown.")).toBeVisible();
 });
 
 test("the run page opens Compare runs with its run on the right", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", { ...COMPARE_PAGE });
-  await page.getByRole("link", { name: "Compare with another run" }).click();
+  await page.getByRole("button", { name: "More actions: Run run_212" }).click();
+  await page.getByRole("menuitem", { name: "Compare with another run" }).click();
   await expect(page).toHaveURL(/\/compare\?a=run_211&b=run_212$/);
   await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
 });
