@@ -11,6 +11,7 @@ export const notFoundTitle = (): string => msg("frame", "notFoundTitle", "Not fo
 export const notFoundBody = (): string => msg("frame", "notFoundBody", "This page does not exist, or you cannot see it.");
 export const errorTitle = (): string => msg("frame", "errorTitle", "Something went wrong");
 export const errorBody = (): string => msg("frame", "errorBody", "This page did not load. Reload it, or go back to the start page.");
+export const errorOffline = (): string => msg("frame", "errorOffline", "You are offline. Check your connection, then reload this page.");
 export const errorVersion = (values: { release: string | number }): string => msg("frame", "errorVersion", "Version {release}", values);
 export const home = (): string => msg("frame", "home", "Go to the start page");
 export const skipToContent = (): string => msg("frame", "skipToContent", "Skip to content");

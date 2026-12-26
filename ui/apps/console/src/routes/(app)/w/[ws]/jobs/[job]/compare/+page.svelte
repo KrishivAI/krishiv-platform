@@ -25,7 +25,7 @@
   import { runStateView, type Run } from "#lib/jobs/model.ts";
   import { jobQuery, jobRunsQuery, runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { jobVersionQuery } from "#lib/jobs/rerun.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/live.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";

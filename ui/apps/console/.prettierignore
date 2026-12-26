@@ -1,6 +1,8 @@
 build/
 build-git/
+build-parts/
 .svelte-kit/
+.svelte-kit-parts/
 test-results/
 playwright-report/
 pnpm-lock.yaml

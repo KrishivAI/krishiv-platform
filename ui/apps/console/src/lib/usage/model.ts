@@ -3,7 +3,7 @@
 // The Usage page's rules: the period and the grouping that live in the address, the range each period asks for (in
 // UTC, as the server's days are), and the rows of an answer in the order the page shows them.
 import type { components } from "#lib/api/schema.gen.ts";
-import { durationText } from "#lib/format.ts";
+import { BYTE_UNITS, dataBytes, durationText } from "#lib/format.ts";
 import * as m from "#lib/i18n/gen/usage.ts";
 
 export type UsageBody = components["schemas"]["UsageBody"];
@@ -15,6 +15,10 @@ export const GROUPS = ["person", "agent", "job", "compute", "team", "day"] as co
 /** A cost tag's key is declared by the organization, so it is not in `GROUPS`: `tag:cost_center`. */
 export type GroupKey = (typeof GROUPS)[number] | `tag:${string}`;
 export type View = { period: Period; by: GroupKey };
+
+/** The figures the page can show per day and on a phone. The last three come from compute hours, if those are kept. */
+export const MEASURES = ["queries", "time", "cpu", "read", "compute", "core", "cost"] as const;
+export type Measure = (typeof MEASURES)[number];
 
 const DAY_MS = 86_400_000;
 /** Compute hours are kept for this long; an older period has none (metering design). */
@@ -37,11 +41,12 @@ export function parseView(params: Pick<URLSearchParams, "get">): View {
   };
 }
 
-/** The address's query for `view`: only what differs from the defaults. */
-export function viewSearch(view: View): string {
+/** The address's query for `view` and a chosen measure: only what differs from the defaults. */
+export function viewSearch(view: View, measure?: Measure): string {
   const p = new URLSearchParams();
   if (view.period !== DEFAULTS.period) p.set("period", view.period);
   if (view.by !== DEFAULTS.by) p.set("by", view.by);
+  if (measure) p.set("measure", measure);
   const text = p.toString();
   return text ? `?${text}` : "";
 }
@@ -193,4 +198,117 @@ export function rowsOf(groups: readonly UsageGroup[], by: GroupKey, locale?: str
       b.figures.queries - a.figures.queries ||
       a.name.localeCompare(b.name),
   );
+}
+
+/** The address's measure; undefined when it names none that this console knows. */
+export const parseMeasure = (text: string | null): Measure | undefined => MEASURES.find((x) => x === text);
+
+/** A group's figure; null when the answer has none, which is not the same as 0. */
+export function figureOf(g: UsageGroup, measure: Measure): number | null {
+  switch (measure) {
+    case "queries":
+      return g.queries;
+    case "time":
+      return g.wall_ns;
+    case "cpu":
+      return g.cpu_ns;
+    case "read":
+      return g.bytes_scanned;
+    case "compute":
+      return g.compute_hours ?? null;
+    case "core":
+      return g.core_hours ?? null;
+    default:
+      return g.cost ?? null;
+  }
+}
+
+/** The measures an answer has figures for. */
+export function measuresOf(u: UsageBody): Measure[] {
+  const has = hourColumns(u);
+  return MEASURES.filter((x) => (x === "compute" || x === "core" || x === "cost" ? has[x] : true));
+}
+
+/** The measure to show: the chosen one if the answer has it, else core hours, else queries. */
+export function measureOf(chosen: Measure | undefined, u: UsageBody): Measure {
+  const all = measuresOf(u);
+  if (chosen && all.includes(chosen)) return chosen;
+  return all.includes("core") ? "core" : "queries";
+}
+
+export function measureWord(measure: Measure): string {
+  switch (measure) {
+    case "queries":
+      return m.queries();
+    case "time":
+      return m.time();
+    case "cpu":
+      return m.cpuTime();
+    case "read":
+      return m.dataRead();
+    case "compute":
+      return m.computeHours();
+    case "core":
+      return m.coreHours();
+    default:
+      return m.cost();
+  }
+}
+
+/** A figure in full, as the totals and the table show it. */
+export function measureText(value: number, measure: Measure, locale?: string): string {
+  switch (measure) {
+    case "time":
+    case "cpu":
+      return timeText(value, locale);
+    case "read":
+      return dataBytes(value, locale);
+    case "compute":
+    case "core":
+      return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+    default:
+      return new Intl.NumberFormat(locale).format(value);
+  }
+}
+
+export type Day = { day: string; value: number | null };
+
+/** One figure for every UTC day of an answer grouped by day, oldest first. A day the answer leaves out had no use, so
+ * it is 0; a day it has without this figure stays null: not known. */
+export function daysOf(u: UsageBody, measure: Measure): Day[] {
+  const known = new Map<string, number | null>();
+  for (const g of u.groups) if (g.kind === "value" && g.day) known.set(g.day.slice(0, 10), figureOf(g, measure));
+  const days: Day[] = [];
+  const end = Date.parse(u.to);
+  for (let at = Math.floor(Date.parse(u.from) / DAY_MS) * DAY_MS; at < end; at += DAY_MS) {
+    const day = new Date(at).toISOString().slice(0, 10);
+    days.push({ day, value: known.has(day) ? (known.get(day) ?? null) : 0 });
+  }
+  return days;
+}
+
+/** What the chart's axis counts in, so its numbers stay short: `per` of the measure's own unit make one. */
+export function chartUnit(measure: Measure, max: number): { per: number; unit: string } {
+  if (measure === "time" || measure === "cpu") {
+    if (max >= 3.6e12) return { per: 3.6e12, unit: m.unitHours() };
+    if (max >= 6e10) return { per: 6e10, unit: m.unitMinutes() };
+    return { per: 1e9, unit: m.unitSeconds() };
+  }
+  if (measure === "read") {
+    let step = 0;
+    while (max >= 1024 ** (step + 1) && step < BYTE_UNITS.length - 1) step++;
+    return { per: 1024 ** step, unit: BYTE_UNITS[step] ?? "" };
+  }
+  return { per: 1, unit: "" };
+}
+
+/** A day as short as an axis needs it: `28 Nov`. */
+export const dayShort = (day: string, locale?: string): string =>
+  new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(day));
+
+/** A column from the baseline up to `top`, its upper corners rounded, its foot square. */
+export function columnPath(x: number, base: number, top: number, thick: number): string {
+  const r = Math.max(0, Math.min(4, base - top, thick / 2));
+  const [a, b] = [x - thick / 2, x + thick / 2];
+  return `M${a},${base}V${top + r}Q${a},${top} ${a + r},${top}H${b - r}Q${b},${top} ${b},${top + r}V${base}Z`;
 }

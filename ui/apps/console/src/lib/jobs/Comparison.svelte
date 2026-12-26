@@ -8,7 +8,7 @@
   import * as cm from "#lib/i18n/gen/jobs-comparison.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/live.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { factsOf, taskChanged, taskDiffers, type ComparedAttempt, type Comparison, type Facts } from "./compare.ts";
   import DefinitionDiff from "./DefinitionDiff.svelte";
   import { attemptStateView, runStateView, runTook, type Run } from "./model.ts";

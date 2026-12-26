@@ -28,7 +28,7 @@
     type Job,
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
-  import { startedText } from "#lib/live.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -142,7 +142,7 @@
                 {/if}
               </td>
               <td data-label={m.colNext()}>{nextText(job)}</td>
-              <td class="wide">
+              <td class="jb-recent">
                 {#if runs.length === 0}
                   <!-- A server that does not send the runs yet says nothing about whether there were any. -->
                   <span class="jb-quiet">{job.recent_runs ? m.noRuns() : m.noValue()}</span>

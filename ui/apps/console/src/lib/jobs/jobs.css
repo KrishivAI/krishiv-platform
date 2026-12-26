@@ -155,8 +155,14 @@
   color: var(--muted);
 }
 
+/* A run's time wraps as one piece, under its state. */
+.jb-wide {
+  display: inline-block;
+}
+
 @media (max-width: 767px) {
-  .jb-wide {
+  .jb-wide,
+  .k-grid--rows td.jb-recent {
     display: none;
   }
   /* A row is one card here: the bar goes on its edge, clear of the text. */

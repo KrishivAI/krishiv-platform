@@ -159,7 +159,7 @@ exist. A grant on a child does not make its parent visible.
 
 ```json
 {
-  "verbs": { "compute": ["CREATE"], "dashboard": ["CREATE"], "alert": [] },
+  "verbs": { "compute": ["CREATE"], "dashboard": ["CREATE"], "alert": [], "budget": [] },
   "pages": ["home", "catalog", "sql", "computes", "queries", "usage"],
   "closed": [
     { "page": "access", "reason": "role" },

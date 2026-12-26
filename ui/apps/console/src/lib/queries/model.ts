@@ -6,7 +6,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/model.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 
-export { LIVE_POLL_MS, startedText } from "#lib/live.ts";
+export { LIVE_POLL_MS, startedText } from "./live.ts";
 
 /** One query as the server answers it (`GET …/queries`). */
 export type QueryRecord = components["schemas"]["QueryRecord"];
@@ -261,18 +261,6 @@ export function zoneText(at: number): string {
   const hh = String(Math.floor(abs / 60)).padStart(2, "0");
   const mm = String(abs % 60).padStart(2, "0");
   return `UTC${sign}${hh}:${mm}`;
-}
-
-const WINDOW_WORD: Record<TimeWindow, () => string> = {
-  "1h": m.windowHour,
-  "24h": m.windowDay,
-  "7d": m.windowWeek,
-  "30d": m.windowMonth,
-};
-
-/** `last 24 hours`: the window in the list's foot line. */
-export function windowWord(t: TimeWindow): string {
-  return WINDOW_WORD[t]();
 }
 
 /** What a list's action could not do. */

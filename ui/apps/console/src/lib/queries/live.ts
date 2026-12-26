@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// How often a page with something running reads again, and when a run or a query started, in words. Apart from the
-// queries' model, so a page that needs only these does not load the queries' messages with them.
+// What every list that reads itself again shares. Apart from `model.ts`, which brings the words of the query pages with
+// it: a page that shows no query imports this file.
 
-/** A page with something running reads again this often while the page is visible (no `query.state` event in phase 1). */
+/** The live block reads again this often while the page is visible (no `query.state` event in phase 1). */
 export const LIVE_POLL_MS = 5_000;
 
 /** When it started: the clock for today, the date and the clock for an earlier day (the window reaches 30 days). */
