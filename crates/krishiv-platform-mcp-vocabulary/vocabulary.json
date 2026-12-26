@@ -57,6 +57,124 @@
       }
     },
     {
+      "name": "get_pipeline",
+      "group": "platform",
+      "class": "read",
+      "returns_data": "no",
+      "server": "platform",
+      "since": "0.2",
+      "stability": "preview",
+      "description": "Read one pipeline of the workspace by name or id: its owner, run-as principal and current version.",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "pipeline": {
+            "type": "string",
+            "description": "The pipeline's name or id.",
+            "x-since": "0.2"
+          }
+        },
+        "required": [
+          "pipeline"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "name": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "description": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "storage": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "managed_by": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "current_version": {
+            "type": "integer",
+            "x-since": "0.2"
+          },
+          "owner": {
+            "type": "object",
+            "x-since": "0.2",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "x-since": "0.2"
+              },
+              "id": {
+                "type": "string",
+                "x-since": "0.2"
+              },
+              "name": {
+                "type": "string",
+                "x-since": "0.2"
+              }
+            }
+          },
+          "run_as": {
+            "type": "object",
+            "x-since": "0.2",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "x-since": "0.2"
+              },
+              "id": {
+                "type": "string",
+                "x-since": "0.2"
+              },
+              "name": {
+                "type": "string",
+                "x-since": "0.2"
+              }
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "updated_at": {
+            "type": "string",
+            "x-since": "0.2"
+          },
+          "version": {
+            "type": "integer",
+            "x-since": "0.2"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "storage",
+          "managed_by",
+          "current_version",
+          "owner",
+          "run_as",
+          "created_at",
+          "updated_at",
+          "version"
+        ]
+      }
+    },
+    {
       "name": "get_table_context",
       "group": "platform",
       "class": "read",
@@ -278,6 +396,134 @@
         },
         "required": [
           "computes",
+          "next_page_token"
+        ]
+      }
+    },
+    {
+      "name": "list_pipelines",
+      "group": "platform",
+      "class": "read",
+      "returns_data": "no",
+      "server": "platform",
+      "since": "0.2",
+      "stability": "preview",
+      "description": "List the pipelines of the workspace that the caller can see.",
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Most items to return. At most 1000.",
+            "x-since": "0.2"
+          },
+          "page_token": {
+            "type": "string",
+            "description": "The next_page_token of the previous answer.",
+            "x-since": "0.2"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "pipelines": {
+            "type": "array",
+            "x-since": "0.2",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "name": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "description": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "storage": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "managed_by": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "current_version": {
+                  "type": "integer",
+                  "x-since": "0.2"
+                },
+                "owner": {
+                  "type": "object",
+                  "x-since": "0.2",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "x-since": "0.2"
+                    },
+                    "id": {
+                      "type": "string",
+                      "x-since": "0.2"
+                    },
+                    "name": {
+                      "type": "string",
+                      "x-since": "0.2"
+                    }
+                  }
+                },
+                "run_as": {
+                  "type": "object",
+                  "x-since": "0.2",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "x-since": "0.2"
+                    },
+                    "id": {
+                      "type": "string",
+                      "x-since": "0.2"
+                    },
+                    "name": {
+                      "type": "string",
+                      "x-since": "0.2"
+                    }
+                  }
+                },
+                "created_at": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "updated_at": {
+                  "type": "string",
+                  "x-since": "0.2"
+                },
+                "version": {
+                  "type": "integer",
+                  "x-since": "0.2"
+                }
+              }
+            }
+          },
+          "next_page_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-since": "0.2"
+          }
+        },
+        "required": [
+          "pipelines",
           "next_page_token"
         ]
       }

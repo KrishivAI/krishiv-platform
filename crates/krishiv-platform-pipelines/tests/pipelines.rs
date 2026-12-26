@@ -15,6 +15,7 @@ use krishiv_platform_pipelines::pipelines::{
 };
 use krishiv_platform_pipelines::project::{DEFINITION_INVALID, LIMIT_EXCEEDED, PROJECT_FILE};
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::PageToken;
 use krishiv_platform_types::clock::SystemClock;
 use serde_json::{Value, json};
 
@@ -738,5 +739,97 @@ async fn no_table_shows_another_organizations_rows() -> Fallible {
     )
     .await?;
     assert_eq!(same.status, StatusCode::CREATED, "{}", same.body);
+    Ok(())
+}
+
+/// `read_one` and `read_page`, which the MCP read tools call.
+#[tokio::test]
+async fn a_read_sees_only_what_the_caller_may() -> Fallible {
+    let db = TestDb::new().await?;
+    let place = Workspace::make(&db, "w").await?;
+    let owner = place.person();
+    let other = place.person();
+    let path = place.path("");
+    for name in ["one", "two"] {
+        let made = send(
+            &app(&db, owner, Setup::default())?,
+            "POST",
+            &path,
+            Some(&json!({"name": name})),
+        )
+        .await?;
+        assert_eq!(made.status, 201, "{:?}", made.body);
+    }
+
+    let plain = common::pipelines(
+        &db,
+        &Setup {
+            holds: &[],
+            ..Setup::default()
+        },
+    );
+    let reader = common::pipelines(
+        &db,
+        &Setup {
+            holds: ALL,
+            ..Setup::default()
+        },
+    );
+
+    // The owner lists their own with no grant, another person lists none.
+    assert_eq!(
+        plain
+            .read_page(&owner, place.ws, None, None)
+            .await?
+            .items
+            .len(),
+        2
+    );
+    assert!(
+        plain
+            .read_page(&other, place.ws, None, None)
+            .await?
+            .items
+            .is_empty()
+    );
+    assert_eq!(
+        reader
+            .read_page(&other, place.ws, None, None)
+            .await?
+            .items
+            .len(),
+        2
+    );
+
+    // Forbidden and missing answer alike.
+    for name in ["one", "missing"] {
+        let refused = plain
+            .read_one(&other, place.ws, name)
+            .await
+            .err()
+            .ok_or(name)?;
+        assert_eq!(
+            (refused.status(), refused.class()),
+            (404, Some(NOT_FOUND)),
+            "{name}"
+        );
+    }
+    assert_eq!(reader.read_one(&other, place.ws, "one").await?.name, "one");
+
+    // Two pages, no token on the last one.
+    let first = reader.read_page(&other, place.ws, Some(1), None).await?;
+    assert_eq!(first.items.len(), 1);
+    assert!(first.next_page_token.is_some());
+    let second = reader
+        .read_page(&other, place.ws, Some(1), first.next_page_token)
+        .await?;
+    assert_eq!(second.items.len(), 1);
+    assert!(second.next_page_token.is_none());
+
+    for (size, token) in [(Some(0), None), (Some(1001), None), (None, Some("!"))] {
+        let token = token.map(PageToken::new);
+        let refused = reader.read_page(&other, place.ws, size, token).await.err();
+        assert_eq!(refused.map(|e| e.status()), Some(400), "{size:?}");
+    }
     Ok(())
 }

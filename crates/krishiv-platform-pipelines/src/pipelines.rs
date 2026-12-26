@@ -528,6 +528,40 @@ impl Pipelines {
         Ok(())
     }
 
+    /// The pipeline, as its `GET` route answers it to this caller.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` for a pipeline that is not there or that the caller may not read.
+    pub async fn read_one(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        pipeline: &str,
+    ) -> Result<Pipeline, ApiError> {
+        self.get(caller, ws, pipeline).await
+    }
+
+    /// One page of the pipelines this caller may read, as the list route answers it.
+    ///
+    /// # Errors
+    ///
+    /// A page size or page token that is not valid, and a failure of the store.
+    pub async fn read_page(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<Page<Pipeline>, ApiError> {
+        let query = ListQuery {
+            page_size,
+            page_token,
+            ..ListQuery::default()
+        };
+        self.list(caller, ws, &query, None).await
+    }
+
     pub(crate) async fn get(
         &self,
         caller: &Caller,
