@@ -7,9 +7,10 @@ import { msg, plural, register } from "../runtime.svelte";
 register("audit", { "en-XA": () => import("./audit.en-XA.json") });
 
 export const title = (): string => msg("audit", "title", "Audit");
-export const helpLabel = (): string => msg("audit", "helpLabel", "What Audit shows");
-export const help = (): string => msg("audit", "help", "Who did what in this workspace. You see your own records; a workspace admin sees everyone's. Reading another person's records is itself recorded.");
-export const orgHelp = (): string => msg("audit", "orgHelp", "Who changed what in the organization: people, teams, sign-in, workspaces and settings. What happens inside a workspace is in that workspace's own Audit. Reading another person's records is itself recorded.");
+export const intro = (values: { ws: string | number }): string => msg("audit", "intro", "Who did what in {ws}.", values);
+export const help = (): string => msg("audit", "help", "You see your own records; a workspace admin sees everyone's. Reading another person's records is itself recorded.");
+export const orgIntro = (): string => msg("audit", "orgIntro", "Who changed people, teams, sign-in, workspaces and settings.");
+export const orgHelp = (): string => msg("audit", "orgHelp", "What happens inside a workspace is in that workspace's own Audit. Reading another person's records is itself recorded.");
 export const filtersLabel = (): string => msg("audit", "filtersLabel", "Search the audit trail");
 export const person = (): string => msg("audit", "person", "Person");
 export const personAll = (): string => msg("audit", "personAll", "Everyone I can see");

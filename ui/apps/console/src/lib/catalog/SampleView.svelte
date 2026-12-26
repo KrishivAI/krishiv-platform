@@ -7,7 +7,8 @@
      editor's messages (the page's size budget). -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { pickCompute, storedChoice } from "#lib/computes/ComputePicker.svelte";
+  import { storedChoice } from "#lib/computes/current.svelte.ts";
+  import { pickCompute } from "#lib/computes/picker.ts";
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";

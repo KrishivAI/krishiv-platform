@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// People: the list with Invited, Active and Suspended as words and chips; Add people from a list of emails sends
+// People: the list with Invited, Active and Suspended as words and chips; Invite from a list of emails sends
 // one POST per person and shows each link once; Suspend asks once and moves nothing (the jobs keep their owner);
 // Restore is one click; Resend gives an invited person a new link; the server's own refusals are said in the page's
 // words.
@@ -18,6 +18,12 @@ async function open(page: Page, overrides: Overrides = {}) {
 
 const posts = (stubs: Awaited<ReturnType<typeof open>>, path: string) =>
   stubs.sent.filter((s) => s.method === "POST" && s.path === path);
+
+/** Opens the person's row menu and picks `item`. */
+async function fromMenu(page: Page, name: string, item: string) {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
 
 test("the list shows each person's state as a word, their teams, workspaces and last sign-in, the admin as you, and filters by state and text", async ({
   page,
@@ -41,7 +47,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     "data-eng",
     "acme: Operator",
     "Nov 12, 2026",
-    "Restore",
+    "",
   ]);
   await expect(rows.nth(3).getByRole("cell")).toHaveText([
     /^Meera Kapoor/,
@@ -49,7 +55,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     "analytics",
     "acme: Viewer",
     "Never",
-    /^Resend\s*Suspend$/,
+    "",
   ]);
   await expect(rows.nth(4).getByRole("cell")).toHaveText([
     /^Priya Shah/,
@@ -57,7 +63,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     "analytics, data-eng",
     "",
     "Yesterday",
-    "Suspend",
+    "",
   ]);
 
   const chips = page.getByRole("group", { name: "State" }).getByRole("button");
@@ -117,18 +123,18 @@ test("a team member added elsewhere shows in the person's teams while the list i
   await expect(teams.getByRole("cell").nth(2)).toHaveText("analytics, platform");
 });
 
-test("Add people sends one POST per line and shows each invitation link once", async ({ page }) => {
+test("Invite sends one POST per line and shows each invitation link once", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   const box = page.getByLabel("People, one per line");
   await expect(box).toBeFocused();
   // Nothing written: said so before anything is sent.
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Invite people" }).click();
   await expect(page.getByText("Enter at least one person, one per line.")).toBeVisible();
   expect(posts(stubs, "/api/v1/org/people")).toHaveLength(0);
 
   await box.fill("Ana Silva <ana@example.com>\nben@example.com\n\nCarla Diaz, carla@example.com");
-  await page.getByRole("button", { name: "Add 3 people" }).click();
+  await page.getByRole("button", { name: "Invite 3 people" }).click();
   await expect(page.getByText("3 people added. Copy their links now. They are shown only once.")).toBeVisible();
   const sent = posts(stubs, "/api/v1/org/people");
   expect(sent.map((s) => s.request.postDataJSON())).toEqual([
@@ -167,19 +173,21 @@ const joinStubs = (people: string[]): Overrides =>
     ]),
   );
 
-test("Add people joins each person to the chosen teams and workspace with its role, after their 201", async ({
-  page,
-}) => {
+test("Invite joins each person to the chosen teams and workspace with its role, after their 201", async ({ page }) => {
   const stubs = await open(page, joinStubs(["anaexamplecom", "benexamplecom"]));
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com\nben@example.com");
+  await page.getByText("More options").click();
   await page.getByRole("checkbox", { name: "analytics" }).check();
   // The role is asked only once a workspace is chosen; Viewer first.
   await expect(page.getByLabel("Role there")).toHaveCount(0);
-  await page.locator("form").getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
+  await page
+    .getByRole("dialog", { name: "Invite people" })
+    .getByLabel("Workspace", { exact: true })
+    .selectOption({ label: "acme" });
   await expect(page.getByLabel("Role there")).toHaveValue("viewer");
   await page.getByLabel("Role there").selectOption({ label: "Operator" });
-  await page.getByRole("button", { name: "Add 2 people" }).click();
+  await page.getByRole("button", { name: "Invite 2 people" }).click();
   await expect(page.getByText("2 people added.", { exact: false })).toBeVisible();
   const calls = stubs.sent
     .filter((s) => s.method !== "GET")
@@ -197,14 +205,16 @@ test("Add people joins each person to the chosen teams and workspace with its ro
   await expect(page.getByText("did not join", { exact: false })).toHaveCount(0);
 });
 
-test("Add people offers only the workspaces where the caller is admin, directly or through a team", async ({
-  page,
-}) => {
+test("Invite offers only the workspaces where the caller is admin, directly or through a team", async ({ page }) => {
   // Asha is admin of acme (her own row and her team platform), a member of samples; samples' admin team is not hers,
   // and the organization's other workspace (beta) she holds nothing in: only a workspace's admin adds members there.
   await open(page);
-  await page.getByRole("button", { name: "Add people" }).click();
-  const choices = page.locator("form").getByLabel("Workspace", { exact: true }).locator("option");
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await page.getByText("More options").click();
+  const choices = page
+    .getByRole("dialog", { name: "Invite people" })
+    .getByLabel("Workspace", { exact: true })
+    .locator("option");
   await expect(choices).toHaveText(["No workspace", "acme"]);
 });
 
@@ -218,10 +228,14 @@ test("a membership that fails is named with its person, who stays added; no role
       json: { error: { code: "permission_denied", message: "you are not an admin of acme", support_id: "s-1" } },
     },
   });
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com");
-  await page.locator("form").getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
-  await page.getByRole("button", { name: "Add 1 person" }).click();
+  await page.getByText("More options").click();
+  await page
+    .getByRole("dialog", { name: "Invite people" })
+    .getByLabel("Workspace", { exact: true })
+    .selectOption({ label: "acme" });
+  await page.getByRole("button", { name: "Invite 1 person" }).click();
   await expect(page.getByLabel("Invitation link for ana")).toBeVisible();
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("1 person was added but did not join everything chosen:");
@@ -231,9 +245,9 @@ test("a membership that fails is named with its person, who stays added; no role
 
 test("a line without an address is named before anything is sent", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com\nBen Okafor\nnot@domain");
-  await page.getByRole("button", { name: "Add 1 person" }).click();
+  await page.getByRole("button", { name: "Invite 1 person" }).click();
   await expect(page.getByText("Fix these lines first:")).toBeVisible();
   await expect(page.getByText('Line 2, "Ben Okafor": no email address')).toBeVisible();
   await expect(page.getByText('Line 3, "not@domain": "not@domain" is not an email address')).toBeVisible();
@@ -243,22 +257,22 @@ test("a line without an address is named before anything is sent", async ({ page
 
 test("an address already in the organization fails alone and stays in the box", async ({ page }) => {
   await open(page);
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await page.getByLabel("People, one per line").fill("ana@example.com\nTaken One <taken@example.com>");
-  await page.getByRole("button", { name: "Add 2 people" }).click();
+  await page.getByRole("button", { name: "Invite 2 people" }).click();
   await expect(page.getByText("1 person added.", { exact: false })).toBeVisible();
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("1 person was not added:");
   await expect(alert).toContainText("Taken One <taken@example.com>: that address is already a person");
-  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
   await expect(page.getByLabel("People, one per line")).toHaveValue("Taken One <taken@example.com>");
 });
 
 test("Suspend asks once, naming the person, and moves nothing they own", async ({ page }) => {
   const stubs = await open(page);
   // The admin cannot suspend themselves from here.
-  await expect(page.getByRole("button", { name: "Suspend Asha Rao" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Suspend Priya Shah" }).click();
+  await expect(page.getByRole("button", { name: "More actions: Asha Rao" })).toHaveCount(0);
+  await fromMenu(page, "Priya Shah", "Suspend");
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("Their jobs keep running and keep their owner.");
@@ -270,7 +284,7 @@ test("Suspend asks once, naming the person, and moves nothing they own", async (
 
 test("Restore is one click", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Restore Lena Fischer" }).click();
+  await fromMenu(page, "Lena Fischer", "Restore");
   await expect(page.getByText("Lena Fischer is active again.")).toBeVisible();
   expect(posts(stubs, `/api/v1/org/people/${PEOPLE.items[1]?.id}:reactivate`)).toHaveLength(1);
 });
@@ -283,7 +297,7 @@ test("a person who is not an organization admin is told who sees the people", as
     },
   });
   await expect(page.getByText("Only an organization admin sees the people")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add people" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Invite", exact: true })).toHaveCount(0);
 });
 
 test("no people: the empty state says how they come in", async ({ page }) => {
@@ -293,8 +307,11 @@ test("no people: the empty state says how they come in", async ({ page }) => {
 
 test("Resend gives an invited person a new link, shown once", async ({ page }) => {
   const stubs = await open(page);
-  await expect(page.getByRole("button", { name: "Resend the invitation to Lena Fischer" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Resend the invitation to Meera Kapoor" }).click();
+  await page.getByRole("button", { name: "More actions: Lena Fischer" }).click();
+  await expect(page.getByRole("menuitem", { name: "Restore" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Resend" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await fromMenu(page, "Meera Kapoor", "Resend");
   const links = page.getByRole("status").filter({ hasText: "A new invitation link for Meera Kapoor." });
   await expect(links).toContainText("The earlier link no longer works");
   await expect(links.getByLabel("Invitation link for Meera Kapoor")).toHaveValue(
@@ -316,11 +333,11 @@ test("the server's own refusals are said in the page's words", async ({ page }) 
     [`POST /api/v1/org/people/${PEOPLE.items[2]?.id}:reinvite`]: refuse(409, "person_not_pending"),
     [`POST /api/v1/org/people/${PEOPLE.items[3]?.id}:deactivate`]: refuse(409, "last_admin"),
   });
-  await page.getByRole("button", { name: "Resend the invitation to Meera Kapoor" }).click();
+  await fromMenu(page, "Meera Kapoor", "Resend");
   await expect(page.getByRole("alert")).toHaveText(
     "Meera Kapoor has already accepted the invitation, so there is nothing to resend.",
   );
-  await page.getByRole("button", { name: "Suspend Priya Shah" }).click();
+  await fromMenu(page, "Priya Shah", "Suspend");
   await page.getByRole("dialog", { name: "Suspend Priya Shah?" }).getByRole("button", { name: "Suspend" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "Priya Shah is the organization's last admin. Make someone else an admin first.",

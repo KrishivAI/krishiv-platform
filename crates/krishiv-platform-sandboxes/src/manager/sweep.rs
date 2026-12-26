@@ -51,6 +51,11 @@ impl Inner {
     }
 
     async fn sweep_backend(&self, backend: &dyn AnyBackend) -> Result<usize, StoreError> {
+        // A sandbox started after the backup has no row in the restored database, but it has one in the database that
+        // `restore --undo` goes back to.
+        if store::held(&self.parts.store).await? {
+            return Ok(0);
+        }
         // The list before the rows: a sandbox's row is always older than the sandbox.
         let listed = match within(LIST_LIMIT, backend.list(&self.parts.config.install)).await {
             Ok(listed) => listed,

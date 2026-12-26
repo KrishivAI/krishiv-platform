@@ -2622,7 +2622,7 @@ name = "krishiv-dataplane"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -2754,7 +2754,7 @@ version = "0.1.0"
 dependencies = [
  "age",
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "jiff 0.2.46",
  "krishiv-platform-ext",
  "serde",
@@ -2894,7 +2894,7 @@ dependencies = [
  "arrow-ipc",
  "arrow-schema",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "codspeed-divan-compat",
  "http-body",
  "http-body-util",
@@ -2993,7 +2993,7 @@ dependencies = [
 name = "krishiv-platform-engine-client"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http",
  "krishiv-platform-engine-client",
  "krishiv-platform-types",
@@ -3042,7 +3042,7 @@ name = "krishiv-platform-external-postgres"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "krishiv-platform-outbound",
  "log",
@@ -3084,7 +3084,7 @@ dependencies = [
  "argon2",
  "aws-lc-rs",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "codspeed-divan-compat",
  "getrandom 0.4.4",
  "hmac",
@@ -3146,7 +3146,7 @@ name = "krishiv-platform-kernel-relay"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "http-body-util",
  "krishiv-notebook-format",
  "krishiv-platform-http",
@@ -3184,6 +3184,8 @@ name = "krishiv-platform-mcp"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-http",
  "krishiv-platform-mcp-vocabulary",
@@ -3191,6 +3193,8 @@ dependencies = [
  "krishiv-platform-types",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -3422,7 +3426,7 @@ dependencies = [
 name = "krishiv-platform-secrets"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.4.4",
  "krishiv-platform-store",
  "sqlx",
@@ -3435,7 +3439,7 @@ dependencies = [
 name = "krishiv-platform-store"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "getrandom 0.4.4",
  "jiff 0.2.46",
  "krishiv-platform-testkit",
@@ -3547,7 +3551,7 @@ dependencies = [
 name = "krishiv-sandboxd"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "krishiv-sandbox-protocol",
  "landlock",
  "libc",
@@ -4315,8 +4319,9 @@ version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
  "axum",
- "base64 0.22.1",
+ "base64 0.23.1",
  "bytes",
+ "getrandom 0.4.4",
  "http",
  "http-body",
  "http-body-util",
@@ -4359,6 +4364,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",

@@ -26,6 +26,13 @@ function partProblems(part: Locator): Promise<string[]> {
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
     const texts: { el: Element; r: DOMRect }[] = [];
+    // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
+    // At the end of the page the bar ends with its form, and lies over nothing.
+    const pinned = (el: Element) => {
+      const bar = el.closest(".k-formpage-actions");
+      const form = bar?.closest("form");
+      return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
+    };
     /** The top and bottom of `el` that show beside `other`: a part that scrolls hides the rest from what is outside it. */
     const shown = (el: Element, r: DOMRect, other: Element) => {
       let { top, bottom } = r;
@@ -54,7 +61,7 @@ function partProblems(part: Locator): Promise<string[]> {
         out.push(`clipped: ${name}`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) {
         for (const t of texts) {
-          if (t.el.contains(el)) continue;
+          if (t.el.contains(el) || pinned(t.el) !== pinned(el)) continue;
           if (t.r.left >= r.right - 0.5 || r.left >= t.r.right - 0.5) continue;
           const [a, b] = [shown(t.el, t.r, el), shown(el, r, t.el)];
           if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)

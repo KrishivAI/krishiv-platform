@@ -20,7 +20,7 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
 
 const CREATED = job("nightly_stats", []);
 
-test("a two-task job with a daily schedule, its next five runs in its time zone", async ({ page }) => {
+test("a two-task job with a daily schedule, its next run in its time zone", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
@@ -49,9 +49,7 @@ test("a two-task job with a daily schedule, its next five runs in its time zone"
 
   await page.getByRole("button", { name: "Add a schedule" }).click();
   await page.getByLabel("Time zone").selectOption("Asia/Kolkata");
-  const runs = page.getByRole("list").filter({ hasText: "UTC" });
-  await expect(runs.getByRole("listitem")).toHaveCount(5);
-  await expect(runs.getByRole("listitem").first()).toHaveText("Fri, Nov 27, 02:00 AM (Thu, Nov 26, 08:30 PM UTC)");
+  await expect(page.getByText("Next run:")).toHaveText("Next run: Fri, Nov 27, 02:00 AM (Thu, Nov 26, 08:30 PM UTC)");
   const preview = stubs.sent.findLast((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview");
   expect(new URL(preview?.request.url() ?? "http://x").searchParams.get("time_zone")).toBe("Asia/Kolkata");
 
@@ -118,7 +116,8 @@ test("the server's problems land at their fields, and a schedule's problem shows
   await page.getByLabel("Name", { exact: true }).fill("bad_zone");
   await page.getByLabel("Statement 1").fill("SELECT 1");
   await page.getByRole("button", { name: "Add a schedule" }).click();
-  await page.getByLabel("Schedule (cron)").fill("0 25 * * *");
+  await page.getByLabel("Repeats").selectOption("Cron");
+  await page.getByLabel("Cron", { exact: true }).fill("0 25 * * *");
   await expect(page.getByText("field 2 of the cron expression is not valid: out of range")).toBeVisible();
 
   await page.getByRole("button", { name: "Create job" }).click();
@@ -156,6 +155,7 @@ test("every refusal of a save is read: at the type, the compute and the schedule
       },
     },
   });
+  await page.getByText("More options").first().click();
   await page.getByLabel("Retries").first().fill("2");
   await page.getByRole("button", { name: "Save a new version" }).click();
   // A task saved as Python keeps its type; the answer's first field takes focus.
@@ -180,13 +180,19 @@ test("Edit sends only the changed definition with If-Match, and a rename alone",
       json: { ...DAILY, current_version: 4, version: 8 },
     },
   });
-  await page.getByRole("link", { name: "Edit" }).click();
+  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit daily_device_stats");
-  await expect(page.getByText("Saving makes version 4. Runs already started keep version 3.")).toBeVisible();
+  await expect(page.getByText("Saving makes version 4.")).toBeVisible();
   await expect(page.getByLabel("Statement 2")).toHaveValue("SELECT 2");
   await expect(page.getByLabel("File", { exact: true })).toHaveValue("jobs/aggregate.py");
+  const more = page.getByText("More options");
+  // What is set reads on the closed part.
+  await expect(more.nth(1)).toContainText("Time limit (min): 60");
+  await more.nth(1).click();
   await expect(page.getByLabel("Time limit (min)").nth(1)).toHaveValue("60");
 
+  await page.getByText("More options").first().click();
   await page.getByLabel("Retries").first().fill("2");
   await page.getByRole("button", { name: "Save a new version" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
@@ -236,6 +242,7 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   const stubs = await stubApi(page, overrides);
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
   await stubs.settled();
+  await page.getByText("More options").first().click();
   await page.getByLabel("Retries").first().fill("3");
   await page.getByRole("button", { name: "Save a new version" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone saved this job while you were editing.");
@@ -272,6 +279,7 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  await page.getByText("More options").first().click();
   await page.getByLabel("Retries").first().fill("2");
   await page.getByRole("button", { name: "Save a new version" }).click();
   const dialog = page.getByRole("dialog", { name: "Run this job as you?" });
@@ -287,4 +295,34 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   expect(patches).toHaveLength(2);
   expect(patches[0]).not.toHaveProperty("run_as");
   expect(patches[1]).toMatchObject({ run_as: "m-1", definition: { tasks: [{ retries: 2 }, { retries: 1 }] } });
+});
+
+test("a schedule is picked without cron, and a problem under More options opens it", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs/new", {
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
+  });
+  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByLabel("Statement 1").fill("SELECT 1");
+  await page.getByRole("button", { name: "Add a schedule" }).click();
+  await page.getByLabel("Repeats").selectOption("Every week");
+  await page.getByLabel("Day of the week").selectOption("Friday");
+  await page.getByLabel("Time", { exact: true }).fill("06:45");
+  await expect(page.getByLabel("Cron", { exact: true })).toHaveCount(0);
+
+  const more = page.getByText("More options").first();
+  await more.click();
+  await page.getByLabel("Retries").fill("many");
+  await more.click();
+  await expect(page.getByLabel("Retries")).toBeHidden();
+  await page.getByRole("button", { name: "Create job" }).click();
+  await expect(page.getByLabel("Retries")).toBeFocused();
+  await page.getByLabel("Retries").fill("1");
+
+  await page.getByRole("button", { name: "Create job" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs");
+  const sent = post?.request.postDataJSON() as { definition: { compute: string; triggers: { expression: string }[] } };
+  expect(sent.definition.compute).toBe("auto");
+  expect(sent.definition.triggers.map((t) => t.expression)).toEqual(["45 6 * * 5"]);
 });

@@ -150,6 +150,7 @@ fn config(
         })),
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: Some(base.join("mcp-spool")),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -503,11 +504,13 @@ async fn http(
     })
 }
 
-/// The status of one `GET` over the program listener, trusting `root` and presenting `client` when given.
+/// The status of one request over the program listener, trusting `root` and presenting `client` when given; the
+/// body of a `POST` is an empty JSON object.
 async fn programs_status(
     addr: SocketAddr,
     root: &str,
     client: Option<&Issued>,
+    method: &str,
     path: &str,
 ) -> Result<u16, Box<dyn Error>> {
     let mut roots = rustls::RootCertStore::empty();
@@ -532,8 +535,17 @@ async fn programs_status(
     let mut stream = TlsConnector::from(std::sync::Arc::new(config))
         .connect(ServerName::try_from(PROGRAMS_NAME)?, stream)
         .await?;
-    let request =
-        format!("GET {path} HTTP/1.1\r\nhost: {PROGRAMS_NAME}\r\nconnection: close\r\n\r\n");
+    let (entity, body) = if method == "POST" {
+        (
+            "content-type: application/json\r\ncontent-length: 2\r\n",
+            "{}",
+        )
+    } else {
+        ("", "")
+    };
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {PROGRAMS_NAME}\r\nconnection: close\r\n{entity}\r\n{body}"
+    );
     stream.write_all(request.as_bytes()).await?;
     let mut head = Vec::new();
     let mut buf = [0_u8; 1024];
@@ -576,7 +588,7 @@ async fn the_program_listener_and_the_public_listener_share_no_route() -> TestRe
         "/",
     ] {
         for client in [None, Some(&program)] {
-            let status = programs_status(w.programs_tls, &root, client, path).await?;
+            let status = programs_status(w.programs_tls, &root, client, "GET", path).await?;
             assert_eq!(
                 status,
                 404,
@@ -585,7 +597,19 @@ async fn the_program_listener_and_the_public_listener_share_no_route() -> TestRe
             );
         }
     }
-    for path in ["/internal/v1/mcp/statements", "/internal/v1/mcp/reads"] {
+    // The activity route is on the program socket only. The statement route shows that a served one is not a 404.
+    for (path, served) in [
+        ("/internal/v1/mcp/statements", true),
+        ("/internal/v1/mcp/activity", false),
+    ] {
+        let status = programs_status(w.programs_tls, &root, Some(&program), "POST", path).await?;
+        assert_eq!(status != 404, served, "{path}: {status}");
+    }
+    for path in [
+        "/internal/v1/mcp/statements",
+        "/internal/v1/mcp/reads",
+        "/internal/v1/mcp/activity",
+    ] {
         let json = [("content-type", "application/json")];
         let answer = http(w.public, "POST", path, &json, "{}").await?;
         assert_eq!(answer.status, 404, "{path}: {}", answer.body);
@@ -688,6 +712,25 @@ async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_o
         .mcp("/w/default/mcp", &token, Some(&session), list)
         .await?;
     assert_eq!(answer.status, 401, "{}", answer.body);
+
+    // The statement's call reaches the activity table through the spool.
+    let tools: Vec<(String,)> = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT tool FROM agent_activity WHERE org_id = $1 AND workspace_id = $2",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .fetch_all(&mut admin)
+            .await?;
+            if !rows.is_empty() {
+                return Ok::<_, sqlx::Error>(rows);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    assert_eq!(tools, [("run_query".to_owned(),)]);
     w.stop().await
 }
 

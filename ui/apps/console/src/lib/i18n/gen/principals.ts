@@ -13,3 +13,6 @@ export const roleMember = (): string => msg("principals", "roleMember", "Member,
 export const roleViewer = (): string => msg("principals", "roleViewer", "Viewer");
 export const roleOperator = (): string => msg("principals", "roleOperator", "Operator");
 export const roleAdmin = (): string => msg("principals", "roleAdmin", "Admin");
+export const signInNever = (): string => msg("principals", "signInNever", "Never");
+export const signInToday = (): string => msg("principals", "signInToday", "Today");
+export const signInYesterday = (): string => msg("principals", "signInYesterday", "Yesterday");

@@ -16,6 +16,7 @@
   import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -38,17 +39,11 @@
 
 <svelte:head><title>{em.newTitle()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{em.newTitle()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{em.newTitle()}</h1>
-      <p class="sub">{em.newSub()}</p>
-    </div>
-  </div>
+  <PageHead
+    title={em.newTitle()}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
+    help={em.formRunAs()}
+  />
   <JobForm
     bind:values
     {ws}

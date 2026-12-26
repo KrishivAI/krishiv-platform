@@ -7,11 +7,12 @@ import { msg, plural, register } from "../runtime.svelte";
 register("quotas", { "en-XA": () => import("./quotas.en-XA.json") });
 
 export const title = (): string => msg("quotas", "title", "Quotas");
-export const intro = (): string => msg("quotas", "intro", "Limits over every workspace of the organization. Only an organization admin can change them.");
+export const lead = (): string => msg("quotas", "lead", "Limits over every workspace of the organization.");
+export const help = (): string => msg("quotas", "help", "Only an organization admin can change them. Where your plan sets the quotas, they cannot be changed here.");
 export const formLabel = (): string => msg("quotas", "formLabel", "Organization quotas");
 export const compute = (): string => msg("quotas", "compute", "Compute");
 export const vcpus = (): string => msg("quotas", "vcpus", "vCPUs running at once");
-export const vcpusHelp = (): string => msg("quotas", "vcpusHelp", "Leave empty for no limit. A start or a larger size that would go past the limit is refused. Computes that already run go on.");
+export const vcpusHelp = (): string => msg("quotas", "vcpusHelp", "Leave empty for no limit. The vCPUs of every running compute count, in all workspaces. A start or a larger size that would go past the limit is refused. Computes that already run go on.");
 export const none = (): string => msg("quotas", "none", "No limit");
 export const invalid = (): string => msg("quotas", "invalid", "Enter a whole number, 0 or more, or leave it empty for no limit.");
 export const unsaved = (): string => msg("quotas", "unsaved", "Unsaved changes");

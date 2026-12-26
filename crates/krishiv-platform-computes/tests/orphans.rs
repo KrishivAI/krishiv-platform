@@ -306,6 +306,15 @@ fn gauge(metrics: &Metrics) -> Option<String> {
     })
 }
 
+/// How many steps of `step` the failures metric counts.
+fn failures(metrics: &Metrics, step: &str) -> Option<String> {
+    let series = format!("krishiv_platform_compute_orphan_failures_total{{step=\"{step}\"}} ");
+    metrics
+        .render()
+        .lines()
+        .find_map(|l| l.strip_prefix(&series).map(str::to_owned))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn members_that_are_not_over_and_those_the_pass_still_removes_are_left() -> TestResult {
     let db = TestDb::new().await?;
@@ -436,6 +445,7 @@ async fn a_held_back_user_is_free_once_nothing_of_its_member_is_left() -> TestRe
     assert_eq!(swept.removed, [MemberId(unlisted)]);
     assert_eq!(swept.failed.len(), 1);
     assert_eq!(gauge(&metrics).as_deref(), Some("1"));
+    assert_eq!(failures(&metrics, "remove").as_deref(), Some("1"));
     assert_eq!(
         local_user(&db, one, stuck).await?,
         (Some(7001), false, true)
@@ -502,6 +512,7 @@ async fn a_list_that_fails_removes_nothing_and_leaves_the_metric() -> TestResult
     fake.state(|s| s.list_fails = true);
     assert!(sweep(&db, &fake, &metrics, now).await.is_err());
     assert_eq!(gauge(&metrics), None);
+    assert_eq!(failures(&metrics, "look").as_deref(), Some("1"));
     fake.state(|s| s.list_fails = false);
     sweep(&db, &fake, &metrics, now).await?;
     fake.state(|s| s.list_fails = true);
@@ -561,5 +572,61 @@ async fn a_backend_that_never_answers_fails_its_step_and_not_the_others() -> Tes
     });
     assert_eq!(sweeper.sweep().await?.removed, [MemberId(hung)]);
     assert_eq!(gauge(&metrics).as_deref(), Some("0"));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_that_could_not_be_written_down_is_by_the_next_sweep() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "or10").await?;
+    let now = Timestamp::now();
+    let id = member(
+        &db,
+        key,
+        Row {
+            state: "stopped",
+            has_ref: false,
+            updated_at: now - GRACE,
+        },
+    )
+    .await?;
+    let fake = Fake::holding(&[id]);
+    let metrics = Metrics::new();
+    let mut sweeper = Sweeper::new(
+        &db.store,
+        &fake,
+        InstallId(Uuid::nil()),
+        move || now,
+        &metrics,
+    )
+    .with_bound(Duration::from_secs(5));
+
+    // The record waits for the claim row, longer than its bound.
+    let mut busy = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let locked = sqlx::query("SELECT 1 FROM compute_claims WHERE compute_id = $1 FOR UPDATE")
+        .bind(key.compute_id)
+        .fetch_all(&mut *busy)
+        .await?;
+    assert_eq!(locked.len(), 1);
+    let swept = sweeper.sweep().await?;
+    assert!(swept.removed.is_empty(), "{:?}", swept.removed);
+    assert!(
+        matches!(&swept.failed[..], [(m, _)] if *m == MemberId(id)),
+        "{:?}",
+        swept.failed
+    );
+    assert!(fake.objects().is_empty(), "the object is gone all the same");
+    assert_eq!(failures(&metrics, "record").as_deref(), Some("1"));
+    assert_eq!(gauge(&metrics).as_deref(), Some("1"));
+    busy.rollback().await?;
+    assert!(events(&db, key).await?.is_empty());
+
+    // The backend lists nothing now and no user is held back: only the sweeper knows.
+    assert_eq!(sweeper.sweep().await?.removed, [MemberId(id)]);
+    let said = events(&db, key).await?;
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, REMOVED);
+    assert_eq!(gauge(&metrics).as_deref(), Some("0"));
+    assert!(sweeper.sweep().await?.removed.is_empty());
     Ok(())
 }

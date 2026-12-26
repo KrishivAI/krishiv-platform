@@ -10,7 +10,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -28,10 +28,11 @@
     type Job,
   } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobsQuery } from "#lib/jobs/queries.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const filters = $derived(parseJobFilters(page.url.searchParams));
@@ -70,19 +71,19 @@
   {/if}
 {/snippet}
 
+{#snippet newJob(look: string)}
+  <a class={look} href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
+{/snippet}
+
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro({ ws })}</p>
-    </div>
-    <div class="actions">
+  <PageHead title={m.title()} help={m.emptyBody()}>
+    {#snippet actions()}
       <a class="k-btn" href={resolve("/(app)/w/[ws]/projects", { ws })}>{m.projects()}</a>
       <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })}>{m.scheduleLink()}</a>
-      <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
-    </div>
-  </div>
+      {@render newJob("k-btn k-btn--primary")}
+    {/snippet}
+  </PageHead>
 
   <div class="q-filters" role="group" aria-label={m.filtersLabel()}>
     <label class="c-filter jb-check">
@@ -104,19 +105,21 @@
         {/snippet}
       </Empty>
     {:else}
-      <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="jobs" />
+      <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="jobs">
+        {#snippet actions()}{@render newJob("k-btn")}{/snippet}
+      </Empty>
     {/if}
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listLabel()}>
-      <table class="k-grid k-grid--cards">
+      <table class="k-grid k-grid--rows">
         <thead>
           <tr>
             <th>{m.colName()}</th>
-            <th>{m.colRecent()}</th>
             <th>{m.colLast()}</th>
-            <th class="c-opt">{m.colNext()}</th>
-            <th class="c-opt">{m.colOwner()}</th>
+            <th>{m.colNext()}</th>
+            <th>{m.colRecent()}</th>
+            <th class="c-opt wide">{m.colOwner()}</th>
           </tr>
         </thead>
         <tbody>
@@ -124,12 +127,22 @@
             {@const runs = recentRuns(job)}
             {@const last = lastRun(job)}
             <tr>
-              <td class="lead" data-label={m.colName()}>
+              <td class="lead">
                 <a class="jb-name" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id })}>{job.name}</a>
                 {#if job.paused}<span class="k-badge">{m.paused()}</span>{/if}
                 {#if isManaged(job)}<span class="k-badge">{m.managed()}</span>{/if}
               </td>
-              <td data-label={m.colRecent()}>
+              <td class="state">
+                {#if last}
+                  {@const v = runStateView(last.state)}
+                  <span class={badgeClass(v.tone)}>{v.word}</span>
+                  <span class="jb-quiet jb-wide">{time(last.queued_at)}</span>
+                {:else}
+                  <span class="jb-quiet">{m.noValue()}</span>
+                {/if}
+              </td>
+              <td data-label={m.colNext()}>{nextText(job)}</td>
+              <td class="jb-recent">
                 {#if runs.length === 0}
                   <!-- A server that does not send the runs yet says nothing about whether there were any. -->
                   <span class="jb-quiet">{job.recent_runs ? m.noRuns() : m.noValue()}</span>
@@ -145,19 +158,7 @@
                   </ol>
                 {/if}
               </td>
-              <td data-label={m.colLast()}>
-                {#if last}
-                  {@const v = runStateView(last.state)}
-                  <span class={badgeClass(v.tone)}>{v.word}</span>
-                  <span class="jb-quiet">{time(last.queued_at)}</span>
-                {:else}
-                  <span class="jb-quiet">{m.noValue()}</span>
-                {/if}
-              </td>
-              <td class="c-opt" data-label={m.colNext()}>
-                {nextText(job)}
-              </td>
-              <td class="c-opt" data-label={m.colOwner()}>{principalText(job.owner)}</td>
+              <td class="c-opt wide">{principalText(job.owner)}</td>
             </tr>
           {/each}
         </tbody>

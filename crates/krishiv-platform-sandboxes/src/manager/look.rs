@@ -14,7 +14,7 @@ use super::{Inner, after, agent_time};
 use crate::backend::{AnyBackend, within};
 use crate::cause;
 use crate::due::{due, metered_end};
-use crate::row::{FAILED, Row, TIMEOUT, problem};
+use crate::row::{FAILED, RESTORED, Row, TIMEOUT, problem};
 use crate::seams::{Agent, AgentError, IdentityError};
 use crate::state::Event;
 use crate::store::{self, Claim, Fenced};
@@ -43,7 +43,18 @@ impl Inner {
             SandboxState::Requested => self.look_requested(fenced).await?,
             SandboxState::Starting => self.look_starting(claim, fenced).await?,
             SandboxState::Running => self.look_running(claim, fenced).await?,
-            SandboxState::Stopping | SandboxState::Failed => Some(fenced.commit().await?),
+            SandboxState::Stopping => Some(fenced.commit().await?),
+            SandboxState::Failed => {
+                let row = fenced.commit().await?;
+                if self.kept_for_undo(&row).await? {
+                    let Some(fenced) = self.fence(claim).await? else {
+                        return Ok(());
+                    };
+                    fenced.finish(after(self.now(), LOOK_EVERY)).await?;
+                    return Ok(());
+                }
+                Some(row)
+            }
             // Final: nothing claims one.
             SandboxState::Refused | SandboxState::Destroyed => {
                 return self.release(fenced).await;
@@ -53,6 +64,13 @@ impl Inner {
             Some(row) => self.end(claim, row).await,
             None => Ok(()),
         }
+    }
+
+    /// Whether a restore ended this sandbox and the install is still held: it is open in the database that
+    /// `restore --undo` goes back to, so its files stay until the hold ends.
+    async fn kept_for_undo(&self, row: &Row) -> Result<bool, StoreError> {
+        let restored = row.problem.as_ref().is_some_and(|p| p.class == RESTORED);
+        Ok(restored && store::held(&self.parts.store).await?)
     }
 
     /// A requested sandbox is claimed by its start. The loop has it only when that start is gone, and the secrets
