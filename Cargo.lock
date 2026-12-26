@@ -4347,6 +4347,7 @@ dependencies = [
  "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-jobs",
+ "krishiv-platform-kernel-relay",
  "krishiv-platform-mcp",
  "krishiv-platform-notebooks",
  "krishiv-platform-outbound",

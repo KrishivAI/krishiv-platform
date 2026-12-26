@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
@@ -19,15 +20,20 @@ use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as
 use krishiv_platform_access::read::{Read, read_workspace_in};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck as _;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::handles::void_older_generations;
+use krishiv_platform_catalog::volumes::route::Files as VolumeFiles;
 use krishiv_platform_computes::compute_api;
 use krishiv_platform_computes::home::DEFAULT_COMPUTE;
+use krishiv_platform_ext::storage::StorageBackend;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::{NotebookTicket, Signer};
+use krishiv_platform_kernel_relay::{KeyList, Subject, TicketKeys};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
+    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, Presented, SeamFuture,
+    TicketClaims, TicketMint,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
@@ -48,6 +54,58 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
         Arc::new(SignerMint(signer)),
         Arc::new(SystemClock),
     )
+}
+
+/// A notebook's bytes out of the volumes' store, as a download of the file.
+struct VolumeContents<B> {
+    store: Store,
+    files: VolumeFiles<B>,
+}
+
+/// The notebook bytes held by `backend`.
+pub(crate) fn notebook_contents<B: StorageBackend + 'static>(
+    store: &Store,
+    backend: &Arc<B>,
+) -> Arc<dyn Contents> {
+    Arc::new(VolumeContents {
+        store: store.clone(),
+        files: VolumeFiles::new(store.clone(), Arc::clone(backend)),
+    })
+}
+
+impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
+    fn read_url<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: Uuid,
+        seconds: u32,
+        recorder: &'a Recorder,
+    ) -> SeamFuture<'a, String> {
+        Box::pin(async move {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, workspace)
+                .await
+                .map_err(|e| failure(&e))?;
+            let found: Option<(Uuid, String)> = sqlx::query_as(
+                "SELECT volume_id, path FROM volume_files WHERE org_id = $1 AND workspace_id = $2 \
+                 AND id = $3 AND version_seq > 0 AND deleted_at IS NULL",
+            )
+            .bind(caller.org_id)
+            .bind(workspace)
+            .bind(file)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database)?;
+            tx.commit().await.map_err(|e| failure(&e))?;
+            let (volume, path) = found.ok_or_else(ApiError::not_found)?;
+            self.files
+                .download(*caller, workspace, volume, &path, seconds, recorder)
+                .await
+                .map(|read| read.url)
+        })
+    }
 }
 
 fn failure(e: &StoreError) -> ApiError {
@@ -324,6 +382,31 @@ impl TicketMint for SignerMint {
         self.signer()?
             .jwks()
             .map_err(|_| unsigned("the notebook ticket keys could not be written"))
+    }
+
+    fn verify(&self, ticket: &str, now: Timestamp) -> Result<Presented, ApiError> {
+        let list: KeyList = serde_json::from_str(&self.key_set()?)
+            .map_err(|_| unsigned("the notebook ticket keys could not be read"))?;
+        let keys = TicketKeys::new();
+        keys.replace(&list);
+        let refused = || {
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "The notebook ticket is not valid or has ended. Open the notebook again.",
+            )
+        };
+        let ticket = keys
+            .verify(ticket, SystemTime::from(now))
+            .map_err(|_| refused())?;
+        let Subject::File(file) = ticket.subject else {
+            return Err(refused());
+        };
+        Ok(Presented {
+            org: ticket.org,
+            workspace: ticket.workspace,
+            file,
+            person: ticket.person,
+        })
     }
 }
 
