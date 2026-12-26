@@ -1,18 +1,24 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A create form of up to four fields, opened from the page's button. A native modal dialog: the focus starts in the
-     first field and stays inside, and Escape cancels. The caller closes it (`open = false`) once the server has said
-     yes; a refusal is shown inside, beside what was typed. -->
+<!-- A short form, opened from a page's button or a row's menu. A native modal dialog: the focus starts in the first
+     field and stays inside, a wrong field gets it when the form is sent, and Escape cancels. The caller closes it once
+     the server has said yes: `open = false`, or it takes the dialog off the page. A refusal is shown inside, beside
+     what was typed: in `notice` when the fields may be longer than the screen. -->
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { type Snippet, tick } from "svelte";
   import * as m from "#lib/i18n/gen/states.ts";
+  import { followHidden } from "./hidden.ts";
 
   let {
     open = $bindable(false),
     title,
     action,
     busy = false,
+    locked = false,
+    wide = false,
     onsubmit,
+    onclose,
+    notice,
     children,
   }: {
     open?: boolean;
@@ -20,12 +26,25 @@
     /** The words of the button that sends the form. */
     action: string;
     busy?: boolean;
+    /** It cannot be cancelled now: the answer on its way is shown only once. */
+    locked?: boolean;
+    /** Room for two columns, for a list of choices. */
+    wide?: boolean;
     onsubmit: () => void;
+    /** It was cancelled or closed. */
+    onclose?: () => void;
+    /** Between the fields and the buttons, always in sight. */
+    notice?: Snippet;
     children: Snippet;
   } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   const id = $props.id();
+  const toWrong = () => dialog?.querySelector<HTMLElement>(".body [aria-invalid='true']")?.focus();
+  // What only the server can tell is wrong comes with its answer, when the fields can be used again.
+  $effect(() => {
+    if (!busy) toWrong();
+  });
 
   $effect(() => {
     if (!dialog) return;
@@ -35,30 +54,53 @@
       dialog.querySelector<HTMLElement>(".body :is(input, select, textarea)")?.focus();
     } else if (!open && dialog.open) dialog.close();
   });
+
+  let hidden = $state(false);
+  $effect(() => {
+    if (!dialog || !open) return;
+    hidden = false;
+    return followHidden(dialog, (now) => (hidden = now));
+  });
+  $effect(() => {
+    if (hidden && !locked) open = false;
+  });
 </script>
 
 <!-- `close` comes in a later task than `cancel`; one that arrives after the dialog was opened again is stale. -->
 <dialog
   bind:this={dialog}
   class="k-dialog k-confirm"
+  class:k-dialog--wide={wide}
   aria-labelledby="{id}-h"
-  oncancel={() => (open = false)}
+  oncancel={(e) => {
+    if (locked) e.preventDefault();
+    else open = false;
+  }}
   onclose={() => {
-    if (!dialog?.open) open = false;
+    if (dialog?.open) return;
+    // A browser may close it at a second Escape whatever `cancel` said. The caller's own close, `open = false`, can
+    // come before its `locked` ends, and stays closed.
+    if (locked && open) return dialog?.showModal();
+    open = false;
+    onclose?.();
   }}
 >
   <form
     method="dialog"
     novalidate
-    onsubmit={(e) => {
+    onsubmit={async (e) => {
       e.preventDefault();
-      if (!busy) onsubmit();
+      if (busy) return;
+      onsubmit();
+      await tick();
+      toWrong();
     }}
   >
     <header><h2 id="{id}-h">{title}</h2></header>
     <div class="body stack">{@render children()}</div>
+    {#if notice}<div class="notice">{@render notice()}</div>{/if}
     <footer>
-      <button type="button" class="k-btn" onclick={() => (open = false)}>{m.cancel()}</button>
+      <button type="button" class="k-btn" disabled={locked} onclick={() => (open = false)}>{m.cancel()}</button>
       <button class="k-btn k-btn--primary" disabled={busy}>{action}</button>
     </footer>
   </form>

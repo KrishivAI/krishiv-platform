@@ -23,9 +23,11 @@ const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: s
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, name: string) =>
   page.getByRole("region", { name: "Compute policies" }).getByRole("row", { name });
-const press = (page: Page, action: string, name: string) =>
-  page.getByRole("button", { name: `${action}: ${name}`, exact: true }).click();
-const newForm = (page: Page) => page.getByRole("form", { name: "New policy" });
+async function press(page: Page, action: string, name: string) {
+  await page.getByRole("button", { name: `More actions: ${name}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
+const newForm = (page: Page) => page.getByRole("dialog", { name: "New policy" });
 
 // The page's own tests run once its routes are served; until then its address is not found
 // (`compute-policies-unserved.spec.ts`).
@@ -70,9 +72,9 @@ test("a new policy sends every limit once, and the preview follows the form", as
   await expect(preview).toContainText("Any size");
   await form.getByRole("checkbox", { name: "Allow only some sizes" }).check();
   await form.getByRole("group", { name: "Allowed sizes" }).getByRole("checkbox").first().check();
-  await form.getByLabel("Shortest idle stop, in minutes").fill("5");
-  await form.getByLabel("Longest idle stop, in minutes").fill("60");
-  await form.getByLabel("Computes at once").fill("2");
+  await form.getByRole("textbox", { name: "Shortest idle stop, in minutes" }).fill("5");
+  await form.getByRole("textbox", { name: "Longest idle stop, in minutes" }).fill("60");
+  await form.getByRole("textbox", { name: "Computes at once" }).fill("2");
   await expect(preview).toContainText("Sizes: XS");
   await expect(preview).toContainText("Idle stop from 5 minutes to 1 hour");
   await expect(preview).toContainText("2 computes at a time");
@@ -98,7 +100,7 @@ test("a policy for nobody, or with a wrong limit, is not sent", async ({ page })
   const stubs = await open(page);
   await page.getByRole("button", { name: "New policy" }).click();
   const form = newForm(page);
-  await form.getByLabel("Computes at once").fill("many");
+  await form.getByRole("textbox", { name: "Computes at once" }).fill("many");
   await form.getByRole("button", { name: "Make policy" }).click();
   await expect(form.getByText("Search and choose a team, a person or a service principal.")).toBeVisible();
   await expect(form.getByText("Type a whole number, 0 or more, or leave it empty.")).toBeVisible();
@@ -116,9 +118,9 @@ test("someone who already has a policy is said by name", async ({ page }) => {
 test("a change takes a limit away with null, against the version it was opened at", async ({ page }) => {
   const stubs = await open(page, { [`PATCH ${POLICIES}/${TEAM.id}`]: { json: { ...TEAM, version: 4 } } });
   await press(page, "Edit", "analytics");
-  const form = page.getByRole("form", { name: "Edit the policy of analytics" });
+  const form = page.getByRole("dialog", { name: "Edit the policy of analytics" });
   await form.getByRole("checkbox", { name: "Allow only some sizes" }).uncheck();
-  await form.getByLabel("Computes at once").fill("");
+  await form.getByRole("textbox", { name: "Computes at once" }).fill("");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("status").filter({ hasText: "The policy of analytics is saved." })).toBeVisible();
   const [sent] = sentTo(stubs, "PATCH", `${POLICIES}/${TEAM.id}`);
@@ -137,12 +139,12 @@ test("a change takes a limit away with null, against the version it was opened a
 test("a policy changed meanwhile is not overwritten: the current version can be loaded", async ({ page }) => {
   await open(page, { [`PATCH ${POLICIES}/${TEAM.id}`]: { status: 412, json: ERROR("PRECONDITION_FAILED") } });
   await press(page, "Edit", "analytics");
-  const form = page.getByRole("form", { name: "Edit the policy of analytics" });
-  await form.getByLabel("Computes at once").fill("9");
+  const form = page.getByRole("dialog", { name: "Edit the policy of analytics" });
+  await form.getByRole("textbox", { name: "Computes at once" }).fill("9");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByRole("alert")).toContainText("Someone changed the policy of analytics");
   await form.getByRole("button", { name: "Load the current version" }).click();
-  await expect(form.getByLabel("Computes at once")).toHaveValue("5");
+  await expect(form.getByRole("textbox", { name: "Computes at once" })).toHaveValue("5");
   await expect(form.getByRole("alert")).toHaveCount(0);
 });
 
@@ -166,5 +168,8 @@ test("the form and the lists fit every screen size, light and dark", async ({ pa
   await choose(page, "ana", "analytics");
   await newForm(page).getByRole("checkbox", { name: "Allow only some sizes" }).check();
   await newForm(page).getByRole("checkbox", { name: "Allow only some kinds of work" }).check();
-  await fitsEverywhere(page, newForm(page));
+  await fitsEverywhere(page, newForm(page), { modal: true });
+  await newForm(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(newForm(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New policy" })).toBeFocused();
 });
