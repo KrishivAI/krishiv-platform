@@ -51,6 +51,7 @@
     try {
       await navigator.clipboard.writeText(pipeline.storage);
       copy = "done";
+      setTimeout(() => (copy = "no"), 2000);
     } catch {
       copy = "failed";
     }
