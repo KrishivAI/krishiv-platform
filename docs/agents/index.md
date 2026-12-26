@@ -12,7 +12,7 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
 [platform MCP](connect-an-agent.md). Krishiv treats it as a principal of its own, with kind `agent`, next to
 people, teams and service principals ([Signing in and principals](../reference/identity/index.md)). What it
-can do comes from its own grants. Its tool calls are recorded, where the install records them, for
+can do comes from its own grants. Its tool calls are recorded, where the install records them, as rows of
 [`system.ai.agent_activity`](../reference/system/agent-activity.md), which cannot be queried yet.
 
 A person who connects an assistant such as Claude Code to the platform MCP signs in as themselves; that
