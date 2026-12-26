@@ -233,7 +233,7 @@
     <a class="k-btn k-btn--primary" href={resolve("/(public)/login")}>{m.signIn()}</a>
   {:else if link.isError && !(gone && opened)}
     <h1>{title}</h1>
-    <ErrorState plain error={link.error} onRetry={() => link.refetch()} />
+    <ErrorState error={link.error} onRetry={() => link.refetch()} />
   {:else if !usable}
     <h1>{title}</h1>
     <p role="alert">{m.otherKind()}</p>

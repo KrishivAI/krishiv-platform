@@ -181,6 +181,7 @@ impl World {
             console_url: "https://console.krishiv.test".to_owned(),
             programs_socket: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             root_key: None,
             computes: None,

@@ -251,13 +251,13 @@ impl World {
     /// The 30-second step of the routes' clock.
     fn step(&self) -> Result<u64, Box<dyn Error>> {
         Ok(u64::try_from(
-            krishiv_platform_types::Clock::now(&*self.clock).as_second() / 30,
+            krishiv_platform_types::clock::Clock::now(&*self.clock).as_second() / 30,
         )?)
     }
 
     /// Moves the routes' clock one step on.
     fn tick(&self) -> TestResult {
-        let now = krishiv_platform_types::Clock::now(&*self.clock);
+        let now = krishiv_platform_types::clock::Clock::now(&*self.clock);
         self.clock
             .set(now.checked_add(jiff::SignedDuration::from_secs(30))?);
         Ok(())

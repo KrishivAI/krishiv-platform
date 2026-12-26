@@ -110,6 +110,7 @@ fn config(
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        sandboxes: None,
         authority_dir: Some(base.join("authority")),
         root_key: None,
         admission: Admission::default(),

@@ -107,6 +107,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/platformd/src/statement_exchange.rs",
         ".cross_organization()",
     ),
+    // Which program certificates a member's engine takes, read by the member's id before a call to it, and the start's
+    // list of the live members without a record: both span every organization and only read.
+    (
+        "crates/platformd/src/admin_trust.rs",
+        ".cross_organization()",
+    ),
     // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
     // holder's settings.
     (
@@ -133,6 +139,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // row's holder before they write it, and hand no row to a caller.
     (
         "crates/krishiv-platform-sandboxes/src/store.rs",
+        ".cross_organization()",
+    ),
+    // The sandbox manager's reader of the outbox: the events that take a right away and the sandboxes of a principal
+    // that is gone, in every organization, with no holder set. It writes nothing (NB1-4).
+    (
+        "crates/krishiv-platform-sandboxes/src/events.rs",
         ".cross_organization()",
     ),
     // The records ingest (AU-T2, audit section 3 and section 4 row `query_live`): one batch per cross-organization
@@ -496,6 +508,11 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-sandbox-docker/src/lib.rs",
         "::connect(",
     ),
+    // The sandbox manager's control channel to an agent: a Unix socket or TCP with TLS; no database (NB1-4).
+    (
+        "crates/krishiv-platform-sandboxes/src/agents.rs",
+        "::connect(",
+    ),
 ];
 
 /// Rule 1.1.1: module code never sees a pool or opens a connection of its own. Module crates depend on `sqlx` for
@@ -791,8 +808,9 @@ const MINTS: [&str; 6] = [
 /// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
 /// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
 /// route after `RUN` on the compute, the statement token route after `RUN` and the compute's surface, the notebook ticket route (through `TicketMint`) after reading the file, with
-/// write access for an edit ticket and the caller's own kernel for a run ticket. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
-/// too, that the sandbox's principal may still run there.
+/// write access for an edit ticket and the caller's own kernel for a run ticket. The sandbox identity files decide at each
+/// renewal too that the owner is active and still in the workspace, and for a session that it still holds `USE` on the
+/// compute (a job attempt's sandbox is checked for membership only).
 const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
         "crates/krishiv-platform-identity/src/compute_token.rs",
@@ -814,6 +832,7 @@ const MINT_CALLERS: &[(&str, &str, usize)] = &[
         "notebook_ticket",
         1,
     ),
+    ("crates/platformd/src/sandbox_seams.rs", "sandbox_token", 1),
 ];
 
 /// How often `library` uses the method `mint`: called on a value (`.mint(`) or named by its path (`Signer::mint`, also

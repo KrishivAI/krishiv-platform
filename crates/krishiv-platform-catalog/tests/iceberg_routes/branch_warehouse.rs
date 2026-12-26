@@ -217,6 +217,12 @@ async fn a_branch_config_lists_only_its_routes() -> TestResult {
     // Every other route is refused, so none reaches the table behind the branch.
     let rename = json!({"source": {"namespace": ["n"], "name": "t"},
                         "destination": {"namespace": ["n"], "name": "u"}});
+    let rename_view = rename.clone();
+    let transaction = json!({"table-changes": [{
+        "identifier": {"namespace": ["n"], "name": "t"},
+        "requirements": [],
+        "updates": [{"action": "set-properties", "updates": {"a": "b"}}],
+    }]});
     for (method, rest, body) in [
         (
             Method::POST,
@@ -236,7 +242,28 @@ async fn a_branch_config_lists_only_its_routes() -> TestResult {
             Some(json!({"name": "u", "metadata-location": "s3://b/m.json"})),
         ),
         (Method::DELETE, "namespaces/n/tables/t", None),
+        (
+            Method::POST,
+            "namespaces/n/tables/t/metrics",
+            Some(json!({"report-type": "scan-report", "metrics": {}})),
+        ),
         (Method::POST, "tables/rename", Some(rename)),
+        (Method::GET, "namespaces/n/views", None),
+        (
+            Method::POST,
+            "namespaces/n/views",
+            Some(views::new_view("v")),
+        ),
+        (Method::GET, "namespaces/n/views/v", None),
+        (Method::HEAD, "namespaces/n/views/v", None),
+        (
+            Method::POST,
+            "namespaces/n/views/v",
+            Some(json!({"updates": []})),
+        ),
+        (Method::DELETE, "namespaces/n/views/v", None),
+        (Method::POST, "views/rename", Some(rename_view)),
+        (Method::POST, "transactions/commit", Some(transaction)),
     ] {
         let (status, body) = t
             .ask(every(), Some(branch), method.clone(), rest, body)

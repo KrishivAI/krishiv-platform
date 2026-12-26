@@ -484,7 +484,7 @@ pub(crate) async fn begin(
         .ok_or_else(not_found)?;
     if let Some(next) = body.next.as_deref() {
         check_next(next)
-            .map_err(|problem| field("next", problem, "The page to return to is refused."))?;
+            .map_err(|problem| field("next", problem, "The page to return to is not accepted."))?;
     }
     let identity = api
         .store()
@@ -637,9 +637,9 @@ fn unreachable(cause: &'static str) -> HttpError {
     HttpError(
         ApiError::new(
             ErrorCode::Unavailable,
-            "The sign-in provider cannot be reached.",
+            "Your sign-in provider did not answer. Try again in a minute.",
         )
-        .with_hint("Retry later; an organization admin can run the provider's test.")
+        .with_hint("If it keeps happening, ask your admin to test it in Organization, Sign-in.")
         .with_cause(cause),
     )
 }

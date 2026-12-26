@@ -16,6 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+mod sandbox;
+
+pub use sandbox::{SANDBOX_ACTIVE, SANDBOX_ORPHANS, SANDBOX_START_DURATION, SANDBOX_STOPS};
+
 /// The content type of [`Metrics::render`]'s text: Prometheus text exposition 0.0.4.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -69,6 +73,10 @@ pub enum Label {
     Backend,
     /// How something ended.
     Result,
+    /// What a sandbox is for.
+    Profile,
+    /// Which way something was made.
+    Path,
     /// The class of a compute's start in the queue of starts.
     Class,
     /// Why something was refused, or why a run waits, a word of a closed list.
@@ -95,6 +103,8 @@ impl Label {
             Self::Role => "role",
             Self::Backend => "backend",
             Self::Result => "result",
+            Self::Profile => "profile",
+            Self::Path => "path",
             Self::Class => "class",
             Self::Reason => "reason",
             Self::Knob => "knob",
@@ -384,6 +394,10 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &SANDBOX_ACTIVE,
+    &SANDBOX_START_DURATION,
+    &SANDBOX_STOPS,
+    &SANDBOX_ORPHANS,
     &AGENT_SESSIONS_ENDED,
     &SECRET_ROTATION_FAILURES,
     &PRODUCT_EVENTS_DROPPED,
@@ -503,6 +517,7 @@ impl Default for JobSeries {
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    sandboxes: Mutex<sandbox::Sandboxes>,
     agent_sessions_ended: AtomicU64,
     secret_rotations_failed: AtomicU64,
     product_events_dropped: AtomicU64,
@@ -584,14 +599,13 @@ impl Metrics {
         code: &'static str,
         took: Duration,
     ) {
-        let seconds = took.as_secs_f64();
         let mut requests = self.requests();
         let by_route = match requests.get_mut(route) {
             Some(by_route) => by_route,
             None => requests.entry(route.to_owned()).or_default(),
         };
         let series = by_route.entry((method, code)).or_default();
-        series.observe(seconds);
+        series.observe(took.as_secs_f64());
     }
 
     fn starts(&self) -> MutexGuard<'_, Starts> {
@@ -721,6 +735,7 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        self.render_sandboxes(&mut out);
         let ended = self.agent_sessions_ended.load(Ordering::Relaxed);
         if ended > 0 {
             let def = &AGENT_SESSIONS_ENDED;
@@ -1039,6 +1054,8 @@ mod tests {
             Label::Role,
             Label::Backend,
             Label::Result,
+            Label::Profile,
+            Label::Path,
             Label::Class,
             Label::Reason,
             Label::State,
@@ -1055,6 +1072,8 @@ mod tests {
                 "role",
                 "backend",
                 "result",
+                "profile",
+                "path",
                 "class",
                 "reason",
                 "state",
