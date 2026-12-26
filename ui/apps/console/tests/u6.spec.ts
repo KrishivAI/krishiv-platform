@@ -48,6 +48,7 @@ import {
   onboarding,
 } from "./stubs";
 import { WAITING_UPDATE } from "./stubs-proposals";
+import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
@@ -115,7 +116,7 @@ const PAGES: {
   { path: "/w/acme/access", ready: "Access", controls: 33 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 29 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 22 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 19 : 18 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 24 },
@@ -136,38 +137,40 @@ const PAGES: {
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
-  { path: "/org/people", ready: "People", controls: 30 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 24 },
-  { path: "/org/teams", ready: "Teams", controls: 22 },
-  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 26 },
-  { path: "/org/service-principals", ready: "Service principals", controls: 21 },
+  { path: "/org", ready: "Overview", controls: 32 },
+  { path: "/org/people", ready: "People", controls: 31 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 25 },
+  { path: "/org/teams", ready: "Teams", controls: 23 },
+  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 27 },
+  { path: "/org/service-principals", ready: "Service principals", controls: 22 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 29,
+    controls: 30,
   },
-  { path: "/org/agents", ready: "Agents", controls: 24 },
+  { path: "/org/agents", ready: "Agents", controls: 25 },
   {
     path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",
     ready: "sales-helper",
     longReady: "sales-helper",
-    controls: 24,
+    controls: 25,
     part: ".k-grid--cards td button",
   },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 28 },
-  { path: "/org/workspaces", ready: "Workspaces", controls: 18 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 18 },
-  { path: "/org/settings", ready: "Settings", controls: 18 },
-  { path: "/org/quotas", ready: "Quotas", controls: 16 },
-  { path: "/org/flags", ready: "Feature flags", controls: 25 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 25 },
-  { path: "/org/audit", ready: "Audit", controls: 28 },
-  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 17 : 16 },
-  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 25 }] : []),
-  // The Admin area for anyone but an organization administrator: no frame, one link home.
+  { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
+  { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 19 },
+  { path: "/org/settings", ready: "Settings", controls: 19 },
+  { path: "/org/quotas", ready: "Quotas", controls: 17 },
+  { path: "/org/flags", ready: "Feature flags", controls: 26 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
+  { path: "/org/audit", ready: "Audit", controls: 30 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 18 : 17 },
+  ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
+  // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
+  // test titles apart from the Overview's.
   {
-    path: "/org",
+    path: "/org?as=member",
     ready: "Not found",
     controls: 1,
     overrides: { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } },
@@ -187,7 +190,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 34,
+    controls: 35,
     // The last change is a read of its own, answered after the page.
     part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
@@ -219,7 +222,13 @@ const PAGES: {
         },
       ]
     : []),
-  { path: "/w/acme/files/shared-with-me", ready: "Shared", controls: 22, overrides: SHARED_PAGE },
+  {
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared",
+    // The link to the access requests is there once the server has them.
+    controls: ACCESS_REQUESTS_SERVED ? 23 : 22,
+    overrides: SHARED_PAGE,
+  },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
@@ -301,7 +310,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 38,
+    controls: 39,
     part: ".o-panel form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -317,7 +326,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 36,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -325,6 +334,15 @@ const PAGES: {
       },
       ...TABLE_HISTORY,
     },
+  },
+  // A table's Health tab: the grade and the reasons.
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=health",
+    ready: "order",
+    longReady: "order",
+    controls: 35,
+    part: "#h-reasons",
+    overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
   {

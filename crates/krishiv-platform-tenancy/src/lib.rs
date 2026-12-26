@@ -15,6 +15,7 @@ mod quotas;
 pub mod runner;
 pub mod sandbox_settings;
 pub mod settings;
+mod workspace_quotas;
 pub mod workspaces;
 
 use std::sync::Arc;
@@ -24,11 +25,12 @@ use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
-    WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+    WORKSPACE_DELETE, WORKSPACE_QUOTA_PUT, WORKSPACE_QUOTAS, WORKSPACE_RESTORE, WORKSPACE_RETRY,
+    WORKSPACE_UPDATE, WORKSPACES,
 };
 use krishiv_platform_store::Store;
 
-/// The thirteen entries [`mount`] mounts, for a router's table that holds only mounted modules' entries
+/// The fifteen entries [`mount`] mounts, for a router's table that holds only mounted modules' entries
 /// (`platformd serve`: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one).
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
@@ -46,10 +48,13 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &WORKSPACE_RETRY,
         &SETTING,
         &SETTING_PUT,
+        &WORKSPACE_QUOTAS,
+        &WORKSPACE_QUOTA_PUT,
     ]
 }
 
-/// Mounts the thirteen tenancy entries (the organization, its quotas, the seven workspace ones, the setting's two) on `router`.
+/// Mounts the fifteen tenancy entries (the organization, its quotas, the seven workspace ones, the setting's two,
+/// the workspace quotas' two) on `router`.
 /// `catalog` is what the workspace routes ask about a workspace's name (`tenancy.md` section 3 rule 6).
 ///
 /// # Errors
@@ -66,4 +71,5 @@ where
         .and_then(org::mount)
         .and_then(quotas::mount)
         .and_then(settings::mount)
+        .and_then(workspace_quotas::mount)
 }

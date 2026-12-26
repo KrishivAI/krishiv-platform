@@ -799,14 +799,19 @@ pub(crate) async fn write_denied(
 
 /// The `404` of the object `wire_id` that its caller may not see; the access check records it.
 pub(crate) fn hidden(kind: Kind, wire_id: &str) -> ApiError {
+    hidden_from(kind, wire_id, "MANAGE")
+}
+
+/// As [`hidden`], for a call that needed `privilege`.
+pub(crate) fn hidden_from(kind: Kind, wire_id: &str, privilege: &'static str) -> ApiError {
     ApiError::hidden_object(HiddenObject {
         kind: kind.word(),
         id: wire_id.to_owned(),
-        privilege: "MANAGE",
+        privilege,
     })
 }
 
-fn unkeyed(cause: &'static str) -> ApiError {
+pub(crate) fn unkeyed(cause: &'static str) -> ApiError {
     ApiError::new(
         ErrorCode::Internal,
         "This did not finish. Try again. If it keeps happening, send the support id to your admin.",

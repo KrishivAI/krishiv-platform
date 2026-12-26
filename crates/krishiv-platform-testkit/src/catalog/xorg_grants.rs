@@ -91,6 +91,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's removal of operations finished 7 days ago (TA4.8; API1-1)",
     },
+    XorgGrant {
+        table: "notices",
+        privilege: "DELETE",
+        why: "housekeeping's removal of notices 90 days old, or dismissed 30 days ago (api.md section 3)",
+    },
     // Records (REC-A, `tenancy.md` section 5 "Who deletes rows" (a) and (d)): the cross-organization role writes
     // these under one holder's settings.
     XorgGrant {

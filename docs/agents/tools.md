@@ -37,7 +37,7 @@ something was cut. Any other argument is refused.
 
 The statement must only read: the session it runs in refuses anything else, with
 `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. It runs as the signed-in principal, on the compute the address names, and
-needs `RUN` on that compute; every grant, row filter and column mask applies. Each statement is one audit
+needs `RUN` on that compute; every grant applies. Each statement is one audit
 record, `mcp_statement.run`, which never holds the statement's text. A person or an agent can run it; a service
 principal cannot.
 

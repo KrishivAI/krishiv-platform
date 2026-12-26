@@ -79,6 +79,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &me::SESSIONS,
         &me::SESSION_DELETE,
         &me::SESSIONS_REVOKE_ALL,
+        &me::NOTICES,
+        &me::NOTICE_DISMISS,
         &me::RECOVERY_REGENERATE,
         &me::DEVICE_REQUEST,
         &me::DEVICE_APPROVE,
@@ -118,6 +120,7 @@ where
         .and_then(crate::device_routes::mount_me)
         .and_then(crate::mcp_routes::mount_me)
         .and_then(crate::credential_routes::mount_me)
+        .and_then(crate::notice_routes::mount_me)
 }
 
 /// The access check of the `/me/` routes until the decision (ID1-6) is composed: `use` on `principal` (the
@@ -801,7 +804,7 @@ async fn delete_current_token(
 
 /// The `404` for an object that is not the caller's: hidden when `there` finds it for another principal of the
 /// organization, so the access check records the refusal.
-async fn not_theirs(
+pub(crate) async fn not_theirs(
     tx: &mut TenantTx,
     there: &'static str,
     (org_id, id): (Uuid, Uuid),

@@ -515,6 +515,22 @@ async fn register_from_the_restricted_session_then_a_passkey_alone_signs_in() ->
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].0, "allowed");
     assert_eq!(world.records("credential.passkey_begin").await?.len(), 1);
+    // The person is told of it, once.
+    let mut tx = world.db.store.organization(world.org).await?;
+    let told = krishiv_platform_store::notices::list(&mut tx, world.person, None, 10).await?;
+    tx.rollback().await?;
+    let told: Vec<_> = told
+        .iter()
+        .map(|n| {
+            (
+                n.kind.as_str(),
+                n.subject_kind.as_str(),
+                n.subject_id.as_str(),
+            )
+        })
+        .collect();
+    let credential = enrolled.body["credential"]["id"].as_str().ok_or("an id")?;
+    assert_eq!(told, [("credential.enrolled", "credential", credential)]);
 
     // A passkey alone: no cookie at all.
     let begin = world

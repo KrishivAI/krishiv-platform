@@ -46,13 +46,6 @@ const WAITING: Record<string, readonly string[]> = {
   "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
-  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
-  "ACC-S": [
-    "GET /w/{}/access-requests",
-    "POST /w/{}/access-requests",
-    "POST /w/{}/access-requests/{}:approve",
-    "POST /w/{}/access-requests/{}:decline",
-  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
@@ -64,8 +57,6 @@ const WAITING: Record<string, readonly string[]> = {
     "GET /w/{}/catalogs/{}/schemas/{}/tables/{}",
     "POST /w/{}/catalogs/{}:refresh",
   ],
-  // Load data: the shapes are drafts in the stub; `TABLE_LOADS_SERVED` keeps every link to the page away.
-  "WR1-e2": ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"],
   // Secrets: the shapes are in the API, the handlers are not mounted; `secrets/served.ts` keeps the pages out of reach.
   "CR1-S handlers": [
     "GET /w/{}/secrets",
@@ -172,7 +163,9 @@ describe("the routes the console calls", () => {
   });
 
   it("link to the access requests exactly when the server answers all of them", () => {
-    expect(ACCESS_REQUESTS_SERVED).toBe(WAITING["ACC-S"]?.every((c) => served.has(c)) ?? true);
+    const routes = [...called.keys()].filter((c) => c.includes("/access-requests"));
+    expect(routes.length).toBe(4);
+    expect(ACCESS_REQUESTS_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {

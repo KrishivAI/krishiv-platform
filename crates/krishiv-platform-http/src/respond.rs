@@ -26,7 +26,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
 use tracing::Instrument;
 
 use crate::trace::{
-    CallerSlot, KEPT_ATTRIBUTE, KEPT_ERROR_BODY, KeptBudget, TraceContext, client_ids, kept,
+    self, CallerSlot, KEPT_ATTRIBUTE, KEPT_ERROR_BODY, KeptBudget, TraceContext, client_ids, kept,
 };
 
 /// `X-Request-Id`: the support id, on every answer.
@@ -514,7 +514,12 @@ async fn framed(
     let response = match refused {
         Some(error) => HttpError(error).into_response(),
         None => {
-            match tokio::time::timeout(deadline, next.run(request).instrument(span.clone())).await {
+            match tokio::time::timeout(
+                deadline,
+                trace::within(context, next.run(request)).instrument(span.clone()),
+            )
+            .await
+            {
                 Ok(response) => response,
                 Err(_) => HttpError(
                     ApiError::new(

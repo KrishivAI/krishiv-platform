@@ -425,8 +425,11 @@ pub const POSITIONED: &[&str] = &[
 
 /// The tenant tables whose rows the application role keeps as they were written, with the only columns it may update:
 /// it may not delete from one (`vended_keys`: the record of a key is not edited, its
-/// hand-outs are counted on it, and it leaves with its month).
-pub const APP_KEEPS: &[(&str, &[&str])] = &[("vended_keys", &["handouts", "last_handed_at"])];
+/// hand-outs are counted on it, and it leaves with its month; `audit_digests`: a digest is written once).
+pub const APP_KEEPS: &[(&str, &[&str])] = &[
+    ("audit_digests", &["files"]),
+    ("vended_keys", &["handouts", "last_handed_at"]),
+];
 
 /// The tables partitioned by range on purpose without a row in `records_partitioned_tables`: that list's partitions
 /// are days and its drop follows an export's position. `vended_keys` has months, its own two functions.
@@ -776,12 +779,26 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     // other two.
     ("alert_rules", &["org_id", "workspace_id", "enabled"]),
     ("alert_rule_state", &["org_id", "workspace_id"]),
-    ("alert_events", &["org_id", "workspace_id"]),
+    // The table rules' search for events closed 30 days ago, and the trigger of a table that goes.
+    (
+        "alert_events",
+        &[
+            "org_id",
+            "workspace_id",
+            "rule_id",
+            "subject_kind",
+            "resolved_at",
+        ],
+    ),
+    // The purge's `WHERE` and the trigger's.
+    ("table_loads", &["org_id", "workspace_id", "table_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
     ),
     ("org_audit_records", &["org_id", "at", "position"]),
+    // The daily job writes and reads a digest in its organization's transaction; the purge of one finds them.
+    ("audit_digests", &["org_id"]),
     ("vended_keys", &["org_id", "at"]),
     ("credentials", &["org_id", "id", "principal_id", "kind"]),
     ("oidc_providers", &["org_id", "id"]),

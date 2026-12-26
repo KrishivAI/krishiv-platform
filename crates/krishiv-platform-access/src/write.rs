@@ -40,15 +40,16 @@
 //!    (subject `grant`, the row's id, sequence 1: a row is removed once) and one `grant.changed` event for the call
 //!    (subject `workspace_permissions`, the workspace, its sequence the new permission version). Rule 8's cache
 //!    drops the workspace's decisions on either.
+//! 8. **When a row was added**: one `share.received` notice to each person the new rows reach who is a member of the
+//!    workspace (a team's row reaches its members there), however many rows reach them, and none to the person who
+//!    grants ([`notices::members_reached`]). Another end, a remove and a lapse tell nobody.
 //!
 //! [`crate::expiry`] removes the lapsed rows of objects nobody writes to, with the same helpers.
-//!
-//! **Not here yet:** the `share.received` notices of the adds (row "A share's notice"): the store has no notices
-//! table (`api.md` section 1a) yet; they are written here, in this transaction, once it has.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
+use krishiv_platform_store::notices::{self, NewNotice};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome, RecordTable, write_record,
@@ -127,7 +128,8 @@ pub struct GrantWrite<'a> {
     pub kind: Kind,
     /// The object's id (`grants.object_id`).
     pub object_id: &'a str,
-    /// The object's id as the API names it, for the audit records: a refused or failed call's record has no other.
+    /// The object's id as the API names it, for the notices and the audit records: a refused or failed call's record
+    /// has no other.
     pub object_wire: &'a str,
     /// The rows to add, or to give another end.
     pub adds: &'a [Add],
@@ -338,6 +340,7 @@ pub async fn grant_write(
     }
     let actor = if changed { call.actor } else { EXPIRY_ACTOR };
     changed_event(tx, &on, actor, permission_version, version).await?;
+    share_notices(tx, call, &changes).await?;
 
     let of = |what: What| {
         let mut entries: Vec<Entry> = changes
@@ -356,6 +359,32 @@ pub async fn grant_write(
         updated: of(What::Updated),
         removed: of(What::Removed),
     }))
+}
+
+/// Step 8: tells the people the added rows reach.
+async fn share_notices(
+    tx: &mut TenantTx,
+    call: &GrantWrite<'_>,
+    changes: &[Change],
+) -> Result<(), StoreError> {
+    let grantees: Vec<Uuid> = changes
+        .iter()
+        .filter(|c| c.what == What::Added)
+        .map(|c| c.entry.grantee)
+        .collect();
+    if grantees.is_empty() {
+        return Ok(());
+    }
+    let mut people = notices::members_reached(tx, call.workspace, &grantees).await?;
+    people.retain(|person| *person != call.granted_by);
+    let notice = NewNotice {
+        kind: notices::Kind::ShareReceived,
+        workspace: Some(call.workspace),
+        subject_kind: call.kind.word(),
+        subject_id: call.object_wire,
+        actor: call.actor,
+    };
+    notices::write(tx, &notice, &people).await
 }
 
 /// Step 1's checks that need no database: the adds with their ends, and the removes.
@@ -983,7 +1012,7 @@ pub(crate) async fn tag_event(
 }
 
 /// One outbox event, its subject's type, id and sequence in `subject`.
-async fn event(
+pub(crate) async fn event(
     tx: &mut TenantTx,
     workspace: Uuid,
     actor: &str,

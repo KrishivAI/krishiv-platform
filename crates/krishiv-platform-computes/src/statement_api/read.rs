@@ -12,11 +12,15 @@ use std::time::Duration;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
-use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
+use krishiv_platform_api::{ApiJson, ApiQuery, HttpError, trace};
+use krishiv_platform_engine_client::SessionMode;
+use krishiv_platform_engine_client::load::LoadStep;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, StatementId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, OperationId, PlatformId, StatementId, WorkspaceId,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -27,7 +31,8 @@ use super::engine::{
 use super::rows::ResultTypes;
 use super::{
     Caught, Live, MAX_PAGE_TOKEN, ResultColumn, ResultLimits, ResultPage, ResultQuery, StateQuery,
-    StatementApi, StatementBody, body, internal, invalid, statement_path, store_internal, wait,
+    StatementApi, StatementBody, body, caller, internal, invalid, statement_path, store_internal,
+    wait,
 };
 use crate::statements::{
     self, EXPIRED, End, ErrorDetail, MEMBER_LOST, MEMBER_LOST_MESSAGE, OUTCOME_UNKNOWN,
@@ -83,6 +88,29 @@ async fn own_row(
         .await
         .map_err(store_internal)?
         .filter(|s| s.origin == Origin::Console))
+}
+
+/// The row of the caller's own table load `id` whose rows a person may read: a preview's.
+async fn preview_row(api: &StatementApi, owner: &Owner, id: Uuid) -> Result<Statement, HttpError> {
+    let row = statements::get(&api.store, owner, id)
+        .await
+        .map_err(store_internal)?
+        .filter(|s| s.origin == Origin::Load && s.mode == SessionMode::Load(LoadStep::Preview))
+        .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    if is_expired(api, &row) {
+        return Err(expired());
+    }
+    Ok(row)
+}
+
+/// The row `s` as it is now, looked up as the route that read it did.
+async fn again(api: &StatementApi, owner: &Owner, s: &Statement) -> Result<Statement, HttpError> {
+    match s.origin {
+        Origin::Load => preview_row(api, owner, s.id).await,
+        Origin::Console | Origin::Mcp { .. } | Origin::Lineage => {
+            console_row(api, owner, s.id).await
+        }
+    }
 }
 
 fn is_expired(api: &StatementApi, row: &Statement) -> bool {
@@ -204,7 +232,7 @@ async fn follow_keeping(
                     statements::finish(&api.store, owner, s.id, &end, api.clock.now())
                         .await
                         .map_err(store_internal)?;
-                    s = console_row(api, owner, s.id).await?;
+                    s = again(api, owner, &s).await?;
                     continue;
                 };
                 let asked =
@@ -237,7 +265,7 @@ async fn follow_keeping(
             | StatementState::Cancelled
             | StatementState::NotStarted => break,
         }
-        s = console_row(api, owner, s.id).await?;
+        s = again(api, owner, &s).await?;
     }
     // A message is the row's only while the row ended with the engine's failure that carried it.
     if s.state != StatementState::Failed {
@@ -413,11 +441,38 @@ pub(super) async fn result(
     // forward: the last one may be read again, an earlier one the member dropped is `PAGE_GONE`. The row keeps the
     // newest cursor (`page_read`) as the resume point of a whole-result read (the download, a later slice), not as
     // a check of this token.
-    let token = query.page_token.filter(|t| !t.is_empty());
+    let token = page_token(query.page_token)?;
+    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+}
+
+/// `GET /api/v1/w/{ws}/table-loads/{operation}/preview`.
+pub(super) async fn load_preview(
+    State(api): State<StatementApi>,
+    caught: Caught,
+    path: Result<Path<(String, String)>, PathRejection>,
+    ApiQuery(query): ApiQuery<ResultQuery>,
+) -> Result<ApiJson<ResultPage>, HttpError> {
+    let caller = caller(caught)?;
+    let missing = || HttpError(ApiError::not_found());
+    let Path((ws, operation)) = path.map_err(|_| missing())?;
+    let workspace: WorkspaceId = ws.parse().map_err(|_| missing())?;
+    let operation: OperationId = operation.parse().map_err(|_| missing())?;
+    let owner = Owner {
+        org_id: caller.org_id,
+        workspace_id: workspace.as_uuid(),
+        principal: caller.principal_id,
+    };
+    let page = load_page(&api, &owner, operation.as_uuid(), query.page_token).await?;
+    Ok(ApiJson(page))
+}
+
+/// The token as a caller sent it: an empty one is none, a longer one than any given is refused.
+fn page_token(token: Option<String>) -> Result<Option<String>, HttpError> {
+    let token = token.filter(|t| !t.is_empty());
     if token.as_ref().is_some_and(|t| t.len() > MAX_PAGE_TOKEN) {
         return Err(invalid("The page token is not one this route gave."));
     }
-    Ok(ApiJson(page_of(&api, &owner, id, token).await?))
+    Ok(token)
 }
 
 /// One page of a statement's result, at `token` (none: the first).
@@ -428,6 +483,31 @@ pub(super) async fn page_of(
     token: Option<String>,
 ) -> Result<ResultPage, HttpError> {
     let row = console_row(api, owner, id).await?;
+    page_of_row(api, owner, row, token).await
+}
+
+/// One page of the rows of the caller's own table-load preview `id`, at `token` (none: the first).
+///
+/// # Errors
+/// As the statements' result route: `404` for any other row, a load that writes included.
+pub async fn load_page(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let token = page_token(token)?;
+    let row = preview_row(api, owner, id).await?;
+    page_of_row(api, owner, row, token).await
+}
+
+async fn page_of_row(
+    api: &StatementApi,
+    owner: &Owner,
+    row: Statement,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let id = row.id;
     // A running statement's pages are read as its rows come: a page waits a while for more, then answers what it has
     // (maybe none) with the next page at the same place; the last has no next page once the statement ends.
     if !matches!(
@@ -623,7 +703,8 @@ pub(super) async fn cancel(
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder).await })
+    let work = async move { cancel_one(&api, &owner, id, &recorder).await };
+    tokio::spawn(trace::carry(work))
         .await
         .map_err(|e| {
             internal(if e.is_panic() {

@@ -7,6 +7,7 @@
 # no schema can describe it. Every list route that takes `page_token`.
 [[operations]]
 include-name = [
+  "GET /api/v1/me/notices",
   "GET /api/v1/me/sessions",
   "GET /api/v1/me/tokens",
   "GET /api/v1/org/workspaces",
@@ -94,6 +95,7 @@ include-name = [
   "POST /api/v1/me/credentials/recovery:regenerate",
   "POST /api/v1/me/device-requests/{user_code}:approve",
   "POST /api/v1/me/device-requests/{user_code}:deny",
+  "POST /api/v1/me/notices/{notice}:dismiss",
   "POST /api/v1/me/sessions:revoke-all",
   "POST /api/v1/me/tokens",
   "POST /api/v1/org/operations/{op}:cancel",

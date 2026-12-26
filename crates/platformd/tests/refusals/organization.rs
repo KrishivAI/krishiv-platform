@@ -33,6 +33,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("get_oidc_provider", [403, 403, 403, 200]),
+    ("get_org_overview", [403, 403, 403, 200]),
     ("get_org_setting", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_organization_quotas", [200, 200, 200, 200]),
@@ -49,6 +50,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
     ("list_trust_rules", [403, 403, 403, 200]),
+    ("list_workspace_quotas", [200, 200, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("reactivate_person", [403, 403, 403, 200]),
     ("reset_person_credentials", [403, 403, 403, 409]),
@@ -60,6 +62,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("revoke_person_sessions", [403, 403, 403, 204]),
     ("set_org_setting", [403, 403, 403, 412]),
     ("set_organization_quotas", [403, 403, 403, 412]),
+    ("set_workspace_quota", [403, 403, 404, 412]),
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("test_oidc_provider", [403, 403, 403, 200]),
     ("update_oidc_provider", [403, 403, 403, 412]),
@@ -85,6 +88,8 @@ fn trust_rule() -> Value {
 /// Makes what the paths of this area name.
 pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
     w.name("key", "run_code");
+    w.name("quota", "personal_storage");
+    w.name("holder", "default");
     let dropped = w
             .plant(
                 "WITH label AS (INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'dropped') RETURNING label) \
@@ -172,6 +177,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         }),
         "update_oidc_provider" => json!({"name": "Renamed"}),
         "set_organization_quotas" => json!({"compute_vcpus": 64}),
+        "set_workspace_quota" => json!({"limit": 1000}),
         "add_team_member" => json!({"principal": w.named["other"]}),
         "create_service_token" => json!({"name": "second"}),
         "create_trust_rule" => trust_rule(),

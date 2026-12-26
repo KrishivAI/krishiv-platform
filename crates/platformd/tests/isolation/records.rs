@@ -9,6 +9,16 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     // The install's registry of audit actions: one fixed list, the same for every organization.
     ("/api/v1/audit/actions", Class::PreAuth),
     (
+        "/api/v1/org/system/audit",
+        // The installation's own records, of no organization, mounted by `serve` only; its refusals are in
+        // `tests/refusals/records.rs`.
+        Class::NotInSuite("the installation's audit records: no organization's object"),
+    ),
+    (
+        "/api/v1/org/system/audit/{record}",
+        Class::NotInSuite("the installation's audit records: no organization's object"),
+    ),
+    (
         "/api/v1/w/{ws}/failure-causes",
         Class::NotServed(
             "records, the failure causes by week (platformd's `mount_rule_coverage`): this suite does not mount it yet",
@@ -64,6 +74,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ),
     (
         "/api/v1/org/audit/{record}",
+        Class::NotServed(
+            "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
+        ),
+    ),
+    (
+        "/api/v1/org/audit/digests/{day}",
         Class::NotServed(
             "records, the audit search (platformd's `mount_audit`): this suite does not mount it yet",
         ),

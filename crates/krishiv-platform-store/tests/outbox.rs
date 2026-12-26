@@ -330,6 +330,67 @@ async fn a_relay_that_lost_its_lease_mid_pass_reports_lost_and_stamps_in_batches
 }
 
 #[tokio::test]
+async fn many_events_are_appended_in_one_statement_or_none_of_them() -> TestResult {
+    let s = setup().await?;
+    let mut other_schema = event(None, Uuid::new_v4(), 7);
+    other_schema.schema = 3;
+    let sent = [event(Some(s.a1), Uuid::new_v4(), 1), other_schema];
+    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    outbox::append_all(&mut tx, &[]).await?;
+    outbox::append_all(&mut tx, &sent).await?;
+    tx.commit().await?;
+
+    // One of them names another workspace than the transaction's: none is written.
+    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    let refused = [
+        event(Some(s.a1), Uuid::new_v4(), 1),
+        event(Some(s.a2), Uuid::new_v4(), 1),
+    ];
+    assert!(matches!(
+        outbox::append_all(&mut tx, &refused).await,
+        Err(StoreError::Refused(_))
+    ));
+    drop(tx);
+
+    relay_of(&s, 1000).pass().await?;
+    let mut got = events(read(&s, s.a, 0, Scope::Workspace(s.a1)).await?)?;
+    got.sort_by_key(|e| e.seq);
+    let got: Vec<_> = got
+        .iter()
+        .map(|e| (e.id, e.subject_id, e.seq, e.schema))
+        .collect();
+    let wanted: Vec<_> = sent
+        .iter()
+        .map(|e| (e.id, e.subject_id, e.seq, e.schema))
+        .collect();
+    assert_eq!(got, wanted);
+    Ok(())
+}
+
+/// A notice's event is its person's: neither the workspace's readers nor the organization's get it.
+#[tokio::test]
+async fn a_notices_event_is_left_out_of_what_a_reader_gets() -> TestResult {
+    let s = setup().await?;
+    let of_a_notice = |ws| NewEvent {
+        subject_type: "notice".into(),
+        ..event(ws, Uuid::new_v4(), 1)
+    };
+    let plain = event(Some(s.a1), Uuid::new_v4(), 1);
+    append(&s, s.a, Some(s.a1), &of_a_notice(Some(s.a1))).await?;
+    append(&s, s.a, None, &of_a_notice(None)).await?;
+    append(&s, s.a, Some(s.a1), &plain).await?;
+    relay_of(&s, 1000).pass().await?;
+    for (scope, wanted) in [
+        (Scope::Workspace(s.a1), vec![plain.id]),
+        (Scope::Organization, vec![]),
+    ] {
+        let got = events(read(&s, s.a, 0, scope).await?)?;
+        assert_eq!(got.iter().map(|e| e.id).collect::<Vec<_>>(), wanted);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_reader_sees_its_own_scope_and_an_append_names_only_its_own_workspace() -> TestResult {
     let s = setup().await?;
     let subject = Uuid::new_v4();
@@ -1061,6 +1122,12 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     append(&s, s.a, Some(s.a2), &event(Some(s.a2), Uuid::new_v4(), 1)).await?;
     append(&s, s.a, None, &event(None, Uuid::new_v4(), 1)).await?;
     append(&s, s.b, Some(s.b1), &event(Some(s.b1), Uuid::new_v4(), 1)).await?;
+    // A person's notice, of a type the endpoint asks for: it is that person's only.
+    let notice = NewEvent {
+        subject_type: "notice".into(),
+        ..event(Some(s.a1), Uuid::new_v4(), 1)
+    };
+    append(&s, s.a, Some(s.a1), &notice).await?;
     append(&s, s.a, Some(s.a1), &mine_too).await?;
     relay_of(&s, 100).pass().await?;
 

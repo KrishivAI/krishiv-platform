@@ -9,7 +9,7 @@
   import type { Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/explorer.ts";
   import { loadPart } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -67,10 +67,10 @@
       </div>
     </div>
     {#if open}
-      <dialog bind:this={dialog} class="drawer" aria-label={m.explorerTitle()} onclose={() => (open = false)}>
+      <dialog bind:this={dialog} class="drawer" aria-label={m.title()} onclose={() => (open = false)}>
         <header>
-          <h2>{m.explorerTitle()}</h2>
-          <button type="button" class="k-btn k-btn--icon" aria-label={m.browseClose()} onclick={() => dialog?.close()}>
+          <h2>{m.title()}</h2>
+          <button type="button" class="k-btn k-btn--icon" aria-label={m.close()} onclick={() => dialog?.close()}>
             <Icon name="x" />
           </button>
         </header>

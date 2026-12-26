@@ -21,11 +21,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
     ("get_failure_causes", [200, 200, 404, 200]),
+    ("get_install_audit_record", [403, 403, 403, 404]),
+    ("get_org_audit_digests", [403, 403, 403, 404]),
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_query", [404, 404, 404, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
     ("list_queries", [200, 200, 404, 200]),
     ("search_audit", [200, 200, 404, 200]),
+    ("search_install_audit", [403, 403, 403, 200]),
     ("search_org_audit", [403, 403, 403, 200]),
     ("update_alert_rule", [403, 403, 404, 404]),
 ];
@@ -50,6 +53,8 @@ pub(crate) async fn fill(w: &mut World) -> TestResult {
         ))
         .await?;
     w.name("query_id", "q1");
+    // A day without digests: the task has not run.
+    w.name("day", "2026-12-12");
     // As a webhook: a rule that is not there.
     w.name("rule", krishiv_platform_records::alerts::new_rule_id());
     Ok(())

@@ -22,6 +22,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
@@ -61,11 +62,12 @@ use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, people_routes, routes, service_principal_routes, team_routes, token,
+    overview, own, people_routes, routes, service_principal_routes, team_routes, token,
     workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
@@ -195,6 +197,7 @@ fn served() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(routes::entries());
     entries.extend(own::entries());
+    entries.extend(overview::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(people_routes::entries());
     entries.extend(team_routes::entries());
@@ -242,6 +245,9 @@ struct Side {
     table: Uuid,
     /// A branch of that table.
     branch: Uuid,
+    /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
+    /// the days its workspace keeps snapshots. The table keeps them one day more.
+    figure: i64,
     /// A connection of the workspace.
     connection: Uuid,
     /// A storage credential of the workspace, and the external location on it.
@@ -460,9 +466,20 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
-            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
-                                             operation) \
-             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
+            "INSERT INTO table_quality_state (org_id, workspace_id, table_id, base_count, late_after_at) \
+             VALUES ($1, $2, $4, 1, now())",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits, operations) \
+             VALUES ($1, $2, $4, now(), now(), 1, ARRAY[$4::text])",
+            vec![table],
+        ),
+        (
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             VALUES ($1, $2, $4::uuid::text, 'Late', 'table_late', now(), 'table', $4::uuid::text, \
+                     jsonb_build_object('last_commit_at', $4::uuid::text))",
             vec![table],
         ),
         (
@@ -474,6 +491,12 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
+        ),
+        // So `GET .../access-requests` has a row of its own to show.
+        (
+            "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', $4::text, '{SELECT}')",
+            vec![table],
         ),
         (
             "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
@@ -506,6 +529,39 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         binds.extend(ids);
         exec(db, org, Some(ws), sql, &binds).await?;
     }
+    let figure = if name == "alpha" { 111 } else { 222 };
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_data_files) \
+         VALUES ($1, $2, $3, 1, 1, 2, $3::text, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(figure)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), NULL, NULL, $4), ($1, $2, gen_random_uuid(), $3, 'table', $4 + 1)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(i32::try_from(figure)?)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'expiry', now())",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -522,6 +578,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         org,
         None,
         "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $3, 'credential.enrolled', 'credential', $2::uuid::text)",
         &[org, credential, admin],
     )
     .await?;
@@ -593,6 +658,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         schema,
         table,
         branch,
+        figure,
         connection,
         storage_credential,
         location,
@@ -657,6 +723,14 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = team_routes::mount(router)?;
     let router = service_principal_routes::mount(router)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
+    let router = overview::mount(
+        router,
+        overview::Install {
+            edition: Edition::Open,
+            version: "0.2.0".to_owned(),
+            health: None,
+        },
+    )?;
     let router = workspace_member_routes::mount(router)?;
     let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
         db.store.clone(),
@@ -666,6 +740,7 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
     let router = mount_tag_assignments(
         router,
@@ -911,15 +986,43 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
-/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
-/// capabilities are kinds, pages and verbs.
+/// The routes whose answer names no object at all, so it cannot show one of the caller's own: the capabilities are
+/// kinds, pages and verbs.
 const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
+    // The settings are numbers and flags, each with where it comes from.
+    "/api/v1/w/{ws}/maintenance",
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    // The grades and figures of the table the path names.
+    "/api/v1/w/{ws}/tables/{id}/health",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.
     "/api/v1/w/{ws}/settings/agents",
 ];
+
+/// An answer of [`NAMES_NO_OBJECT`] shows no id of the other side, and the caller's own number where it has one.
+fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what: &str) {
+    assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
+    let shown = match path {
+        "/api/v1/w/{ws}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![(&days["value"], me.figure)]
+        }
+        "/api/v1/w/{ws}/tables/{id}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![
+                (&days["value"], me.figure + 1),
+                (&days["inherited"], me.figure),
+            ]
+        }
+        "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        _ => Vec::new(),
+    };
+    for (number, own) in shown {
+        assert_eq!(number, &json!(own), "{what}: {answer}");
+    }
+}
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
@@ -994,7 +1097,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 );
                 let what = format!("GET {} own", uri(&me.ws_id()));
                 if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
-                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                    assert_own_figures(entry.path, &own, me, other, &what);
                 } else {
                     assert_own_only(&own, me, other, &what);
                 }
@@ -1026,7 +1129,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 21, "the workspace GETs served");
+    assert_eq!(tested, 24, "the workspace GETs served");
     assert_eq!(figures, 1, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
@@ -1193,7 +1296,7 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             }
         }
     }
-    assert_eq!(tested, 13, "the organization and own GETs served");
+    assert_eq!(tested, 15, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

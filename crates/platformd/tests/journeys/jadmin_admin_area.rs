@@ -1,42 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! J-ADMIN Admin area: an organization admin lands on Admin > Overview, invites a person, adds a team and turns a flag on for one workspace; a non-admin gets not found on /org. Checkpoint: Sat 01-23.
+//! Steps 1 to 3 pass in other tests, and the console half of step 4 too: README.md names them.
 
 use axum::http::{Method, StatusCode, header};
 use serde_json::{Value, json};
 
 use super::common::{Install, Step, pending};
 
-#[test]
-#[ignore = "A3"]
-fn s01_the_overview_answers_for_an_admin() -> Step {
-    pending(
-        "A3",
-        "GET /api/v1/org/overview answers for an admin with the install's counts",
-    )
-}
-
-#[test]
-#[ignore = "A2"]
-fn s02_an_admin_lands_on_the_overview() -> Step {
-    pending("A2", "an admin lands on Admin > Overview from the menu")
-}
-
-#[test]
-#[ignore = "A2"]
-fn s03_the_entry_is_absent_for_a_person() -> Step {
-    pending("A2", "the Admin entry is absent for a non-admin")
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "A2: the console half; the API half runs"]
 async fn s04_a_person_at_org_gets_not_found() -> Step {
     let install = Install::start().await?;
     let (_, plain) = install.service_principal("plain").await?;
     install
         .call(&plain, Method::GET, "/api/v1/org/people", None, None)
         .await?
-        // The API refuses; "not found" is what the console's `/org` page shows.
+        // The API refuses; "not found" is what the console's `/org` page shows (`tests/frame.spec.ts`).
         .expect(StatusCode::FORBIDDEN)?;
     install.stop().await
 }

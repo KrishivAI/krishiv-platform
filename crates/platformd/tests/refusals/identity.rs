@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The caller's own account: password, passkeys, sessions, tokens and consents.
 
-use krishiv_platform_types::{CredentialId, PlatformId as _, SessionId, TokenId};
+use krishiv_platform_types::{CredentialId, NoticeId, PlatformId as _, SessionId, TokenId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -28,11 +28,13 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_my_session", [404, 404, 404, 204]),
     ("delete_my_token", [404, 404, 404, 204]),
     ("deny_device_request", [404, 404, 404, 404]),
+    ("dismiss_my_notice", [404, 404, 404, 204]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_device_request", [404, 404, 404, 404]),
     ("get_limits", [200, 200, 200, 200]),
     ("get_me", [200, 200, 200, 200]),
     ("list_my_credentials", [200, 200, 200, 200]),
+    ("list_my_notices", [200, 200, 200, 200]),
     ("list_my_sessions", [200, 200, 200, 200]),
     ("list_my_tokens", [200, 200, 200, 200]),
     ("regenerate_my_recovery_codes", [409, 409, 409, 409]),
@@ -44,6 +46,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
 /// Makes what the paths of this area name.
 pub(crate) async fn fill(w: &mut World, token: Uuid) -> TestResult {
     w.session(w.admin).await?;
+    let notice = w
+        .plant(
+            "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+             SELECT $1, gen_random_uuid(), $3, 'credential.enrolled', 'credential', 'x' \
+             WHERE $2::uuid IS NOT NULL RETURNING id",
+        )
+        .await?;
+    w.name("notice", NoticeId::from_uuid(notice));
     let session = w
             .plant(
                 "SELECT id FROM sessions WHERE org_id = $1 AND principal_id = $3 AND $2::uuid IS NOT NULL \

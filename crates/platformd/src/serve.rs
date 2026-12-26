@@ -92,6 +92,7 @@ use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
 use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::onboarding::mount_onboarding;
+use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_api::serve::{
@@ -128,8 +129,11 @@ use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_projects::routes::project_entries;
 use krishiv_platform_records::alert_routes::{AlertRules, alert_rule_entries, mount_alert_rules};
-use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
+use krishiv_platform_records::audit::{
+    AuditTrail, audit_entries, install_audit_entries, mount_audit, mount_install_audit,
+};
 use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::hours::UsageSplit;
@@ -163,8 +167,8 @@ mod storage;
 pub use listeners::{check_plain_listener, listen_loopback};
 use listeners::{forwarded, published_on_loopback};
 use parts::{
-    api_routes, auth_api, catalog_routes, connection_routes, finished_api, job_routes,
-    proposal_routes, with_console,
+    api_routes, auth_api, catalog_routes, connection_routes, finished_api, folder_purges,
+    job_routes, proposal_routes, with_console,
 };
 
 use crate::access_check::SessionAccess;
@@ -181,7 +185,8 @@ use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::branches::strays::StrayRefs;
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_catalog::samples::sweep::sweep;
-use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
+use krishiv_platform_catalog::table_loads::route::TableLoads;
+use krishiv_platform_catalog::trash::{FolderPurge, HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use sqlx::postgres::PgConnectOptions;
@@ -203,6 +208,7 @@ use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::{ProgramsTls, ProgramsTlsConfig};
 use crate::sandbox_loop::{self, LocalSandboxSettings};
 use crate::settings_file::{JobSettings, Settings};
+use crate::table_loads::{self, StatementLoads};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
 use crate::view_lineage::ViewLineage;
@@ -609,6 +615,8 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_access::entries());
     entries.extend(ext.tenancy.entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
+    entries.extend(krishiv_platform_computes::statement_api::load_entries());
+    entries.extend(krishiv_platform_catalog::table_loads::route::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
@@ -628,12 +636,13 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
-    // Self-hosted only: the open edition's binary is the one that mounts it.
+    // Self-hosted only: the open edition's binary is the one that mounts them.
     entries.extend(system_health_entries());
     entries.extend(backup_routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(project_entries());
+    entries.extend(install_audit_entries());
     entries
 }
 
@@ -714,6 +723,8 @@ pub struct Started {
     computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Deletes the files of purged tables and volumes; `None` without a store for either.
+    purge_files: Option<Arc<dyn FolderPurge>>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
@@ -892,15 +903,26 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     if volumes.is_none() {
         volume_files::leave_out(&mut entries);
     }
-    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
-    // No operation kind is registered, so none can be cancelled: `workspace.create` is ended by the housekeeping
-    // loop's runner (see `Started::run`), and a sandbox's stop by the sandbox manager.
-    let operations = Operations::new(store.clone()).listen().await;
     // With no backend configured a compute is still made for `local`, and stays stopped.
     let backend = config
         .computes
         .as_ref()
         .map_or(local::KIND, Computes::backend);
+    let with_loads =
+        backend == local::KIND && volumes.as_ref().is_some_and(VolumeStore::has_folder);
+    if !with_loads {
+        table_loads::leave_out(&mut entries);
+    }
+    let public_table = RouteTable::new(entries).map_err(ServeError::Table)?;
+    // `workspace.create` and a sandbox's stop are not registered: the housekeeping loop's runner (see `Started::run`)
+    // and the sandbox manager end them.
+    let operations = Operations::new(store.clone())
+        .kind(
+            krishiv_platform_catalog::table_loads::KIND,
+            CancelRule::Never,
+        )
+        .listen()
+        .await;
     let rules = computes_mount::install_rules(backend, config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
@@ -938,7 +960,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
     // pays for.
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
-    let router = api_routes(
+    let (router, access) = api_routes(
         public_table,
         &auth,
         &store,
@@ -1024,6 +1046,8 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         );
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
+    let (purge_files, temporary_files) =
+        folder_purges(config, storage_health.kept_root.as_ref(), volumes.as_ref());
     let router = catalog_routes(
         router,
         config,
@@ -1036,7 +1060,16 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
-            let (router, copies) = volumes.mount(router, &store).await?;
+            let (router, copies, files) = volumes.mount(router, &store).await?;
+            let router = match files.filter(|_| with_loads) {
+                Some(files) => {
+                    let runner = StatementLoads::new(public_state.statements(), store.clone());
+                    let loads =
+                        TableLoads::new(iceberg_state.clone(), files, Arc::new(runner), access);
+                    table_loads::mount(router, &loads).await?
+                }
+                None => router,
+            };
             (router, Some(copies))
         }
         None => {
@@ -1165,6 +1198,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
+    extra_work.extend(temporary_files);
     extra_work.extend(log_retention.map(|work| Arc::new(work) as Arc<dyn Work>));
     extra_work.extend(ext.tenancy.work(&store));
     Ok(Started {
@@ -1188,6 +1222,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
             .storage_root
             .as_ref()
             .and_then(|r| r.folder().map(std::path::Path::to_owned)),
+        purge_files,
         signer,
         sandbox_manager,
         ingest,
@@ -1250,6 +1285,7 @@ fn workspace_routes(
     // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
     let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
     let router = mount_audit(router, &trail)?;
+    let router = mount_install_audit(router, &trail)?;
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(
@@ -1401,6 +1437,7 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(AuditDigests::new(self.store.clone())) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {
@@ -1413,14 +1450,18 @@ impl Started {
                 self.store.clone(),
             ))
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
+            .chain(krishiv_platform_catalog::quality::quality_work(&self.store))
             .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
                 &self.store,
             ))
+            .chain(krishiv_platform_catalog::maintenance::planner::maintenance_work(&self.store))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
-            .chain([Arc::new(crate::trash::trash_purge(|held| {
-                log("trash_purge_held", held)
-            })) as _])
+            .chain([
+                Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
+                    log("trash_purge_held", held)
+                })) as _,
+            ])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(removal_work(
                 &self.store,

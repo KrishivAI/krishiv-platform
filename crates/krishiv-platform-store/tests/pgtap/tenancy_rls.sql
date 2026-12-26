@@ -198,6 +198,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at) '
          'VALUES ({org}, {ws}, gen_random_uuid(), now())', 'muted_at = now()',
          false, NULL, false, NULL),
+        ('maintenance_runs', 'org_id', 'workspace',
+         'INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''expiry'', now())', 'error_class = ''renamed''',
+         false, NULL, false, NULL),
+        ('table_loads', 'org_id', 'workspace',
+         'INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), now(), now(), 1)', 'commits = 2',
+         false, NULL, false, NULL),
         ('refused_commits', 'org_id', 'workspace',
          'INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''dismissed'')', 'reason = ''renamed''',
@@ -214,6 +222,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000002a1'', 1, ''commit'')',
          'bytes = 0', false, NULL, false, NULL),
+        ('quotas', 'org_id', 'workspace',
+         'INSERT INTO quotas (org_id, workspace_id, id, quota, limit_value, unit) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''other'', 1, ''bytes'')',
+         'limit_value = 2', false, NULL, false, NULL),
+        ('quota_usage', 'org_id', 'workspace',
+         'INSERT INTO quota_usage (org_id, workspace_id, quota, holder_id, in_use, state) '
+         'VALUES ({org}, {ws}, ''personal_storage'', gen_random_uuid(), 1, ''ok'')',
+         'in_use = 2', false, NULL, false, NULL),
         ('computes', 'org_id', 'workspace',
          'INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, '
          'spark_version, owner_principal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', '
@@ -428,6 +444,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''person'') '
          'ON CONFLICT (org_id, workspace_id, subject_id) DO UPDATE SET version = compute_policies.version + 1',
          'never_allowed = true', false, NULL, false, NULL),
+        -- One row for the workspace itself, which the fixture already holds.
+        ('maintenance_policies', 'org_id', 'workspace',
+         'INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days) VALUES ({org}, {ws}, gen_random_uuid(), 30) '
+         'ON CONFLICT (org_id, workspace_id, object_id) DO UPDATE SET version = maintenance_policies.version + 1',
+         'expiry_enabled = false', false, NULL, false, NULL),
         ('credentials', 'org_id', 'organization',
          'INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''totp'', ''\x00'')',
          'name = ''renamed''', false, NULL, false, NULL),
@@ -437,6 +458,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('oidc_subjects', 'org_id', 'organization',
          'INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) VALUES ({org}, ''https://idp'', ''other'', ''00000000-0000-4000-8000-0000000000c1'')',
          'bound_at = now()', false, NULL, false, NULL),
+        ('notices', 'org_id', 'organization',
+         'INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', ''x'', ''x'', ''x'')',
+         'dismissed_at = now()', false, NULL, false, NULL),
         ('sessions', 'org_id', 'organization',
          'INSERT INTO sessions (org_id, id, hash, principal_id, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''00000000-0000-4000-8000-0000000000c1'', now())',
          'client = ''renamed''', false, NULL, false, NULL),
@@ -554,6 +578,9 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('workspace_settings', 'org_id', 'workspace',
          'INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
+        ('access_requests', 'org_id', 'workspace',
+         'INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''job'', ''x'', ARRAY[''READ''])',
+         'version = 2', false, NULL, false, NULL),
         ('tags', 'org_id', 'workspace',
          'INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''k'', gen_random_uuid()::text, gen_random_uuid(), gen_random_uuid())',
          'version = 2', false, NULL, false, NULL),
@@ -796,6 +823,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO system_exports (org_id, workspace_id, table_name, position) '
          'VALUES ({org}, {ws}, gen_random_uuid()::text, 1)',
          'state = ''renamed''', false, NULL, false, NULL),
+        -- A day's digest is written once; only its files are named later.
+        ('audit_digests', 'org_id', 'organization',
+         'INSERT INTO audit_digests (org_id, holder, day, row_count, sha256) '
+         'VALUES ({org}, gen_random_uuid()::text, ''2026-01-02'', 0, sha256(''''))',
+         'files = ''[]''', false, NULL, false, NULL),
         -- A key's record (storage.md section 4.4): the application role counts hand-outs on it, and deletes none.
         ('vended_keys', 'org_id', 'organization',
          'INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, support_id) '
@@ -901,10 +933,14 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version)
     SELECT org_id, workspace_id, id, 1, 1, 2 FROM objects WHERE kind = 'table';
+    INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'expiry', now() FROM objects WHERE kind = 'table';
     INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans)
     SELECT org_id, workspace_id, id, current_date, 1 FROM objects WHERE kind = 'table';
     INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at)
     SELECT org_id, workspace_id, id, now() FROM objects WHERE kind = 'table';
+    INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits)
+    SELECT org_id, workspace_id, id, now(), now(), 1 FROM objects WHERE kind = 'table';
     INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 's3://x/r', 'dismissed'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -918,6 +954,12 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('sc_' || w), 1, 'commit'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO quotas (org_id, workspace_id, id, quota, limit_value, unit)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'personal_storage', 1, 'bytes'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO quota_usage (org_id, workspace_id, quota, holder_id, in_use, state)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'personal_storage', gen_random_uuid(), 1, 'ok'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The computes (CM-T1): per workspace a compute with a member, an interval and an event; its claim (CM-T4).
     INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, spark_version,
@@ -1071,6 +1113,8 @@ BEGIN
     INSERT INTO credentials (org_id, id, principal_id, kind, secret)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'password', '\x00'
     FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('p' || o), 'x', 'x', 'x' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref)
     SELECT tap_tests.id(o), gen_random_uuid(), o, 'https://idp', o, 'secret/' || o FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id)
@@ -1157,6 +1201,9 @@ BEGIN
     INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), 'onboarding.dismissed', 'true'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO maintenance_policies (org_id, workspace_id, id, expiry_keep_days)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 30
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO compute_policies (org_id, workspace_id, id, subject_id, subject_kind)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), 'person'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -1212,6 +1259,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), 'job', 'x', ARRAY['READ']
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO tags (org_id, workspace_id, id, key, key_norm, owner_id, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'pii', 'pii', tap_tests.id('p' || o),
@@ -1387,6 +1437,8 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, support_id)
     SELECT tap_tests.id(o), now(), gen_random_uuid(), 'usr_1', 'vol_1', 'read', 'o/x/', now() + interval '1 minute', 's'
     FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO audit_digests (org_id, holder, day, row_count, sha256)
+    SELECT tap_tests.id(o), 'org', date '2026-01-01', 0, sha256('') FROM (VALUES ('a'), ('b')) AS f (o);
     INSERT INTO system_exports (org_id, workspace_id, table_name, position)
     SELECT tap_tests.id(o), tap_tests.id(w), 'query_history', 1 FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
 END

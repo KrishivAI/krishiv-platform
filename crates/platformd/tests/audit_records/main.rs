@@ -34,7 +34,8 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PersonId, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
+    AuditRecords, NoticeId, PersonId, PlatformId as _, SessionId, TokenId, WorkspaceId,
+    audit_action,
 };
 use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
@@ -151,6 +152,20 @@ fn nas() -> platformd::backup::targets::Target {
 }
 
 impl World {
+    /// A notice of the person, by its wire id.
+    async fn notice(&self) -> Result<String, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+             VALUES ($1, gen_random_uuid(), $2, 'credential.enrolled', 'credential', 'x') RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.person)
+        .fetch_one(&mut admin)
+        .await?;
+        Ok(NoticeId::from_uuid(id).to_string())
+    }
+
     /// A served platform whose first person, the admin of the organization and of its workspace, redeemed the setup
     /// link.
     async fn new() -> Result<Self, Box<dyn Error>> {
@@ -280,6 +295,36 @@ impl World {
         let his = self.token(TokenScope::Write).await;
         self.person = asha;
         Ok((ravi, his?))
+    }
+
+    /// Nia, a member of the workspace with no role: her id and the text of a token of hers.
+    async fn nia(&mut self) -> Result<(Uuid, String), Box<dyn Error>> {
+        let nia = Uuid::now_v7();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', 'Nia', 'nia', 'nia@example.com', 'nia@example.com', 'active')",
+        )
+        .bind(self.org)
+        .bind(nia)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(nia)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, nia);
+        let hers = self.token(TokenScope::Write).await;
+        self.person = asha;
+        Ok((nia, hers?))
     }
 
     /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
@@ -563,14 +608,15 @@ impl Run<'_> {
         answer: Option<u16>,
     ) -> Result<Value, Box<dyn Error>> {
         let (entry, path, status, body) = self.ask(operation, &call).await?;
-        let left = self.w.of_the_call().await?;
+        let mut left = self.w.of_the_call().await?;
+        left.sort();
         let action = action(entry);
         let records = audit_action(action).ok_or(action)?.records;
         let good = match outcome {
             "allowed" => (200..300).contains(&status),
             _ => answer.map_or(status >= 400, |expected| status == expected),
         };
-        let expected = match records {
+        let mut expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
             AuditRecords::ReadOfOthers if outcome == "failed" => Vec::new(),
             // The calls here change one object each; an operation's end is asked for by `ends`.
@@ -586,6 +632,10 @@ impl Run<'_> {
                 records
             }
         };
+        // An approval makes the grant too, which has the record every grant has.
+        if operation == "approve_access_request" && outcome == "allowed" {
+            expected.push(("grant.create".to_owned(), outcome.to_owned()));
+        }
         if !good || left != expected {
             self.wrong
                 .push(format!("{operation} {path}: {status} {left:?} {body}"));

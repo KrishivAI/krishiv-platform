@@ -4,7 +4,9 @@
 
 use std::error::Error;
 
+use jiff::Timestamp;
 use krishiv_platform_catalog::quota::OverQuota;
+use krishiv_platform_catalog::trash::OPEN_EDITION_PERIOD;
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target};
 use krishiv_platform_catalog::volumes::files;
@@ -14,6 +16,7 @@ use krishiv_platform_catalog::volumes::handles::{
 use krishiv_platform_catalog::volumes::uploads::{
     self, Asker, Plan, Start, Started, UploadError, Uploader,
 };
+use krishiv_platform_catalog::{Trash, TrashError};
 use krishiv_platform_ext::storage::{PartSpec, Prefix, StorageBackend as _, checksum};
 use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, personal_quota};
 use uuid::Uuid;
@@ -278,6 +281,78 @@ async fn the_limit_is_the_workspaces_setting_and_a_personal_schemas_only() -> Te
         .commit(&shared.cut("a", None, false).await?, 5)
         .await?;
     assert_eq!(shared.bytes().await?.0, 5);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undrop_that_would_pass_the_limit_is_refused() -> TestResult {
+    let v = personal(Some("10")).await?;
+    v.commit(&v.cut("a", None, false).await?, 6).await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let schema: Uuid = sqlx::query_scalar("SELECT id FROM schemas")
+        .fetch_one(&mut *tx)
+        .await?;
+    let trash = Trash::default();
+    let now = Timestamp::now();
+    trash
+        .drop_schema(&mut tx, schema, true, v.person, now, OPEN_EDITION_PERIOD)
+        .await?;
+    // What the holder wrote elsewhere while the schema was in the trash: in another catalog, as one holds a single
+    // live personal schema of a person.
+    sqlx::query(
+        "WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+                    VALUES ($1, $2, gen_random_uuid(), 'other', 'other', 'managed', $3, $3) RETURNING id) \
+         INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by, personal_of, schema_bytes) \
+         SELECT $1, $2, gen_random_uuid(), id, 'other', 'other', $3, $3, $3, 5 FROM c",
+    )
+    .bind(v.org)
+    .bind(v.ws)
+    .bind(v.person)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let refused = trash.undrop_schema(&mut tx, schema, None, now).await;
+    assert!(
+        matches!(&refused, Err(TrashError::OverQuota(e)) if *e == over(10, 5, 6)),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_quota_row_goes_before_the_setting_and_the_use_and_its_state_are_kept() -> TestResult {
+    let v = personal(Some("1000")).await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    for (holder, limit) in [(None, 5_i64), (Some(v.person), 10)] {
+        sqlx::query(
+            "INSERT INTO quotas (org_id, workspace_id, id, quota, holder_kind, holder_id, limit_value, unit) \
+             VALUES ($1, $2, gen_random_uuid(), 'personal_storage', \
+                     CASE WHEN $3::uuid IS NULL THEN NULL ELSE 'person' END, $3, $4, 'bytes')",
+        )
+        .bind(v.org)
+        .bind(v.ws)
+        .bind(holder)
+        .bind(limit)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    let usage = "SELECT in_use || ' ' || state FROM quota_usage";
+    for (path, size, after) in [
+        ("a", 7, "7 ok"),
+        ("b", 1, "8 warned"),
+        ("c", 2, "10 exceeded"),
+    ] {
+        v.commit(&v.cut(path, None, false).await?, size).await?;
+        let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+        let kept: String = sqlx::query_scalar(usage).fetch_one(&mut *tx).await?;
+        assert_eq!(kept, after);
+    }
+    assert!(matches!(
+        v.commit(&v.cut("d", None, false).await?, 1).await,
+        Err(HandleError::OverQuota(e)) if e == over(10, 0, 1)
+    ));
     Ok(())
 }
 

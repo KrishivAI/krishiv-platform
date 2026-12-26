@@ -6,6 +6,7 @@
 // and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { WORKSPACE_MAINTENANCE, WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
 import { agentAnswer, isAgentDelete, isAgentMade } from "./stubs-agents";
 import { auditAnswer } from "./stubs-audit";
 import { flagAnswer, isFlagDelete } from "./stubs-flags";
@@ -28,6 +29,53 @@ export const ORGANIZATION = {
   region: "eu-central",
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
+};
+/** The organization's overview (`/org`): one line of attention per kind that has a link. */
+export const OVERVIEW = {
+  organization: {
+    name: ORGANIZATION.name,
+    edition: "open",
+    version: "0.2.0",
+    created_at: ORGANIZATION.created_at,
+  },
+  people: {
+    active: 41,
+    invited: 3,
+    invitations_expiring: 1,
+    invitations_expired: 1,
+    deactivated: 6,
+    needs_reset: 2,
+    teams: 5,
+    service_principals: 4,
+    active_tokens: 17,
+  },
+  sign_in: {
+    methods: "password_and_second_step",
+    oidc_providers_total: 2,
+    oidc_providers: [
+      { name: "Acme Entra ID", enabled: true },
+      { name: "Old Okta", enabled: false },
+    ],
+  },
+  workspaces: {
+    total: 2,
+    items: [
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", state: "active" },
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "acme-staging", state: "creating" },
+    ],
+  },
+  administrators: {
+    total: 1,
+    items: [{ kind: "person", id: "usr_01jde6x3rgf8xsrbaebxn7q35c", name: "Asha Rao" }],
+  },
+  system: { state: "attention" },
+  attention: [
+    { kind: "system" },
+    { kind: "single_administrator" },
+    { kind: "needs_reset", count: 2 },
+    { kind: "invitations_expired", count: 1 },
+    { kind: "invitations_expiring", count: 1 },
+  ],
 };
 /** The organization's quotas: 64 vCPUs running at once. */
 export const QUOTAS = { compute_vcpus: 64, version: 2 };
@@ -2200,6 +2248,8 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const decisions: Decisions = new Map();
+  /** How many calls each override has answered. Set before the routes: a page already open can call at once. */
+  const overrideCalls = new Map<string, number>();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -2242,8 +2292,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
-  /** How many calls each override has answered. */
-  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
     const key = `${method} ${url.pathname}`;
     const own = overrides[key];
@@ -2410,6 +2458,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/overview":
+        return OVERVIEW;
       case "/api/v1/org/quotas":
         return QUOTAS;
       case "/api/v1/org/workspaces":
@@ -2667,6 +2717,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
+  if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")

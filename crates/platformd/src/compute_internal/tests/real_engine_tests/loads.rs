@@ -68,6 +68,7 @@ async fn run(lab: &Lab, who: Uuid, load: LoadPlan) -> Result<Result<i64, String>
         mode,
         assertion: None,
         observed: None,
+        traceparent: None,
     };
     let mut stream = match client.execute_load(ids, load).await {
         Ok(stream) => stream,
@@ -170,6 +171,27 @@ async fn a_value_that_does_not_fit_fails_the_load_or_becomes_empty() -> TestResu
     );
     assert_eq!(snapshots_of(&lab, "eve").await?, 0);
     Ok(())
+}
+
+/// The columns are matched by name, and a column of the table that the load does not list is empty in the new rows.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_load_leaves_a_table_column_it_does_not_list_empty() -> TestResult {
+    let lab = Lab::new(&["lab"], false).await?;
+    lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
+        .await?;
+    lab.post(
+        "/namespaces/n/tables",
+        &serde_json::json!({"name": "t", "schema": {"type": "struct", "schema-id": 0, "fields": [
+            {"id": 1, "name": "b", "required": false, "type": "long"},
+            {"id": 2, "name": "a", "required": false, "type": "long"}]}}),
+    )
+    .await?;
+    let source = file(&lab, "c,a\n7,1\n8,2\n")?;
+    let ended = run(&lab, lab.asha, into_t(&source, Misfit::Fail, "subset")?).await?;
+    assert!(ended.is_ok(), "{ended:?}\n{}", lab.log());
+    let check = "SELECT assert_true(count(*) = 2 AND sum(a) = 3 AND count(b) = 0) FROM lab.n.t";
+    succeeds(&lab, lab.asha, check).await
 }
 
 /// Why a load into a new table makes the table first and does not stage it: the catalog shows no staged table, so the

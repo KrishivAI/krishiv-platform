@@ -530,9 +530,36 @@ async fn keys(store: &Store, caller: Caller) -> TestResult {
     Ok(())
 }
 
+/// Four notices of a person of the caller's organization, named by their subject for what the test ages.
+async fn notices(store: &Store, caller: Caller) -> TestResult {
+    let mut tx = store.organization(caller.org_id).await?;
+    let person = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'n', 'n', 'n@example.com', 'n@example.com')",
+    )
+    .bind(caller.org_id)
+    .bind(person)
+    .execute(&mut *tx)
+    .await?;
+    for subject in ["old", "dismissed_long_ago", "dismissed", "unread"] {
+        sqlx::query(
+            "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+             VALUES ($1, $2, $3, 'share.received', 'table', $4)",
+        )
+        .bind(caller.org_id)
+        .bind(Uuid::new_v4())
+        .bind(person)
+        .bind(subject)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 #[tokio::test]
-async fn housekeeping_removes_aged_keys_and_old_finished_operations_in_every_tenant() -> TestResult
-{
+async fn housekeeping_removes_aged_keys_operations_and_notices_in_every_tenant() -> TestResult {
     use std::sync::Arc;
 
     use jiff::Timestamp;
@@ -546,6 +573,7 @@ async fn housekeeping_removes_aged_keys_and_old_finished_operations_in_every_ten
     let mut made = Vec::new();
     for (caller, ws) in [(f.caller, f.workspace), (other, other_ws)] {
         keys(store, caller).await?;
+        notices(store, caller).await?;
         for scope in [Scope::Workspace(ws), Scope::Organization] {
             // An old finished one, a new finished one, an old pending one.
             for _ in 0..3 {
@@ -572,6 +600,11 @@ async fn housekeeping_removes_aged_keys_and_old_finished_operations_in_every_ten
          finished_at = finished_at - interval '8 days'",
         "UPDATE operations SET finished_at = now() - interval '1 day' WHERE state = 'cancelled'",
         "UPDATE org_operations SET finished_at = now() - interval '1 day' WHERE state = 'cancelled'",
+        // Written 89 days ago, but for `old` and `dismissed` (91); dismissed 31 and 29 days ago.
+        "UPDATE notices SET created_at = now() - interval '89 days'",
+        "UPDATE notices SET created_at = now() - interval '91 days' WHERE subject_id IN ('old', 'dismissed')",
+        "UPDATE notices SET dismissed_at = now() - interval '31 days' WHERE subject_id = 'dismissed_long_ago'",
+        "UPDATE notices SET dismissed_at = now() - interval '29 days' WHERE subject_id = 'dismissed'",
     ] {
         sqlx::query(statement).execute(&mut admin).await?;
     }
@@ -589,6 +622,10 @@ async fn housekeeping_removes_aged_keys_and_old_finished_operations_in_every_ten
         .fetch_one(&mut admin)
         .await?;
     assert_eq!(left_keys, "fresh,fresh");
+    let left_notices = count("SELECT string_agg(subject_id, ',' ORDER BY subject_id) FROM notices")
+        .fetch_one(&mut admin)
+        .await?;
+    assert_eq!(left_notices, "dismissed,dismissed,unread,unread");
     for (table, sql) in [
         (
             "operations",

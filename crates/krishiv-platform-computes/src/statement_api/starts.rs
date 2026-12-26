@@ -13,7 +13,7 @@ use krishiv_platform_api::statement_read::{
 use krishiv_platform_api::statement_start::{
     StartFuture, StartStatements, Started, StatementStarts,
 };
-use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_api::{Caller, HttpError, trace};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId};
 use tokio::time::Instant;
@@ -116,7 +116,7 @@ impl StatementApi {
                 let api = self.clone();
                 // Detached: an engine slow to answer the cancel does not hold the answer, and a caller gone does not
                 // stop the cancel.
-                let cancel = tokio::spawn(async move {
+                let cancel = tokio::spawn(trace::carry(async move {
                     if let Err(e) = cancel_one(&api, &owner, id, &recorder).await {
                         let cause = Cause::new("statement ")
                             .plain(&id.to_string())
@@ -124,7 +124,7 @@ impl StatementApi {
                             .plain(e.0.code().as_str());
                         tracing::warn!(cause = %cause, "a statement past its time was not cancelled");
                     }
-                });
+                }));
                 // Past the wait, or when the task failed, there is nothing more to say to the caller.
                 drop(tokio::time::timeout(CANCEL_WAIT, cancel).await);
                 ReadOutcome::TimedOut

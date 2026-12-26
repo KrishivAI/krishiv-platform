@@ -170,6 +170,8 @@ const SPEC_ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/me/sessions"),
     ("delete", "/api/v1/me/sessions/{session}"),
     ("post", "/api/v1/me/sessions:revoke-all"),
+    ("get", "/api/v1/me/notices"),
+    ("post", "/api/v1/me/notices/{notice}:dismiss"),
     ("get", "/api/v1/me/credentials"),
     ("delete", "/api/v1/me/credentials/{credential}"),
     ("post", "/api/v1/me/credentials/passkey:begin"),

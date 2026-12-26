@@ -21,9 +21,10 @@
 //! The purge ([`TrashPurge`], housekeeping work `catalog.trash_purge`) deletes the due rows one organization and
 //! workspace at a time under that workspace's settings, through the tables' `tenancy` policy. Rows without files
 //! (views, metric views, functions) go at once; rows with files (managed tables, volumes, registered models and the
-//! other data kinds) go only through a registered [`FolderPurge`], which purges the folder and lists it empty
-//! first. **Until CT-T5 / ST-T2 register one, those rows are held** in the trash past `purge_after`: never visible,
-//! never undroppable, counted by [`held_for_files`]. The purge takes a row only [`PURGE_MARGIN`] after its
+//! other data kinds) go only through a registered [`FolderPurge`], which removes the files first (`platformd` registers
+//! one for managed tables and volumes). A row whose files it cannot remove, and every such row when none is
+//! registered, is **held** in the trash past `purge_after`: never visible, never undroppable, counted by
+//! [`held_for_files`]. The purge takes a row only [`PURGE_MARGIN`] after its
 //! `purge_after`, so no node's clock can still undrop a row whose files it has deleted. It locks a row with files
 //! and checks it is still due before the folder purge, and passes over the rows a folder purge holds (asking again
 //! for each in a later step; the safety stop bounds them). With a [`FolderPurge`] the run keeps the purge safety
@@ -33,6 +34,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use jiff::{SignedDuration, Timestamp};
 pub use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -42,6 +44,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::names::Name;
+use crate::quota::{self, OverQuota};
 
 /// The trash period of the open edition, and of views, functions, metric views and registered models on every
 /// plan.
@@ -59,8 +62,15 @@ pub const HARD_KINDS: [&str; 4] = ["model", "mcp_service", "space", "secret"];
 /// Kinds in the trash for [`OPEN_EDITION_PERIOD`] whatever the plan.
 pub const FIXED_PERIOD_KINDS: [&str; 4] = ["view", "function", "metric_view", "registered_model"];
 
-/// Kinds whose purge deletes rows only: they hold no files. Every other soft kind waits for a [`FolderPurge`].
+/// How long a step of the purge goes on before it commits what it deleted.
+const STEP_TIME: Duration = Duration::from_secs(60);
+
+/// Kinds whose purge deletes rows only: they hold no files. Every other soft kind goes through a [`FolderPurge`].
 pub const ROWS_ONLY_KINDS: [&str; 3] = ["view", "function", "metric_view"];
+
+/// The kinds whose files a [`FolderPurge`] deletes, which are what the install's safety stop counts. A kind that gets
+/// files the purge deletes is added here.
+pub const PURGED_FILE_KINDS: [&str; 2] = ["table", "volume"];
 
 /// The purge safety stop: a run that would purge more than this many tables or volumes holds.
 pub const STOP_OBJECTS: i64 = 50;
@@ -94,6 +104,9 @@ pub enum TrashError {
         /// The limit.
         limit: i64,
     },
+    /// What came back would take the holder of a personal schema over its storage limit: `quota_exceeded`.
+    #[error(transparent)]
+    OverQuota(#[from] OverQuota),
     /// The store.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -173,18 +186,34 @@ pub trait PurgeHook: Send + Sync {
     ) -> BoxFuture<'a, Result<(), StoreError>>;
 }
 
-/// The folder purge of a dropped object with files (CT-T5 / ST-T2): purge the object's folder with a key on that
-/// folder alone, list it, and answer `true` only when the listing is empty. `false` (or an error) keeps the row
-/// in the trash for the next run.
+/// What a [`FolderPurge`] did with one object's files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purged {
+    /// Nothing of the object is left in the storage that is Krishiv's to delete: its row may go.
+    Done,
+    /// Some of its files went and some are left. The row stays, the step commits, and the next one goes on with
+    /// it: an object of any size is purged without one long transaction. Only after progress, or the run never
+    /// ends.
+    More,
+    /// Its files cannot be deleted now. The row stays in the trash for the next run, and this one goes on with the
+    /// rows behind it.
+    Held,
+}
+
+/// The folder purge of a dropped object with files: remove the object's folder, and answer [`Purged::Done`] only
+/// when nothing is left in it.
 pub trait FolderPurge: Send + Sync {
-    /// Purges object `object_id`'s folder, in the purge's transaction (it writes `purged_folders` there).
+    /// Purges object `object_id`'s folder. `conn` is the purge's transaction, under the settings of the object's
+    /// workspace, with the object's row locked. The deletion cannot be rolled back with it, so a repeat for the
+    /// same object must be safe. An error ends the whole run and undoes the step: a storage that fails is
+    /// [`Purged::Held`] instead.
     fn purge<'a>(
         &'a self,
         conn: &'a mut PgConnection,
         org_id: Uuid,
         workspace_id: Uuid,
         object_id: Uuid,
-    ) -> BoxFuture<'a, Result<bool, StoreError>>;
+    ) -> BoxFuture<'a, Result<Purged, StoreError>>;
 }
 
 /// What a run of the purge left in the trash past its time.
@@ -192,6 +221,8 @@ pub trait FolderPurge: Send + Sync {
 pub struct Held {
     /// Objects whose files nothing could delete yet ([`held_for_files`]), those of `workspaces` included.
     pub for_files: i64,
+    /// What the install's safety stop holds until an operator releases it ([`stopped`]).
+    pub stopped: Option<Stopped>,
     /// The workspaces whose requested purges the safety stop holds ([`held_purges`]).
     pub workspaces: Vec<HeldPurges>,
 }
@@ -230,8 +261,10 @@ macro_rules! at {
     };
 }
 
+mod release;
 mod request;
 
+pub use release::{Stopped, due_at, release, released_through, stopped};
 pub use request::{HeldPurges, PurgeRefused, Purger, Requested, held_purges};
 
 /// A drop's stamp of `$table`'s rows matching `$cond` (`$1` now, `$2` the period in microseconds, `$3` ids, `$4` who
@@ -337,7 +370,7 @@ impl Trash {
         self
     }
 
-    /// With the folder purge (CT-T5 / ST-T2); without one, objects with files stay held in the trash.
+    /// With the folder purge; without one, objects with files stay held in the trash.
     #[must_use]
     pub fn with_folder_purge(mut self, folders: Arc<dyn FolderPurge>) -> Self {
         self.folders = Some(folders);
@@ -702,7 +735,7 @@ impl Trash {
     ///
     /// # Errors
     /// [`TrashError::NotFound`]; [`TrashError::ParentInTrash`]; [`TrashError::Conflict`] when a live schema has the
-    /// name; [`TrashError::OverLimit`]; the store. The caller rolls back.
+    /// name; [`TrashError::OverLimit`]; [`TrashError::OverQuota`]; the store. The caller rolls back.
     pub async fn undrop_schema(
         &self,
         conn: &mut PgConnection,
@@ -762,6 +795,7 @@ impl Trash {
             ("catalog", "schemas", self.limits.schemas),
         )
         .await?;
+        quota::admit_restored(conn, &[id]).await??;
         Ok(Undropped {
             restored,
             expired,
@@ -775,7 +809,7 @@ impl Trash {
     ///
     /// # Errors
     /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when a live catalog has the name or the role;
-    /// [`TrashError::OverLimit`]; the store. The caller rolls back.
+    /// [`TrashError::OverLimit`]; [`TrashError::OverQuota`]; the store. The caller rolls back.
     pub async fn undrop_catalog(
         &self,
         conn: &mut PgConnection,
@@ -866,6 +900,8 @@ impl Trash {
             ("workspace", "catalogs", self.limits.catalogs),
         )
         .await?;
+        // A schema of the list that stayed in the trash is not counted.
+        quota::admit_restored(conn, &schemas).await??;
         Ok(Undropped {
             restored,
             expired,
@@ -1004,9 +1040,10 @@ async fn within(
     Ok(())
 }
 
-/// How many objects past their `purge_after` wait for a [`FolderPurge`] (the purge's held rows). A row counts from
-/// its `purge_after`, when it stops being undroppable, so also in the [`PURGE_MARGIN`] before the purge would take
-/// it. Counts what `conn`'s settings show: run it as the cross-organization role for the whole install.
+/// How many objects past their `purge_after` wait for a [`FolderPurge`] to remove their files (reported on
+/// the trash page and by `krishiv doctor`). A row counts from its `purge_after`, when it stops being undroppable, so
+/// also in the [`PURGE_MARGIN`] before the purge would take it. Counts what `conn`'s settings show: run it as the
+/// cross-organization role for the whole install.
 ///
 /// # Errors
 /// The store.
@@ -1029,30 +1066,6 @@ pub struct TrashPurge {
 }
 
 impl TrashPurge {
-    /// The safety stop (`storage.md`), over the whole install's objects with files due at `due` because their
-    /// period ended; requested purges have a stop per workspace ([`held_purges`]). Its bytes
-    /// are the tables' `stored_bytes` only: a due volume counts 0 bytes until CT-T5 gives volumes a size.
-    async fn safety_stop(&self, tx: &mut CrossOrgTx, due: Timestamp) -> Result<(), StoreError> {
-        let (objects, bytes): (i64, i64) = sqlx::query_as(concat!(
-            "SELECT count(*), coalesce(sum(t.stored_bytes), 0)::bigint FROM objects o LEFT JOIN tables t \
-               ON t.org_id = o.org_id AND t.workspace_id = o.workspace_id AND t.object_id = o.id \
-             WHERE o.deleted_at IS NOT NULL AND o.purge_after <= ",
-            at!(),
-            " AND o.purge_requested_at IS NULL AND NOT o.kind = ANY($2)"
-        ))
-        .bind(due.as_microsecond())
-        .bind(&ROWS_ONLY_KINDS[..])
-        .fetch_one(&mut **tx)
-        .await?;
-        if objects > STOP_OBJECTS || bytes > STOP_BYTES {
-            return Err(StoreError::Refused(format!(
-                "trash purge held by the safety stop: {objects} tables or volumes, {bytes} bytes due (limits \
-                 {STOP_OBJECTS}, {STOP_BYTES}); storage.md section 6.3"
-            )));
-        }
-        Ok(())
-    }
-
     /// Sets (or with `None` clears) the organization and workspace whose rows the next statements write.
     async fn settings(tx: &mut CrossOrgTx, at: Option<(Uuid, Uuid)>) -> Result<(), StoreError> {
         let (org, ws) = at.map_or((String::new(), String::new()), |(o, w)| {
@@ -1176,19 +1189,26 @@ impl Work for TrashPurge {
         now: Timestamp,
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
-            let due = now
-                .checked_sub(PURGE_MARGIN)
-                .map_err(|e| StoreError::Refused(format!("trash purge: {e}")))?;
+            let due = due_at(now)?;
             let with_files = self.trash.folders.is_some();
             let mut held: Vec<Uuid> = Vec::new();
+            // Under the install's safety stop, the time up to which a release allows the purge all the same. The rest
+            // waits; rows-only kinds and requested purges go on.
+            let mut stop: Option<Stopped> = None;
+            let mut allowed: Option<i64> = None;
             if with_files {
-                self.safety_stop(tx, due).await?;
+                stop = stopped(tx, due).await?;
+                if stop.is_some() {
+                    let released = released_through(tx).await?;
+                    allowed = Some(released.map_or(i64::MIN, Timestamp::as_microsecond));
+                }
                 held.extend(held_purges(tx).await?.iter().map(|h| h.workspace_id));
             }
             // Keyset over `(purge_after, id)`: a run moves past the rows a folder purge holds, so held rows at the
             // front never starve the due rows behind them. Without a folder purge only rows-only kinds are due.
             let mut after: Option<(i64, Uuid)> = None;
             let mut deleted: i64 = 0;
+            let started = Instant::now();
             loop {
                 let (after_at, after_id) = after.unzip();
                 let rows: Vec<(Uuid, Uuid, Uuid, String, i64)> = sqlx::query_as(concat!(
@@ -1198,6 +1218,8 @@ impl Work for TrashPurge {
                     at!(),
                     " AND ($2 OR kind = ANY($3)) \
                      AND (purge_requested_at IS NULL OR kind = ANY($3) OR NOT workspace_id = ANY($7)) \
+                     AND ($8::bigint IS NULL OR purge_requested_at IS NOT NULL OR kind = ANY($3) \
+                          OR (extract(epoch FROM purge_after) * 1000000)::bigint <= $8) \
                      AND ($5::bigint IS NULL OR (purge_after, id) > \
                           (timestamptz 'epoch' + $5::bigint * interval '1 microsecond', $6::uuid)) \
                      ORDER BY purge_after, id LIMIT $4"
@@ -1209,6 +1231,7 @@ impl Work for TrashPurge {
                 .bind(after_at)
                 .bind(after_id)
                 .bind(&held)
+                .bind(allowed)
                 .fetch_all(&mut **tx)
                 .await?;
                 let full = i64::try_from(rows.len()).unwrap_or(i64::MAX) >= self.trash.batch();
@@ -1226,8 +1249,13 @@ impl Work for TrashPurge {
                         let Some(folders) = &self.trash.folders else {
                             continue;
                         };
-                        if !folders.purge(tx, org, ws, id).await? {
-                            continue;
+                        match folders.purge(tx, org, ws, id).await? {
+                            Purged::Done => {}
+                            Purged::Held => continue,
+                            Purged::More => {
+                                Self::settings(tx, None).await?;
+                                return Ok(Step::More);
+                            }
                         }
                     }
                     self.trash
@@ -1241,6 +1269,12 @@ impl Work for TrashPurge {
                     )
                     .await?;
                     deleted += 1;
+                    // Files take time: a step that deleted some commits what it has rather than hold its locks
+                    // for a whole batch.
+                    if started.elapsed() >= STEP_TIME {
+                        Self::settings(tx, None).await?;
+                        return Ok(Step::More);
+                    }
                 }
                 Self::settings(tx, None).await?;
                 if !full {
@@ -1254,6 +1288,7 @@ impl Work for TrashPurge {
             if let Some(report) = &self.trash.held {
                 report(&Held {
                     for_files: held_for_files(tx, due).await?,
+                    stopped: stop,
                     workspaces: held_purges(tx).await?,
                 });
             }

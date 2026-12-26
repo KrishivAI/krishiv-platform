@@ -35,11 +35,11 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
-    ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
-    OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId, ProjectDeploymentId,
-    ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
-    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    AccessRequestId, AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId,
+    DashboardId, ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
+    NoticeId, OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId,
+    ProjectDeploymentId, ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
+    StatementId, StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -55,6 +55,8 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     // Access.
     &[
         ("principal", "principal"),
+        ("request", "access_request"),
+        ("notice", "notice"),
         ("tag", "tag"),
         // A kind word (`…/objects/{type}/{id}/…`): it names no object itself, the `id` or `tag` with it does.
         ("type", "object"),
@@ -99,9 +101,12 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
     &[("kernel", "kernel")],
     // Organization.
     &[
+        ("holder", "quota"),
         ("key", "workspace_setting"),
         ("person", "person"),
         ("provider", "oidc_provider"),
+        // The quota's word: it names no object itself, the `holder` with it does.
+        ("quota", "quota"),
         ("service_principal", "service_principal"),
         ("team", "team"),
         ("ws", "workspace"),
@@ -411,6 +416,11 @@ fn canonical(param: &str, text: &str) -> Option<String> {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
         .then(|| text.to_owned()),
         "deployment" => id::<ProjectDeploymentId>(text),
+        // Whom a quota is for, as its audit record names it: a person, a service principal, or `default`.
+        "holder" => (text == "default")
+            .then(|| text.to_owned())
+            .or_else(|| id::<PersonId>(text))
+            .or_else(|| id::<ServicePrincipalId>(text)),
         "job" => id::<JobId>(text),
         "kernel" => id::<KernelId>(text),
         "op" => id::<OperationId>(text),
@@ -421,6 +431,8 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<TeamId>(text)),
         "proposal" => id::<ProposalId>(text),
         "provider" => id::<OidcProviderId>(text),
+        "request" => id::<AccessRequestId>(text),
+        "notice" => id::<NoticeId>(text),
         "run" => id::<RunId>(text),
         "sandbox" => id::<SandboxId>(text),
         "saved_query" => id::<SavedQueryId>(text),
@@ -443,7 +455,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "token" => id::<TokenId>(text),
         "vol" => id::<VolumeId>(text),
         "ws" => id::<WorkspaceId>(text),
-        // `type` is a kind word, never an object of its own.
+        // `type` is a kind word and `quota` a quota's word, never an object of its own.
         _ => None,
     }
 }

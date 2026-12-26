@@ -64,6 +64,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_api::trace;
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
@@ -75,7 +77,7 @@ use uuid::Uuid;
 use super::cursor::{PageCursor, Position, position};
 use super::engine::{
     CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
-    StatementSigner, Submission, Submitted, Target,
+    StatementSigner, Submission, Submitted, Target, own_task,
 };
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
@@ -308,6 +310,8 @@ struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    /// The trace of the request that makes the call; none for a call no request waits for.
+    traceparent: Option<String>,
     assertion: Option<String>,
 }
 
@@ -332,6 +336,7 @@ impl ConnectEngine {
             user: target.principal.to_string(),
             mode,
             assertion,
+            traceparent: trace::current().map(|t| t.traceparent_text()),
         }
     }
 }
@@ -343,6 +348,7 @@ impl OwnedIds {
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            traceparent: self.traceparent.clone(),
             assertion: self.assertion.clone(),
         }
     }
@@ -356,6 +362,7 @@ impl OwnedIds {
             mode: self.mode,
             assertion: self.assertion.as_deref(),
             observed: None,
+            traceparent: self.traceparent.as_deref(),
         }
     }
 }
@@ -499,7 +506,10 @@ impl ConnectEngine {
     async fn submit_inner(&self, submission: &Submission) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
-        let owned = self.owned(target);
+        let owned = OwnedIds {
+            traceparent: submission.trace.map(|t| t.traceparent_text()),
+            ..self.owned(target)
+        };
         if let Some(position) =
             position(submission.catalog.as_deref(), submission.schema.as_deref())
         {
@@ -541,16 +551,34 @@ impl ConnectEngine {
                 Err(e) => return Err(no_answer(e)),
             }
         }
-        let first = match client
-            .execute_sql_with(owned.ids(), &submission.text, &submission.parameters, true)
-            .await
-        {
-            Ok(mut stream) => match stream.message().await {
-                Err(status) => Err(CallError::from(status)),
-                Ok(Some(_) | None) => Ok(()),
-            },
-            Err(e) => Err(e),
+        let sent = async {
+            let (text, parameters) = (&submission.text, &submission.parameters);
+            let mut stream = client
+                .execute_sql_with(owned.ids(), text, parameters, true)
+                .await?;
+            Ok(stream.message().await.map(|_| ())?)
         };
+        self.submitted(target, &client, &owned, sent.await).await
+    }
+
+    async fn submit_load_inner(&self, t: &Target, load: LoadPlan) -> Result<Submitted, NoAnswer> {
+        let client = self.client(t)?;
+        let owned = self.owned(t);
+        let sent = async {
+            let mut stream = client.execute_load(owned.ids(), load).await?;
+            Ok(stream.message().await.map(|_| ())?)
+        };
+        self.submitted(t, &client, &owned, sent.await).await
+    }
+
+    /// What the engine's first message says of a submitted operation.
+    async fn submitted(
+        &self,
+        target: &Target,
+        client: &EngineClient,
+        owned: &OwnedIds,
+        first: Result<(), CallError>,
+    ) -> Result<Submitted, NoAnswer> {
         match first {
             Ok(()) => {
                 self.keep(target);
@@ -565,7 +593,7 @@ impl ConnectEngine {
                 Ok(Submitted::Abandoned)
             }
             Err(CallError::Engine(e)) => Ok(Submitted::Refused(
-                Self::failure(&client, owned.ids(), e).await,
+                Self::failure(client, owned.ids(), e).await,
             )),
             Err(CallError::NotConfirmed(_)) => Ok(not_confirmed()),
             Err(e) => Err(no_answer(e)),
@@ -963,18 +991,17 @@ impl StatementEngine for ConnectEngine {
         &'a self,
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
-        // Its own task: a caller that stops waiting must not drop the call (see the module's "submit").
-        let task = tokio::spawn({
-            let (engine, submission) = (self.clone(), submission.clone());
-            async move { engine.submit_inner(&submission).await }
-        });
-        Box::pin(async move {
-            task.await.unwrap_or_else(|e| {
-                Err(NoAnswer(
-                    Cause::new("submit task: ").length_of(&e.to_string()),
-                ))
-            })
-        })
+        let (engine, submission) = (self.clone(), submission.clone());
+        own_task(async move { engine.submit_inner(&submission).await })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        target: &'a Target,
+        load: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        let (engine, target) = (self.clone(), target.clone());
+        own_task(async move { engine.submit_load_inner(&target, load).await })
     }
 
     fn progress<'a>(
@@ -1060,6 +1087,7 @@ mod tests {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            trace: None,
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))

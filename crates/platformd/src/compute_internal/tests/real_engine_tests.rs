@@ -68,6 +68,7 @@ use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
 mod job_loops;
+mod load_route;
 mod loads;
 mod task_sessions;
 mod writes;
@@ -419,6 +420,7 @@ async fn run_at(
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
         parameters: Default::default(),
+        trace: None,
     };
     submit(authority, server, &submission).await
 }
@@ -792,6 +794,7 @@ impl Lab {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            trace: None,
         };
         submit(&self.authority, &self.server, &submission).await
     }

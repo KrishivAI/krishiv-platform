@@ -39,7 +39,7 @@ test("the menu shows only what the capability report names and this build has a 
   // The top bar cuts a long name; its title holds the whole one.
   await expect(page.locator(".k-ws").first()).toHaveAttribute("title", "acme");
   await page.getByRole("button", { name: "New" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Load data"]);
 });
 
 test("/ opens the workspace used last", async ({ page }) => {
@@ -121,27 +121,28 @@ test("a workspace the person cannot see is not found", async ({ page }) => {
 test.describe("the Admin area", () => {
   const NOT_ADMIN: Overrides = { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } };
 
-  test("/org opens People for an organization administrator, under the Admin menu and header", async ({ page }) => {
+  test("/org is the Overview for an organization administrator, under the Admin menu and header", async ({ page }) => {
     const stubs = await stubApi(page);
     await page.goto("/org");
-    await expect(page).toHaveURL(/\/org\/people$/);
-    await expect(page).toHaveTitle("People · Admin · Krishiv Console");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("People");
+    await expect(page).toHaveURL(/\/org$/);
+    await expect(page).toHaveTitle("Overview · Admin · Krishiv Console");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Overview");
     const nav = page.getByRole("navigation", { name: "Admin" });
     await expect(nav.getByRole("link")).toHaveText([
+      "Overview",
       "People",
       "Teams",
       "Service principals",
       "Agents",
       "Sign-in",
       "Workspaces",
+      "Audit",
+      "System health",
       "Settings",
       "Quotas",
       "Feature flags",
-      "Audit",
-      "System health",
     ]);
-    await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
     // No search, compute picker or "+ New": help and the user menu only.

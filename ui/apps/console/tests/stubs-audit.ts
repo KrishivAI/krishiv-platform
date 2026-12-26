@@ -113,6 +113,21 @@ const AUDIT_SECOND: Entry[] = [
   },
 ];
 
+/** The installation's own records: of no organization, so nobody of one is named. */
+export const INSTALLATION_AUDIT: Entry[] = [
+  {
+    id: "aud_01jf0c0000000000000000000a",
+    at: "2026-11-28T09:00:00.000Z",
+    source: "platform",
+    action: "install_authority.create",
+    outcome: "allowed",
+    principal: null,
+    object: { kind: "install_authority", id: "org_01jde6x3rgf8xsrbaebxn7q30a", name: null },
+    changes: [],
+    details: {},
+  },
+];
+
 /** The organization's own records: people, teams, sign-in, workspaces, and a read of another person's records. */
 export const ORG_AUDIT: Entry[] = [
   {
@@ -196,6 +211,7 @@ const ACTIONS = {
 export function auditAnswer(path: string, params: URLSearchParams): unknown {
   if (path === "/api/v1/audit/actions") return ACTIONS;
   if (path === "/api/v1/org/audit") return { items: ORG_AUDIT, next_page_token: null };
+  if (path === "/api/v1/org/system/audit") return { items: INSTALLATION_AUDIT, next_page_token: null };
   if (path !== "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/audit") return undefined;
   if (params.get("page_token") === "more") return { items: AUDIT_SECOND, next_page_token: null };
   const object = params.get("object_id");

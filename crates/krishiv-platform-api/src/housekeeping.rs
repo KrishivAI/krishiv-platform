@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The API frame's work in the one housekeeping loop (TN1-4; API1-1): [`AgedRows`] removes the idempotency keys
 //! past 24 hours (an older one is taken over as if absent) and the operations finished more than 7 days ago, in
-//! both tables.
+//! both tables, and the notices 30 days after they were dismissed, or 90 days after they were written if they
+//! never were.
 //!
 //! The loop's transaction is the cross-organization role's, which with no holder set reads every organization
 //! and writes nothing. So the removal reads which tenants have aged rows, then deletes each tenant's under that
@@ -23,13 +24,19 @@ pub const KEY_KEPT: SignedDuration = SignedDuration::from_hours(24);
 /// How long a finished operation is kept.
 pub const OPERATION_KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 
+/// How long a notice is kept after its person dismissed it.
+pub const NOTICE_KEPT_DISMISSED: SignedDuration = SignedDuration::from_hours(30 * 24);
+
+/// How long a notice nobody dismissed is kept after it was written.
+pub const NOTICE_KEPT: SignedDuration = SignedDuration::from_hours(90 * 24);
+
 /// The frame's work, registered by every process that runs the loop.
 #[must_use]
 pub fn api_work() -> Vec<Arc<dyn Work>> {
     vec![Arc::new(AgedRows::default())]
 }
 
-/// Removes aged idempotency keys and finished operations, every hour.
+/// Removes aged idempotency keys, finished operations and old notices, every hour.
 #[derive(Debug, Clone, Copy)]
 pub struct AgedRows {
     batch: i64,
@@ -116,6 +123,41 @@ impl AgedRows {
         Ok(full)
     }
 
+    async fn notices(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<bool, StoreError> {
+        let written = (now - NOTICE_KEPT).as_microsecond();
+        let dismissed = (now - NOTICE_KEPT_DISMISSED).as_microsecond();
+        tenant(tx, None, None).await?;
+        // A union, so each half reads its own index.
+        let orgs = sqlx::query_scalar!(
+            "SELECT org_id AS \"org_id!\" FROM notices \
+             WHERE created_at < to_timestamp($1::bigint / 1000000.0) AND dismissed_at IS NULL \
+             UNION \
+             SELECT org_id FROM notices WHERE dismissed_at < to_timestamp($2::bigint / 1000000.0)",
+            written,
+            dismissed,
+        )
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut full = false;
+        for org in orgs {
+            tenant(tx, Some(org), None).await?;
+            let removed = sqlx::query!(
+                "DELETE FROM notices WHERE (org_id, id) IN ( \
+                 SELECT org_id, id FROM notices \
+                 WHERE (created_at < to_timestamp($1::bigint / 1000000.0) AND dismissed_at IS NULL) \
+                    OR dismissed_at < to_timestamp($2::bigint / 1000000.0) LIMIT $3)",
+                written,
+                dismissed,
+                self.batch,
+            )
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+            full |= i64::try_from(removed).unwrap_or(i64::MAX) >= self.batch;
+        }
+        Ok(full)
+    }
+
     async fn operations(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<bool, StoreError> {
         let cutoff = (now - OPERATION_KEPT).as_microsecond();
         tenant(tx, None, None).await?;
@@ -181,8 +223,9 @@ impl Work for AgedRows {
             let keys = self.keys(tx, now).await?;
             let org_operations = self.org_operations(tx, now).await?;
             let operations = self.operations(tx, now).await?;
+            let notices = self.notices(tx, now).await?;
             tenant(tx, None, None).await?;
-            Ok(if keys || org_operations || operations {
+            Ok(if keys || org_operations || operations || notices {
                 Step::More
             } else {
                 Step::Done
