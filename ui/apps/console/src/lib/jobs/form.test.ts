@@ -270,6 +270,15 @@ describe("task list edits", () => {
     v.tasks[1]!.after = [];
     expect(definitionOf(v).tasks[1]).not.toHaveProperty("run_if");
   });
+  it("send back a SQL task's capture_result, which the form does not show", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[0]!.capture_result = true;
+    const v = jobForm(saved);
+    v.tasks[0]!.retries = "2";
+    expect(patchOf(v, saved).definition?.tasks[0]?.capture_result).toBe(true);
+    v.tasks[0]!.kind = "python";
+    expect(definitionOf(v).tasks[0]).not.toHaveProperty("capture_result");
+  });
   it("drop a removed task from every after list", () => {
     const v = form();
     removeTask(v, 0);

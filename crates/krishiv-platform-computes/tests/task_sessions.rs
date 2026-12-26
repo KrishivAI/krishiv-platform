@@ -209,6 +209,7 @@ impl Lab {
             sql,
             parameters: &parameters,
             follow,
+            capture: None,
         };
         self.sessions.run(&self.session, statement).await
     }
@@ -570,6 +571,7 @@ async fn a_refused_identity_reaches_no_engine() -> TestResult {
         sql: INSERT,
         parameters: &parameters,
         follow: false,
+        capture: None,
     };
     let answer = lab.sessions.run(&session, statement).await;
     assert_ne!(answer, EngineAnswer::Done);
