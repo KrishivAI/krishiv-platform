@@ -13,6 +13,9 @@ export const SAMPLE_QUERY =
 export type Operation = components["schemas"]["Operation"];
 
 const ENDED: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
+/** Over: in a state that ends an operation, or, in a state this console does not know, with its end time set. */
+const ended = (op: Operation | undefined): boolean =>
+  op !== undefined && (ENDED.has(op.state) || Boolean(op.finished_at));
 
 /** An operation the console started, read every 2 s until it ends; off until `started` is there. */
 export const operationQuery = (ws: string, started: Operation | undefined) => ({
@@ -21,7 +24,7 @@ export const operationQuery = (ws: string, started: Operation | undefined) => ({
     body(await api.GET("/api/v1/w/{ws}/operations/{op}", { params: { path: { ws, op: started?.id ?? "" } } })),
   enabled: started !== undefined,
   refetchInterval: (query: { state: { data?: Operation; status: string } }) =>
-    query.state.status === "error" || ENDED.has(query.state.data?.state ?? "") ? false : 2_000,
+    query.state.status === "error" || ended(query.state.data) ? false : 2_000,
 });
 
 /**
@@ -67,9 +70,9 @@ export function sampleInstallState(
       : "failed";
   }
   if (!install.data) return loaded.isPending ? "checking" : loaded.data ? "present" : "absent";
-  const state = operation.data?.state ?? install.data.state;
-  if (state === "succeeded") return "installed";
-  if (ENDED.has(state)) return "failed";
-  // The install may still run: only its operation could not be read.
-  return operation.isError ? "unknown" : "installing";
+  const op = operation.data ?? install.data;
+  if (op.state === "succeeded") return "installed";
+  if (ENDED.has(op.state)) return "failed";
+  // It ended in a state not known here, or it may still run and only its operation could not be read.
+  return ended(op) || operation.isError ? "unknown" : "installing";
 }
