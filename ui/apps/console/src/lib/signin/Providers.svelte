@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The identity providers of the sign-in settings (wireframe signin-settings.html):
-     the list, Add and Edit in one dialog (issuer and client id stay as made, so Edit leaves them out), and in each
+     the list, Add and Edit in one dialog (issuer and client id stay as made: Edit shows them read-only), and in each
      row's menu Test with each check's outcome, and Turn off and Delete asking first. A `409 admins_would_lose_access`
      is said in the page's words; a `412` reads the provider again and keeps what was typed. The client secret is
      never here: the form takes its reference. -->
@@ -180,7 +180,7 @@
   const busy = $derived(test.isPending || toggle.isPending || remove.isPending);
 </script>
 
-{#snippet field(f: Text, label: string, help: string)}
+{#snippet field(f: Text, label: string, help: string, fixed = false)}
   <Field {label} {help} error={problems[f]}>
     {#snippet control(at)}
       <input
@@ -188,7 +188,7 @@
         {...at}
         autocomplete="off"
         spellcheck="false"
-        readonly={save.isPending}
+        readonly={fixed || save.isPending}
         bind:value={text[f]}
       />
     {/snippet}
@@ -343,6 +343,8 @@
 >
   {@render field("name", m.name(), m.nameHelp())}
   {#if editing}
+    {@render field("issuer", m.issuer(), m.issuerHelp(), true)}
+    {@render field("client", m.clientId(), m.clientIdHelp(), true)}
     {@render field("secret", m.secretRef(), m.secretRefHelp())}
     {@render ownsField()}
   {:else}

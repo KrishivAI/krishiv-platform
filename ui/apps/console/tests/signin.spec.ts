@@ -200,7 +200,14 @@ test("Edit keeps what was typed over a 412 and sends on the new version", async 
   const stubs = await open(page, overrides);
   await act(page, "Okta", "Edit");
   const form = page.getByRole("dialog", { name: "Edit Okta" });
-  await expect(form.getByRole("textbox", { name: "Issuer" })).toHaveCount(0);
+  for (const [name, value] of [
+    ["Issuer", OKTA?.issuer ?? ""],
+    ["Client id", OKTA?.client_id ?? ""],
+  ] as const) {
+    const fixed = form.getByRole("textbox", { name });
+    await expect(fixed).toHaveValue(value);
+    await expect(fixed).not.toBeEditable();
+  }
   const owns = form.getByRole("checkbox", { name: "This provider owns its email domains" });
   await expect(owns).toBeChecked();
   await form.getByRole("textbox", { name: "Name" }).fill("Okta SSO");
