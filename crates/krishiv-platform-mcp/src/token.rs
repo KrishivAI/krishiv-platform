@@ -61,7 +61,8 @@ impl DataTools {
     pub fn allows(self, tool: &ToolDef) -> bool {
         match self {
             Self::On => true,
-            Self::MetadataOnly => tool.returns_data == "no",
+            // `sample_rows` returns data only through that argument, which is refused here.
+            Self::MetadataOnly => tool.returns_data != "yes",
             Self::Off => tool.returns_data == "no" && tool.group != "data",
         }
     }

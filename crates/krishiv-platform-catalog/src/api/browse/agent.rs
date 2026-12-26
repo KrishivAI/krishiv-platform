@@ -3,6 +3,9 @@
 
 //! The names an agent's catalog tools read: catalogs, tables and views, and a table's columns, as the caller
 //! sees them in the browse routes. Hidden means absent here too.
+//!
+//! A search reads on until it has its answer or the end of the matches, as `/search` does: a read that gave up
+//! after a number of rows would tell that hidden names match.
 
 use krishiv_platform_api::{Caller, HttpError};
 use krishiv_platform_types::ApiError;
@@ -26,6 +29,15 @@ pub struct AgentTable {
     pub namespace: String,
     /// Its name as created.
     pub name: String,
+}
+
+/// Catalogs, by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCatalogs {
+    /// At most [`MAX_NAMES`] of them.
+    pub names: Vec<String>,
+    /// Whether these are all.
+    pub complete: bool,
 }
 
 /// Tables and views, by name.
@@ -123,7 +135,7 @@ impl BrowseRoutes {
         &self,
         caller: &Caller,
         workspace: Uuid,
-    ) -> Result<Vec<String>, HttpError> {
+    ) -> Result<AgentCatalogs, HttpError> {
         let request = ListRequest {
             of: Of::Catalogs,
             kind: None,
@@ -131,11 +143,14 @@ impl BrowseRoutes {
             after: None,
             filters: String::new(),
         };
-        let (rows, _) = self
+        let (rows, next) = self
             .list(caller, workspace, request)
             .await
             .map_err(unrecorded)?;
-        Ok(rows.into_iter().map(|row| row.c_name).collect())
+        Ok(AgentCatalogs {
+            names: rows.into_iter().map(|row| row.c_name).collect(),
+            complete: next.is_none(),
+        })
     }
 
     /// The tables and views of a schema the caller sees: `schema` or `catalog.schema`. Without a name, those of
@@ -166,7 +181,10 @@ impl BrowseRoutes {
             schema_parts(schema.unwrap_or(DEFAULT_SCHEMA)).ok_or_else(ApiError::not_found)?;
         let found = named(&mut tx, caller, &wanted).await?.pop();
         let visible = match &found {
-            Some(row) => row.may(rights.as_ref(), Need::See)?,
+            // A name of two parts may be an object (`me.t`), which is no schema.
+            Some(row) => {
+                row.kind()? == SecurableKind::Schema && row.may(rights.as_ref(), Need::See)?
+            }
             None => false,
         };
         let Some(parent) = found.filter(|_| visible) else {
@@ -234,7 +252,8 @@ impl BrowseRoutes {
         let like = like_of(pattern);
         let mut answer = AgentTables::default();
         let mut after: Option<(String, Uuid)> = None;
-        'rounds: for _ in 0..ROUNDS {
+        // Unbounded: see the module's note.
+        'rounds: loop {
             let mut rows: Vec<Row> = sqlx::query_as(SEARCH_TABLES)
                 .bind(&like)
                 .bind(after.as_ref().map(|a| &a.0))

@@ -123,6 +123,9 @@ pub enum Read {
     },
 }
 
+/// The most sample rows `describe_table` accepts.
+const MAX_SAMPLE_ROWS: u64 = 20;
+
 impl Read {
     /// The read a tool call asks for. Unknown arguments are refused, as `run_query` refuses them.
     ///
@@ -173,7 +176,9 @@ impl Read {
         }
         if tool == "describe_table" {
             // No sample rows are read yet, so the number is only checked.
-            uint_arg(args, "sample_rows")?;
+            if uint_arg(args, "sample_rows")?.is_some_and(|n| n > MAX_SAMPLE_ROWS) {
+                return Err(format!("`sample_rows` is at most {MAX_SAMPLE_ROWS}"));
+            }
             return match text_arg(args, "table")? {
                 Some(table) => Ok(Self::DescribeTable { table }),
                 None => Err("`table` is required: a table's name".to_owned()),

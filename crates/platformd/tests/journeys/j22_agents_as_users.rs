@@ -349,6 +349,19 @@ async fn s11_the_catalog_tools_show_what_the_agent_sees() -> Step {
         .await?;
     assert!(!refused, "{described}");
     assert_eq!(described["sample"], Value::Null, "{described}");
+
+    // A schema that does not exist, a table named as one and a `LIKE` wildcard that is only a character.
+    for namespace in ["main.absent", "main.s.orders"] {
+        let (refused, said) = session
+            .tool("list_tables", json!({"namespace": namespace}))
+            .await?;
+        assert!(refused, "{said}");
+        assert_eq!(said["code"], "not_found", "{said}");
+    }
+    let (_, found) = session
+        .tool("search_tables", json!({"pattern": "ord%"}))
+        .await?;
+    assert_eq!(found["rows"], json!([]), "{found}");
     install.stop().await
 }
 

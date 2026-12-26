@@ -26,7 +26,8 @@
             "type": "integer",
             "description": "Sample rows to show. Accepted; none are read yet.",
             "x-since": "0.2",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 20
           }
         },
         "required": [

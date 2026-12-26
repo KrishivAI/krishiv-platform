@@ -92,12 +92,12 @@ impl StoreReads {
         let started = Instant::now();
         let result = match &request.read {
             Read::ListCatalogs {} => {
-                let names = self
+                let found = self
                     .catalog
                     .agent_catalogs(&caller, workspace)
                     .await
                     .map_err(|e| e.0)?;
-                json!({ "catalogs": names })
+                json!({ "catalogs": found.names, "complete": found.complete })
             }
             Read::ListTables { namespace } => {
                 let found = self
