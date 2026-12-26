@@ -1974,7 +1974,9 @@ async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
     // The code alone does nothing, and a wrong password leaves it unused.
     let wrong = accept(&w, &code, json!({"password": "not the password at all"})).await?;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.body);
-    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    let pending = read(&w, &code).await?;
+    assert_eq!(pending.status, StatusCode::OK);
+    assert_eq!(pending.body["keeps_password"], true, "{}", pending.body);
     let mut tx = w.db.store.organization(w.org).await?;
     let denied: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM org_audit_records WHERE action = 'person.accept' AND outcome = 'denied' \

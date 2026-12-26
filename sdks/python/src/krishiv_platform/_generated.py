@@ -1745,6 +1745,7 @@ class Invitation(TypedDict):
     email: Required[str]
     expires_at: Required[str]
     inviter: Required[str]
+    keeps_password: NotRequired[bool]
     methods: Required["SignInMethods"]
     organization: Required[str]
     purpose: NotRequired["InvitationPurpose"]

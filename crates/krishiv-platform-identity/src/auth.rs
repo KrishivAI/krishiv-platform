@@ -418,6 +418,9 @@ pub struct Invitation {
     /// Whether the code is an invitation or an admin's reset.
     #[serde(default)]
     pub purpose: InvitationPurpose,
+    /// A reset of the second step only: `password` is the person's current password, which stays.
+    #[serde(default)]
+    pub keeps_password: bool,
     /// The organization's name.
     pub organization: String,
     /// The inviter's name.

@@ -187,6 +187,11 @@ pub async fn find(
         return Ok(None);
     };
     let methods = sign_in_methods(&mut tx, org_id, passkeys).await?;
+    // The same test `accept` applies: a reset keeps a password the person still has.
+    let keeps_password = kind == "reset"
+        && crate::accept::password_of(&mut tx, org_id, person)
+            .await?
+            .is_some();
     tx.rollback().await?;
     let purpose = if kind == "reset" {
         InvitationPurpose::Reset
@@ -209,6 +214,7 @@ pub async fn find(
     };
     Ok(Some(Invitation {
         purpose,
+        keeps_password,
         organization,
         inviter,
         email: mask(&email),

@@ -35,6 +35,22 @@ test("a reset of someone's sign-in is worded as a reset, never as an addition", 
   await fitsEverywhere(page, page.getByRole("main"));
 });
 
+test("a second-step reset asks for the current password, whatever its length", async ({ page }) => {
+  await stubApi(page);
+  await page.route("**/api/v1/auth/invitations/c0de", (r) =>
+    r.fulfill({ json: { ...INVITATION, purpose: "reset", keeps_password: true } }),
+  );
+  await page.goto("/invite/c0de");
+  const password = page.getByLabel("Current password");
+  await expect(password).toHaveAttribute("autocomplete", "current-password");
+  await expect(page.getByLabel("New password")).toHaveCount(0);
+  await password.fill("short");
+  await fitsEverywhere(page, page.getByRole("main"));
+  const sent = page.waitForRequest("**/api/v1/auth/invitations/c0de:accept");
+  await page.getByRole("button", { name: "Set password and continue" }).click();
+  expect((await sent).postDataJSON()).toEqual({ password: "short" });
+});
+
 test("an email that already has an account says so, and to sign in instead", async ({ page }) => {
   await stubApi(page);
   await page.route("**/api/v1/auth/invitations/c0de:accept", (r) =>

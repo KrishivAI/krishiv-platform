@@ -25,6 +25,7 @@
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/invite.ts";
+  import * as profile from "#lib/i18n/gen/profile.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -52,6 +53,8 @@
   const provider = $derived(inv?.methods.oidc[0]?.name);
   // A reset of someone's sign-in uses the same link and is never worded as "you were added".
   const reset = $derived(inv?.purpose === "reset");
+  // A reset of the second step only: the password stays, and the page asks for the one the person has.
+  const keeps = $derived(inv?.keeps_password === true);
   const until = $derived(
     inv?.expires_at
       ? new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }).format(
@@ -69,7 +72,7 @@
   // The password's own sentence, checked before the call (the server refuses one over its byte limit with a `400`
   // that the invitation's "did not work" sentence would misname).
   const passwordMsg = $derived.by(() => {
-    if (!tried) return undefined;
+    if (!tried || keeps) return undefined;
     if (tooShort(password)) return auth.passwordShort();
     return tooLong(password) ? auth.passwordLong() : undefined;
   });
@@ -115,7 +118,7 @@
   function withPassword(event: SubmitEvent) {
     event.preventDefault();
     tried = true;
-    if (tooShort(password) || tooLong(password)) return;
+    if (!keeps && (tooShort(password) || tooLong(password))) return;
     void run(async () => {
       await accept({ password });
       password = "";
@@ -185,9 +188,21 @@
             <input {...at} class="k-input" type="email" autocomplete="off" value={inv.email} readonly />
           {/snippet}
         </Field>
-        <Field label={auth.newPassword()} id="password" help={auth.passwordHelp()} error={passwordMsg}>
+        <Field
+          label={keeps ? profile.passwordCurrent() : auth.newPassword()}
+          id="password"
+          help={keeps ? undefined : auth.passwordHelp()}
+          error={passwordMsg}
+        >
           {#snippet control(at)}
-            <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
+            <input
+              {...at}
+              class="k-input"
+              type="password"
+              autocomplete={keeps ? "current-password" : "new-password"}
+              bind:value={password}
+              required
+            />
           {/snippet}
         </Field>
         <button class="k-btn k-btn--primary" disabled={busy}>{m.submit()}</button>

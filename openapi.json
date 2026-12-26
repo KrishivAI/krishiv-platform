@@ -7882,6 +7882,10 @@
             "description": "The inviter's name.",
             "type": "string"
           },
+          "keeps_password": {
+            "description": "A reset of the second step only: `password` is the person's current password, which stays.",
+            "type": "boolean"
+          },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods",
             "description": "What `:accept` will take."

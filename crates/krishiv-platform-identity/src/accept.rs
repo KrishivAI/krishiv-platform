@@ -479,7 +479,7 @@ async fn live(
 }
 
 /// The person's password hash, if they have a password.
-async fn password_of(
+pub(crate) async fn password_of(
     conn: &mut PgConnection,
     org_id: Uuid,
     person: Uuid,
