@@ -4,8 +4,8 @@
 //!
 //! An agent takes a caller whose certificate comes from the install's program issuing certificate and whose one URI name
 //! is the manager's: role [`ROLE_SANDBOX_CONTROL`], and no other role of `platformd`. The certificate is a short-lived
-//! one that renews itself ([`ProgramCertificate`]). It is issued from the authority that the certificate of the
-//! statement routes holds, so a renewal of the issuing certificates, which changes that one, reaches this one at its
+//! one that renews itself ([`ProgramCertificate`]). It is issued from the authority that the install's certificate
+//! for managing members holds, so a renewal of the issuing certificates, which changes that one, reaches this one at its
 //! next use. A renewed issuing certificate keeps its key and its subject, so an agent started with the old one takes
 //! both.
 //!
@@ -15,8 +15,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use krishiv_platform_http::internal::Program;
 use krishiv_platform_identity::authority::{
-    AuthorityError, ProgramCertificate, ROLE_SANDBOX_CONTROL,
+    AuthorityError, ManagerCertificate, ProgramCertificate, ROLE_SANDBOX_CONTROL,
 };
 use rustls::SignatureScheme;
 use rustls::client::ResolvesClientCert;
@@ -30,7 +31,7 @@ use crate::serve::log;
 /// The manager's certificate, as rustls asks for it at each connection.
 pub struct SandboxCaller {
     /// The certificate of the statement routes: it holds the install's current authority.
-    shared: Arc<ProgramCertificate>,
+    shared: Arc<ManagerCertificate>,
     own: ProgramCertificate,
 }
 
@@ -45,7 +46,7 @@ impl SandboxCaller {
     ///
     /// # Errors
     /// [`AuthorityError`] when the first certificate cannot be issued.
-    pub fn new(shared: Arc<ProgramCertificate>, now: SystemTime) -> Result<Self, AuthorityError> {
+    pub fn new(shared: Arc<ManagerCertificate>, now: SystemTime) -> Result<Self, AuthorityError> {
         let own = ProgramCertificate::new(shared.authority(), ROLE_SANDBOX_CONTROL, now)?;
         Ok(Self { shared, own })
     }
@@ -59,7 +60,9 @@ impl SandboxCaller {
     /// What an agent is told to look for: the one URI name in the manager's certificate.
     #[must_use]
     pub fn name(&self) -> String {
-        self.shared.authority().program_uri(ROLE_SANDBOX_CONTROL)
+        self.shared
+            .authority()
+            .program_uri(Program::Platformd, ROLE_SANDBOX_CONTROL)
     }
 
     /// The certificate to show at `now`.
@@ -129,7 +132,7 @@ mod tests {
     struct Install {
         dir: PathBuf,
         id: String,
-        shared: Arc<ProgramCertificate>,
+        shared: Arc<ManagerCertificate>,
     }
 
     impl Install {
@@ -139,7 +142,7 @@ mod tests {
             // nosemgrep: rust.lang.security.temp-dir.temp-dir
             let dir = std::env::temp_dir().join(format!("krishiv-sandbox-caller-{id}"));
             let (authority, _) = Authority::load_or_create(&dir, &id, now)?;
-            let shared = ProgramCertificate::new(Arc::new(authority), ROLE_STATEMENTS, now)?;
+            let shared = ManagerCertificate::new(Arc::new(authority), now)?;
             Ok(Self {
                 dir,
                 id,
@@ -194,7 +197,9 @@ mod tests {
         assert!(holds(&pair, &caller.name()));
         assert!(!holds(
             &pair,
-            &one.shared.authority().program_uri(ROLE_STATEMENTS)
+            &one.shared
+                .authority()
+                .program_uri(Program::Platformd, ROLE_STATEMENTS)
         ));
         assert!(taken(&caller.ca_pem(), &pair, now)?);
         assert!(!taken(

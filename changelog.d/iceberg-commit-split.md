@@ -1,0 +1,1 @@
+- Internal: the Iceberg table commit is split into "check and build" and "write and swap", for the multi-table commit.

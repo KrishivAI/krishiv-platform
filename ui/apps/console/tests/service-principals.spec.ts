@@ -303,7 +303,10 @@ test("New token is made for this one with an Idempotency-Key; its secret is show
   const stubs = await open(page, PAGE);
   await page.getByRole("button", { name: "New token" }).click();
   await expect(page.getByLabel("Name")).toBeFocused();
+  await page.getByRole("button", { name: "Help: Access" }).click();
   await expect(page.getByText("Never more than the service principal may do itself.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "New token" })).toBeVisible();
   await expect(page.getByLabel("Workspace", { exact: true }).getByRole("option").first()).toHaveText(
     "Every workspace it can use",
   );

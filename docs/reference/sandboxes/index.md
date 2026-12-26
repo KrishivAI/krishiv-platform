@@ -1,5 +1,5 @@
 ---
-description: "Sandboxes in the Krishiv Platform: what they are, the profiles, the isolation classes, the backends, and how to turn on local-process sandboxes."
+description: "Sandboxes in the Krishiv Platform: what they are, the profiles, the isolation classes, the backends, and how to turn them on."
 ---
 
 # Sandboxes and backends
@@ -28,7 +28,7 @@ backend can give that class is refused, not run with a weaker one.
 | Backend | State | What it separates |
 |---|---|---|
 | `local-process` | `platformd` runs it, for an install of one person. | Nothing is promised: class `none`. User code runs as `platformd`'s own user. |
-| `docker` | Built, but `platformd` cannot be configured to use it yet. | One container and one network per sandbox; gVisor where the engine has it. Linux engines with root only; not Docker Desktop. |
+| `docker` | `platformd` runs it. | One container and one network per sandbox; gVisor where the engine has it. Linux engines with root only; not Docker Desktop. |
 
 Kubernetes backends are not built.
 
@@ -60,6 +60,33 @@ hides from the platform can be left running after its sandbox counts as destroye
 
 **Restarts.** A sandbox keeps running while `platformd` is down, and a new `platformd` on the same root takes it
 up again.
+
+## `docker`
+
+`platformd` talks to a Docker Engine through its socket. A rootless engine is refused. An install has one kind of
+sandbox: setting both `…_DOCKER_SOCKET` and `…_LOCAL_AGENT` stops `platformd` from starting.
+
+Images are named as `name@sha256:` and 64 hex digits. Once `…_SOCKET` is set, the variables marked required are
+required.
+
+| Variable | Value |
+|---|---|
+| `KRISHIV_SANDBOXES_DOCKER_SOCKET` | The engine's socket. Unset: no `docker` sandboxes. |
+| `KRISHIV_SANDBOXES_DOCKER_AGENT` | Required. The path of `krishiv-sandboxd` in the sandbox images. |
+| `KRISHIV_SANDBOXES_DOCKER_HELPER` | Required. The path of `krishiv-sandbox-files` in the sandbox images. |
+| `KRISHIV_SANDBOXES_DOCKER_PROBE_IMAGE` | Required. An image with the agent in it, already on the engine. gVisor and the firewall are checked with it. |
+| `KRISHIV_SANDBOXES_DOCKER_PROXY_IMAGE` | Required. The egress proxy's image, already on the engine. |
+| `KRISHIV_SANDBOXES_DOCKER_PROXY_PROGRAM` | Required. The path of the proxy's program in its image. |
+| `KRISHIV_SANDBOXES_DOCKER_CONNECT` | Required. Where the proxy reaches Spark Connect, as `host:port`. |
+| `KRISHIV_SANDBOXES_DOCKER_FLIGHT_SQL` | Optional. Where the proxy reaches Flight SQL, as `host:port`. |
+| `KRISHIV_SANDBOXES_DOCKER_IMAGE` | Optional. The image for a workspace that has set none. |
+| `KRISHIV_SANDBOXES_DOCKER_PROXY_CLOSED` | Optional. More ranges (`address/prefix`) closed to every sandbox, separated by commas. |
+| `KRISHIV_SANDBOXES_SINGLE_PERSON` | Optional. `true` when one person uses the install. Unset: several. |
+| `KRISHIV_SANDBOXES_WALL_EXTRA_PORTS` | Optional. More ports of this machine that no sandbox may reach, separated by commas. |
+
+An install of several people gets a sandbox only where the engine has gVisor and limits the disk (XFS with project
+quotas). There, the ports of `platformd`'s listeners and databases must be closed to sandboxes by the machine's
+firewall, and none of its listeners may be given port 0.
 
 ## See and stop sandboxes
 

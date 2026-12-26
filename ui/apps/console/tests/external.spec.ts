@@ -67,6 +67,9 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   return stubs;
 }
 
+/** A form's text field by its whole name: "Database" is not "Database user", and not the field's help button. */
+const field = (page: Page, name: string) => page.getByRole("textbox", { name, exact: true });
+
 test.describe("register an external Postgres and browse it", () => {
   test("a new connection, its test, the catalog, then the database's schemas", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__connect", {
@@ -80,22 +83,22 @@ test.describe("register an external Postgres and browse it", () => {
       [`POST ${W}/catalogs`]: { status: 201, json: FOREIGN },
     });
     await page.getByRole("button", { name: "Create and continue" }).click();
-    await expect(page.getByLabel("Connection name")).toBeFocused();
+    await expect(field(page, "Connection name")).toBeFocused();
     await expect(page.getByText("Enter the database user.")).toBeVisible();
 
-    await page.getByLabel("Connection name").fill("crm_pg");
-    await page.getByLabel("Host").fill("postgres://reader:pw@db.example.com/app");
-    await page.getByLabel("Database", { exact: true }).fill("app");
-    await page.getByLabel("Database user").fill("reader");
-    await page.getByLabel("Secret with the password").fill("main.app.crm_pw");
+    await field(page, "Connection name").fill("crm_pg");
+    await field(page, "Host").fill("postgres://reader:pw@db.example.com/app");
+    await field(page, "Database").fill("app");
+    await field(page, "Database user").fill("reader");
+    await field(page, "Secret with the password").fill("main.app.crm_pw");
     await page.getByRole("button", { name: "Create and continue" }).click();
-    await expect(page.getByLabel("Host")).toBeFocused();
+    await expect(field(page, "Host")).toBeFocused();
     expect(
       stubs.sent.some((s) => s.method === "POST"),
       "a pasted address with a password is not sent",
     ).toBe(false);
 
-    await page.getByLabel("Host").fill("db.example.com");
+    await field(page, "Host").fill("db.example.com");
     await page.getByRole("button", { name: "Create and continue" }).click();
     await expect(page).toHaveURL(
       FOREIGN_CATALOGS_SERVED ? /__connect\?connection=con_crm$/ : /__connections\/con_crm$/,
@@ -120,9 +123,9 @@ test.describe("register an external Postgres and browse it", () => {
       await expect(page.getByText("This user can write to every table.")).toBeVisible();
     }
 
-    await expect(page.getByLabel("Database", { exact: true })).toHaveValue("app");
-    await page.getByLabel("Catalog name").fill("crm");
-    await page.getByLabel("Schemas").fill("public, sales");
+    await expect(field(page, "Database")).toHaveValue("app");
+    await field(page, "Catalog name").fill("crm");
+    await field(page, "Schemas").fill("public, sales");
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     await page.getByRole("button", { name: "Register the database" }).click();
     await expect(page).toHaveURL(/\/w\/acme\/catalog\/__database\/crm$/);
@@ -132,13 +135,15 @@ test.describe("register an external Postgres and browse it", () => {
       connection: "con_crm",
       options: { database: "app", schemas: ["public", "sales"] },
     });
-    await expect(page.getByRole("list", { name: "Schemas" }).getByRole("link")).toHaveText(["public", "sales"]);
+    await expect(page.getByRole("table", { name: "Schemas" }).getByRole("link")).toHaveText(["public", "sales"]);
   });
 
   test("without the test's routes, neither page offers the test or asks for it", async ({ page }) => {
     test.skip(CONNECTION_TEST_SERVED, "the connection's test is served");
     const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
-    await expect(page.getByText("reader at db.example.com, database app")).toBeVisible();
+    await expect(page.locator(".k-facts").first()).toHaveText(
+      /Host\s*db\.example\.com\s*Database\s*app\s*Database user\s*reader/,
+    );
     await expect(page.getByText("300 seconds")).toBeVisible();
     await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
     await page.goto("/w/acme/catalog/__connect?connection=con_crm");
@@ -164,11 +169,11 @@ test.describe("register an external Postgres and browse it", () => {
     });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("New connection");
     await expect(page.getByRole("main")).not.toContainText(/Step \d of|Register/);
-    await page.getByLabel("Connection name").fill("crm_pg");
-    await page.getByLabel("Host").fill("db.example.com");
-    await page.getByLabel("Database", { exact: true }).fill("app");
-    await page.getByLabel("Database user").fill("reader");
-    await page.getByLabel("Secret with the password").fill("main.app.crm_pw");
+    await field(page, "Connection name").fill("crm_pg");
+    await field(page, "Host").fill("db.example.com");
+    await field(page, "Database").fill("app");
+    await field(page, "Database user").fill("reader");
+    await field(page, "Secret with the password").fill("main.app.crm_pw");
     await page.getByRole("button", { name: "Create and continue" }).click();
     await expect(page).toHaveURL(/\/catalog\/__connections\/con_crm$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("crm_pg");
@@ -198,7 +203,7 @@ test.describe("register an external Postgres and browse it", () => {
           },
         },
       });
-      await expect(page.getByText("At db.example.com, database app", { exact: true })).toBeVisible();
+      await expect(page.locator(".k-facts").first()).toHaveText(/Host\s*db\.example\.com\s*Database\s*app\s*$/);
       await expect(page.getByRole("heading", { name: "Read limits" })).toHaveCount(0);
       await expect(page.getByRole("main")).not.toContainText(/undefined|null|NaN/);
     });
@@ -233,15 +238,29 @@ test.describe("register an external Postgres and browse it", () => {
       [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
       [`POST ${W}/catalogs`]: refusal(409, "conflict"),
     });
-    await page.getByLabel("Catalog name").fill("main");
+    await field(page, "Catalog name").fill("main");
     await page.getByRole("button", { name: "Register the database" }).click();
     await expect(page.getByRole("alert")).toHaveText("This name is already in use. Choose another name.");
-    await expect(page.getByLabel("Catalog name")).toHaveValue("main");
+    await expect(field(page, "Catalog name")).toHaveValue("main");
+  });
+
+  test("the catalog's first page lists the connections with where they lead", async ({ page }) => {
+    await open(page, "/w/acme/catalog", { ...ONE, ...CREATOR });
+    const list = page.getByRole("table", { name: "Connections" });
+    await expect(list).toContainText(CONNECTION.options.host);
+    await expect(list).toContainText(CONNECTION.options.database);
+    await expect(
+      page.getByRole("main").getByRole("link", {
+        name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
+      }),
+    ).toHaveAttribute("href", "/w/acme/catalog/__connect");
+    await list.getByRole("link", { name: CONNECTION.name }).click();
+    await expect(page).toHaveURL(/__connections\/con_crm$/);
   });
 
   test("without the right to create one, only existing connections are offered", async ({ page }) => {
     await open(page, "/w/acme/catalog/__connect", ONE);
-    await expect(page.getByLabel("Connection name")).toHaveCount(0);
+    await expect(field(page, "Connection name")).toHaveCount(0);
     await expect(page.getByLabel("Connection", { exact: true }).locator("option:checked")).toHaveText(
       "Choose a connection",
     );
@@ -269,11 +288,21 @@ test.describe("register an external Postgres and browse it", () => {
         },
       },
     });
-    const rows = page.getByRole("list", { name: "Tables" }).getByRole("listitem");
-    await expect(rows.first()).toContainText("About 120,000 rows");
+    const rows = page.getByRole("table", { name: "Tables" }).locator("tbody tr");
+    await expect(rows.first()).toContainText("About 120,000");
     await expect(rows.nth(1)).toContainText("No primary key");
     await page.getByRole("link", { name: "orders" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("crm.sales.orders");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("orders");
+    const steps = page
+      .getByRole("main")
+      .getByRole("navigation")
+      .filter({ has: page.getByRole("link", { name: "sales", exact: true }) });
+    await expect(steps.getByRole("link")).toHaveText(["Catalog", "crm", "sales"]);
+    await expect(page.locator(".k-facts")).toContainText("Not yet");
+    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveAttribute(
+      "href",
+      "/w/acme/sql?from=crm.sales.orders",
+    );
     await expect(page.getByRole("cell", { name: "BIGINT" })).toBeVisible();
     await expect(page.getByText("has not counted its rows yet")).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -305,11 +334,10 @@ test.describe("register an external Postgres and browse it", () => {
   }) => {
     const all = { ...ONE, ...CRM, [`GET ${W}/catalogs`]: { json: { items: [FOREIGN] } } };
     await open(page, "/w/acme/catalog", all);
-    await expect(page.getByRole("list", { name: "Catalogs" })).toContainText("External database");
-    await expect(page.getByRole("link", { name: "crm", exact: true })).toHaveAttribute(
-      "href",
-      "/w/acme/catalog/__database/crm",
-    );
+    await expect(page.getByRole("table", { name: "Catalogs" })).toContainText("External database");
+    await expect(
+      page.getByRole("table", { name: "Catalogs" }).getByRole("link", { name: "crm", exact: true }),
+    ).toHaveAttribute("href", "/w/acme/catalog/__database/crm");
     await expect(page.getByRole("link", { name: "crm_pg" })).toHaveAttribute(
       "href",
       "/w/acme/catalog/__connections/con_crm",

@@ -1,21 +1,26 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A catalog's or a schema's page under the lookup: its owner, comment and
-     creation, then what it holds (a catalog's schemas, a schema's objects), each a link to its own page. The lists
-     are already what the caller may USE or READ (hidden means absent), so the page shows each answer as it is.
-     Its grants follow (GrantsView, its own chunk); storage of a folder comes later. -->
+<!-- A catalog's or a schema's page under its head: its owner, creation and comment, then what it holds (a catalog's
+     schemas, a schema's objects), each a link to its own page, and who has access. The lists are already what the
+     caller may USE or READ (hidden means absent), so the page shows each answer as it is. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import ReadError from "./ReadError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
-  import { addressName, catalogQuery, droppedSearch, schemaQuery } from "./objects.ts";
+  import Facts from "#lib/ui/Facts.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
+  import { kindName } from "./kindnames.ts";
+  import { catalogQuery, schemaQuery } from "./objects.ts";
   import { objectsQuery, ownerQuery, ownerText, schemasQuery } from "./queries.ts";
 
   let { ws, kind, id, parts }: { ws: string; kind: "catalog" | "schema"; id: string; parts: string[] } = $props();
@@ -38,7 +43,15 @@
   const schemas = createInfiniteQuery(() => ({ ...schemasQuery(ws, id), enabled: kind === "catalog" && !foreign }));
   const objects = createInfiniteQuery(() => ({ ...objectsQuery(ws, id), enabled: kind === "schema" }));
   const list = $derived(kind === "catalog" ? schemas : objects);
-  type Child = { id: string; name: string; kind?: string; personal_of?: string | null };
+  type Child = {
+    id: string;
+    name: string;
+    kind?: string;
+    comment?: string | null;
+    created_at: string;
+    updated_at?: string;
+    personal_of?: string | null;
+  };
   const children = $derived<Child[]>(
     kind === "catalog"
       ? (schemas.data?.pages.flatMap((p) => p.items) ?? [])
@@ -47,12 +60,13 @@
 
   /** A child's address below this page: each name part encoded, never joined with dots. */
   const pathOf = (name: string) => [...parts, name].map(encodeURIComponent).join("/");
+  /** A function may share its name with a table, which comes first at that address: it says its kind. */
+  const childHref = (c: Child) =>
+    resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf(c.name) }) +
+    (c.kind === "function" ? "?kind=function" : "");
 
-  /** Recently deleted, only what was dropped directly in this catalog or schema (`parent`: it is live). */
-  const deletedHref = $derived(
-    resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__deleted" }) +
-      droppedSearch({ parent: id, name: addressName(parts) }),
-  );
+  const tab = $derived(openTab(page.url, ["contents", "grants"]));
+  const contents = $derived(kind === "catalog" ? m.folderSchemas() : m.folderObjects());
 
   const when = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const dateText = (iso: string) => {
@@ -67,21 +81,33 @@
 {#if own.isPending || foreign}
   <Loading />
 {:else if own.isError}
-  <ErrorState read error={own.error} title={m.objectNotFound()} onRetry={() => own.refetch()} />
+  <ReadError {ws} error={own.error} onRetry={() => own.refetch()} />
 {:else}
-  <div class="f-head">
-    <p class="f-meta" aria-busy={owner.isLoading}>
-      {m.folderMeta({ kind, owner: ownerText(owner, own.data.owner), when: dateText(own.data.created_at) })}
-    </p>
-    <p class="f-meta">{own.data.comment ?? m.commentNone()}</p>
-    <p class="f-meta">
-      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- Recently deleted resolved, plus its query string -->
-      <a href={deletedHref}>{m.folderDeleted()}</a>
-    </p>
+  <div aria-busy={owner.isLoading}>
+    <Facts
+      items={[
+        { label: m.factOwner(), value: ownerText(owner, own.data.owner) },
+        { label: m.factCreated(), value: dateText(own.data.created_at) },
+      ]}
+    />
   </div>
+  {#if own.data.comment}<p class="f-comment">{own.data.comment}</p>{/if}
+  <Tabs
+    label={m.tabsLabel()}
+    tabs={[
+      { id: "contents", label: contents },
+      { id: "grants", label: m.tabGrants() },
+    ]}
+    current={tab}
+  />
 
-  <h2>{kind === "catalog" ? m.folderSchemas() : m.folderObjects()}</h2>
-  {#if list.isPending}
+  {#if tab === "grants"}
+    <Lazy load={grantsView} loading={Loading}>
+      {#snippet children(GrantsView)}
+        <GrantsView {ws} object="{kind}/{id}" />
+      {/snippet}
+    </Lazy>
+  {:else if list.isPending}
     <Loading />
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
@@ -92,44 +118,42 @@
       icon="db"
     />
   {:else}
-    <ul class="f-list" aria-label={kind === "catalog" ? m.folderSchemas() : m.folderObjects()}>
-      {#each children as c (c.id)}
-        <li>
-          <a href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf(c.name) })}>{c.name}</a>
-          {#if c.kind}<span class="k-badge">{c.kind}</span>{/if}
-          {#if c.personal_of}<span class="k-badge">{m.folderPersonal()}</span>{/if}
-        </li>
-      {/each}
-    </ul>
+    <div class="k-grid-wrap">
+      <table class="k-grid k-grid--rows" aria-label={contents}>
+        <thead>
+          <tr>
+            <th scope="col">{m.listName()}</th>
+            {#if kind === "schema"}<th scope="col">{m.listType()}</th>{/if}
+            <th scope="col">{m.listComment()}</th>
+            <th scope="col">{kind === "schema" ? m.factUpdated() : m.listCreated()}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each children as c (c.id)}
+            <tr>
+              <td class="lead">
+                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in childHref, with the kind a function needs -->
+                <a href={childHref(c)}>{c.name}</a>
+                {#if c.personal_of}<span class="k-badge">{m.folderPersonal()}</span>{/if}
+              </td>
+              {#if kind === "schema"}<td>{kindName(c.kind ?? "")}</td>{/if}
+              <td>{c.comment ?? ""}</td>
+              <td data-label={kind === "schema" ? m.factUpdated() : m.listCreated()}>
+                {dateText(c.updated_at ?? c.created_at)}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
     <More {list} label={m.folderMore()} />
   {/if}
-
-  <h2>{m.tabGrants()}</h2>
-  <Lazy load={grantsView} loading={Loading}>
-    {#snippet children(GrantsView)}
-      <GrantsView {ws} object="{kind}/{id}" />
-    {/snippet}
-  </Lazy>
 {/if}
 
 <style>
-  .f-head {
-    display: grid;
-    gap: var(--space-1);
-    margin-bottom: var(--space-4);
-  }
-  .f-meta {
-    margin: 0;
-  }
-  .f-list {
-    display: grid;
-    gap: var(--space-2);
-    padding: 0;
-    list-style: none;
-  }
-  .f-list li {
-    display: flex;
-    gap: var(--space-2);
-    align-items: center;
+  .f-comment {
+    margin: 0 0 var(--space-4);
+    max-width: 60rem;
+    overflow-wrap: anywhere;
   }
 </style>

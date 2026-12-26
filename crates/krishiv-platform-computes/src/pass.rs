@@ -17,6 +17,7 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::AdminTrust;
 use uuid::Uuid;
 
 use crate::backend::{
@@ -67,6 +68,14 @@ pub trait Specs: Send + Sync {
     /// the signed act-as assertion.
     fn act_as_path(&self) -> ActAsPath {
         ActAsPath::MemberToken
+    }
+
+    /// The program certificates ([`AdminTrust`]) an engine started now takes, from the settings
+    /// [`member_spec`](Self::member_spec) gives it: written with the member's row, before its object exists, and kept
+    /// for its life. With the router on, a member with a lesser one is replaced like one of an older engine. The default
+    /// records none.
+    fn admin_trust(&self) -> Option<AdminTrust> {
+        None
     }
 
     /// The start-refusal causes that live outside the compute row (the admin run state, the organisation's
@@ -406,6 +415,7 @@ where
                 .await
                 .ok()
                 .flatten();
+            snap.wanted_trust = self.specs.admin_trust();
         }
         let plan = reconcile::plan(&snap, now, &self.policy);
         // In the transaction that read the snapshot: the claim row is held, so no start path wrote since.
@@ -697,6 +707,7 @@ where
                 size: snap.compute.size.clone(),
                 start_cause: cause,
                 accepts_new: true,
+                admin_trust: self.specs.admin_trust(),
                 created_at: now,
             },
             snap.asked,
@@ -1538,8 +1549,8 @@ where
         Ok(Step::Next)
     }
 
-    /// Forgets the reference of an object that did not delete within the bound, with an event naming it: the
-    /// orphan sweep and `krishiv doctor` take it from there.
+    /// Forgets the reference of an object that did not delete within the bound, with an event naming it:
+    /// removing the object is then the administrator's.
     async fn orphan(
         &self,
         claim: &ComputeClaim,
@@ -1554,8 +1565,7 @@ where
         };
         if f.forget_object(m.id).await? {
             let named = serde_json::Value::Object(r.as_object().clone());
-            // Its processes may still run as its user: the user stays held until `krishiv doctor` or the orphan
-            // sweep frees it.
+            // Its processes may still run as its user: the user stays held, and nothing frees it yet.
             let held_back = match m.local_uid {
                 Some(uid) if f.hold_back_local_uid(m.id).await? => {
                     format!("; its compute.local_users user {uid} is held back")
@@ -1858,6 +1868,7 @@ mod tests {
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
+            admin_trust: None,
             created_at: Timestamp::UNIX_EPOCH,
             updated_at: Timestamp::UNIX_EPOCH,
         }

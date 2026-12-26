@@ -53,6 +53,22 @@ textarea {
   font: inherit;
   color: inherit;
 }
+/* iOS Safari zooms the page when a field with text under 16px gets the focus. The code editors take their size from
+   --editor-size. */
+:root {
+  --editor-size: 13.5px;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  :root {
+    --editor-size: 16px;
+  }
+  /* A phone zooms in on a smaller field that is typed in; a read-only one stays small, to show its value whole. */
+  input:where(:not([readonly])),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
 svg.i {
   width: 18px;
   height: 18px;
@@ -171,9 +187,6 @@ code {
   min-width: 0;
   flex: 0 1 auto;
 }
-.k-switch .lbl {
-  min-width: 6ch;
-}
 .k-mark {
   width: 26px;
   height: 22px;
@@ -191,28 +204,21 @@ code {
   stroke-width: 16;
   stroke-linejoin: round;
 }
-.k-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: var(--ctl-h);
+/* The workspace's name (or "Your account"), cut when it is long. */
+.k-ws {
   padding: 0 8px;
-  min-width: 0;
-  background: none;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-weight: 600;
-  cursor: pointer;
-}
-.k-switch:hover {
-  background: var(--surface-2);
-}
-.k-switch .lbl {
+  min-width: 6ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 22ch;
+  max-width: 24ch;
+  font-weight: 600;
+}
+/* From 1280 px the side menu names the workspace. */
+@media (min-width: 1280px) {
+  .k-ws--menu {
+    display: none;
+  }
 }
 /* The Admin area's header: its title, cut when the organization's name is long, and the way back. */
 .k-area {
@@ -340,7 +346,7 @@ code {
   margin: 0;
   padding: 0;
 }
-.k-nav a {
+.k-nav li a {
   position: relative;
   display: flex;
   align-items: center;
@@ -353,16 +359,16 @@ code {
   text-decoration: none;
   font-weight: 500;
 }
-.k-nav a:hover {
+.k-nav li a:hover {
   background: var(--surface-2);
   color: var(--text);
 }
-.k-nav a[aria-current="page"] {
+.k-nav li a[aria-current="page"] {
   background: var(--sel-bg);
   color: var(--text);
   font-weight: 600;
 }
-.k-nav a[aria-current="page"]::before {
+.k-nav li a[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: -8px;
@@ -383,6 +389,63 @@ code {
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
+}
+.k-nav li a .count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--sel-bg);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
+/* The workspace, over the entries. */
+.k-nav-ws {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin-bottom: var(--space-2);
+  padding: 0 10px;
+  font-weight: 600;
+}
+.k-nav-ws:has(.k-dd) {
+  padding: 0;
+}
+.k-nav-ws .t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A button's line is as high as its text size, which cuts the letters' tails. */
+  line-height: 22px;
+}
+.k-nav-ws .k-dd {
+  width: 100%;
+}
+.k-nav-ws-btn {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 0 10px;
+}
+.k-nav-ws-btn .t + svg {
+  margin-left: auto;
+}
+.k-nav-ws .k-dd-menu {
+  position: fixed;
+  overflow-y: auto;
+}
+/* An entry of "+ New" that starts from what is open has the table sign at its end. */
+.k-top .k-dd:has(> .k-new) [role="menuitem"] .i {
+  margin-left: auto;
+}
+/* Its menu is over the page beside it. */
+.k-nav:has(.k-dd-menu) {
+  z-index: var(--z-pop);
 }
 .k-nav .k-nav-foot {
   margin-top: var(--space-6);
@@ -421,9 +484,30 @@ code {
     max-width: calc(1040px + 2 * var(--space-6));
   }
 }
+/* A list or an object page: as wide as the window, for more columns. Its text and a form in it stay narrow (above). */
+.k-page--wide {
+  max-width: none;
+}
 .k-page--full {
   max-width: none;
   padding: 0;
+}
+/* The thing itself, and beside it what it is connected to; one column where two do not fit. */
+.k-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+@media (min-width: 1280px) {
+  .k-cols {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+@media (min-width: 1600px) {
+  .k-cols {
+    grid-template-columns: minmax(0, 1fr) 380px;
+  }
 }
 .k-crumbs {
   display: flex;
@@ -436,6 +520,27 @@ code {
 }
 .k-crumbs a {
   color: var(--muted);
+}
+.k-crumbs > * {
+  overflow-wrap: anywhere;
+}
+/* One row on a phone, scrolled sideways, so a deep path does not push the page down. */
+@media (max-width: 767px) {
+  .k-crumbs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    white-space: nowrap;
+  }
+  .k-crumbs > * {
+    flex: none;
+  }
+  .k-crumbs a {
+    display: inline-flex;
+    align-items: center;
+    min-width: 40px;
+    min-height: 44px;
+  }
 }
 /* The separator between crumbs is drawn here, so pages write only the links and the current page. The
    alternative text after the slash is empty: a screen reader reads the crumbs, not the slashes. */
@@ -460,6 +565,65 @@ code {
   color: var(--muted);
   margin-top: 4px;
 }
+/* The way back to the list, over the title of a page below one. */
+.k-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin-bottom: var(--space-1);
+  color: var(--muted);
+}
+.k-up:hover {
+  color: var(--text);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .k-up {
+    min-height: 44px;
+  }
+}
+.k-page-title {
+  min-width: 0;
+}
+.k-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.k-page-head--tabs {
+  margin-bottom: var(--space-3);
+}
+.k-page-tabs {
+  margin-bottom: var(--space-6);
+}
+/* An object's key facts: one strip that takes as many columns as fit; two on a phone. */
+.k-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, max-content));
+  gap: var(--space-3) var(--space-8);
+  margin: 0 0 var(--space-6);
+}
+.k-facts > div {
+  min-width: 0;
+}
+.k-facts dt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.k-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .k-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+  }
+}
 .k-page-head .actions {
   margin-left: auto;
   display: flex;
@@ -478,17 +642,41 @@ code {
   .k-nav {
     padding: var(--space-3) 8px;
   }
-  .k-nav a {
+  .k-nav li a {
     justify-content: center;
     padding: 0;
     height: 40px;
   }
-  .k-nav a .t,
-  .k-nav .grp,
+  .k-nav li a .t,
+  .k-nav .grp span,
+  .k-nav-ws--one,
+  .k-nav-ws .t,
+  .k-nav-ws-btn .t + svg,
   .k-nav .k-nav-foot {
     display: none;
   }
-  .k-nav a[aria-current="page"]::before {
+  .k-nav-ws-btn {
+    justify-content: center;
+    padding: 0;
+    height: 40px;
+  }
+  /* The rail has no headings: a line parts the groups. */
+  .k-nav .grp {
+    height: 1px;
+    margin: var(--space-3) 10px;
+    padding: 0;
+    background: var(--border);
+  }
+  .k-nav li a .count {
+    position: absolute;
+    top: 0;
+    right: 0;
+    min-width: 16px;
+    padding: 0 4px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .k-nav li a[aria-current="page"]::before {
     left: -8px;
   }
   .k-search {
@@ -529,20 +717,14 @@ code {
   .k-top .k-new .t {
     display: none;
   }
-  .k-switch .lbl {
-    max-width: 11ch;
-  }
-  /* Outside a workspace the label is the area's own word ("Your account"), never cut; the bar has no "+ New" and
-     no compute picker there, so it has the room. */
-  .k-switch--area {
-    flex-shrink: 0;
-  }
-  .k-switch--area .lbl {
-    max-width: none;
-  }
-  .k-switch,
+  .k-ws,
   .k-area {
     padding: 0 4px;
+  }
+  /* Outside a workspace the label is the area's own word, never cut. */
+  .k-ws--area {
+    flex-shrink: 0;
+    max-width: none;
   }
   /* No room for one line: the title wraps, up to three lines in the bar's height. */
   .k-area {
@@ -583,25 +765,66 @@ code {
     width: min(300px, 86vw);
     z-index: var(--z-drawer);
     transform: translateX(-105%);
-    transition: transform var(--dur-2) var(--ease);
+    /* Closed, it is out of the tab order too, once it has slid away. */
+    visibility: hidden;
+    transition:
+      transform var(--dur-2) var(--ease),
+      visibility 0s linear var(--dur-2);
     box-shadow: var(--shadow-pop);
     padding-top: var(--space-4);
   }
-  .k-nav a {
+  .k-nav li a {
     justify-content: flex-start;
     padding: 0 12px;
     height: 44px;
   }
-  .k-nav a .t,
-  .k-nav .grp,
+  .k-nav li a .t,
+  .k-nav .grp span,
+  .k-nav-ws .t,
+  .k-nav-ws-btn .t + svg {
+    display: inline;
+  }
+  .k-nav-ws--one {
+    display: flex;
+  }
   .k-nav .k-nav-foot {
     display: revert;
   }
-  .k-nav a .t {
-    display: inline;
+  .k-nav-ws-btn {
+    justify-content: flex-start;
+    padding: 0 12px;
+    height: 44px;
+  }
+  .k-nav .grp {
+    height: auto;
+    margin: var(--space-2) 0 4px;
+    padding: 0 12px;
+    background: none;
+  }
+  .k-nav li a .count {
+    position: static;
+    min-width: 20px;
+    padding: 0 6px;
+    font-size: 12px;
+    line-height: 20px;
+  }
+  /* "+ New" opens from the bottom, where a thumb is. */
+  .k-top .k-dd:has(> .k-new) .k-dd-menu {
+    position: fixed;
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 80vh;
+    overflow-y: auto;
+    padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+    border-radius: var(--radius-md) var(--radius-md) 0 0;
+  }
+  .k-top .k-dd:has(> .k-new) [role="menuitem"] {
+    height: 44px;
   }
   .k-app[data-nav="open"] .k-nav {
     transform: none;
+    visibility: visible;
+    transition: transform var(--dur-2) var(--ease);
   }
   .k-app[data-nav="open"] .k-scrim {
     display: block;
@@ -749,11 +972,44 @@ code {
 }
 
 /* ---------- Form controls ---------- */
+/* A short form in one line: its fields, then its button level with the inputs. On a phone the button goes below. */
+.k-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+.k-form-row > .k-field {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+}
+.k-form-row > .k-field--short {
+  flex: 0 1 8.5rem;
+}
+.k-form-row > .k-btn {
+  margin-top: 26px; /* the label's line and the gap under it */
+}
+@media (max-width: 767px) {
+  .k-form-row > .k-field {
+    flex-basis: 9rem;
+  }
+  .k-form-row > .k-btn {
+    margin-top: 0;
+  }
+}
+/* A label with its help beside it. */
+.k-label-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 20px;
+}
 .k-field {
   display: grid;
   gap: 6px;
 }
 .k-field > label,
+.k-label-row > label,
 .k-label {
   color: var(--text);
   font-weight: 600;
@@ -847,6 +1103,61 @@ code {
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
+}
+
+/* ---------- The row above a list (FilterRow) ---------- */
+.k-filters,
+.k-filters-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.k-filters {
+  margin-bottom: var(--space-4);
+}
+.k-filters > .k-input-icon {
+  flex: 1 1 240px;
+  max-width: 420px;
+}
+.k-filters-btn {
+  display: none;
+}
+.k-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+.k-filter .k-select {
+  width: auto;
+}
+@media (max-width: 767px) {
+  .k-filters > .k-input-icon {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+  .k-filters-btn {
+    display: inline-flex;
+  }
+  .k-filters-btn[aria-expanded="true"] > svg {
+    transform: rotate(180deg);
+  }
+  .k-filters-more {
+    flex-basis: 100%;
+  }
+  .k-filters-more:not(.open) {
+    display: none;
+  }
+  .k-filter {
+    flex: 1 1 100%;
+    justify-content: space-between;
+    min-height: 44px;
+  }
+  .k-filter .k-select {
+    width: 60%;
+  }
 }
 
 /* ---------- Badges, status, chips ---------- */
@@ -995,10 +1306,10 @@ code {
 .k-tab:hover {
   color: var(--text);
 }
-.k-tab[aria-selected="true"] {
+.k-tab:is([aria-selected="true"], [aria-current="page"]) {
   color: var(--text);
 }
-.k-tab[aria-selected="true"]::after {
+.k-tab:is([aria-selected="true"], [aria-current="page"])::after {
   content: "";
   position: absolute;
   left: 8px;
@@ -1281,6 +1592,91 @@ code {
     display: none;
   }
 }
+/* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name
+   (`td.lead`) and its state (`td.state`), then two or three facts, a `data-label` before a fact that needs one.
+   `td.wide` is left out there; what it says must be in the menu or on the row's own page. */
+.k-grid td.acts,
+.k-grid th.acts {
+  width: 1%;
+  text-align: right;
+}
+@media (max-width: 767px) {
+  .k-grid--rows thead,
+  .k-grid--rows thead th {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .k-grid--rows,
+  .k-grid--rows tbody {
+    display: block;
+    width: 100%;
+  }
+  .k-grid--rows tbody tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px var(--space-3);
+    min-height: 60px;
+    padding: 8px 56px 8px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .k-grid--rows tbody tr:last-child {
+    border-bottom: 0;
+  }
+  /* Ends the first line. */
+  .k-grid--rows tbody tr::before {
+    content: "";
+    flex: 0 0 100%;
+    order: 2;
+  }
+  .k-grid--rows tbody td {
+    order: 3;
+    display: block;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    border: 0;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 20px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .k-grid--rows tbody td[data-label]::before {
+    content: attr(data-label) " ";
+  }
+  .k-grid--rows tbody td.lead {
+    order: 0;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 22px;
+  }
+  .k-grid--rows tbody td.state {
+    order: 1;
+  }
+  .k-grid--rows tbody td.wide,
+  .k-grid--rows tbody td:empty {
+    display: none;
+  }
+  .k-grid--rows tbody td.acts {
+    position: absolute;
+    inset: 0 6px 0 auto;
+    display: flex;
+    align-items: center;
+    width: auto;
+  }
+  /* The row's action is a button with a word on it, not the menu's three dots. */
+  .k-grid--btn tbody tr {
+    padding-right: 104px;
+  }
+}
 .k-grid-foot {
   display: flex;
   align-items: center;
@@ -1290,6 +1686,138 @@ code {
   font-size: 13px;
   border-top: 1px solid var(--border);
   flex-wrap: wrap;
+}
+.k-grid-foot:first-child {
+  border-top: 0;
+}
+
+/* ---------- Lists (DataTable) ---------- */
+.k-table-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+.k-table-bar .filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.k-table-bar .phone {
+  display: none;
+}
+.k-table-bar .desk {
+  margin-left: auto;
+}
+/* A read that ends within 0.3 s shows no grey rows. */
+.k-table-wait {
+  animation: k-table-wait 0.3s step-end;
+}
+@keyframes k-table-wait {
+  from {
+    visibility: hidden;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-table-wait {
+    animation: none;
+  }
+}
+.k-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.k-sort:hover {
+  color: var(--text);
+}
+.k-sort .dir {
+  display: inline-flex;
+  visibility: hidden;
+}
+.k-sort .dir.asc,
+.k-sort .dir.desc {
+  visibility: visible;
+}
+.k-sort .dir.asc {
+  transform: rotate(180deg);
+}
+/* Where the room is short, headings and words wrap; a figure stays in one piece. */
+@media (min-width: 768px) {
+  .k-grid--rows :is(th, td):not(td.num) {
+    padding-block: 4px;
+    white-space: normal;
+  }
+}
+.k-grid--rows .k-sort {
+  text-align: inherit;
+}
+.k-grid--rows td.lead {
+  min-width: 16ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The whole row opens it: the name's link covers the row, and what comes after the name stays above the link. */
+.k-grid--rows tbody tr {
+  position: relative;
+}
+.k-row-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.k-grid--rows td:not(.lead) :is(a, button),
+.k-grid--rows td.acts {
+  position: relative;
+}
+@media (max-width: 1279px) {
+  .k-grid--rows .wide {
+    display: none;
+  }
+}
+@media (max-width: 1023px) {
+  .k-table-bar .desk {
+    display: none;
+  }
+}
+/* On a phone, what a list adds to the two-line rows of `.k-grid--rows` above. */
+@media (max-width: 767px) {
+  .k-table-bar .phone {
+    display: block;
+    margin-left: auto;
+  }
+  /* Not drawn, so not reached with the keyboard: the "Sort" menu takes its place. */
+  .k-grid--rows thead button {
+    visibility: hidden;
+  }
+  .k-grid--rows tbody tr:not(:has(> td.acts)) {
+    padding-right: 14px;
+  }
+  /* The link keeps its 44 px target; part of it lies in the row's padding, so the row stays short. */
+  .k-grid--rows tbody .k-row-link {
+    margin-block: -4px;
+  }
+  /* What comes below the link, in its cell or as a state that wraps, stays clear of those 4 px. */
+  .k-grid--rows tbody .k-row-link + * {
+    margin-top: 4px;
+  }
+  .k-grid--rows tbody td.state {
+    margin-block: 4px;
+  }
+  .k-grid--rows tbody td.none {
+    display: none;
+  }
 }
 
 /* ---------- Tree ---------- */
@@ -1338,6 +1866,14 @@ code {
 .k-tree-item .nm {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.k-tree-item a.nm {
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+}
+.k-tree-item a.nm:hover {
+  text-decoration: underline;
 }
 .k-tree-item .ty {
   margin-left: auto;
@@ -1532,6 +2068,15 @@ code {
   padding: 28px;
   max-width: 56ch;
 }
+/* One line and one action. */
+.k-empty--line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-4) 0;
+  max-width: none;
+}
 .k-empty--center {
   justify-items: center;
   text-align: center;
@@ -1546,7 +2091,7 @@ code {
   border: 1px dashed var(--border-strong);
   color: var(--muted);
 }
-.k-empty h3 {
+.k-empty :is(h1, h2, h3) {
   font: var(--t-section);
 }
 .k-empty p {
@@ -1557,6 +2102,9 @@ code {
   gap: var(--space-2);
   flex-wrap: wrap;
   margin-top: 6px;
+}
+.k-empty--line .acts {
+  margin-top: 0;
 }
 .k-skel {
   display: block;
@@ -1621,7 +2169,90 @@ code {
   color: var(--text);
 }
 
-/* ---------- Floating layers: menu, tooltip, toast, dialog, palette ---------- */
+/* ---------- Rows: a list of things, each with a line about it and its actions ---------- */
+.k-rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.k-rows .main {
+  flex: 1 1 11rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.k-rows .meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-3);
+  color: var(--muted);
+  font-size: 13px;
+}
+.k-rows .actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* ---------- Floating layers: help, menu, tooltip, toast, dialog, palette ---------- */
+/* The (i) button is a full target that takes no more room in its line than the icon's circle: the negative margin. */
+.k-help {
+  display: inline-flex;
+}
+.k-help-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-block: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.k-help-btn:hover,
+.k-help-btn[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .k-help-btn {
+    width: 44px;
+    height: 44px;
+    margin-block: -12px;
+  }
+}
+.k-help-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+}
+.k-help-text > p + p {
+  margin-top: var(--space-2);
+}
+.k-help-pop > a {
+  display: inline-block;
+  margin-top: var(--space-2);
+}
 .k-menu {
   min-width: 220px;
   padding: 6px;
@@ -1807,6 +2438,15 @@ code {
   font-size: 12px;
   margin-left: auto;
   white-space: nowrap;
+}
+.k-palette .note {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.k-palette .note:empty {
+  display: none;
 }
 .k-palette footer {
   display: flex;
@@ -2294,4 +2934,48 @@ progress.k-heat::-webkit-progress-value {
   color: var(--text);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* What a page is about, on a press: `<details class="k-help">` among the head's actions. Its text takes room of its
+   own, so it covers nothing; the button stays where it was pressed. */
+.k-help[open] {
+  flex: 0 1 320px;
+  min-width: 0;
+}
+.k-page-head:has(.k-help[open]),
+.k-page-head .actions:has(.k-help[open]) {
+  align-items: flex-start;
+}
+.k-help summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.k-help summary::-webkit-details-marker {
+  display: none;
+}
+.k-help p {
+  margin: 4px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: 13px;
+  overflow-wrap: break-word;
+}
+@media (max-width: 767px) {
+  .k-help[open] {
+    flex: 1 1 100%;
+  }
+  .k-help summary {
+    width: 40px;
+    height: 40px;
+    margin-left: 0;
+  }
 }
