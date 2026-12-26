@@ -302,7 +302,9 @@ pub static ACCESS_CHECK_REFUSED: MetricDef = MetricDef {
     labels: &[Label::Reason],
     help: "Sessions a compute asked about (`access:check`) and was told not to open. `reason` is `no_run` (the \
            principal holds no `RUN` on the compute, or cannot see it), `token_not_live` or \
-           `actor_mismatch`, each also an audit record, or `unknown_subject` or `program_not_allowed`, which leave none. \
+           `actor_mismatch`, each also an audit record, or `unknown_subject` or `program_not_allowed`, which leave none, \
+           or `deactivated` (the principal is deactivated, deleted or gone from the workspace), recorded only when the \
+           `RUN` check found it. \
            The compute is \
            not a label: its own log names the session. A check answered with an error is not counted here.",
 };
