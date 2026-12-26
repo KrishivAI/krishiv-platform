@@ -22,7 +22,7 @@ use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::{Caller, HttpError, IfMatch, store_error, time_text};
 use krishiv_platform_store::records::audit::{Change, Object};
-use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_store::{SessionLock, Store, TenantTx};
 use krishiv_platform_types::{
     ApiError, ErrorCode, Page, PageSize, PageToken, PipelineId, PipelineVersionId, PlatformId as _,
     WorkspaceId,
@@ -39,6 +39,7 @@ use crate::checks::{
     NOT_FOUND, after_of, bad_field, internal, name_key, not_found, object_body, path_key,
     principal, principal_uuid, sql_error,
 };
+use crate::deploy::Deploys;
 use crate::project::{
     Files, LIMIT_EXCEEDED, checked_files, checked_project, starter, with_storage, wrong,
 };
@@ -70,10 +71,22 @@ const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.st
      JOIN pipeline_versions v ON v.org_id = p.org_id AND v.workspace_id = p.workspace_id AND v.id = p.current_version_id \
      LEFT JOIN principals o ON o.org_id = p.org_id AND o.id = p.owner_principal";
 
-const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.source, v.files, v.created_by, c.kind, c.name, \
+pub(crate) const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.source, v.files, v.created_by, c.kind, c.name, \
      (extract(epoch FROM v.created_at) * 1000000)::bigint AS created_us \
      FROM pipeline_versions v LEFT JOIN principals c ON c.org_id = v.org_id AND c.id = v.created_by \
      WHERE v.pipeline_id = $1";
+
+/// The longest text a list searches for, in characters.
+const LONGEST_SEARCH: usize = 320;
+
+/// The text to search names for, trimmed.
+fn searched(q: &str) -> Result<&str, ApiError> {
+    let q = q.trim();
+    if q.is_empty() || q.contains('\0') || q.chars().count() > LONGEST_SEARCH {
+        return Err(bad_field("q", "has 1 to 320 characters, and no NUL"));
+    }
+    Ok(q)
+}
 
 /// The list's query.
 #[derive(Debug, Default, Deserialize)]
@@ -82,6 +95,7 @@ pub(crate) struct ListQuery {
     page_size: Option<u32>,
     page_token: Option<PageToken>,
     owner: Option<String>,
+    q: Option<String>,
     #[serde(default)]
     deleted: bool,
 }
@@ -95,21 +109,21 @@ pub(crate) struct PageQuery {
 }
 
 /// One pipeline as the database has it.
-struct Row {
-    id: Uuid,
-    name: String,
-    description: String,
-    managed_by: String,
-    storage: String,
-    owner: Uuid,
-    owner_kind: Option<String>,
-    owner_name: Option<String>,
-    current: Uuid,
-    number: i32,
-    version: i64,
-    created_us: i64,
-    updated_us: i64,
-    deleted_us: Option<i64>,
+pub(crate) struct Row {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) managed_by: String,
+    pub(crate) storage: String,
+    pub(crate) owner: Uuid,
+    pub(crate) owner_kind: Option<String>,
+    pub(crate) owner_name: Option<String>,
+    pub(crate) current: Uuid,
+    pub(crate) number: i32,
+    pub(crate) version: i64,
+    pub(crate) created_us: i64,
+    pub(crate) updated_us: i64,
+    pub(crate) deleted_us: Option<i64>,
 }
 
 impl Row {
@@ -161,10 +175,10 @@ struct Kept {
 }
 
 /// Which pipeline a call names, for the record of a call that fails.
-struct Target(Option<(String, String)>);
+pub(crate) struct Target(Option<(String, String)>);
 
 impl Target {
-    async fn read(tx: &mut TenantTx, text: &str) -> Result<Self, ApiError> {
+    pub(crate) async fn read(tx: &mut TenantTx, text: &str) -> Result<Self, ApiError> {
         let row = sqlx::query(
             "SELECT id, name FROM pipelines \
              WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 AND deleted_at IS NULL ELSE id = $1 END",
@@ -183,7 +197,7 @@ impl Target {
         .map_err(sql_error)
     }
 
-    fn object(&self) -> Object<'_> {
+    pub(crate) fn object(&self) -> Object<'_> {
         Object {
             kind: "pipeline",
             id: self.0.as_ref().map(|(id, _)| id.as_str()),
@@ -195,10 +209,12 @@ impl Target {
 /// The pipelines of every workspace.
 #[derive(Clone)]
 pub struct Pipelines {
-    store: Store,
+    pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
     storage: Arc<dyn Storage>,
     most_stored: i64,
+    /// Absent where no engine can be asked: a deploy is then refused.
+    pub(crate) deploys: Option<Deploys>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -216,6 +232,7 @@ impl Pipelines {
             holds,
             storage,
             most_stored: MAX_STORED_BYTES,
+            deploys: None,
         }
     }
 
@@ -226,13 +243,18 @@ impl Pipelines {
         self
     }
 
-    async fn holds(&self, caller: &Caller, verb: &'static str, ws: Uuid) -> Result<bool, ApiError> {
+    pub(crate) async fn holds(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        ws: Uuid,
+    ) -> Result<bool, ApiError> {
         let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
         self.holds.holds(caller, verb, "pipeline", &params).await
     }
 
     /// Whether `caller` may `verb` a pipeline of `owner`: its owner may, anyone else as [`Self::holds`].
-    async fn may(
+    pub(crate) async fn may(
         &self,
         caller: &Caller,
         verb: &'static str,
@@ -243,7 +265,7 @@ impl Pipelines {
     }
 
     /// The pipeline `text` names, where `caller` may read it; any other is not found.
-    async fn readable(
+    pub(crate) async fn readable(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -540,6 +562,7 @@ impl Pipelines {
                     .ok_or_else(|| bad_field("owner", "is `me` or a `usr_` or `sp_` id"))?,
             ),
         };
+        let q = query.q.as_deref().map(searched).transpose()?;
         let filters = filters_of(raw);
         let now = jiff::Timestamp::now();
         let after = match &query.page_token {
@@ -564,7 +587,8 @@ impl Pipelines {
             "{ROW_SELECT} WHERE p.deleted_at {state} \
              AND ($1::uuid IS NULL OR p.owner_principal = $1) AND ($2::uuid IS NULL OR p.owner_principal = $2) \
              AND ($3::bigint IS NULL OR (p.created_at, p.id) < (to_timestamp($3::bigint / 1000000.0), $4::uuid)) \
-             ORDER BY p.created_at DESC, p.id DESC LIMIT $5"
+             AND ($5::text IS NULL OR strpos(lower(p.name), lower($5)) > 0) \
+             ORDER BY p.created_at DESC, p.id DESC LIMIT $6"
         );
         let mut tx = self
             .store
@@ -576,6 +600,7 @@ impl Pipelines {
             .bind(only)
             .bind(after_us)
             .bind(after_id)
+            .bind(q)
             .bind(i64::from(size) + 1)
             .fetch_all(&mut *tx)
             .await
@@ -736,12 +761,19 @@ impl Pipelines {
             .map_err(store_error)?;
         let target = Target::read(&mut tx, pipeline).await?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+        let mut held = None;
         let made = self
-            .delete_in(attempt.tx(), &by, ws, pipeline, if_match)
+            .delete_in(attempt.tx(), &by, ws, pipeline, if_match, &mut held)
             .await;
-        by.end(attempt, &DELETE, target.object(), made).await
+        let ended = by.end(attempt, &DELETE, target.object(), made).await;
+        if let Some(lock) = held {
+            lock.release().await;
+        }
+        ended
     }
 
+    /// The deploy lock is left in `held` until the deletion is committed: a deploy would go live in a deleted pipeline.
+    /// It is only tried, so holding the row while asking for it cannot deadlock with a deploy.
     async fn delete_in(
         &self,
         tx: &mut TenantTx,
@@ -749,6 +781,7 @@ impl Pipelines {
         ws: Uuid,
         pipeline: &str,
         if_match: &IfMatch,
+        held: &mut Option<SessionLock>,
     ) -> Result<(), ApiError> {
         let caller = &by.caller;
         let row = self
@@ -761,6 +794,7 @@ impl Pipelines {
             .check(record_version(row.version)?)
             .map_err(|HttpError(e)| e)?;
         not_by_project(&row)?;
+        *held = Some(self.free_of_deploys(row.id).await?);
         sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = $2, version = version + 1, updated_at = now() \
              WHERE id = $1",
@@ -953,7 +987,7 @@ struct Changes {
 
 /// Which pipelines a name or an id finds.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Which {
+pub(crate) enum Which {
     /// One that is not deleted.
     Live,
     /// The same, with its row locked.
@@ -966,7 +1000,11 @@ fn id_of(text: &str) -> Option<Uuid> {
     text.parse::<PipelineId>().ok().map(|id| id.as_uuid())
 }
 
-async fn find(tx: &mut TenantTx, text: &str, which: Which) -> Result<Option<Row>, ApiError> {
+pub(crate) async fn find(
+    tx: &mut TenantTx,
+    text: &str,
+    which: Which,
+) -> Result<Option<Row>, ApiError> {
     let (id, key) = (id_of(text), path_key(text));
     let filter = if which == Which::AnyLocked {
         "WHERE CASE WHEN $1::uuid IS NULL THEN p.name_key = $2 AND p.deleted_at IS NULL ELSE p.id = $1 END"
@@ -992,7 +1030,7 @@ async fn find(tx: &mut TenantTx, text: &str, which: Which) -> Result<Option<Row>
     found.as_ref().map(Row::of).transpose().map_err(sql_error)
 }
 
-async fn by_id(tx: &mut TenantTx, id: Uuid) -> Result<Row, ApiError> {
+pub(crate) async fn by_id(tx: &mut TenantTx, id: Uuid) -> Result<Row, ApiError> {
     let row = sqlx::query(sqlx::AssertSqlSafe(format!("{ROW_SELECT} WHERE p.id = $1")))
         .bind(id)
         .fetch_one(&mut **tx)
@@ -1030,7 +1068,7 @@ async fn room_for_one(tx: &mut TenantTx) -> Result<(), ApiError> {
 
 /// The number of the next version of `pipeline`, whose row the caller has locked. It follows the highest one, which
 /// need not be the current version's.
-async fn next_number(tx: &mut TenantTx, pipeline: Uuid) -> Result<i32, ApiError> {
+pub(crate) async fn next_number(tx: &mut TenantTx, pipeline: Uuid) -> Result<i32, ApiError> {
     let last: Option<i32> =
         sqlx::query_scalar("SELECT max(number) FROM pipeline_versions WHERE pipeline_id = $1")
             .bind(pipeline)
@@ -1075,7 +1113,10 @@ async fn changed_files(
 }
 
 /// The files of a stored list with their text.
-async fn contents(tx: &mut TenantTx, list: Value) -> Result<Vec<PipelineFile>, ApiError> {
+pub(crate) async fn contents(
+    tx: &mut TenantTx,
+    list: Value,
+) -> Result<Vec<PipelineFile>, ApiError> {
     let list: Vec<Kept> =
         serde_json::from_value(list).map_err(|_| internal("a stored list of files is not one"))?;
     let hashes: Vec<&str> = list.iter().map(|file| file.hash.as_str()).collect();
@@ -1103,7 +1144,7 @@ async fn contents(tx: &mut TenantTx, list: Value) -> Result<Vec<PipelineFile>, A
         .collect()
 }
 
-fn version_of(row: &PgRow) -> Result<PipelineVersion, ApiError> {
+pub(crate) fn version_of(row: &PgRow) -> Result<PipelineVersion, ApiError> {
     let number = number_of(row.try_get("number").map_err(sql_error)?)?;
     let by: Uuid = row.try_get("created_by").map_err(sql_error)?;
     let kind: Option<String> = row.try_get("kind").map_err(sql_error)?;
@@ -1199,7 +1240,7 @@ fn check_description(text: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn number_of(number: i32) -> Result<u32, ApiError> {
+pub(crate) fn number_of(number: i32) -> Result<u32, ApiError> {
     u32::try_from(number).map_err(|_| internal("a stored number is out of range"))
 }
 
@@ -1225,11 +1266,11 @@ fn stored(
     })
 }
 
-fn denied(message: &str) -> ApiError {
+pub(crate) fn denied(message: &str) -> ApiError {
     ApiError::new(ErrorCode::PermissionDenied, message)
 }
 
-fn not_by_project(row: &Row) -> Result<(), ApiError> {
+pub(crate) fn not_by_project(row: &Row) -> Result<(), ApiError> {
     if row.managed_by == "console" {
         return Ok(());
     }

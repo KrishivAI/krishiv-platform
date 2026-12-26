@@ -4,6 +4,7 @@
   "notFoundBody": "[Thîš págé döéš ñöt éxîšt, ör ýöü çáññöt šéé ît. ·················]",
   "errorTitle": "[Šöméthîñg wéñt wröñg ······]",
   "errorBody": "[Thîš págé dîd ñöt löád. Rélöád ît, ör gö báçk tö thé štárt págé. ························]",
+  "errorOffline": "[Yöü áré öfflîñé. Çhéçk ýöür çöññéçtîöñ, théñ rélöád thîš págé. ·······················]",
   "errorVersion": "[Véršîöñ {release} ·····]",
   "home": "[Gö tö thé štárt págé ······]",
   "skipToContent": "[Škîp tö çöñtéñt ····]",

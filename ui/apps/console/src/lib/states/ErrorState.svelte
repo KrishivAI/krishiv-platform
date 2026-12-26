@@ -20,7 +20,7 @@
     detail,
   }: {
     error: unknown;
-    onRetry?: () => void;
+    onRetry?: (() => void) | undefined;
     title?: string;
     /** What the button does, when it is not a retry. */
     retryLabel?: string;

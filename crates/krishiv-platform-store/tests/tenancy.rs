@@ -570,7 +570,8 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind) \
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
-/// One row of every table of the pipelines module: a pipeline with its version, a file and its folder, owned by `{p}`.
+/// One row of every table of the pipelines module: a pipeline with its version, a file, its folder and a
+/// dataset's source, owned by `{p}`.
 const PIPELINES_WORKSPACE_ROWS: &str = "\
     WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
          p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -580,7 +581,10 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                                               created_by) \
                SELECT {org}, {ws}, version, pipeline, 1, '[]', 'api', {p} FROM n), \
          f AS (INSERT INTO pipeline_files (org_id, workspace_id, hash, bytes, size) \
-               VALUES ({org}, {ws}, sha256('x'), 'x', 1)) \
+               VALUES ({org}, {ws}, sha256('x'), 'x', 1)), \
+         s AS (INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, \
+                                            source_name, version) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, gen_random_uuid(), 'd', 's', 1 FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
     SELECT {org}, 's3://b/' || pipeline, {ws}, pipeline FROM n";
 
@@ -710,6 +714,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipelines", "org_id", "version = 2"),
     ("pipeline_versions", "org_id", "source = 'renamed'"),
     ("pipeline_files", "org_id", "stored_at = now()"),
+    ("dataset_sources", "org_id", "source_name = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),

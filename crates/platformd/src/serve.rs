@@ -201,7 +201,8 @@ use crate::mounts::{self, PublicState};
 use crate::notebooks_mount;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::{ProgramsTls, ProgramsTlsConfig};
-use crate::sandbox_loop::{self, LocalSandboxSettings};
+use crate::sandbox_loop::{self, SandboxSettings};
+use crate::sandbox_wall;
 use crate::settings_file::{JobSettings, Settings};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
@@ -364,7 +365,7 @@ pub struct ServeConfig {
     pub computes: Option<Computes>,
     /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
     /// sandbox asked to start stays starting.
-    pub sandboxes: Option<LocalSandboxSettings>,
+    pub sandboxes: Option<SandboxSettings>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -433,7 +434,7 @@ impl ServeConfig {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         let computes = Computes::from_vars(&var)?;
-        let sandboxes = LocalSandboxSettings::from_vars(&var)?;
+        let sandboxes = SandboxSettings::from_vars(&var)?;
         if let Some(computes) = &computes
             && authority_dir.is_none()
         {
@@ -465,7 +466,7 @@ impl ServeConfig {
             root.check_store(object_store.as_ref()).map_err(bad_root)?;
         }
         let settings = Settings::from_vars(&var)?;
-        Ok(Self {
+        let mut config = Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
             position: url(POSITION_URL_FILE)?,
@@ -497,7 +498,18 @@ impl ServeConfig {
             jobs: settings.jobs,
             egress: Egress::from_vars(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             oidc_secrets: EnvOrFile::from_vars(&var),
-        })
+        };
+        // The ports to keep sandboxes off follow from every other setting.
+        let ports = match &config.sandboxes {
+            Some(SandboxSettings::Docker(docker)) => {
+                sandbox_wall::wall_ports(docker.install, &config, &docker.extra_ports)?
+            }
+            Some(SandboxSettings::Local(_)) | None => Vec::new(),
+        };
+        if let Some(SandboxSettings::Docker(docker)) = &mut config.sandboxes {
+            docker.wall_ports = ports;
+        }
+        Ok(config)
     }
 }
 
@@ -718,13 +730,15 @@ pub struct Started {
     /// route and the notebook tickets.
     signer: TokenSignerSlot,
     /// The sandbox manager's settings and clock; `run` starts it only with an authority.
-    sandbox_manager: Option<(LocalSandboxSettings, Arc<dyn Clock>)>,
+    sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.
     view_lineage: ViewLineage,
+    /// The pipelines whose deploys the sweep finishes.
+    pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
 }
@@ -1194,6 +1208,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         admission: config.admission,
         job_loops,
         view_lineage,
+        pipelines,
         run_logs,
     })
 }
@@ -1656,6 +1671,10 @@ impl Started {
             }
         });
         let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
+        let mut pipeline_deploys = tokio::spawn(crate::pipelines_mount::sweep_deploys(
+            self.pipelines,
+            at(staged.clone(), 1),
+        ));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -1736,6 +1755,9 @@ impl Started {
         }
         if let Err(e) = (&mut view_lineage).await {
             log("view_lineage_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut pipeline_deploys).await {
+            log("pipeline_deploys_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

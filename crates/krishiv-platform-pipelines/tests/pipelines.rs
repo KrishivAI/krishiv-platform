@@ -267,6 +267,16 @@ async fn a_deleted_pipeline_keeps_its_folder_and_comes_back_whole() -> Fallible 
     let deleted = get(&owner, &place.path("?deleted=true")).await?;
     assert_eq!(deleted.body["items"][0]["id"], json!(id));
     assert!(deleted.body["items"][0]["deleted_at"].is_string());
+    let found = get(&owner, &place.path("?deleted=true&q=P")).await?;
+    assert_eq!(found.body["items"][0]["id"], json!(id), "in any case");
+    for none in ["%25", "_", "px"] {
+        let found = get(&owner, &place.path(&format!("?deleted=true&q={none}"))).await?;
+        assert_eq!(found.body["items"], json!([]), "{none}");
+    }
+    for bad in ["", "%20", "a%00b"] {
+        let refused = get(&owner, &place.path(&format!("?q={bad}"))).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
 
     // The folder still holds its state, so nobody else gets it.
     let other = send(
