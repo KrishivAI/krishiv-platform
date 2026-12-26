@@ -7,8 +7,8 @@
 import type { components } from "../api/schema.gen.ts";
 
 type Schemas = components["schemas"];
-export type LoadFormat = Schemas["TableLoadFormat"];
-export type LoadColumn = Schemas["TableLoadColumn"];
+export type LoadFormat = Schemas["LoadFormat"];
+export type LoadColumn = Schemas["LoadColumn"];
 
 /** Rows the preview reads. */
 export const PREVIEW_ROWS = 1000;

@@ -116,9 +116,9 @@ describe("values in the grid", () => {
   });
 
   it("sizes a column by its name, type or a typical value, within bounds", () => {
-    expect(columnWidth({ name: "id", type: "int" })).toBe(108);
-    expect(columnWidth({ name: "x".repeat(100), type: "string" })).toBe(360);
-    expect(columnWidth({ name: "a", type: "timestamp" })).toBe(188);
+    expect(columnWidth({ name: "id", type: "int", nullable: true })).toBe(108);
+    expect(columnWidth({ name: "x".repeat(100), type: "string", nullable: true })).toBe(360);
+    expect(columnWidth({ name: "a", type: "timestamp", nullable: true })).toBe(188);
   });
 });
 
