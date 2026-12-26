@@ -4,7 +4,7 @@
   asks for the values of the job's parameters, if it has any), Pause and Resume, and tabs Runs, Tasks and
   Settings (the triggers, the versions, and the definition as code with Copy and Download).
 - Added: console, New job and Edit: SQL tasks with their order, parameters, retries, timeouts and cron
-  schedules with the next five runs; Edit keeps what you typed when someone saved in between.
+  schedules with the next run; Edit keeps what you typed when someone saved in between.
 - Added: console, Run (`/w/{ws}/jobs/{job}/runs/{run}`): what failed first, each task's attempts and their queries, and
   Cancel.
 - Added: console, Schedule (`/w/{ws}/jobs/schedule`): the next 7 days of scheduled runs in your time zone, with paused
