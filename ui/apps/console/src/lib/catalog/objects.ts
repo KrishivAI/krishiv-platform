@@ -301,5 +301,8 @@ export const keepsVersions = (details: Record<string, unknown> | undefined): boo
 /** Kinds whose page has Columns (`columns` in `GET /objects/{id}` for these only). */
 export const HAS_COLUMNS: readonly string[] = ["table", "view", "metric_view"];
 
+/** Kinds that have a Lineage tab, and Rename and Drop buttons. */
+export const HAS_LINEAGE: readonly string[] = ["table", "view", "metric_view", "materialized_view", "streaming_table"];
+
 /** Kinds with a Sample tab: a metric view is read through its measures, not `SELECT *`. */
 export const SAMPLED: readonly string[] = ["table", "view"];

@@ -5,6 +5,7 @@
      schema) by id. A table and a function may share a name: the first (relations come first) is
      shown, the others are links with `?kind=`. -->
 <script lang="ts">
+  import { afterNavigate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
@@ -29,9 +30,12 @@
   const deleted = $derived(page.params.path === "__deleted");
   const newTable = $derived(page.params.path === "__new-table");
   const kind = $derived(page.url.searchParams.get("kind") ?? undefined);
+  // An object dropped here: its name leads nowhere now, and is not looked up again while the page says so.
+  let gone = $state(false);
+  afterNavigate(() => (gone = false));
   const lookup = createQuery(() => ({
     ...lookupQuery(ws, name ?? "", kind),
-    enabled: name !== undefined && !branches && !deleted && !newTable,
+    enabled: name !== undefined && !gone && !branches && !deleted && !newTable,
     retry: false,
   }));
   const found = $derived(lookup.data?.items[0]);
@@ -188,7 +192,7 @@
     {:else}
       <Lazy load={objectView} loading={Loading}>
         {#snippet children(ObjectView)}
-          {#key found.id}<ObjectView {ws} id={found.id} />{/key}
+          {#key found.id}<ObjectView {ws} id={found.id} ondropped={() => (gone = true)} />{/key}
         {/snippet}
       </Lazy>
     {/if}

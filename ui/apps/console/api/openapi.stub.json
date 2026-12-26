@@ -10140,7 +10140,7 @@
       },
       "delete": {
         "operationId": "delete_object",
-        "summary": "Deletes an object; a secret goes at once and never to the trash.",
+        "summary": "Drops an object: to the trash, or for good where the trash does not keep its kind (a secret, an external table).",
         "parameters": [
           {
             "name": "ws",
@@ -10169,8 +10169,210 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": "Done."
+          "200": {
+            "description": "What was dropped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DropAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/objects/{id}:rename": {
+      "post": {
+        "operationId": "rename_object",
+        "summary": "Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The object after the rename.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectItem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/graph": {
+      "get": {
+        "operationId": "getLineageGraph",
+        "summary": "What a node reads from and what reads it, as far as the caller may see.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The node's key, such as `table:<id>` or `volume:<id>`."
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["up", "down", "both"]
+            }
+          },
+          {
+            "name": "depth",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Steps from the node; 3 when left out."
+          },
+          {
+            "name": "copies",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["true", "false"]
+            },
+            "description": "Whether the platform's own copies are part of the answer; not when left out."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageGraphAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/impact": {
+      "get": {
+        "operationId": "getLineageImpact",
+        "summary": "The visible objects a change of a node may break, by kind. Advice: it never refuses the change.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "change",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": ["drop", "rename", "drop_column"]
+            }
+          },
+          {
+            "name": "column",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The column of drop_column."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageImpactAnswer"
+                }
+              }
+            }
           },
           "default": {
             "description": "The error object (TA4.6).",
@@ -35142,6 +35344,171 @@
         },
         "required": ["name"],
         "type": "object"
+      },
+      "DropAnswer": {
+        "type": "object",
+        "description": "What was dropped.",
+        "required": ["id", "kind", "full_name", "in_trash"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "in_trash": {
+            "type": "boolean",
+            "description": "Undrop brings it back until its period ends; false when it is gone for good."
+          }
+        }
+      },
+      "RenameRequest": {
+        "type": "object",
+        "description": "The new last name part, and the schema to move to when it changes.",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema_id": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "LineageGraphNode": {
+        "type": "object",
+        "description": "One object data is read from or written to.",
+        "required": ["id", "kind", "dropped"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`."
+          },
+          "name": {
+            "type": ["string", "null"],
+            "description": "The object's full name; for a dropped one the last that was recorded. Left out when none was."
+          },
+          "branch_id": {
+            "type": ["string", "null"],
+            "description": "The branch; left out for the table's main line."
+          },
+          "dropped": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LineageGraphEdge": {
+        "type": "object",
+        "description": "Data went from one node to another.",
+        "required": ["source", "target"],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageCoveredSource": {
+        "type": "object",
+        "description": "One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded.",
+        "required": ["source", "since"],
+        "properties": {
+          "source": {
+            "type": "string",
+            "description": "`engine`, `pipeline`, `ingest`, `view` or `sync`."
+          },
+          "since": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageGraphAnswer": {
+        "type": "object",
+        "description": "GET /lineage/graph answer.",
+        "required": ["nodes", "edges", "through_hidden", "truncated", "coverage"],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            },
+            "description": "The nodes the reader may see, the one asked about among them."
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            }
+          },
+          "through_hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            },
+            "description": "Pairs of nodes joined only through objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "There are more nodes than one answer holds."
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
+      },
+      "LineageImpactGroup": {
+        "type": "object",
+        "description": "The objects of one kind.",
+        "required": ["kind", "nodes"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            }
+          }
+        }
+      },
+      "LineageImpactAnswer": {
+        "type": "object",
+        "description": "GET /lineage/impact answer.",
+        "required": ["groups", "notice", "truncated", "coverage"],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageImpactGroup"
+            }
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be effects on objects the reader cannot see."
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            }
+          }
+        }
       }
     }
   }

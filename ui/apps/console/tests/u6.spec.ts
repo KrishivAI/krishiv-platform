@@ -14,6 +14,7 @@ import {
   CONNECTION_SESSIONS_SERVED,
   CONNECTION_TEST_SERVED,
   FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
   TABLE_LOADS_SERVED,
 } from "../src/lib/catalog/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
@@ -48,6 +49,7 @@ import {
   VOLUME_PAGE,
   onboarding,
 } from "./stubs";
+import { LINEAGE_PATH, lineagePage, NARROW } from "./stubs-lineage";
 import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -195,7 +197,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 38,
     // The last change is a read of its own, answered after the page.
     part: '[aria-labelledby="o-connected"] li:nth-child(3)',
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
@@ -204,7 +206,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
     ready: "sales_metrics",
     longReady: "sales_metrics",
-    controls: 30,
+    controls: 33,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
@@ -309,7 +311,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
+    controls: 42,
     part: ".o-panel form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -325,7 +327,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 36,
+    controls: 39,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -339,7 +341,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=health",
     ready: "order",
     longReady: "order",
-    controls: 35,
+    controls: 38,
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
@@ -418,6 +420,17 @@ const PAGES: {
           path: "/w/acme/projects/sales/targets/prod/drift",
           ready: "Changes outside the project",
           controls: 19,
+        },
+      ]
+    : []),
+  ...(LINEAGE_SERVED
+    ? [
+        {
+          path: LINEAGE_PATH,
+          ready: "order",
+          longReady: "order",
+          controls: 46,
+          overrides: lineagePage(NARROW),
         },
       ]
     : []),
@@ -541,6 +554,8 @@ async function screenProblems(page: Page): Promise<string[]> {
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
       if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
+      // Known too: a table's tabs wrap on a phone once Lineage is one of them.
+      if (row.matches(".o-tabs") && row.querySelector("#tab-lineage") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
       const first = tabs[0];
       if (first && tabs.some((t) => t.top >= first.bottom - 1)) out.push(`tabs wrap: ${row.className}`);

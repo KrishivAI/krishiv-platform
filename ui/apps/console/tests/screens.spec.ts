@@ -6,7 +6,7 @@
 import { expect, test } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
@@ -37,6 +37,7 @@ import {
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
 } from "./stubs";
+import { LINEAGE_PATH, lineagePage } from "./stubs-lineage";
 import { WAITING_UPDATE } from "./stubs-proposals";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -331,6 +332,9 @@ const PAGES: Screen[] = [
           at: NOW,
         },
       ]
+    : []),
+  ...(LINEAGE_SERVED
+    ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "order", at: NOW, overrides: lineagePage() }]
     : []),
 ];
 

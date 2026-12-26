@@ -448,17 +448,18 @@ async fn store_part(
                (org_id, workspace_id, source_node, target_node, kind,
                 source_kind, source_id, source_branch_id, source_text, source_name,
                 target_kind, target_id, target_branch_id, target_text, target_name,
-                first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id)
+                first_seen_at, last_seen_at, event_count, last_event_id, last_principal_id, has_original)
            SELECT org_id, workspace_id, source_node, target_node, kind,
                   source_kind, source_id, source_branch_id, source_text, source_name,
                   target_kind, target_id, target_branch_id, target_text, target_name,
-                  at, at, 1, id, principal_id
+                  at, at, 1, id, principal_id, NOT is_copy
            FROM event
            ORDER BY source_node COLLATE "C", target_node COLLATE "C"
            ON CONFLICT (org_id, workspace_id, source_node, target_node, kind) DO UPDATE SET
                first_seen_at = least(e.first_seen_at, excluded.first_seen_at),
                last_seen_at = greatest(e.last_seen_at, excluded.last_seen_at),
                event_count = e.event_count + 1,
+               has_original = e.has_original OR excluded.has_original,
                last_event_id = CASE WHEN excluded.last_seen_at >= e.last_seen_at
                                     THEN excluded.last_event_id ELSE e.last_event_id END,
                last_principal_id = CASE WHEN excluded.last_seen_at >= e.last_seen_at

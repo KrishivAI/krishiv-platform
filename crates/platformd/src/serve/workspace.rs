@@ -20,6 +20,7 @@ use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_records::alert_routes::{AlertRules, mount_alert_rules};
 use krishiv_platform_records::audit::{AuditTrail, mount_audit};
 use krishiv_platform_records::health::QueriesHealth;
+use krishiv_platform_records::lineage_graph::mount_lineage;
 use krishiv_platform_records::queries::{Queries, mount_queries};
 use krishiv_platform_records::rule_coverage::{RuleCoverageReport, mount_rule_coverage};
 use krishiv_platform_store::Store;
@@ -48,6 +49,9 @@ pub(super) fn workspace_routes(
     let router = mount_health(router, &health)?;
     // The query history (J6-D, AU-T3).
     let router = mount_queries(router, queries)?;
+    // The lineage graph and impact of a change (LI-1c), filtered to what the caller may see.
+    let lineage = crate::lineage_sight::lineage_routes(store.clone());
+    let router = mount_lineage(router, &lineage)?;
     // How many of its failures the diagnosis rules explained, by week (FD-2).
     let router = mount_rule_coverage(router, &RuleCoverageReport::new(store.clone()))?;
     // The workspace's alert rules (OP-1 piece 5); a rule's compute is shown to the callers who manage it.

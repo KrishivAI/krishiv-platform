@@ -1838,12 +1838,63 @@ export interface paths {
     get: operations["get_object"];
     put?: never;
     post?: never;
-    /** Deletes an object; a secret goes at once and never to the trash. */
+    /** Drops an object: to the trash, or for good where the trash does not keep its kind (a secret, an external table). */
     delete: operations["delete_object"];
     options?: never;
     head?: never;
     /** Changes an object's comment (audit table.update); If-Match on its version; 412 when it changed. */
     patch: operations["patch_object"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{id}:rename": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Gives an object another last name part, in its schema or another of the same catalog; 409 when the name is taken. */
+    post: operations["rename_object"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/graph": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What a node reads from and what reads it, as far as the caller may see. */
+    get: operations["getLineageGraph"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/lineage/impact": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The visible objects a change of a node may break, by kind. Advice: it never refuses the change. */
+    get: operations["getLineageImpact"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/api/v1/w/{ws}/notebook-sessions": {
@@ -9681,6 +9732,66 @@ export interface components {
       /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
       name: string;
     };
+    /** @description What was dropped. */
+    DropAnswer: {
+      id: string;
+      kind: string;
+      full_name: string;
+      /** @description Undrop brings it back until its period ends; false when it is gone for good. */
+      in_trash: boolean;
+    };
+    /** @description The new last name part, and the schema to move to when it changes. */
+    RenameRequest: {
+      name: string;
+      schema_id?: string | null;
+    };
+    /** @description One object data is read from or written to. */
+    LineageGraphNode: {
+      /** @description The node's key: `table:<id>`, `table:<id>@<branch id>`, `volume:<id>` or `volume:<id>:<hash>`. */
+      id: string;
+      /** @description `table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`. */
+      kind: string;
+      /** @description The object's full name; for a dropped one the last that was recorded. Left out when none was. */
+      name?: string | null;
+      /** @description The branch; left out for the table's main line. */
+      branch_id?: string | null;
+      dropped: boolean;
+    };
+    /** @description Data went from one node to another. */
+    LineageGraphEdge: {
+      source: string;
+      target: string;
+    };
+    /** @description One source whose reads and writes are recorded, and since when. A source that is not listed is not recorded. */
+    LineageCoveredSource: {
+      /** @description `engine`, `pipeline`, `ingest`, `view` or `sync`. */
+      source: string;
+      since: string;
+    };
+    /** @description GET /lineage/graph answer. */
+    LineageGraphAnswer: {
+      /** @description The nodes the reader may see, the one asked about among them. */
+      nodes: components["schemas"]["LineageGraphNode"][];
+      edges: components["schemas"]["LineageGraphEdge"][];
+      /** @description Pairs of nodes joined only through objects the reader cannot see. */
+      through_hidden: components["schemas"]["LineageGraphEdge"][];
+      /** @description There are more nodes than one answer holds. */
+      truncated: boolean;
+      coverage: components["schemas"]["LineageCoveredSource"][];
+    };
+    /** @description The objects of one kind. */
+    LineageImpactGroup: {
+      kind: string;
+      nodes: components["schemas"]["LineageGraphNode"][];
+    };
+    /** @description GET /lineage/impact answer. */
+    LineageImpactAnswer: {
+      groups: components["schemas"]["LineageImpactGroup"][];
+      /** @description Always said: there may be effects on objects the reader cannot see. */
+      notice: string;
+      truncated: boolean;
+      coverage: components["schemas"]["LineageCoveredSource"][];
+    };
   };
   responses: never;
   parameters: never;
@@ -15281,12 +15392,14 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Done. */
-      204: {
+      /** @description What was dropped. */
+      200: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/json": components["schemas"]["DropAnswer"];
+        };
       };
       /** @description The error object (TA4.6). */
       default: {
@@ -15325,6 +15438,117 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rename_object: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RenameRequest"];
+      };
+    };
+    responses: {
+      /** @description The object after the rename. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageGraph: {
+    parameters: {
+      query: {
+        /** @description The node's key, such as `table:<id>` or `volume:<id>`. */
+        node: string;
+        direction?: "up" | "down" | "both";
+        /** @description Steps from the node; 3 when left out. */
+        depth?: string;
+        /** @description Whether the platform's own copies are part of the answer; not when left out. */
+        copies?: "true" | "false";
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageGraphAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageImpact: {
+    parameters: {
+      query: {
+        node: string;
+        change: "drop" | "rename" | "drop_column";
+        /** @description The column of drop_column. */
+        column?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageImpactAnswer"];
         };
       };
       /** @description The error object (TA4.6). */

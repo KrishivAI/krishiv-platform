@@ -407,6 +407,31 @@ async fn the_kind_the_key_and_the_copy_flag_come_from_the_run() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_edge_is_original_once_a_run_that_is_no_copy_recorded_it() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let copy = Uuid::from_u128(50);
+    f.sink = Lineage::new(Arc::new(OneCopy(copy)));
+    let has_original = "SELECT has_original FROM lineage_edges";
+    for (run, pipeline_id, wanted) in [
+        (1, Some(copy), false),
+        (2, None, true),
+        (3, Some(copy), true),
+    ] {
+        let mut record = f.record(vec![table(1, "a")], vec![table(2, "b")]);
+        record.run = LineageRun::Ingest {
+            run_id: Uuid::from_u128(run),
+        };
+        record.pipeline_id = pipeline_id;
+        assert_eq!(f.send(&record).await?, stored(1));
+        let found: bool = sqlx::query_scalar(has_original)
+            .fetch_one(&mut f.admin)
+            .await?;
+        assert_eq!(found, wanted, "after run {run}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_install_without_copies_marks_no_pipeline_as_a_copy() -> TestResult {
     let mut f = Fixture::new().await?;
     let sink: Arc<dyn LineageSink> = Arc::new(Lineage::new(Arc::new(NoCopies)));

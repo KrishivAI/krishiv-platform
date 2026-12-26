@@ -13,6 +13,12 @@ export const CONNECTION_SESSIONS_SERVED: boolean = false;
 /** `POST /api/v1/w/{ws}/catalogs` with a `connection`: a catalog over an outside database. */
 export const FOREIGN_CATALOGS_SERVED: boolean = false;
 /**
+ * `GET /api/v1/w/{ws}/lineage/graph` and `GET /api/v1/w/{ws}/lineage/impact`: the Lineage tab, and the Rename and Drop
+ * buttons that show what a change would affect.
+ */
+export const LINEAGE_SERVED: boolean = true;
+
+/**
  * `POST /api/v1/w/{ws}/table-loads` and `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: a file loaded into a
  * table. Were it false, "+ New" and a volume's file rows would not lead to Load data, and its address would not be found.
  */

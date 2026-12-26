@@ -29,6 +29,7 @@ pub mod install_authority;
 mod job_loops;
 mod job_placement;
 mod job_volumes;
+pub mod lineage_sight;
 mod log_text;
 pub mod managed;
 
@@ -122,6 +123,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
     entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
+    entries.extend(krishiv_platform_records::lineage_graph::lineage_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.push(&krishiv_platform_records::history::OBJECT_HISTORY);
     entries.extend(krishiv_platform_dashboards::routes::entries());

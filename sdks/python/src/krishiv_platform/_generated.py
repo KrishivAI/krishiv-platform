@@ -1890,6 +1890,56 @@ class LimitsBody(TypedDict):
     principal: NotRequired[Union["PointsBody", None]]
 
 
+class LineageCoveredSource(TypedDict):
+    """A source of lineage that is recorded."""
+
+    since: Required[str]
+    source: Required[str]
+
+
+class LineageGraphAnswer(TypedDict):
+    """The graph around a node."""
+
+    coverage: Required[list["LineageCoveredSource"]]
+    edges: Required[list["LineageGraphEdge"]]
+    nodes: Required[list["LineageGraphNode"]]
+    through_hidden: Required[list["LineageGraphEdge"]]
+    truncated: Required[bool]
+
+
+class LineageGraphEdge(TypedDict):
+    """An edge of an answer: data goes from `source` to `target`."""
+
+    source: Required[str]
+    target: Required[str]
+
+
+class LineageGraphNode(TypedDict):
+    """A node of an answer."""
+
+    branch_id: NotRequired[Union[str, None]]
+    dropped: Required[bool]
+    id: Required[str]
+    kind: Required[str]
+    name: NotRequired[Union[str, None]]
+
+
+class LineageImpactAnswer(TypedDict):
+    """What a change to a node would reach. Advisory."""
+
+    coverage: Required[list["LineageCoveredSource"]]
+    groups: Required[list["LineageImpactGroup"]]
+    notice: Required[str]
+    truncated: Required[bool]
+
+
+class LineageImpactGroup(TypedDict):
+    """The nodes of one kind that a change would reach."""
+
+    kind: Required[str]
+    nodes: Required[list["LineageGraphNode"]]
+
+
 class ListedKernel(Kernel):
     """A kernel of the workspace's list."""
 
@@ -4498,6 +4548,12 @@ __all__ = [
     "Limits",
     "LimitsBody",
     "LineKind",
+    "LineageCoveredSource",
+    "LineageGraphAnswer",
+    "LineageGraphEdge",
+    "LineageGraphNode",
+    "LineageImpactAnswer",
+    "LineageImpactGroup",
     "ListedKernel",
     "LoadColumn",
     "LoadEncoding",
@@ -4932,6 +4988,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
     "get_limits": ("GET", "/api/v1/limits"),
+    "get_lineage_graph": ("GET", "/api/v1/w/{ws}/lineage/graph"),
+    "get_lineage_impact": ("GET", "/api/v1/w/{ws}/lineage/impact"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),

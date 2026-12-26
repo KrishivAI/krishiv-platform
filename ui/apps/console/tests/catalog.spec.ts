@@ -547,6 +547,7 @@ test.describe("Catalog explorer and object pages", () => {
       "History",
       "Health",
       "Branches",
+      "Lineage",
       "Permissions",
       "Details",
     ]);
@@ -2906,7 +2907,7 @@ test.describe("A metric view's page", () => {
 
   test("Definition: measures, dimensions, source, filter and YAML", async ({ page }) => {
     await open(page, `${PAGE}?tab=definition`, METRIC_VIEW_PAGE);
-    await expect(tabs(page)).toHaveText(["Overview", "Definition", /^Columns/, "Permissions", "Details"]);
+    await expect(tabs(page)).toHaveText(["Overview", "Definition", /^Columns/, "Lineage", "Permissions", "Details"]);
     const panel = page.getByRole("region", { name: "Definition", exact: true });
     const measures = panel.getByRole("table", { name: "Measures" }).getByRole("row");
     await expect(measures).toHaveCount(3);
@@ -2987,7 +2988,7 @@ test.describe("A metric view's page", () => {
         },
       },
     });
-    await expect(tabs(page)).toHaveText(["Overview", "Definition", "Permissions", "Details"]);
+    await expect(tabs(page)).toHaveText(["Overview", "Definition", "Lineage", "Permissions", "Details"]);
     const panel = shownPart(page);
     await expect(panel.getByRole("listitem")).toHaveText(["2 measures", "1 dimension"]);
     await expect(panel).toContainText("You need READ on this metric view to see its definition.");
