@@ -22,7 +22,7 @@
     type ConnectionForm,
   } from "#lib/catalog/external.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
-  import * as c from "#lib/i18n/gen/catalog.ts";
+  import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
@@ -130,7 +130,7 @@
 {/snippet}
 
 <div class="k-page">
-  <PageHead {title} lead={intro} back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.explorerTitle() }} />
+  <PageHead {title} lead={intro} back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.title() }} />
 
   {#if chosen === ""}
     {#if list.isPending || caps.isPending}

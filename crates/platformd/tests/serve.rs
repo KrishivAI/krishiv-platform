@@ -842,8 +842,9 @@ async fn request_limits_hold_through_serve() -> TestResult {
     running.stop().await
 }
 
-/// Over serve, the capabilities report says who may create dashboards, alerts and catalogs: the workspace's admin may,
-/// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
+/// Over serve, the capabilities report says who may create dashboards, alerts, catalogs and budgets: the
+/// workspace's admin may, and a member without a role may not, so the console offers each button only to a caller whose
+/// request would pass.
 #[tokio::test]
 async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_serve() -> TestResult
 {
@@ -871,7 +872,7 @@ async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_s
         let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
         assert_eq!(status, 200, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body)?;
-        for kind in ["dashboard", "alert", "catalog"] {
+        for kind in ["dashboard", "alert", "catalog", "budget"] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
     }

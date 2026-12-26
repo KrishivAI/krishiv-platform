@@ -12,6 +12,7 @@ use krishiv_platform_catalog::api::branch_routes::BranchRoutes;
 use krishiv_platform_catalog::api::browse::BrowseRoutes;
 use krishiv_platform_catalog::api::trash_routes::TrashRoutes;
 use krishiv_platform_catalog::iceberg::commit::route::Commits;
+use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_catalog::{Held, Level, PurgeHook, Trash, TrashPurge};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
@@ -36,19 +37,26 @@ impl PurgeHook for GrantsPurge {
     }
 }
 
-/// The trash every drop and the purge of this program go through. It has no folder purge yet, so a dropped managed
-/// table or volume stays held past its time.
+/// The trash every drop of this program goes through. Only [`trash_purge`] deletes files.
 #[must_use]
 pub fn trash() -> Trash {
     Trash::default().with_hook(Arc::new(GrantsPurge))
 }
 
-/// The purge of [`trash`]. `log` gets a line when what the purge holds is not what its last run here held, so a hold
+/// The purge of [`trash`], which deletes the files of a table or volume with `folders`; without it such an object
+/// stays held past its time. `log` gets a line when what the purge holds is not what its last run here held, so a hold
 /// is told once and again when it changes or ends, not every 15 minutes.
 #[must_use]
-pub fn trash_purge(log: impl Fn(&str) + Send + Sync + 'static) -> TrashPurge {
+pub fn trash_purge(
+    folders: Option<Arc<dyn FolderPurge>>,
+    log: impl Fn(&str) + Send + Sync + 'static,
+) -> TrashPurge {
     let last = Mutex::new(Held::default());
-    trash()
+    let trash = match folders {
+        Some(folders) => trash().with_folder_purge(folders),
+        None => trash(),
+    };
+    trash
         .with_held_report(Arc::new(move |held| {
             let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
             if *last != *held {
@@ -65,6 +73,13 @@ fn held_line(held: &Held) -> String {
         "{} dropped objects past their time wait for their files to be deleted",
         held.for_files
     );
+    if let Some(stop) = held.stopped {
+        let _ = write!(
+            line,
+            "; the safety stop holds {} of them, {} bytes, until `platformd purge release` allows it",
+            stop.objects, stop.bytes
+        );
+    }
     for w in &held.workspaces {
         let _ = write!(
             line,
@@ -95,14 +110,18 @@ pub fn branch_routes(store: Store) -> BranchRoutes {
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_catalog::HeldPurges;
+    use krishiv_platform_catalog::{HeldPurges, Stopped};
 
     use super::*;
 
     #[test]
     fn the_line_counts_the_objects_and_names_each_held_workspace() {
         let held = Held {
-            for_files: 52,
+            for_files: 103,
+            stopped: Some(Stopped {
+                objects: 52,
+                bytes: 9,
+            }),
             workspaces: vec![HeldPurges {
                 org_id: Uuid::from_u128(1),
                 workspace_id: Uuid::from_u128(2),
@@ -113,7 +132,8 @@ mod tests {
         };
         assert_eq!(
             held_line(&held),
-            "52 dropped objects past their time wait for their files to be deleted; workspace \
+            "103 dropped objects past their time wait for their files to be deleted; the safety stop holds 52 of them, \
+             9 bytes, until `platformd purge release` allows it; workspace \
              00000000-0000-0000-0000-000000000002 of organization 00000000-0000-0000-0000-000000000001: requested \
              purges held by the safety stop, 51 objects, 7 bytes"
         );

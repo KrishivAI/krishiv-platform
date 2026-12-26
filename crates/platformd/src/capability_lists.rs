@@ -80,6 +80,8 @@ pub(crate) const CREATES: &[Create] = &[
         "catalog",
         &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
     ),
+    // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
+    ("budget", &krishiv_platform_cost::budgets::CREATE),
 ];
 
 #[cfg(test)]

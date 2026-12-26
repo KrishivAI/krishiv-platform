@@ -18,7 +18,9 @@ export default ts.config(
     ignores: [
       "build/",
       "build-git/",
+      "build-parts/",
       ".svelte-kit/",
+      ".svelte-kit-parts/",
       "src/lib/api/schema.gen.ts",
       "src/lib/i18n/gen/",
       "test-results/",

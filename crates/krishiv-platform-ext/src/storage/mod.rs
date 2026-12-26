@@ -154,6 +154,20 @@ pub trait StorageBackend: Send + Sync {
         prefix: &Prefix,
     ) -> impl Future<Output = Result<Vec<ObjectEntry>, StorageError>> + Send;
 
+    /// The first `max` objects under `prefix`, in key order; fewer only when there are no more. A backend whose
+    /// store answers in pages overrides it, so a large folder is not listed whole.
+    fn list_some(
+        &self,
+        prefix: &Prefix,
+        max: usize,
+    ) -> impl Future<Output = Result<Vec<ObjectEntry>, StorageError>> + Send {
+        async move {
+            let mut entries = self.list(prefix).await?;
+            entries.truncate(max);
+            Ok(entries)
+        }
+    }
+
     /// Reads the whole object at one exact key, at most `max` bytes of it, with the backend's own key.
     /// [`StorageError::NotFound`] when it is not there, [`StorageError::TooLargeToRead`] when it is larger;
     /// every other error is the store's.

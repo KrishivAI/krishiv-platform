@@ -113,6 +113,10 @@ jobs:
       - name: Git panel tests (a build with the panel on)
         if: matrix.shard == 1
         run: ./scripts/e2e-container.sh -c playwright.git.config.ts
+      # The example pages of the shared parts are in no other build (scripts/parts.js fails one that holds them).
+      - name: Shared parts tests (a build of their example pages)
+        if: matrix.shard == 1
+        run: ./scripts/e2e-container.sh -c playwright.parts.config.ts
       # A cancelled or timed-out job kills the docker client, not the container; stop it before the next job
       # checks out into this workspace. Only once checkout has put the script here (a failed checkout would add a
       # second red step).

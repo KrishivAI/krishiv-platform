@@ -7,8 +7,9 @@ import { msg, plural, register } from "../runtime.svelte";
 register("audit", { "en-XA": () => import("./audit.en-XA.json") });
 
 export const title = (): string => msg("audit", "title", "Audit");
-export const intro = (values: { ws: string | number }): string => msg("audit", "intro", "Who did what in {ws}. You see your own records; a workspace admin sees everyone's. Reading another person's records is itself recorded.", values);
-export const orgIntro = (): string => msg("audit", "orgIntro", "Who changed what in the organization: people, teams, sign-in, workspaces and settings. What happens inside a workspace is in that workspace's own Audit. Reading another person's records is itself recorded.");
+export const helpLabel = (): string => msg("audit", "helpLabel", "What Audit shows");
+export const help = (): string => msg("audit", "help", "Who did what in this workspace. You see your own records; a workspace admin sees everyone's. Reading another person's records is itself recorded.");
+export const orgHelp = (): string => msg("audit", "orgHelp", "Who changed what in the organization: people, teams, sign-in, workspaces and settings. What happens inside a workspace is in that workspace's own Audit. Reading another person's records is itself recorded.");
 export const filtersLabel = (): string => msg("audit", "filtersLabel", "Search the audit trail");
 export const person = (): string => msg("audit", "person", "Person");
 export const personAll = (): string => msg("audit", "personAll", "Everyone I can see");
@@ -48,11 +49,9 @@ export const nobody = (): string => msg("audit", "nobody", "No signed-in person"
 export const platform = (): string => msg("audit", "platform", "The platform");
 export const times = (values: { count: number }): string => plural("audit", "times", {"one":"{count} time","other":"{count} times"} as { other: string }, values);
 export const openRecord = (values: { action: string | number; time: string | number }): string => msg("audit", "openRecord", "Open the record {action}, {time}", values);
-export const shown = (values: { count: number }): string => plural("audit", "shown", {"one":"{count} record","other":"{count} records"} as { other: string }, values);
+export const recordMissing = (): string => msg("audit", "recordMissing", "This record is not here, or you may not see it.");
 export const asOf = (values: { time: string | number }): string => msg("audit", "asOf", "Read at {time}", values);
 export const refresh = (): string => msg("audit", "refresh", "Read again");
-export const showMore = (): string => msg("audit", "showMore", "Show more");
-export const readingMore = (): string => msg("audit", "readingMore", "Reading more records");
 export const emptyTitle = (): string => msg("audit", "emptyTitle", "No records");
 export const emptyBody = (): string => msg("audit", "emptyBody", "Nothing you can see matches this search in this time.");
 export const badSearch = (): string => msg("audit", "badSearch", "The server did not accept this search");

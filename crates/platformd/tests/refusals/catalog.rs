@@ -4,8 +4,8 @@
 //! external locations and the trash.
 
 use krishiv_platform_types::{
-    ConnectionId, ExternalLocationId, FileWriteHandleId, PlatformId as _, StorageCredentialId,
-    VolumeId,
+    ConnectionId, ExternalLocationId, FileWriteHandleId, OperationId, PlatformId as _,
+    StorageCredentialId, VolumeId,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -47,9 +47,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_object", [404, 404, 404, 200]),
     ("get_schema", [404, 404, 404, 200]),
     ("get_storage_credential", [404, 404, 404, 404]),
+    ("get_table_health", [404, 404, 404, 200]),
+    ("get_table_load_preview", [404, 404, 404, 404]),
+    ("get_table_maintenance", [404, 404, 404, 200]),
     ("get_table_stats", [404, 404, 404, 200]),
     ("get_volume_credentials", [404, 404, 404, 404]),
+    ("get_workspace_maintenance", [200, 200, 404, 200]),
     ("install_samples", [403, 403, 404, 202]),
+    ("list_alert_events", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_connections", [200, 200, 404, 200]),
@@ -62,6 +67,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_schemas", [404, 200, 404, 200]),
     ("list_storage_credentials", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
+    ("load_table", [404, 404, 404, 404]),
     ("lookup_name", [404, 404, 404, 200]),
     ("move_file", [404, 404, 404, 404]),
     ("mute_table_stats", [404, 404, 404, 200]),
@@ -75,6 +81,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
     ("search_names", [200, 200, 404, 200]),
+    ("set_table_maintenance", [404, 404, 404, 412]),
+    ("set_workspace_maintenance", [403, 403, 404, 412]),
     ("start_file_upload", [404, 404, 404, 404]),
     ("undrop_catalog", [404, 404, 404, 200]),
     ("undrop_object", [404, 404, 404, 200]),
@@ -158,6 +166,11 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         let id = w.plant(&object(sch, &format!("{verb}_o"), trash)).await?;
         w.name(&format!("{verb}_object.id"), id);
     }
+    // Not a load, so there is no preview of it.
+    w.name(
+        "get_table_load_preview.operation",
+        OperationId::from_uuid(Uuid::new_v4()),
+    );
     w.name("vol", VolumeId::from_uuid(Uuid::new_v4()));
     w.name("path", "data/a.csv");
     w.name("handle", FileWriteHandleId::from_uuid(Uuid::new_v4()));
@@ -196,6 +209,9 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
         "create_catalog" | "create_schema" => json!({"name": "walked"}),
         "rename_object" => json!({"name": "walked"}),
+        "set_table_maintenance" | "set_workspace_maintenance" => {
+            json!({"snapshot_expiry": {"keep_days": 30}})
+        }
         "create_branch" => json!({"name": "walk", "scope": "workspace"}),
         "create_context_item" | "update_context_item" => json!({
             "name": "Churn", "source": "the data team", "published": true,

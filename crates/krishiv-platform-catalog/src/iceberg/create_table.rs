@@ -200,7 +200,12 @@ pub(crate) async fn first_commit(
 
 /// Removes the stage of a create whose first commit failed and left no unrecorded file; a failure here leaves it
 /// to expire.
-async fn unstage(state: &IcebergState, caller: &Caller, workspace_id: uuid::Uuid, id: uuid::Uuid) {
+pub(crate) async fn unstage(
+    state: &IcebergState,
+    caller: &Caller,
+    workspace_id: uuid::Uuid,
+    id: uuid::Uuid,
+) {
     let Ok(mut tx) = state.store.workspace(caller.org_id, workspace_id).await else {
         return;
     };
