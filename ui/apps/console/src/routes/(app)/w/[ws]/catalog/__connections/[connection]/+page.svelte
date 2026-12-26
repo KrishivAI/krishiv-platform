@@ -80,8 +80,13 @@
     <Facts
       items={[
         { label: m.fieldHost(), value: o.host },
+        ...(o.port == null ? [] : [{ label: m.fieldPort(), value: String(o.port) }]),
         { label: m.fieldDatabase(), value: o.database },
         ...(o.user ? [{ label: m.fieldUser(), value: o.user }] : []),
+        ...(connection.data.secret_refs?.password
+          ? [{ label: m.connectionSecret(), value: connection.data.secret_refs.password }]
+          : []),
+        { label: c.factCreated(), value: when.format(Date.parse(connection.data.created_at)) },
       ]}
     />
     <div class="stack">

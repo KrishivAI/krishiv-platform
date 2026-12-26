@@ -72,9 +72,10 @@ export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
 export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
 ```
 
-CI on a pull request leaves out the slow database and compute test binaries, among them the store's slowest three
-tenant-isolation and row-security ones, `tenancy`, `catalog_check` and `records_denials` (`.github/workflows/ci.yml`,
-step `tests`); they run after the merge and nightly. It also skips the console's Playwright run (policy, page gates,
+CI on a pull request runs clippy (over every target) and the unit tests only (`--lib --bins`); the integration tests,
+the tenant-isolation and row-security ones among them, run in the merge queue and nightly
+(`.github/workflows/ci.yml`, job `rust`). A release pull request also runs the integration tests, without the slow
+database and compute binaries. CI also skips the console's Playwright run (policy, page gates,
 screenshots): when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready.
 That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in
 the pull request ([`ui/README.md`](ui/README.md), "Screen sizes").
@@ -230,20 +231,21 @@ and `gates-ready` does not ask for it; their review is the normal one. The list 
   (the previous tag to the release head) with these paths as its focus; the release waits for its findings
   ([RELEASING.md "Before a tag"](RELEASING.md#before-a-tag-owner)).
 - **Release pull requests:** a pull request into a `release/*` branch, or one with the label `release`, that adds,
-  edits, deletes or moves any of them passes `gates-ready` only when the newest Fable record of its **current
-  head** on the PR is a pass, as below. The label takes effect without a new push.
+  edits, deletes or moves any of them passes `gates-ready` only when the newest review record (Fable or
+  Opus) of its **current head** on the PR is a pass, as below. The label takes effect without a new push.
 
 - **The record:** a PR comment or review, by someone with **write, maintain or admin permission** on the
   repository (read for each author from the API at every run), with these two lines, the commit written as the
   **full 40-character SHA** (a short SHA could be matched by a later commit made to look alike):
 
   ```text
-  Reviewed-by: Fable
+  Reviewed-by: Opus
   Diff review passed at <full head sha>
   ```
 
-  The second line is the whole line (`Diff review passed (<full head sha>)` is accepted too). The full review stays
-  in the internal review file; the comment carries its verdict. A new push needs a new record, with one exception:
+  The first line may be `Reviewed-by: Fable` instead, alone on its line. The second line is the whole line (`Diff
+  review passed (<full head sha>)` is accepted too). The full review stays in the internal review file; the comment
+  carries its verdict. A new push needs a new record, with one exception:
 - **Carry-over across a clean merge of the base:** a pass of an earlier commit R also covers the head when the head is
   only merges of the base branch away from R: each commit from R to the head (first parents) is a two-parent merge
   whose second parent is on the base, git resolved each one alone (`git show --remerge-diff` is empty, so no conflict
@@ -252,9 +254,10 @@ and `gates-ready` does not ask for it; their review is the normal one. The list 
   or of any merge since R, whose newest verdict is not a pass stops the carry: a re-check that requested changes is
   never overridden by an older pass, not even after one more merge. A record that passes the head itself decides alone
   (`xtask/src/review_carry.rs`, `security_review::carry`).
-- **A later verdict wins:** any record of such an author that has a line starting `Reviewed-by: Fable` and names
-  the head is a Fable record of it; the newest one decides. So a re-check that posts `Reviewed-by: Fable (changes
-  requested)` with the head SHA revokes an earlier pass of that head.
+- **A later verdict wins:** any record of such an author that has a line starting `Reviewed-by: Opus` or
+  `Reviewed-by: Fable` and names the head is a review record of it; the newest one decides, whichever reviewer
+  wrote it. So a re-check that posts `Reviewed-by: Opus (changes requested)` with the head SHA revokes an earlier
+  pass of that head.
 - **Rerun:** a comment does not start the checks, so after posting it rerun the failed jobs of the PR's last `ci`
   run (`gh run rerun <run id> --failed`); `security-review` and `gates-ready` run again.
 - **The list:** the check reads `.github/security-paths` and its own code from the PR's base branch, so a PR

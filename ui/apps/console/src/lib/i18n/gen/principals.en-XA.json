@@ -5,5 +5,8 @@
   "roleMember": "[Mémbér, ñö rölé ····]",
   "roleViewer": "[Vîéwér ·]",
   "roleOperator": "[Öpérátör ··]",
-  "roleAdmin": "[Ådmîñ ·]"
+  "roleAdmin": "[Ådmîñ ·]",
+  "signInNever": "[Ñévér ·]",
+  "signInToday": "[Tödáý ·]",
+  "signInYesterday": "[Yéštérdáý ··]"
 }

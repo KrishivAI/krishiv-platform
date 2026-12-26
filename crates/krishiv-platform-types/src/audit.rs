@@ -198,9 +198,9 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
-/// What may change of a connection: its name, its options as JSON text, and the id of the secret it signs in with. The
-/// secret's value is nowhere in a connection.
-const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_ref")];
+/// What may change of a connection: its name, its options as JSON text, and the ids of its secrets by slot. The
+/// values of the secrets are nowhere in a connection.
+const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_refs")];
 
 /// What may change of a storage credential: its name and the cloud identity it names, as JSON text (never a key).
 const STORAGE_CREDENTIAL: &[AuditField] = &[plain("name"), plain("identity")];
@@ -451,7 +451,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
-        ..action("compute.run", &["run_statement", "check_compute_access"])
+        ..action(
+            "compute.run",
+            &[
+                "run_statement",
+                "check_compute_access",
+                "renew_session_grant",
+            ],
+        )
     },
     action("compute.session_close", &["close_compute_session"]),
     starting("compute.start", &["start_compute"], "compute.start"),

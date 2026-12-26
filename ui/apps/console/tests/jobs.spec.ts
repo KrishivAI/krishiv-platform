@@ -64,6 +64,7 @@ test("a server that sends no recent runs: the list does not claim there were non
 test("no jobs yet", async ({ page }) => {
   await open(page, "/w/acme/jobs", { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: { items: [] } } });
   await expect(page.getByRole("heading", { name: "No jobs yet" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "New job" }).first()).toBeVisible();
 });
 
 test("none failing: show all", async ({ page }) => {
@@ -96,7 +97,7 @@ test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page
   await page.getByRole("link", { name: "daily_device_stats" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("daily_device_stats");
-  await expect(page.getByText("Version 3")).toBeVisible();
+  await expect(page.locator(".k-facts")).toContainText(/Version\s*3/);
   const runs = page.getByRole("region", { name: "Runs of this job" });
   await expect(runs.getByRole("row").filter({ hasText: "run_212" })).toContainText("Failed");
   await expect(runs.getByRole("row").filter({ hasText: "run_211" })).toContainText("Manual");
@@ -115,17 +116,20 @@ test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page
   const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 
-  await page.getByRole("tab", { name: "Tasks" }).click();
+  const views = page.getByRole("navigation", { name: "Job views" });
+  await views.getByRole("link", { name: "Tasks" }).click();
+  await expect(page).toHaveURL(/\?tab=tasks$/);
+  await expect(views.getByRole("link", { name: "Tasks" })).toHaveAttribute("aria-current", "page");
   const tasks = page.getByRole("region", { name: "Tasks of this job" });
   await expect(tasks.getByRole("row").filter({ hasText: "aggregate" })).toContainText("extract");
   await expect(tasks.getByRole("row").filter({ hasText: "extract" }).first()).toContainText("Statements: 2");
 
-  await page.getByRole("tab", { name: "Tasks" }).press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "Triggers" })).toBeFocused();
-  await expect(page.getByRole("tabpanel")).toContainText("Cron 0 2 * * * in Asia/Kolkata.");
-
-  await page.getByRole("tab", { name: "Code" }).click();
-  await expect(page.getByLabel("The job's definition")).toContainText('"key": "aggregate"');
+  await views.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByText("Cron 0 2 * * * in Asia/Kolkata.")).toBeVisible();
+  const definition = page.getByLabel("The job's definition");
+  await expect(definition).toBeHidden();
+  await page.locator(".jb-definition > summary").click();
+  await expect(definition).toContainText('"key": "aggregate"');
 });
 
 test("Pause and Resume answer with the job; a refused pause says so", async ({ page }) => {
@@ -137,19 +141,22 @@ test("Pause and Resume answer with the job; a refused pause says so", async ({ p
   // stubApi reads this object on each call, so a later answer is set by changing it.
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, overrides);
-  await page.goto("/w/acme/jobs/daily_device_stats");
-  await page.getByRole("button", { name: "Pause" }).click();
-  await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
-  await page.getByRole("tab", { name: "Triggers" }).click();
-  await expect(page.getByText("Paused: the schedule starts no runs")).toBeVisible();
-  await page.getByRole("button", { name: "Resume" }).click();
-  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await page.goto("/w/acme/jobs/daily_device_stats?tab=settings");
+  const more = page.getByRole("button", { name: "More actions: daily_device_stats" });
+  const paused = page.getByText("Paused: the schedule starts no runs");
+  await more.click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await expect(paused).toBeVisible();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Resume" }).click();
+  await expect(paused).toBeHidden();
 
   overrides["POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats:pause"] = {
     status: 403,
     json: { error: { code: "permission_denied", message: "You cannot pause this job.", support_id: "req_1" } },
   };
-  await page.getByRole("button", { name: "Pause" }).click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
   await expect(page.getByText("The job could not be paused")).toBeVisible();
 });
 
@@ -165,7 +172,10 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
       },
     },
   });
-  await page.getByRole("tab", { name: "Versions" }).click();
+  await page
+    .getByRole("navigation", { name: "Job views" })
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
   const versions = page.getByRole("region", { name: "Versions of this job" });
   await expect(versions.getByRole("row").filter({ hasText: "Current" })).toContainText("3");
   await expect(versions.getByRole("row").filter({ hasText: "Current" })).toContainText("Asha Rao");
@@ -176,23 +186,29 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
       json: { error: { code: "not_found", message: "No such job.", support_id: "req_2" } },
     },
   });
-  await expect(page.getByRole("heading", { name: "No such job" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
 });
 
-test("a failed run names its failing task and error first; each attempt links its queries", async ({ page }) => {
+test("a failed run opens on the failing task and its error; each attempt links its queries", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("link", { name: "run_212" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats\/runs\/run_212$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run run_212");
-  const failure = page.getByRole("region", { name: "What failed" });
-  // The last attempt of the failing task, never the task that only failed because of it.
-  await expect(failure).toContainText("Task extract, attempt 2");
-  await expect(failure).toContainText("DIVIDE_BY_ZERO");
-  await expect(failure).not.toContainText("aggregate");
-  await expect(failure.getByRole("link", { name: "Query 2" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
-  const grid = page.getByRole("region", { name: "Task attempts" });
+  // The task that broke the run is on top and open, never the task that only failed because of it.
+  const grid = page.getByRole("region", { name: "Tasks of this run" });
+  await expect(grid.getByRole("row").nth(1)).toContainText("extract");
   await expect(grid.getByRole("row").filter({ hasText: "aggregate" })).toContainText("Upstream failed");
-  await expect(grid.getByRole("row").filter({ hasText: "TABLE_OR_VIEW_NOT_FOUND" })).toContainText("1 min 0 s");
+  const task = page.getByRole("region", { name: "Task extract" });
+  const last = task.getByRole("listitem").first();
+  await expect(last).toContainText("Attempt 2");
+  await expect(last).toContainText("DIVIDE_BY_ZERO");
+  await expect(last.getByRole("link", { name: "Query 2" })).toHaveAttribute("href", "/w/acme/queries/q_8a02");
+  await expect(task.getByRole("listitem").filter({ hasText: "TABLE_OR_VIEW_NOT_FOUND" })).toContainText(
+    "Took 1 min 0 s",
+  );
+  await grid.getByRole("button", { name: "aggregate" }).click();
+  await expect(page.getByRole("region", { name: "Task aggregate" })).toContainText("Upstream failed");
+  await expect(task).toHaveCount(0);
   // An ended run has no Cancel.
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
 });
@@ -202,18 +218,20 @@ test("a run's cost: shown with its unit once the server sends one, 0 included, a
 }) => {
   const RUN = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212";
   const url = "/w/acme/jobs/daily_device_stats/runs/run_212";
-  const cost = page.locator(".jb-facts").getByText(/^Cost /);
+  const cost = page.locator(".k-facts > div").filter({ hasText: /^\s*Cost/ });
   const overrides: Overrides = { [RUN]: { json: fullRun(212, "failed", { cost: 12_345 }) } };
   await open(page, url, overrides);
-  await expect(cost).toHaveText("Cost 12,345, at today's rates, in the smallest unit of your operator's currency");
+  await expect(cost).toContainText("12,345");
+  await page.getByRole("button", { name: "Help: Cost" }).click();
+  await expect(page.getByRole("dialog")).toContainText("in the smallest unit of your operator's currency");
   overrides[RUN] = { json: fullRun(212, "failed", { cost: 0 }) };
   await page.reload();
-  await expect(cost).toContainText("Cost 0,");
+  await expect(cost.locator("dd")).toHaveText("0");
   // A size without a rate (null), and a server that has no such field: no figure rather than a wrong one.
   for (const none of [{ cost: null }, {}]) {
     overrides[RUN] = { json: fullRun(212, "failed", none) };
     await page.reload();
-    await expect(page.locator(".jb-facts")).toContainText("Took ");
+    await expect(page.locator(".k-facts")).toContainText("Took");
     await expect(cost).toHaveCount(0);
   }
 });
@@ -227,8 +245,8 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
     },
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_213:cancel": { json: { ...running, state: "cancelling" } },
   });
-  await expect(page.getByRole("region", { name: "What failed" })).toHaveCount(0);
-  await expect(page.getByText("Took 1 min 0 s")).toBeVisible();
+  await expect(page.locator(".jb-detail-err")).toHaveCount(0);
+  await expect(page.locator(".k-facts")).toContainText("1 min 0 s");
   await page.getByRole("button", { name: "Cancel run" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Cancel asked" })).toBeVisible();
   await expect(page.locator(".k-page-head")).toContainText("Cancelling");
@@ -515,12 +533,15 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
   expect(posted(stubs, "/runs/run_212:replay")).toEqual([{ from_task: "aggregate" }]);
   // The new run names the one it replays, marks the kept result, and has nothing to repair.
   await expect(page.getByRole("link", { name: "run_212" })).toHaveAttribute("href", RUN_PAGE);
-  await expect(page.getByRole("region", { name: "Task attempts" })).toContainText("Result kept from the replayed run");
+  await page.getByRole("region", { name: "Tasks of this run" }).getByRole("button", { name: "extract" }).click();
+  await expect(page.getByRole("region", { name: "Task extract" })).toContainText("Result kept from the replayed run");
   await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
   await expect(page.getByText("Replay queued")).toHaveCount(0);
 });
 
 test("the open Repair and Replay dialogs fit every screen size, light and dark", async ({ page }) => {
+  // Three dialogs, each in both themes at every size with axe: more than one test's usual time.
+  test.setTimeout(120_000);
   const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
   const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
   await open(page, RUN_PAGE, {
@@ -579,6 +600,37 @@ const backfillRun = (i: number, state: string) =>
     ...(state === "queued" ? { started_at: null, ended_at: null } : state === "running" ? { ended_at: null } : {}),
   });
 
+const openBackfill = async (page: Page) => {
+  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
+  await page.getByRole("menuitem", { name: "Backfill" }).click();
+};
+
+test("a Backfill dialog whose code does not load says so, and the next press tries again", async ({ page }) => {
+  test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
+  const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
+  const loaded = new Set<string>();
+  let failing = false;
+  await page.route(isChunk, (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!failing) loaded.add(path);
+    return loaded.has(path) ? route.continue() : route.abort();
+  });
+  await open(page, "/w/acme/jobs/daily_device_stats", {
+    ...DETAIL,
+    [BACKFILL]: { json: backfillPlan(22) },
+    [BACKFILLS]: { json: { items: [] } },
+  });
+  await expect(page.getByRole("button", { name: "More actions: daily_device_stats" })).toBeVisible();
+  failing = true;
+  await openBackfill(page);
+  const failed = page.getByRole("heading", { name: "This part of the page did not load" });
+  await expect(failed).toBeVisible();
+  failing = false;
+  await openBackfill(page);
+  await expect(page.getByRole("dialog", { name: "Backfill daily_device_stats" })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 test("Backfill 25 days: the plan first, then the runs; the days that succeeded are skipped", async ({ page }) => {
   test.skip(!BACKFILL_SERVED, "the server has no backfill routes yet");
   const overrides: Overrides = {
@@ -587,7 +639,7 @@ test("Backfill 25 days: the plan first, then the runs; the days that succeeded a
     [BACKFILLS]: { json: { items: [] } },
   };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
-  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  await openBackfill(page);
   const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
   // The seven days that ended yesterday in the job's zone.
   await expect(dialog.getByLabel("First day")).toHaveValue("2026-11-21");
@@ -639,7 +691,7 @@ test("Backfill: a refused range says why under the dates; wrong fields ask nothi
     [BACKFILLS]: { json: { items: [] } },
   };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats", overrides);
-  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  await openBackfill(page);
   const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
   await dialog.getByLabel("One run for").selectOption("hour");
   await expect(dialog.getByRole("alert").filter({ hasText: message })).toBeVisible();
@@ -712,7 +764,7 @@ test("the Backfill dialog and a backfill's progress fit every screen size, light
   });
   const panel = page.getByRole("region", { name: "Backfill Nov 1, 2026 to Nov 25, 2026", exact: true });
   await fitsEverywhere(page, panel);
-  await page.getByRole("button", { name: "Backfill", exact: true }).click();
+  await openBackfill(page);
   const dialog = page.getByRole("dialog", { name: "Backfill daily_device_stats" });
   await expect(dialog).toContainText("These tasks add rows with INSERT INTO: load.");
   await expect(dialog.getByRole("button", { name: "Start 22 runs" })).toBeEnabled();
@@ -733,7 +785,7 @@ test("an unknown run says so and links back to its job", async ({ page }) => {
       json: { error: { code: "not_found", message: "no such run", support_id: "s-1" } },
     },
   });
-  await expect(page.getByRole("heading", { name: "No such run" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "No such run" })).toBeVisible();
   await expect(page.getByRole("link", { name: "daily_device_stats" }).last()).toHaveAttribute(
     "href",
     "/w/acme/jobs/daily_device_stats",
@@ -867,7 +919,9 @@ test.describe("across a change of the clocks", () => {
     });
     await page.goto("/w/acme/jobs/schedule");
     await stubs.settled();
-    await expect(page.getByText("Times are in America/New_York.")).toBeVisible();
+    await page.getByRole("button", { name: "Help: Schedule" }).click();
+    await expect(page.getByText("Next 7 days, times in America/New_York")).toBeVisible();
+    await page.keyboard.press("Escape");
     const week = page.getByRole("region", { name: "Scheduled runs by day and hour" });
     await expect(week.getByRole("columnheader").nth(1)).toContainText("Fri, Oct 30");
     await expect(week.getByRole("columnheader").nth(3)).toContainText("Clocks go back");
@@ -884,7 +938,7 @@ test.describe("across a change of the clocks", () => {
     expect(asked?.get("to")).toBe("2026-11-06T05:00:00.000Z");
   });
 
-  test("on a phone: a list by day", async ({ page }) => {
+  test("on a phone: one day at a time", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.clock.setFixedTime(new Date("2027-03-27T10:00:00Z"));
     const stubs = await stubApi(page, {
@@ -902,11 +956,13 @@ test.describe("across a change of the clocks", () => {
     });
     await page.goto("/w/acme/jobs/schedule");
     await stubs.settled();
+    await expect(page.getByText("No scheduled runs")).not.toHaveCount(0);
+    await page.getByLabel("Day", { exact: true }).selectOption({ label: "Sun, Mar 28: Runs: 1" });
     const sunday = page.getByRole("region", { name: /Sun, Mar 28/ });
     await expect(sunday).toContainText("Clocks go forward");
     await expect(sunday.getByRole("listitem")).toContainText("03:00 AM");
     await expect(sunday.getByRole("listitem")).toContainText("Moved from 02:30");
-    await expect(page.getByText("No scheduled runs")).toHaveCount(6);
+    await expect(page.locator(".jb-day")).toHaveCount(1);
   });
 });
 
@@ -982,11 +1038,11 @@ test("when a run ends, its attempts are read once more, every page of them", asy
     });
   });
   await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213");
-  const grid = page.getByRole("region", { name: "Task attempts" });
+  const grid = page.getByRole("region", { name: "Tasks of this run" });
   await expect(grid.getByRole("row")).toHaveCount(2);
   pages = true;
   overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
   await page.clock.runFor(10_000);
-  await expect(page.getByRole("region", { name: "What failed" })).toBeVisible();
-  await expect(grid.getByRole("row")).toHaveCount(3);
+  await expect(page.locator(".jb-detail-err")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Task extract" }).getByRole("listitem")).toHaveCount(2);
 });

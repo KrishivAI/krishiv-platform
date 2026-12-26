@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Members: who is in the workspace and their role here, Add members (people, teams and service principals of
-     the organization not in it yet; AddMembers.svelte), and Remove (asks first). Changing one's own
-     role or leaving asks too: it may end the page. -->
+<!-- People or Groups: who is in the workspace and their role here, a page at a time and found by the server; Add
+     people (AddMembers.svelte) and Remove (asks first). Changing one's own role or leaving asks too: it may end the
+     page. -->
 <script lang="ts">
-  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { resolve } from "$app/paths";
+  import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/access.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery } from "#lib/session.ts";
@@ -14,19 +14,35 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { filterRows, kindWord, membersQuery, ROLES, roleWord, type Row, rolesQuery, rows } from "./model.ts";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import { kindWord, listRows, memberPagesQuery, ROLES, roleWord, type Row, rolesQuery, type Who } from "./model.ts";
 
-  let { ws }: { ws: string } = $props();
+  let { ws, who }: { ws: string; who: Who } = $props();
   const client = useQueryClient();
   const me = createQuery(() => meQuery());
-  const members = createQuery(() => membersQuery(ws));
+  let search = $state("");
+  let debounced = $state("");
+  $effect(() => {
+    const next = search.trim();
+    const timer = setTimeout(() => (debounced = next), 150);
+    return () => clearTimeout(timer);
+  });
+  const members = createInfiniteQuery(() => memberPagesQuery(ws, who, debounced));
   const roles = createQuery(() => rolesQuery(ws));
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
-  let search = $state("");
-  const all = $derived(rows(members.data ?? [], roles.data ?? []));
-  const shown = $derived(filterRows(all, search));
+  const shown = $derived(
+    listRows(
+      who,
+      members.data?.pages.flatMap((p) => p.items) ?? [],
+      roles.data ?? [],
+      members.isSuccess && !members.hasNextPage,
+      debounced,
+    ),
+  );
   let done = $state("");
 
   // A membership or a role changes the two lists, what anyone may do here, and the organization's pages of them.
@@ -72,10 +88,17 @@
     } else setRole.mutate({ row, role });
   }
 
-  // The Add form is loaded when opened (U5's budget).
-  let adding = $state(false);
+  // The Add dialog is loaded when first opened (U5's budget), and new for each opening.
+  let adding = $state(0);
+  let addOpen = $state(false);
   const addForm = () => import("./AddMembers.svelte");
+  function openAdd() {
+    adding += 1;
+    addOpen = true;
+  }
 
+  // The two questions are loaded when first asked, as the Add dialog is.
+  const question = () => import("#lib/computes/Confirm.svelte");
   let leaving = $state<Row | undefined>();
   let leaveOpen = $state(false);
   const leave = createMutation(() => ({
@@ -97,19 +120,8 @@
 </script>
 
 <div class="a-bar">
-  <div class="k-input-icon">
-    <Icon name="search" />
-    <input
-      class="k-input"
-      type="search"
-      bind:value={search}
-      placeholder={m.searchPlaceholder()}
-      aria-label={m.search()}
-    />
-  </div>
-  {#if !adding}
-    <button class="k-btn k-btn--primary" onclick={() => (adding = true)}><Icon name="plus" />{m.addMembers()}</button>
-  {/if}
+  <FilterRow label={m.searchLabel()} bind:search searchLabel={m.search()} />
+  <button class="k-btn k-btn--primary" onclick={openAdd}><Icon name="plus" />{m.addPeople()}</button>
 </div>
 {#if done}
   <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
@@ -127,34 +139,36 @@
   />
 {/if}
 
-{#if adding && members.data}
-  <Lazy load={addForm}>
-    {#snippet children(AddMembers)}
-      <AddMembers
-        {ws}
-        members={members.data}
-        {putRole}
-        {refresh}
-        onadded={(text) => (done = text)}
-        onclose={() => (adding = false)}
-      />
-    {/snippet}
-  </Lazy>
+{#if adding > 0}
+  {#key adding}
+    <Lazy load={addForm}>
+      {#snippet children(AddMembers)}
+        <AddMembers bind:open={addOpen} {ws} {putRole} {refresh} />
+      {/snippet}
+    </Lazy>
+  {/key}
 {/if}
 
 {#if members.isPending || roles.isPending}
   <Loading lines={4} />
-{:else if members.isError}
+{:else if members.isError && !members.isFetchNextPageError}
   <ErrorState read error={members.error} onRetry={() => members.refetch()} />
 {:else if roles.isError}
   <ErrorState read error={roles.error} onRetry={() => roles.refetch()} />
-{:else if all.length === 0}
-  <p class="muted">{m.noMembers()}</p>
-{:else if shown.length === 0}
-  <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="users" />
-{:else}
+{:else if shown.length === 0 && debounced !== "" && !members.hasNextPage}
+  <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="users">
+    {#snippet actions()}<button class="k-btn" onclick={() => (search = "")}>{m.clearFilters()}</button>{/snippet}
+  </Empty>
+{:else if shown.length === 0 && !members.hasNextPage}
+  <p class="muted">{who === "groups" ? m.noGroups() : m.noPeople()}</p>
+{:else if shown.length > 0}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.membersLabel({ ws })}>
+  <div
+    class="k-grid-wrap"
+    tabindex="0"
+    role="region"
+    aria-label={who === "groups" ? m.groupsLabel({ ws }) : m.membersLabel({ ws })}
+  >
     <table class="k-grid k-grid--cards">
       <thead>
         <tr>
@@ -169,7 +183,11 @@
           <tr>
             <td class="lead" data-label={m.colMember()}>
               <span class="a-who">
-                <span>{r.name}</span>
+                {#if r.member}
+                  <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: r.id })}>{r.name}</a>
+                {:else}
+                  <span>{r.name}</span>
+                {/if}
                 {#if r.email}<span class="a-email">{r.email}</span>{/if}
               </span>
             </td>
@@ -200,17 +218,22 @@
             </td>
             <td data-label={m.colActions()}>
               {#if r.member}
-                <button
-                  class="k-btn k-btn--sm"
-                  aria-label={m.removeName({ name: r.name, ws })}
-                  disabled={leave.isPending}
-                  onclick={() => {
-                    leaving = r;
-                    leaveOpen = true;
-                  }}
-                >
-                  {m.remove()}
-                </button>
+                <MoreMenu name={r.name}>
+                  {#snippet items(close)}
+                    <button
+                      role="menuitem"
+                      class="danger"
+                      disabled={leave.isPending}
+                      onclick={() => {
+                        close();
+                        leaving = r;
+                        leaveOpen = true;
+                      }}
+                    >
+                      {m.removeFrom({ ws })}
+                    </button>
+                  {/snippet}
+                </MoreMenu>
               {/if}
             </td>
           </tr>
@@ -219,6 +242,7 @@
     </table>
   </div>
 {/if}
+{#if members.isSuccess || members.isFetchNextPageError}<More list={members} label={m.showMore()} />{/if}
 <dl class="a-levels">
   <dt>{m.roleViewer()}</dt>
   <dd>{m.viewerMeaning()}</dd>
@@ -230,30 +254,38 @@
 
 {#if leaving}
   {@const r = leaving}
-  <Confirm
-    bind:open={leaveOpen}
-    title={m.removeTitle({ name: r.name, ws })}
-    action={m.remove()}
-    danger
-    busy={leave.isPending}
-    onconfirm={() => leave.mutate(r)}
-  >
-    <p>{m.removeBody({ name: r.name })}</p>
-  </Confirm>
+  <Lazy load={question}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={leaveOpen}
+        title={m.removeTitle({ name: r.name, ws })}
+        action={m.remove()}
+        danger
+        busy={leave.isPending}
+        onconfirm={() => leave.mutate(r)}
+      >
+        <p>{m.removeBody({ name: r.name })}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}
 {#if ownRole}
   {@const change = ownRole}
-  <Confirm
-    bind:open={ownOpen}
-    title={m.ownRoleTitle()}
-    action={m.ownRoleAction()}
-    danger
-    busy={setRole.isPending}
-    onconfirm={() => {
-      ownOpen = false;
-      setRole.mutate(change);
-    }}
-  >
-    <p>{m.ownRoleBody({ ws })}</p>
-  </Confirm>
+  <Lazy load={question}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={ownOpen}
+        title={m.ownRoleTitle()}
+        action={m.ownRoleAction()}
+        danger
+        busy={setRole.isPending}
+        onconfirm={() => {
+          ownOpen = false;
+          setRole.mutate(change);
+        }}
+      >
+        <p>{m.ownRoleBody({ ws })}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}
