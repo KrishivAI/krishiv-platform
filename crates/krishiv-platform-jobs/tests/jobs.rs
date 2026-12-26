@@ -3462,24 +3462,24 @@ async fn a_backfill_needs_run_on_the_job_and_a_range() -> Result<(), Box<dyn Err
     let refused = send(&reader, "POST", &start, Some(three_days()), None).await?;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
     assert!(
-        refused.body.to_string().contains("needs RUN"),
+        refused
+            .body
+            .to_string()
+            .contains("Backfilling this job needs RUN"),
         "{}",
         refused.body
     );
 
     let empty = send(&owner, "POST", &start, None, None).await?;
     assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{}", empty.body);
-    assert!(
-        empty.body.to_string().contains("is required"),
-        "{}",
-        empty.body
-    );
+    assert!(empty.body.to_string().contains("start"), "{}", empty.body);
     assert_eq!(count(&f, "backfills").await?, 0);
     Ok(())
 }
 
 #[tokio::test]
-async fn a_plan_says_how_the_cron_fires_were_used() -> Result<(), Box<dyn Error>> {
+async fn a_plan_says_how_the_cron_fires_were_used_and_has_no_estimate_without_runs()
+-> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let app = app(&f, &f.owner, &["run"])?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
@@ -3527,6 +3527,10 @@ async fn a_plan_estimates_from_the_runs_that_succeeded() -> Result<(), Box<dyn E
     let run = run_now(&app, &format!("{jobs}/Nightly")).await?;
     start(&f, &run).await?;
     end_run(&f, &run, "succeeded", "started_at + interval '90 s'").await?;
+    // A longer run that failed does not count.
+    let failed = run_now(&app, &format!("{jobs}/Nightly")).await?;
+    start(&f, &failed).await?;
+    end_run(&f, &failed, "failed", "started_at + interval '600 s'").await?;
 
     // Three runs of 90 seconds, two at a time.
     let plan = plan_of(&app, &f.ws, "Nightly", three_days()).await?;
