@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The pull request policy: attribution, commit identities, changelog fragment, migration rules and the script cases. A
+# workflow of its own, so that an edited title or body, or a label, runs these again without restarting the whole gate.
+# The ruleset names `gates-ready` of ci.yml alone; its job `pr-policy-result` waits for the job `pr-policy` here, so keep
+# that name. No merge queue run: the queue repeats the migration rules in ci.yml (`migrations-queue`).
+name: pr-policy
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+permissions: {}
+concurrency:
+  # By number, as in ci.yml: the newest title, body and head count.
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  pr-policy:
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    # 30: the xtask steps below may wait for a build slot on a cache miss (xtask.sh).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: the base this run merges onto
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
+          echo "BASE_SHA=$base" >> "$GITHUB_ENV"
+      - name: no AI attribution
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: .github/scripts/check-ai-attribution.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: AI attribution check cases
+        run: .github/scripts/check-ai-attribution-test.sh
+      - name: commit identities (one of the two pairs, name and email together)
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/check-identity.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: commit identity check cases
+        run: .github/scripts/check-identity-test.sh
+      - name: commit hook cases
+        run: .github/scripts/pre-commit-test.sh
+      - name: private terms check cases
+        run: .github/scripts/private-terms-test.sh
+      - name: PR base check cases
+        run: .github/scripts/pr-base-test.sh
+      - name: sync-main cases
+        run: .github/scripts/sync-main-test.sh
+      - name: public tree check cases
+        run: .github/scripts/public-scrub-check-test.sh
+      - name: third-party image scan cases
+        run: .github/scripts/third-party-scan-test.sh
+      - name: compute image cases
+        run: deploy/images/compute-image-test.sh
+      - name: egress proxy and sandbox probe image cases
+        run: deploy/images/program-image-test.sh
+      - name: postgres image cases
+        run: deploy/images/postgres-image-cases.sh
+      - name: sample bundle check cases
+        run: deploy/samples/check-test.sh
+      - name: mutation memory guard cases
+        run: .github/scripts/mutants-memory-guard-test.sh
+      - name: scorecard result cases
+        run: .github/scripts/scorecard-result-test.sh
+      - name: artifact digest cases
+        run: .github/scripts/artifact-digests-test.sh
+      - name: target cap cases
+        run: .github/scripts/target-cap-test.sh
+      - name: cached xtask cases
+        run: .github/scripts/xtask-test.sh
+      - name: size report (nothing fails on size)
+        run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
+      - name: changelog fragment
+        run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
+      - name: migrations on the base branch are unchanged
+        run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
+      - name: new migrations are later, unique and set a lock wait
+        run: .github/scripts/xtask.sh migrations --base "$BASE_SHA"

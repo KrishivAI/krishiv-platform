@@ -966,89 +966,106 @@ fn the_celesto_guard_sends_forks_away_and_falls_back_to_a_hosted_runner() {
         CELESTO_GUARD,
         format!("${{{{ {fork} || {trusted} || 'ubuntu-latest' }}}}")
     );
-    // ci.yml uses it on exactly the 12 light jobs; the rest of its own runners are GitHub-hosted.
-    let ci = include_str!("../../.github/workflows/ci.yml");
-    let guarded: Vec<&str> = ci
-        .lines()
-        .filter(|l| l.trim_start().strip_prefix("runs-on:").map(str::trim) == Some(CELESTO_GUARD))
-        .collect();
-    assert_eq!(guarded.len(), 12);
-    assert!(workflow_lint(".github/workflows/ci.yml", ci).is_empty());
+    // ci.yml uses it on 11 light jobs and pr-policy.yml on its one; the rest of ci.yml's runners are GitHub-hosted.
+    for (name, text, jobs) in [
+        (".github/workflows/ci.yml", CI, 11),
+        (".github/workflows/pr-policy.yml", PR_POLICY, 1),
+    ] {
+        let guarded = text
+            .lines()
+            .filter(|l| {
+                l.trim_start().strip_prefix("runs-on:").map(str::trim) == Some(CELESTO_GUARD)
+            })
+            .count();
+        assert_eq!(guarded, jobs, "{name}");
+        assert!(workflow_lint(name, text).is_empty(), "{name}");
+    }
 }
 
-/// A push to main runs the light jobs only: the merge queue ran the whole gate on the same commit.
+const CI: &str = include_str!("../../.github/workflows/ci.yml");
+const PR_POLICY: &str = include_str!("../../.github/workflows/pr-policy.yml");
+
+/// The lines of one job, without its name; empty when the job is missing, so an assertion on it fails.
+fn job_of(workflow: &str, job: &str) -> String {
+    let (_, body) = workflow
+        .split_once(&format!("\n  {job}:\n"))
+        .unwrap_or_default();
+    body.lines()
+        .take_while(|l| l.is_empty() || l.starts_with("   "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// The `on:` block of a workflow, without its comments.
+fn triggers(workflow: &str) -> String {
+    let (_, body) = workflow.split_once("\non:\n").unwrap_or_default();
+    body.lines()
+        .take_while(|l| l.starts_with(' '))
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// The merge queue ran the whole gate on the commit that a push to main brings, so the push starts nothing. An edit or
+/// a label reruns the pull request policy alone: in ci.yml it would cancel the running gate.
 #[test]
-fn a_push_to_main_starts_neither_the_rust_nor_the_ui_jobs() {
-    let ci = include_str!("../../.github/workflows/ci.yml");
-    let not_on_push = "${{ github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true) }}";
-    for output in ["full", "heavy"] {
-        let line = format!("      {output}: {not_on_push}\n");
-        assert!(ci.contains(&line), "{output}");
+fn a_push_an_edit_or_a_label_does_not_start_the_gate() {
+    let gate = triggers(CI);
+    assert!(gate.contains(
+        "    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]\n"
+    ));
+    assert!(gate.contains("  merge_group:\n"));
+    assert!(!gate.contains("  push:"), "{gate}");
+    let policy = triggers(PR_POLICY);
+    assert!(
+        policy.contains("    types: [opened, synchronize, reopened, edited, labeled, unlabeled]\n")
+    );
+    let codeql = triggers(include_str!("../../.github/workflows/codeql.yml"));
+    assert!(codeql.contains("  schedule:\n") && !codeql.contains("  push:"));
+}
+
+/// The ruleset names `gates-ready` alone, so the gate itself must need the policy workflow's job, under its name there.
+#[test]
+fn gates_ready_needs_the_pull_request_policy() {
+    assert!(job_of(PR_POLICY, "pr-policy").contains("check-ai-attribution.sh"));
+    let result = job_of(CI, "pr-policy-result");
+    for line in [
+        "if: github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true'",
+        "HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
+        "check-runs?check_name=pr-policy&",
+        r#"select(.app.slug == "github-actions")"#,
+        "success) exit 0 ;;",
+    ] {
+        assert!(result.contains(line), "{line}");
     }
-    let push = ci
-        .split_once("elif [ \"$EVENT\" = push ]; then")
-        .and_then(|(_, rest)| rest.split_once("else"))
+    let gates = job_of(CI, "gates-ready");
+    assert!(gates.contains("osv, pr-policy-result, migrations-queue,"));
+    assert!(gates.contains(r#"jobs="secrets private-terms pr-policy-result osv "#));
+}
+
+/// The queue and nightly need the whole gate.
+#[test]
+fn the_queue_and_nightly_need_the_heavy_jobs() {
+    let not_on_a_draft =
+        "${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}";
+    for output in ["full", "heavy"] {
+        let line = format!("      {output}: {not_on_a_draft}\n");
+        assert!(CI.contains(&line), "{output}");
+    }
+    let gates = job_of(CI, "gates-ready");
+    let heavy = r#"if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then"#;
+    assert!(gates.contains(heavy));
+    let queue = gates
+        .split_once("\n          else\n")
+        .and_then(|(_, rest)| rest.split_once("\n          fi\n"))
         .map(|(branch, _)| branch)
         .unwrap_or_default();
-    assert!(push.contains("rust=false\\nui=false\\n"), "{push}");
-    // A job or a condition that is missing is empty here, so its assertion fails.
-    // Every job that a push must not start asks one of those outputs.
-    for job in [
-        "rust",
-        "rust-docs",
-        "openapi",
-        "generated",
-        "machete",
-        "semgrep",
-        "osv",
-        "ui",
-    ] {
-        let (_, body) = ci.split_once(&format!("\n  {job}:\n")).unwrap_or_default();
-        // Only this job's own lines: the next job's `if:` must not stand in for a missing one.
-        let condition = body
-            .lines()
-            .take_while(|l| l.is_empty() || l.starts_with("   "))
-            .find_map(|l| l.strip_prefix("    if: "))
-            .unwrap_or_default();
-        assert!(
-            ["rust", "ui", "heavy"]
-                .iter()
-                .any(|o| condition.contains(&format!("needs.changes.outputs.{o} == 'true'"))),
-            "{job}: {condition}"
-        );
-    }
-}
-
-/// `gates-ready` asks a push for the light jobs alone. The queue and nightly still need the whole gate.
-#[test]
-fn only_a_push_passes_gates_ready_without_the_heavy_jobs() {
-    let ci = include_str!("../../.github/workflows/ci.yml");
-    let gates = ci
-        .split_once("\n  gates-ready:\n")
-        .map(|(_, body)| body)
-        .unwrap_or_default();
-    let heavy = r#"if [ "$EVENT" != push ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then"#;
-    assert!(gates.contains(heavy));
-    let push = gates
-        .split_once(r#"elif [ "$EVENT" = push ]; then"#)
-        .and_then(|(_, rest)| rest.split_once("\n          else\n"));
-    let (push, rest) = push.unwrap_or_default();
-    assert!(
-        push.trim_end().ends_with(r#"jobs="private-terms""#),
-        "{push}"
-    );
-    let queue = rest.split_once("\n          fi\n").unwrap_or_default().0;
     let jobs = r#"jobs="rust openapi generated semgrep private-terms osv machete""#;
     let base_relative = r#"[ "$EVENT" = merge_group ] && jobs="$jobs migrations-queue""#;
     let expected = format!("{jobs}\n            {base_relative}");
     assert!(queue.trim_end().ends_with(&expected), "{queue}");
     // The queue's migration rules run against the queue's base, and the gate waits for them.
-    assert!(gates.contains("pr-policy, migrations-queue,"));
-    let job = ci
-        .split_once("\n  migrations-queue:\n")
-        .and_then(|(_, body)| body.split_once("\n  security-review:\n"))
-        .map(|(body, _)| body)
-        .unwrap_or_default();
+    let job = job_of(CI, "migrations-queue");
     for line in [
         "if: github.event_name == 'merge_group'",
         "fetch-depth: 0",
