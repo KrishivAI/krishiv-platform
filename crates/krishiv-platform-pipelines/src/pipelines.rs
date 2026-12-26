@@ -939,7 +939,12 @@ impl Pipelines {
                 .with_class(NOT_FOUND, None)
                 .with_hint("List the versions of the pipeline to see their numbers.")
         };
-        let number: i32 = number.parse().map_err(|_| no_version())?;
+        // Only the number as the list writes it: `+1` and `01` name no version.
+        let number = number
+            .parse::<i32>()
+            .ok()
+            .filter(|n| n.to_string() == number)
+            .ok_or_else(no_version)?;
         let text = format!("{VERSION_SELECT} AND v.number = $2");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(row.id)

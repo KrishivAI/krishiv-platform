@@ -162,3 +162,112 @@ pub(crate) fn after_of(key: &[Value]) -> Option<(i64, Uuid)> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        reason = "tests: a failed unwrap is the test failing"
+    )]
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Debug, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Body {
+        #[serde(rename = "size")]
+        _size: u8,
+    }
+
+    fn refused(body: &[u8]) -> String {
+        format!("{:?}", object_body::<Body>(body, "a pipeline").unwrap_err())
+    }
+
+    #[test]
+    fn a_body_that_does_not_read_is_never_quoted() {
+        for body in [
+            r#"{"size":"hunter2"}"#,
+            r#"{"size":{"key":"hunter2"}}"#,
+            r#"{"size":1,"size":"hunter2"}"#,
+            // Cut off inside the string; written whole, as the store's `call_sites` test counts the braces of this file.
+            r#"{"size":"hunter2"}"#.rsplit_once('"').unwrap().0,
+        ] {
+            let said = refused(body.as_bytes());
+            assert!(said.contains("not a pipeline"), "{said}");
+            assert!(!said.contains("hunter2"), "{said}");
+        }
+        assert!(refused(br#"{"size":"x"}"#).contains("line 1 column"));
+    }
+
+    #[test]
+    fn a_wrong_field_of_a_body_is_named() {
+        assert!(refused(b"{}").contains("missing field `size`"));
+        assert!(refused(br#"{"size":1,"width":2}"#).contains("unknown field `width`"));
+        assert!(refused(br#"{"size":1,"size":2}"#).contains("duplicate field `size`"));
+    }
+
+    #[test]
+    fn a_body_is_an_object_and_not_an_array_in_its_order() {
+        for body in ["", " ", "[1]", "1", "null", "\"size\""] {
+            assert!(refused(body.as_bytes()).contains("a JSON object is needed"));
+        }
+        assert!(object_body::<Body>(b" \n{\"size\":1}", "a pipeline").is_ok());
+    }
+
+    #[test]
+    fn a_name_has_a_length_and_never_reads_as_a_path_or_an_id() {
+        let id = PersonId::from_uuid(Uuid::from_u128(7)).to_string();
+        let long = "é".repeat(MAX_NAME_CHARS + 1);
+        for name in ["", "  ", "a\nb", "a\0", ".", "..", &id, &long] {
+            assert!(name_key(name).is_err(), "{name:?}");
+        }
+        for name in ["...", "a.b", "usr_orders", &"é".repeat(MAX_NAME_CHARS)] {
+            assert!(name_key(name).is_ok(), "{name:?}");
+        }
+        assert_eq!(name_key("Orders").unwrap(), name_key("oRDERS").unwrap());
+    }
+
+    #[test]
+    fn a_path_finds_what_a_save_kept_and_nothing_for_a_nul() {
+        assert_eq!(path_key("ORDERS"), Some(name_key("orders").unwrap()));
+        assert_eq!(path_key("orders\0"), None);
+    }
+
+    #[test]
+    fn a_page_token_with_another_key_is_no_place_in_the_list() {
+        let id = Uuid::from_u128(7);
+        assert_eq!(after_of(&[json!(5), json!(id.to_string())]), Some((5, id)));
+        for key in [
+            vec![],
+            vec![json!(5)],
+            vec![json!(5), json!("orders")],
+            vec![json!(-1), json!(id.to_string())],
+            vec![json!(1.5), json!(id.to_string())],
+            vec![json!(i64::MAX), json!(id.to_string())],
+            vec![json!(u64::MAX), json!(id.to_string())],
+            vec![json!("5"), json!(id.to_string())],
+            vec![json!(5), json!(id.to_string()), json!(1)],
+        ] {
+            assert_eq!(after_of(&key), None, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_principal_is_a_person_or_a_service_principal() {
+        let id = Uuid::from_u128(7);
+        let person = principal(id, None, Some(String::new()));
+        assert_eq!((person.kind.as_str(), &person.name), ("person", &None));
+        let service = principal(id, Some("service"), Some("etl".to_owned()));
+        assert_eq!(service.name.as_deref(), Some("etl"));
+        assert_ne!(person.id, service.id);
+        for text in [person.id, service.id] {
+            assert_eq!(principal_uuid(&text), Some(id), "{text}");
+        }
+        let workspace = WorkspaceId::from_uuid(id).to_string();
+        for text in ["", "orders", &workspace] {
+            assert_eq!(principal_uuid(text), None, "{text}");
+        }
+    }
+}

@@ -126,6 +126,15 @@ mod tests {
     }
 
     #[test]
+    fn a_table_is_refused_for_either_of_its_names() {
+        assert_eq!(TableName::new("", "orders"), Err(NameError::Empty));
+        assert_eq!(
+            TableName::new("public", "a".repeat(64)),
+            Err(NameError::TooLong)
+        );
+    }
+
+    #[test]
     fn names_postgres_would_change_or_a_reader_would_miss_are_refused() {
         assert_eq!(Identifier::new(""), Err(NameError::Empty));
         assert!(Identifier::new("a".repeat(63)).is_ok());

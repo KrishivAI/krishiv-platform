@@ -193,8 +193,11 @@
       paletteOpen = true;
       return;
     }
-    const t = e.target as HTMLElement | null;
-    const typing = t?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+    // Not `e.target`: a code editor is in a shadow root, and its host is all that the window is told.
+    const t = e.composedPath()[0];
+    const typing =
+      t instanceof Element &&
+      t.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])") !== null;
     if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       paletteOpen = true;

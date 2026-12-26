@@ -15,9 +15,11 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{ALL, Answer, Fallible, Setup, Workspace, app, get, pipelines, send};
+use common::{ALL, Answer, Fallible, Setup, Workspace, app, get, pipelines, send, send_with};
 use jiff::Timestamp;
 use krishiv_platform_api::Caller;
+use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
 use krishiv_platform_pipelines::project::Files;
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, Decision, DeployAsk, Deployed, DryRun, Engine,
@@ -31,13 +33,16 @@ use krishiv_platform_pipelines::{
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const FILTERED: &str = "KRISHIV_PIPELINE_SOURCE_FILTERED";
 const NO_SOURCE: &str = "TABLE_OR_VIEW_NOT_FOUND";
+const STOPPED_AFTER_BIND: &str = "UPDATE pipeline_versions SET state = 'pending', deploy_step = 3, \
+     deploy_ended_at = NULL WHERE number = 1";
 
 /// How the engine answers a deploy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -71,6 +76,12 @@ struct World {
     hidden: Vec<String>,
     /// Why the files make no graph.
     problems: Vec<GraphProblem>,
+    /// The policy version of every source.
+    policy: i64,
+    /// What another client deploys right after the next dry run.
+    moves_to: Option<Deployed>,
+    /// Pipelines whose engine does not answer.
+    unaskable: BTreeSet<Uuid>,
 }
 
 /// Holds a dry run until the test lets it go.
@@ -93,6 +104,7 @@ impl Fake {
                 engine_id: Uuid::now_v7(),
                 fingerprint: "g1".to_owned(),
                 members: vec![member("orders", DatasetClass::Added)],
+                policy: 3,
                 ..World::default()
             })),
             gate: None,
@@ -123,9 +135,23 @@ impl Fake {
         app(db, caller, self.setup(holds))
     }
 
+    /// The engine's record of a `version` that was not deployed here.
+    fn foreign(&self, version: u64) -> Deployed {
+        Deployed {
+            engine_pipeline_id: self.world().engine_id,
+            version,
+            fingerprint: "foreign".to_owned(),
+            deploy_id: None,
+        }
+    }
+
     async fn sweep(&self, db: &TestDb) -> Fallible<Swept> {
+        self.sweep_after(db, Duration::ZERO).await
+    }
+
+    async fn sweep_after(&self, db: &TestDb, idle: Duration) -> Fallible<Swept> {
         pipelines(db, &self.setup(&[]))
-            .sweep(Duration::ZERO)
+            .sweep(idle)
             .await
             .map_err(|e| format!("the sweep failed: {}", e.message()).into())
     }
@@ -157,8 +183,17 @@ fn refusal(class: &str) -> ApiError {
 }
 
 impl Engine for Fake {
-    fn live<'a>(&'a self, _subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>> {
-        Box::pin(async { Ok(self.world().live.clone()) })
+    fn live<'a>(&'a self, subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>> {
+        Box::pin(async {
+            let world = self.world();
+            if world.unaskable.contains(&subject.pipeline_id) {
+                return Err(ApiError::new(
+                    ErrorCode::Internal,
+                    "The engine does not answer.",
+                ));
+            }
+            Ok(world.live.clone())
+        })
     }
 
     fn dry_run<'a>(
@@ -174,16 +209,20 @@ impl Engine for Fake {
                     permit.forget();
                 }
             }
-            let world = self.world();
+            let mut world = self.world();
             if !world.problems.is_empty() {
                 return Err(graph_refused(&world.problems));
             }
-            Ok(DryRun {
+            let run = DryRun {
                 graph: format!("graph-{}", world.fingerprint),
                 fingerprint: world.fingerprint.clone(),
                 compared_with: world.live.as_ref().map(|live| live.version),
                 members: world.members.clone(),
-            })
+            };
+            if let Some(moved) = world.moves_to.take() {
+                world.live = Some(moved);
+            }
+            Ok(run)
         })
     }
 
@@ -223,7 +262,11 @@ impl Sources for Fake {
         run: &'a DryRun,
     ) -> SeamFuture<'a, Vec<Source>> {
         Box::pin(async {
-            if let Some(class) = self.world().unreadable {
+            let (unreadable, policy) = {
+                let world = self.world();
+                (world.unreadable, world.policy)
+            };
+            if let Some(class) = unreadable {
                 return Err(refusal(class));
             }
             Ok(run
@@ -235,7 +278,7 @@ impl Sources for Fake {
                         table_id: None,
                         name: name.clone(),
                         path: Some(format!("s3://raw/{name}")),
-                        policy_version: 3,
+                        policy_version: policy,
                     })
                 })
                 .collect())
@@ -422,6 +465,34 @@ impl Case {
         .await?;
         tx.commit().await?;
         Ok(case)
+    }
+
+    /// Changes rows of the workspace, as something outside the routes would.
+    async fn change(&self, statement: &'static str) -> Fallible {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.place.org, self.place.ws)
+            .await?;
+        let done = sqlx::query(statement).execute(&mut *tx).await?;
+        assert!(done.rows_affected() > 0, "changed nothing: {statement}");
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// One deploy, and then its row as it was when its process ended after step 3.
+    async fn stopped_first_deploy(&self) -> Fallible {
+        self.deployed().await?;
+        self.change(STOPPED_AFTER_BIND).await
+    }
+
+    async fn engine_state(&self) -> Fallible<Vec<String>> {
+        self.place
+            .texts(
+                &self.db,
+                "SELECT coalesce(engine_state, 'none') FROM pipelines",
+            )
+            .await
     }
 
     /// The engine forgets which deploy its version came from, as after a restart.
@@ -1092,5 +1163,421 @@ async fn a_reader_sees_only_the_changed_datasets_whose_tables_they_may_see() -> 
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
     assert_eq!(seen.body["datasets"], json!([{ "name": "orders" }]));
     assert!(!seen.body.to_string().contains("salaries"), "{}", seen.body);
+    Ok(())
+}
+
+/// A gate, and an engine whose dry runs wait at it.
+fn gated() -> (Arc<Gate>, Fake) {
+    let gate = Arc::new(Gate {
+        reached: Semaphore::new(0),
+        go: Semaphore::new(0),
+    });
+    let mut fake = Fake::new();
+    fake.gate = Some(gate.clone());
+    (gate, fake)
+}
+
+#[tokio::test]
+async fn the_sources_follow_the_graph_and_those_that_ran_are_kept() -> Fallible {
+    const SOURCES: &str = "SELECT concat_ws(' ', source_name, version, policy_version, \
+         CASE WHEN retired_at IS NULL THEN 'used' ELSE 'retired' END) \
+         FROM dataset_sources ORDER BY source_name";
+    let case = Case::new().await?;
+    let reading = |names: &[&str]| {
+        let mut orders = member("orders", DatasetClass::Added);
+        orders.reads = names.iter().map(|&name| name.to_owned()).collect();
+        vec![orders]
+    };
+    case.fake.world().members = reading(&["a_ran", "b_stays", "c_unused"]);
+    case.deployed().await?;
+    assert_eq!(
+        case.place.texts(&case.db, SOURCES).await?,
+        ["a_ran 1 3 used", "b_stays 1 3 used", "c_unused 1 3 used"]
+    );
+
+    case.change("UPDATE dataset_sources SET first_run_at = now() WHERE source_name = 'a_ran'")
+        .await?;
+    {
+        let mut world = case.fake.world();
+        world.members = reading(&["b_stays", "d_new"]);
+        world.policy = 4;
+        world.fingerprint = "g2".to_owned();
+    }
+    case.deployed().await?;
+    assert_eq!(
+        case.place.texts(&case.db, SOURCES).await?,
+        ["a_ran 1 3 retired", "b_stays 2 4 used", "d_new 2 4 used"]
+    );
+    let datasets = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT DISTINCT dataset_id::text FROM dataset_sources",
+        )
+        .await?;
+    assert_eq!(datasets.len(), 1, "a dataset keeps its id: {datasets:?}");
+    let without_table = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT source_name FROM dataset_sources WHERE target_table_id IS NULL",
+        )
+        .await?;
+    assert!(without_table.is_empty(), "{without_table:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_temporary_view_gets_no_table() -> Fallible {
+    let case = Case::new().await?;
+    let mut view = member("cleaned", DatasetClass::Added);
+    view.kind = DatasetKind::TemporaryView;
+    case.fake.world().members = vec![view, member("orders", DatasetClass::Added)];
+    case.deployed().await?;
+    assert_eq!(
+        case.fake.world().made,
+        BTreeSet::from(["orders".to_owned()])
+    );
+    let tables = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT concat_ws(' ', dataset_name, target_table_id IS NOT NULL) \
+             FROM dataset_sources ORDER BY dataset_name",
+        )
+        .await?;
+    assert_eq!(tables, ["cleaned f", "orders t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reason_has_a_length_limit() -> Fallible {
+    let case = Case::new().await?;
+    // Characters are counted, not bytes.
+    let answer = case
+        .deploy(&json!({ "reason": "\u{e9}".repeat(1025) }))
+        .await?;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
+    assert_eq!(case.states().await?, ["1 saved"]);
+    assert_eq!(case.fake.asked(), 0);
+    let answer = case
+        .deploy(&json!({ "reason": "\u{e9}".repeat(1024) }))
+        .await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_engine_that_moves_during_a_deploy_makes_its_plan_stale() -> Fallible {
+    // Before the dry run: the plan is not made against the version the deploy began with.
+    let (gate, fake) = gated();
+    let case = Case::with(fake).await?;
+    let ask = json!({});
+    let (answer, moved) = tokio::join!(case.deploy(&ask), async {
+        gate.reached.acquire().await?.forget();
+        let foreign = case.fake.foreign(5);
+        case.fake.world().live = Some(foreign);
+        gate.go.add_permits(1);
+        Fallible::Ok(())
+    });
+    moved?;
+    let answer = answer?;
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.class(), PLAN_STALE);
+    assert_eq!(case.states().await?, ["1 failed"]);
+    assert_eq!(case.fake.asked(), 0);
+
+    // Between the dry run and the deploy.
+    let case = Case::new().await?;
+    let foreign = case.fake.foreign(5);
+    case.fake.world().moves_to = Some(foreign);
+    let answer = case.deploy(&ask).await?;
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    assert_eq!(answer.class(), PLAN_STALE);
+    assert_eq!(case.states().await?, ["1 failed"]);
+    assert_eq!(case.fake.asked(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deploy_starts_no_pipeline_that_a_person_stopped() -> Fallible {
+    let case = Case::new().await?;
+    assert_eq!(case.engine_state().await?, ["none"]);
+    case.deployed().await?;
+    assert_eq!(case.engine_state().await?, ["active"]);
+    case.change("UPDATE pipelines SET engine_state = 'paused'")
+        .await?;
+    case.deployed().await?;
+    assert_eq!(case.engine_state().await?, ["paused"]);
+    case.change("UPDATE pipelines SET engine_state = 'stopped'")
+        .await?;
+    case.deployed().await?;
+    assert_eq!(case.engine_state().await?, ["stopped"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_audit_record_says_what_was_deployed_and_why_not() -> Fallible {
+    const RECORDS: &str = "SELECT jsonb_build_object('outcome', outcome, 'class', reason_class, \
+         'by', principal_id::text, 'details', details)::text FROM audit_records \
+         WHERE action = 'pipeline.deploy' ORDER BY insert_order";
+    let case = Case::new().await?;
+    let mut orders = member("orders", DatasetClass::DefinitionChanged);
+    orders.operators_match = true;
+    case.fake.world().members = vec![orders];
+    let refused = case.deploy(&json!({ "reason": "too early" })).await?;
+    assert_eq!(refused.class(), DECISION_REQUIRED, "{}", refused.body);
+    let plan = send(&case.owner, "POST", &case.at(":validate"), None).await?;
+    let manager = case.place.person();
+    let app = case.fake.app(&case.db, manager, ALL)?;
+    let answer = send(
+        &app,
+        "POST",
+        &case.at(":deploy"),
+        Some(&json!({
+            "fingerprint": plan.text("fingerprint")?,
+            "decisions": { "orders": "keep" },
+            "reason": "new column",
+        })),
+    )
+    .await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+
+    let owner = case
+        .place
+        .texts(&case.db, "SELECT owner_principal::text FROM pipelines")
+        .await?;
+    let records = case
+        .place
+        .texts(&case.db, RECORDS)
+        .await?
+        .iter()
+        .map(|line| serde_json::from_str(line))
+        .collect::<Result<Vec<Value>, _>>()?;
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[0]["outcome"], "failed", "{}", records[0]);
+    assert_eq!(records[0]["class"], DECISION_REQUIRED, "{}", records[0]);
+    let made = &records[1];
+    assert_eq!(made["outcome"], "allowed", "{made}");
+    assert_eq!(
+        made["by"],
+        PersonId::from_uuid(manager.principal_id).to_string(),
+        "{made}"
+    );
+    let details = &made["details"];
+    assert_eq!(details["version"], answer.body["number"].to_string());
+    assert_eq!(details["owner"], json!(owner[0]));
+    assert_eq!(details["decisions"], r#"{"orders":"keep"}"#);
+    assert_eq!(details["engine_version"], "1");
+    assert_eq!(details["reason"], "new column");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweeper_waits_before_it_finishes_a_deploy() -> Fallible {
+    let case = Case::new().await?;
+    case.stopped_first_deploy().await?;
+    let swept = case
+        .fake
+        .sweep_after(&case.db, Duration::from_secs(3600))
+        .await?;
+    assert_eq!(swept, Swept::default());
+    assert_eq!(case.states().await?, ["1 pending"]);
+
+    // An installation without an engine has nothing to ask.
+    let without = pipelines(&case.db, &Setup::default())
+        .sweep(Duration::ZERO)
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    assert_eq!(without, Swept::default());
+    assert_eq!(case.states().await?, ["1 pending"]);
+
+    let swept = case.fake.sweep(&case.db).await?;
+    assert_eq!(swept.finished, 1, "{swept:?}");
+    assert_eq!(case.states().await?, ["1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_swept_deploy_is_recorded_as_its_deployers() -> Fallible {
+    let case = Case::new().await?;
+    let manager = case.place.person();
+    let app = case.fake.app(&case.db, manager, ALL)?;
+    let answer = send(&app, "POST", &case.at(":deploy"), Some(&json!({}))).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    case.change(STOPPED_AFTER_BIND).await?;
+    assert_eq!(case.fake.sweep(&case.db).await?.finished, 1);
+    let by = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT principal_id::text FROM audit_records \
+             WHERE action = 'pipeline.deploy' AND outcome = 'allowed'",
+        )
+        .await?;
+    let manager = PersonId::from_uuid(manager.principal_id).to_string();
+    assert_eq!(by, [manager.clone(), manager]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_that_cannot_be_asked_keeps_no_other_from_the_sweep() -> Fallible {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    let second = send(
+        &case.owner,
+        "POST",
+        &case.place.path(""),
+        Some(&json!({ "name": "Second" })),
+    )
+    .await?;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.body);
+    {
+        let mut world = case.fake.world();
+        world.engine_id = Uuid::now_v7();
+        world.live = None;
+    }
+    let path = case.place.path(&format!("/{}:deploy", second.text("id")?));
+    let answer = send(&case.owner, "POST", &path, Some(&json!({}))).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+
+    let first: Uuid = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT id::text FROM pipelines WHERE name = 'Orders'",
+        )
+        .await?
+        .first()
+        .ok_or("no first pipeline")?
+        .parse()?;
+    let foreign = case.fake.foreign(9);
+    {
+        let mut world = case.fake.world();
+        world.live = Some(foreign);
+        world.unaskable.insert(first);
+    }
+    let swept = case.fake.sweep(&case.db).await?;
+    assert_eq!(swept.diverged, 1, "{swept:?}");
+    assert_eq!(
+        swept.skipped,
+        [(first, "The engine does not answer.".to_owned())]
+    );
+    let states = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT concat_ws(' ', p.name, v.state) FROM pipeline_versions v \
+             JOIN pipelines p ON p.id = v.pipeline_id ORDER BY p.name",
+        )
+        .await?;
+    assert_eq!(states, ["Orders live", "Second diverged"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sweep_leaves_a_running_deploy_alone() -> Fallible {
+    let (gate, fake) = gated();
+    let case = Case::with(fake).await?;
+    let ask = json!({});
+    let (answer, swept) = tokio::join!(case.deploy(&ask), async {
+        gate.reached.acquire().await?.forget();
+        let swept = case.fake.sweep(&case.db).await;
+        let states = case.states().await;
+        gate.go.add_permits(1);
+        Fallible::Ok((swept?, states?))
+    });
+    let (swept, during) = swept?;
+    assert_eq!(swept, Swept::default());
+    assert_eq!(during, ["1 pending"]);
+    let answer = answer?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(case.states().await?, ["1 live"]);
+    assert_eq!(case.fake.asked(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_the_engine_lost_has_diverged() -> Fallible {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    case.fake.world().live = None;
+    let swept = case.fake.sweep(&case.db).await?;
+    assert_eq!(swept.diverged, 1, "{swept:?}");
+    assert_eq!(case.states().await?, ["1 diverged"]);
+    let why = case
+        .place
+        .texts(
+            &case.db,
+            "SELECT step_error->>'message' FROM pipeline_versions",
+        )
+        .await?;
+    assert!(why[0].contains("the record was lost"), "{why:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plan_is_up_to_date_until_another_version_is_live() -> Fallible {
+    const PLAN: &str = "SELECT plan::text FROM pipeline_versions";
+    let case = Case::new().await?;
+    let writer = case
+        .fake
+        .app(&case.db, case.place.person(), &["read", "write"])?;
+    let check = send(&writer, "POST", &case.at(":validate"), None).await?;
+    assert_eq!(check.status, StatusCode::OK, "{}", check.body);
+    let plan = get(&case.owner, &case.at("/plan")).await?;
+    assert_eq!(plan.body["checked"], true, "{}", plan.body);
+    assert_eq!(plan.body["up_to_date"], true, "{}", plan.body);
+
+    case.deployed().await?;
+    let plan = get(&case.owner, &case.at("/plan")).await?;
+    assert_eq!(plan.body["up_to_date"], false, "{}", plan.body);
+
+    // The plan of a deployed version is the record of what was deployed: a later check does not change it.
+    let deployed = case.place.texts(&case.db, PLAN).await?;
+    case.fake.world().members = vec![member("other", DatasetClass::Added)];
+    let check = send(&writer, "POST", &case.at(":validate"), None).await?;
+    assert_eq!(check.body["datasets"][0]["name"], "other", "{}", check.body);
+    assert_eq!(case.place.texts(&case.db, PLAN).await?, deployed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_deploy_with_one_key_deploys_once() -> Fallible {
+    let case = Case::new().await?;
+    let app = app(
+        &case.db,
+        case.place.person(),
+        Setup {
+            keys: Some(Idempotency::new(
+                case.db.store.clone(),
+                Arc::new(SystemClock),
+            )),
+            ..case.fake.setup(ALL)
+        },
+    )?;
+    let (path, body) = (case.at(":deploy"), json!({}));
+    let key = [("idempotency-key", "one")];
+    let first = send_with(&app, "POST", &path, Some(&body), &key).await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    let again = send_with(&app, "POST", &path, Some(&body), &key).await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(again.body, first.body);
+    assert_eq!(case.fake.asked(), 1);
+    assert_eq!(case.states().await?, ["1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_of_a_project_is_deployed_by_the_project() -> Fallible {
+    let case = Case::new().await?;
+    case.change("UPDATE pipelines SET managed_by = 'project:sales'")
+        .await?;
+    for answer in [case.deploy(&json!({})).await?, case.resume().await?] {
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+        assert_eq!(answer.class(), MANAGED_BY_PROJECT);
+    }
+    assert_eq!(case.states().await?, ["1 saved"]);
+    assert_eq!(case.fake.asked(), 0);
     Ok(())
 }

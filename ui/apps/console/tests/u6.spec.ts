@@ -349,6 +349,21 @@ const PAGES: {
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
   { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/pipelines", ready: "Pipelines", controls: 24 },
+  { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 24 },
+  {
+    path: "/w/acme/pipelines/pl_orders?tab=settings",
+    ready: "orders_daily",
+    longReady: "orders_daily",
+    controls: 26,
+  },
+  {
+    path: "/w/acme/pipelines/pl_orders/edit",
+    ready: "orders_daily",
+    longReady: "orders_daily",
+    controls: 24,
+    part: ".cm-content",
+  },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
