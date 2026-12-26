@@ -44,6 +44,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import type { Snippet } from "svelte";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
   import {
@@ -822,26 +823,17 @@
           {/if}
         </span>
       </div>
-      {#if stuck}
-        <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-stuck-t">
-          <p id="sqlx-stuck-t" class="sqlx-ask-t">{stuck.saving ? m.heldSlowTitle() : m.heldTitle()}</p>
-          <p>{stuck.saving ? m.heldSlowBody({ name: tabName(file) }) : m.heldBody({ name: tabName(file) })}</p>
-          <div class="sqlx-ask-a">
-            <button class="k-btn" onclick={leave}>{m.leaveUnsaved()}</button>
-          </div>
-        </div>
-      {/if}
-      {#if saveState === "conflict"}
-        <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-conflict-t">
-          <p id="sqlx-conflict-t" class="sqlx-ask-t">{m.changedTitle()}</p>
-          <p>{m.changedBody({ name: tabName(file) })}</p>
-          <div class="sqlx-ask-a">
-            <button class="k-btn" onclick={() => void open(ws, file, true).then(() => editor?.focus())}>
-              {m.openTheirs()}
-            </button>
-            <button class="k-btn k-btn--primary" onclick={() => void save?.saveCopy()}>{m.saveCopy()}</button>
-          </div>
-        </div>
+      {#if stuck || saveState === "conflict"}
+        {#await loadPart(() => import("#lib/sql/SaveProblem.svelte")) then { default: SaveProblem }}
+          <SaveProblem
+            name={tabName(file)}
+            {stuck}
+            conflict={saveState === "conflict"}
+            onleave={leave}
+            ontheirs={() => void open(ws, file, true).then(() => editor?.focus())}
+            oncopy={() => void save?.saveCopy()}
+          />
+        {/await}
       {/if}
 
       <div class="sqlx-split" id="sqlx-file-panel" role="tabpanel" aria-labelledby="sqlx-ftab-{tabs.indexOf(file)}">
@@ -857,13 +849,12 @@
 
         <div class="sqlx-res">
           {#if missing}
-            <Empty icon="folder" title={m.fileMissingTitle()} body={m.fileMissingBody()}>
-              {#snippet actions()}
-                <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
-                  {m.newQuery()}
-                </a>
-              {/snippet}
-            </Empty>
+            {#snippet toNew()}
+              <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
+                {m.newQuery()}
+              </a>
+            {/snippet}
+            {@render goneState("file", toNew)}
           {:else if offer}
             <Refused {ws} {offer} heading={2} />
           {:else if openError}
@@ -893,24 +884,17 @@
             {@render progress()}
             {@render noRows()}
           {:else if s?.state === "failed"}
-            <div class="sqlx-failed">
-              <SqlError error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
-              {#if failedAt}
-                {@const line = failedAt.line}
-                <p class="sqlx-at">
-                  <span>
-                    {failedAt.column ? m.failedAt({ line, column: failedAt.column }) : m.failedAtLine({ line })}
-                  </span>
-                  {#if inEditor}
-                    <button class="k-btn k-btn--sm" onclick={() => editor?.mark(line, failedAt.column, true)}>
-                      {m.goToLine({ line })}
-                    </button>
-                  {/if}
-                </p>
-              {/if}
-            </div>
-          {:else if s?.state === "cancelled" && held.rows.length === 0}
-            {@render cancelled()}
+        {@const why = s.error && failureBody(s.error)}
+        {#await loadPart(() => import("#lib/sql/Failed.svelte")) then { default: Failed }}
+          <Failed
+            {why}
+            at={failedAt}
+            {inEditor}
+            ongo={(line, column) => editor?.mark(line, column, true)}
+          />
+        {/await}
+      {:else if s?.state === "cancelled" && held.rows.length === 0}
+            {@render goneState("cancelled")}
           {:else if s && command}
             <p class="sqlx-ok" role="status">
               <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span><span>
@@ -920,17 +904,16 @@
               </span>
             </p>
           {:else if problem === "expired"}
-            <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()}>
-              {#snippet actions()}
-                {#if reopened}
-                  {@render runAgain()}
-                {:else}
-                  <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
-                    {m.runAgain()}
-                  </button>
-                {/if}
-              {/snippet}
-            </Empty>
+            {#snippet again()}
+              {#if reopened}
+                {@render runAgain()}
+              {:else}
+                <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
+                  {m.runAgain()}
+                </button>
+              {/if}
+            {/snippet}
+            {@render goneState("expired", again)}
           {:else if problem && problem !== "wait" && held.rows.length === 0}
             {@render noRows()}
           {:else if s}
@@ -938,7 +921,7 @@
             {#if busy}
               {@render progress()}
             {:else if s.state === "cancelled"}
-              {@render cancelled()}
+              {@render goneState("cancelled")}
             {:else}
               <div class="sqlx-done">
                 <p class="sqlx-ok" role="status" aria-live="polite">
@@ -953,7 +936,11 @@
                 {/if}
               </div>
               <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
-              {#if downloadId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
+              {#if downloadId}
+                {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
+                  <Downloads note />
+                {:catch}{/await}
+              {/if}
             {/if}
             <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
               {#snippet results()}
@@ -979,21 +966,8 @@
                     onVisible={(last) => (lastVisible = last)}
                   />
                 {/if}
-                {#if problem === "gone"}
-                  <p class="sqlx-note" role="alert">
-                    {m.pageGone()}
-                    {@render runAgain()}
-                  </p>
-                {:else if problem === "notShown"}
-                  <p class="sqlx-note" role="alert">
-                    {m.pageFailed()}
-                    {result.error instanceof ApiError ? result.error.body?.message : ""}
-                  </p>
-                {:else if problem === "failed" && !result.isFetching}
-                  <p class="sqlx-note" role="alert">
-                    {m.pageFailed()}
-                    <button class="k-btn k-btn--sm" onclick={readOn}>{m.retry()}</button>
-                  </p>
+                {#if problem === "gone" || problem === "notShown" || (problem === "failed" && !result.isFetching)}
+                  {@render goneState(problem === "gone" ? "next" : "unread", nextRows)}
                 {:else if running}
                   <!-- One note that stays while pages come: "loading" would flicker at each read. -->
                   {#if result.hasNextPage && !held.truncated}<p class="sqlx-note">{m.rowsSoFar()}</p>{/if}
@@ -1029,12 +1003,6 @@
   </div>
 {/snippet}
 
-{#snippet cancelled()}
-  <p class="sqlx-ok" role="status">
-    <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
-  </p>
-{/snippet}
-
 {#snippet runAgain()}
   {#if reopened}
     {@const record = reopened}
@@ -1047,10 +1015,27 @@
   {/if}
 {/snippet}
 
+{#snippet goneState(what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled", actions?: Snippet)}
+  {#await loadPart(() => import("#lib/sql/Gone.svelte")) then { default: Gone }}
+    <Gone {what} {actions} />
+  {/await}
+{/snippet}
+
+<!-- What to do, or why, when the rows after the shown ones cannot be read. -->
+{#snippet nextRows()}
+  {#if problem === "gone"}
+    {@render runAgain()}
+  {:else if problem === "failed"}
+    <button class="k-btn k-btn--sm" onclick={readOn}>{m.retry()}</button>
+  {:else}
+    {result.error instanceof ApiError ? result.error.body?.message : ""}
+  {/if}
+{/snippet}
+
 <!-- Why no row of the result can be shown, while it runs or after. -->
 {#snippet noRows()}
   {#if problem === "gone"}
-    <Empty icon="hist" title={m.goneTitle()} body={m.goneBody()} actions={runAgain} />
+    {@render goneState("rows", runAgain)}
   {:else if problem === "notShown"}
     <SqlError error={result.error} />
   {:else if problem === "failed"}

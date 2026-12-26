@@ -3,25 +3,28 @@
 <!--
   @component
   The downloads of a finished statement's whole result: the CSV or Parquet menu, or with `all` the "download all" link
-  of a truncated result. Loaded once there is a result to download.
+  of a truncated result, or with `note` how long they are kept. Loaded once there is a result to download.
 -->
 <script lang="ts">
   import Dropdown from "#lib/frame/Dropdown.svelte";
-  import * as m from "#lib/i18n/gen/sql.ts";
+  import * as m from "#lib/i18n/gen/downloads.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   import { DOWNLOAD_FORMATS, downloadHref, downloadName } from "./downloads.ts";
 
   let {
     workspace,
-    statement,
+    statement = "",
     file,
     all = false,
-  }: { workspace: string | undefined; statement: string; file: string | undefined; all?: boolean } = $props();
+    note = false,
+  }: { workspace?: string; statement?: string; file?: string; all?: boolean; note?: boolean } = $props();
 </script>
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-{#if all}
+{#if note}
+  <p class="sqlx-note">{m.downloadKept()}</p>
+{:else if all}
   <a href={downloadHref(workspace, statement, "csv")} download={downloadName(file, "csv")}>{m.downloadAll()}</a>
   {m.downloadAllRefused()}
 {:else}

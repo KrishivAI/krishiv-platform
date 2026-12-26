@@ -1,0 +1,11 @@
+{
+  "heldTitle": "Not saved, so this tab stays",
+  "heldBody": "Your changes to {name} are not saved. Save them again or as a copy, or leave and lose them.",
+  "heldSlowTitle": "Still saving, so this tab stays",
+  "heldSlowBody": "Your changes to {name} are still being written. The tab moves on once they are saved, or leave and lose them.",
+  "leaveUnsaved": "Leave without saving",
+  "changedTitle": "Changed since you opened it",
+  "changedBody": "Someone saved {name} after you opened it. Your text is still here and is not saved over theirs.",
+  "openTheirs": "Open their version",
+  "saveCopy": "Save mine as a copy"
+}

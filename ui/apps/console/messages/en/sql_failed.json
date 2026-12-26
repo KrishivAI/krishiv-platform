@@ -1,0 +1,6 @@
+{
+  "failedTitle": "The statement failed",
+  "failedAt": "Line {line}, column {column}",
+  "failedAtLine": "Line {line}",
+  "goToLine": "Go to line {line}"
+}
