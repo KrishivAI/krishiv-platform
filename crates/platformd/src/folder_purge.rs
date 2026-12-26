@@ -5,14 +5,24 @@
 //!
 //! [`FolderPurges`] is the trash's folder purge. It deletes only what is Krishiv's: the folder of a managed table,
 //! below the storage root (a folder, or a place in the install's object store), and the folder of a managed volume, in
-//! the object store and below the storage root's folder (an install that got its object store later has volumes from before it there). An external table or volume
-//! loses its row and none of its files.
+//! the object store and below the storage root's folder (an install that got its object store later has volumes from
+//! before it there). An external table or volume loses its row and none of its files.
 //!
 //! **What it refuses.** A stored location is used only when it is the object's own folder: below
 //! `o/<organization>/w/<workspace>/` and ending in the object's id. Below the storage root it deletes nothing, and
 //! takes nothing for deleted, while the root is not the folder `serve` started with: a disk that is not mounted
 //! looks like a folder with no files in it. What cannot be deleted stays in the trash, is logged once per cause
 //! (without a path or key) and is tried again at the purge's next run.
+//!
+//! **What it does not do.**
+//! - A table keeps the location it was made with. After a change of the storage root the tables dropped from the old
+//!   one stay in the trash, until the root is the old one again.
+//! - An object store has no identity to check: a listing that finds nothing is an empty folder. That the storage
+//!   root lies in the object store's bucket is checked when `serve` starts.
+//! - An object whose key is no [`Prefix`] (over 512 bytes, or an empty, `.` or `..` part) cannot be deleted through
+//!   [`StorageBackend`]. The others go, and the table or volume stays in the trash until someone removes it.
+//! - Folder markers (empty objects whose key ends in `/`) are not listed, so they stay in the bucket.
+//! - The temporary files are those of copies into a folder. A root in a bucket has none, so nothing sweeps it.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -382,7 +392,8 @@ async fn empty_folder(root: &Root, folder: &Prefix, until: Instant) -> Result<Tr
 /// at least). In a bucket with versions the store keeps the old ones for as long as the bucket's rules say.
 ///
 /// A page that starts with an object the page before it deleted ends the try with nothing removed: the store
-/// acknowledges deletes and does not do them.
+/// acknowledges deletes and does not do them. Objects whose key is no [`Prefix`] are left; a page of nothing else
+/// fails the try.
 async fn empty_bucket<B: StorageBackend + 'static>(
     bucket: &Arc<B>,
     folder: &Prefix,
@@ -390,18 +401,27 @@ async fn empty_bucket<B: StorageBackend + 'static>(
 ) -> Result<Try, Cause> {
     let store = |e: StorageError| Cause::Store(storage_cause(&e));
     let mut removed = 0;
-    let mut deleted_first: Option<String> = None;
+    let mut deleted_first: Option<Prefix> = None;
     loop {
         let page = bucket
             .list_some(folder, OBJECTS_PER_PAGE)
             .await
             .map_err(store)?;
-        let first = page.first().map(|entry| entry.key.clone());
-        if first.is_none() {
+        if page.is_empty() {
             return Ok(Try {
                 removed,
                 left: false,
             });
+        }
+        let keys: Vec<Prefix> = page
+            .iter()
+            .filter_map(|entry| Prefix::key(&entry.key).ok())
+            .collect();
+        let first = keys.first().cloned();
+        if first.is_none() {
+            return Err(Cause::Store(
+                "the store has files under names that cannot be deleted from here".to_owned(),
+            ));
         }
         if first == deleted_first {
             return Ok(Try {
@@ -410,14 +430,13 @@ async fn empty_bucket<B: StorageBackend + 'static>(
             });
         }
         deleted_first = first;
-        let mut entries = page.into_iter();
+        let mut keys = keys.into_iter();
         let mut running = JoinSet::new();
         loop {
             while running.len() < DELETES_AT_ONCE
                 && (removed == 0 || Instant::now() < until)
-                && let Some(entry) = entries.next()
+                && let Some(key) = keys.next()
             {
-                let key = Prefix::key(&entry.key).map_err(store)?;
                 let bucket = Arc::clone(bucket);
                 running.spawn(async move { bucket.delete(&key).await });
             }
@@ -432,7 +451,7 @@ async fn empty_bucket<B: StorageBackend + 'static>(
                 }
             }
         }
-        if entries.len() > 0 {
+        if keys.len() > 0 {
             return Ok(Try {
                 removed,
                 left: true,
