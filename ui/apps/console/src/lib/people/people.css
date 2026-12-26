@@ -111,6 +111,10 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* An address may break anywhere, so it gives way first and the headings stay on one line. */
+  .p-list th {
+    white-space: nowrap;
+  }
 }
 .p-actions {
   display: flex;

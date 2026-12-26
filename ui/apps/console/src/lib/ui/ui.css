@@ -1821,9 +1821,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-sort .dir.asc {
   transform: rotate(180deg);
 }
-/* Where the room is short, headings and words wrap; a figure stays in one piece. */
+/* Where the room is short, headings and words wrap; a figure stays in one piece. `:where` keeps the rule as weak as
+   `.k-grid td`, so a page's own `.x-table td` can still give its cells more room. */
 @media (min-width: 768px) {
-  .k-grid--rows :is(th, td):not(td.num) {
+  .k-grid--rows :is(th, td):where(:not(td.num)) {
     padding-block: 4px;
     white-space: normal;
   }
