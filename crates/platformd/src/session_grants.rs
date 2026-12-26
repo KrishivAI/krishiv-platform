@@ -433,7 +433,7 @@ impl SessionAccess {
         let (mut tx, compute) = self.begin(member, &request.compute_id).await?;
         let refused =
             |reason, principal| Ok(bound.answer(AccessAnswer::refused(reason), principal));
-        // What a refused `RUN`'s record names: a renewal carries no token.
+        // What a refusal's record names: a renewal carries no token.
         let asked = SessionAsked {
             token_id: None,
             session_id: &request.session_id,
@@ -454,7 +454,19 @@ impl SessionAccess {
         if let Some(actor) = &request.actor
             && !is_signed_in(&mut tx, member, principal, actor).await?
         {
-            return refused(AccessReason::TokenNotLive, Some(principal));
+            let reason = AccessReason::TokenNotLive;
+            self.decisions
+                .record_refused(
+                    &mut tx,
+                    principal,
+                    recorder,
+                    Some(&asked),
+                    reason.as_str(),
+                    compute,
+                )
+                .await?;
+            commit(tx, true).await?;
+            return refused(reason, Some(principal));
         }
         let decision = self
             .decide(&mut tx, principal, recorder, Some(&asked), member, compute)
@@ -503,11 +515,12 @@ pub(crate) async fn renew_grant(
     recorder: Recorder,
     ApiJson(request): ApiJson<RenewRequest>,
 ) -> Result<ApiJson<AccessAnswer>, HttpError> {
-    state
+    let answer = state
         .renew(&caller, &recorder, &request)
         .await
-        .map(ApiJson)
-        .map_err(HttpError)
+        .map_err(HttpError)?;
+    state.count_refusal(&answer);
+    Ok(ApiJson(answer))
 }
 
 /// The handler of [`CLOSE_GRANT`].
