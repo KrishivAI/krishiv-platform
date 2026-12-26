@@ -493,3 +493,79 @@ where
         })))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::unwrap_used,
+        clippy::panic,
+        reason = "tests: a failed unwrap is the test failing, and one task has to panic"
+    )]
+
+    use std::future::{pending, poll_fn};
+    use std::task::Poll;
+
+    use tokio::sync::oneshot;
+
+    use super::*;
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+    }
+
+    /// The status and the logged cause of an internal error.
+    fn refusal(answer: Result<Response, HttpError>) -> (u16, String) {
+        let HttpError(error) = answer.unwrap_err();
+        (error.status(), error.cause().unwrap().to_string())
+    }
+
+    #[tokio::test]
+    async fn the_work_goes_on_when_the_client_leaves() {
+        let (go, wait) = oneshot::channel::<()>();
+        let (done, seen) = oneshot::channel::<()>();
+        let mut request = Box::pin(to_the_end(async move {
+            wait.await.unwrap();
+            done.send(()).unwrap();
+            Ok(StatusCode::OK.into_response())
+        }));
+        poll_fn(|cx| {
+            assert!(request.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(request);
+        go.send(()).unwrap();
+        seen.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_panic_is_an_internal_error_without_the_panics_message() {
+        let answer = to_the_end(async { panic!("the value 4711") }).await;
+        let (status, cause) = refusal(answer);
+        assert_eq!(status, 500);
+        assert!(
+            cause.ends_with("the task of the request panicked"),
+            "{cause}"
+        );
+        assert!(!cause.contains("4711"), "{cause}");
+    }
+
+    #[test]
+    fn work_stopped_with_its_runtime_is_an_internal_error() {
+        let mut request = Box::pin(to_the_end(pending()));
+        let first = runtime();
+        first.block_on(poll_fn(|cx| {
+            assert!(request.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        }));
+        drop(first);
+        let (status, cause) = refusal(runtime().block_on(request));
+        assert_eq!(status, 500);
+        assert!(
+            cause.ends_with("the task of the request was stopped"),
+            "{cause}"
+        );
+    }
+}
