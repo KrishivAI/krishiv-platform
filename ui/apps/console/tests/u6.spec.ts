@@ -620,6 +620,17 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
               return out;
             }, MIN_TARGET);
             expect(small).toEqual([]);
+            // iOS Safari zooms the page when a field with text under 16px gets the focus (UAT-PM-8). A read-only one is not
+            // typed in and stays small (ui.css).
+            const zooms = await page.evaluate(() => {
+              const noText = ["checkbox", "radio", "file", "range", "color", "hidden", "submit", "button"];
+              return [...document.querySelectorAll<HTMLElement>("input, select, textarea, .cm-content")]
+                .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+                .filter((el) => !(el instanceof HTMLInputElement && (el.readOnly || noText.includes(el.type))))
+                .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16)
+                .map((el) => `${el.tagName} "${el.id || el.className}" ${getComputedStyle(el).fontSize}`);
+            });
+            expect(zooms).toEqual([]);
           }
           expect(problems).toEqual([]);
         });

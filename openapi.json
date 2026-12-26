@@ -3204,6 +3204,19 @@
         "description": "What a change did.",
         "x-krishiv-open": true
       },
+      "ChangedDataset": {
+        "description": "A dataset that changed.",
+        "properties": {
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "ClientConsent": {
         "description": "What the consent page shows before the person answers.",
         "properties": {
@@ -5886,6 +5899,45 @@
         ],
         "type": "object"
       },
+      "DatasetClass": {
+        "anyOf": [
+          {
+            "enum": [
+              "unchanged",
+              "options_changed",
+              "format_changed",
+              "added",
+              "removed",
+              "definition_changed",
+              "key_changed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a dataset differs from the engine's live version, as the engine's dry run says.",
+        "x-krishiv-open": true
+      },
+      "DatasetKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "materialized_view",
+              "streaming_table",
+              "sink",
+              "temporary_view"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a dataset is.",
+        "x-krishiv-open": true
+      },
       "Deactivate": {
         "additionalProperties": false,
         "description": "`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no\n`reassign_to`).",
@@ -5896,6 +5948,22 @@
           }
         },
         "type": "object"
+      },
+      "Decision": {
+        "anyOf": [
+          {
+            "enum": [
+              "keep",
+              "full_refresh"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What happens to the data of a changed dataset.",
+        "x-krishiv-open": true
       },
       "DeleteAnswer": {
         "description": "The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which\nan undelete (`:restore` with `file_id`) names.",
@@ -5950,6 +6018,47 @@
           "versions",
           "more_versions"
         ],
+        "type": "object"
+      },
+      "DeployPipeline": {
+        "additionalProperties": false,
+        "description": "What to deploy, and what happens to the data of the datasets that changed.",
+        "properties": {
+          "accept_diverged": {
+            "description": "Deploys over a version that the platform did not make, or for which the engine lost its record.",
+            "type": "boolean"
+          },
+          "decisions": {
+            "additionalProperties": {
+              "description": "What happens to the data of a changed dataset.",
+              "enum": [
+                "keep",
+                "full_refresh"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            },
+            "description": "A decision for each dataset that needs one, by its name. The plan of `:validate` lists what each may take.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "fingerprint": {
+            "description": "The `fingerprint` of the plan the decisions were made on. The deploy is refused when the pipeline is another one\nby now. It is needed with `decisions`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why, for the audit log: at most 1,024 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Deprecated": {
@@ -6457,7 +6566,7 @@
         "x-krishiv-open": true
       },
       "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.",
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.",
         "oneOf": [
           {
             "description": "For `invalid_request`.",
@@ -6468,7 +6577,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited` and `conflict`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
@@ -11878,6 +11987,39 @@
         ],
         "type": "object"
       },
+      "PipelineChanges": {
+        "description": "What differs between the newest version and the live one, for someone who may only read the pipeline.",
+        "properties": {
+          "checked": {
+            "description": "Whether it was ever checked. Without a check nothing is known about its datasets.",
+            "type": "boolean"
+          },
+          "datasets": {
+            "description": "The changed datasets that the caller may see.",
+            "items": {
+              "$ref": "#/components/schemas/ChangedDataset"
+            },
+            "type": "array"
+          },
+          "up_to_date": {
+            "description": "Whether the check compared it with the version that is live now.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The number of the newest version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "checked",
+          "up_to_date",
+          "datasets"
+        ],
+        "type": "object"
+      },
       "PipelineFile": {
         "additionalProperties": false,
         "description": "One file of a pipeline.",
@@ -11894,6 +12036,40 @@
         "required": [
           "path",
           "content"
+        ],
+        "type": "object"
+      },
+      "PipelinePlan": {
+        "description": "What a deploy of the newest version would do.",
+        "properties": {
+          "compared_with": {
+            "description": "The engine's version that it was compared with; absent before the first deploy.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "datasets": {
+            "description": "Every dataset.",
+            "items": {
+              "$ref": "#/components/schemas/PlannedDataset"
+            },
+            "type": "array"
+          },
+          "fingerprint": {
+            "description": "Names the graph that was checked. Send it with the deploy.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The number of the version that was checked.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "fingerprint",
+          "datasets"
         ],
         "type": "object"
       },
@@ -11952,7 +12128,7 @@
             "type": "string"
           },
           "state": {
-            "description": "`saved` for a version that was not deployed.",
+            "description": "`saved` for a version that was not deployed, `pending` while its deploy runs, `needs_decision` or `failed` when\nthe deploy ended without it, `live`, `superseded` by a later one, or `diverged` when the engine has another\nversion than the one deployed here.",
             "type": "string"
           }
         },
@@ -12095,6 +12271,71 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "PlannedDataset": {
+        "description": "One dataset of a plan.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/DatasetClass",
+            "description": "How it differs from the live version."
+          },
+          "decisions": {
+            "description": "The decisions it may take. Empty when it needs none.",
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            },
+            "type": "array"
+          },
+          "full_refresh_may_lose_data": {
+            "description": "Whether `full_refresh` can lose rows: a streaming table gets back only what its sources still hold. The\nplatform does not know whether they hold everything.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DatasetKind",
+            "description": "What it is."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "reads": {
+            "description": "What it reads.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reasons": {
+            "description": "Why it counts as changed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "user_code": {
+            "description": "Whether it has code of its own, which only the pipeline's owner may deploy.",
+            "type": "boolean"
+          },
+          "warnings": {
+            "description": "What the engine warns about.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "change",
+          "reasons",
+          "warnings",
+          "reads",
+          "user_code",
+          "decisions",
+          "full_refresh_may_lose_data"
+        ],
         "type": "object"
       },
       "PointsBody": {
@@ -41216,6 +41457,15 @@
             }
           },
           {
+            "description": "Only pipelines with this text in their name, in any case: 1 to 320 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "`true` for the deleted pipelines in place of the others.",
             "in": "query",
             "name": "deleted",
@@ -41641,6 +41891,77 @@
         }
       }
     },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
+      "get": {
+        "operationId": "get_pipeline_plan",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineChanges"
+                }
+              }
+            },
+            "description": "What changed since the deployed version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Compare the newest version with the deployed one, without asking the engine",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/pipelines/{pipeline}/versions": {
       "get": {
         "operationId": "list_pipeline_versions",
@@ -41829,6 +42150,200 @@
         }
       }
     },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:deploy": {
+      "post": {
+        "operationId": "deploy_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployPipeline"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersion"
+                }
+              }
+            },
+            "description": "The deployed version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deploy the newest version of a pipeline",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy": {
+      "post": {
+        "operationId": "resume_pipeline_deploy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersion"
+                }
+              }
+            },
+            "description": "The deployed version.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Finish a deploy that the engine has and that stopped after it",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/pipelines/{pipeline}:undelete": {
       "post": {
         "operationId": "undelete_pipeline",
@@ -41915,6 +42430,110 @@
           }
         },
         "summary": "Bring a deleted pipeline back, by its id",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:validate": {
+      "post": {
+        "operationId": "validate_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelinePlan"
+                }
+              }
+            },
+            "description": "What a deploy of the version would do.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The files make no graph, or one this release does not run. With the class `KRISHIV_PIPELINE_GRAPH_INVALID`, `details.problems` lists what is wrong: each has a `message` and, where known, `class`, `file`, `line` and `column` (both from 1) and `dataset`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Check the newest version against the engine, without changing a table",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

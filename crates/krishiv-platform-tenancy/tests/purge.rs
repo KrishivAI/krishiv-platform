@@ -281,6 +281,15 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(ws)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, \
+         version) VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 'd', 's', 1)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(pipeline)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let mut tx = f.db.store.organization(f.org).await?;
     sqlx::query(
@@ -345,6 +354,7 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "pipelines",
         "pipeline_versions",
         "pipeline_files",
+        "dataset_sources",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
