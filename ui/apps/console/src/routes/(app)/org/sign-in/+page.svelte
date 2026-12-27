@@ -248,16 +248,19 @@
             <div class="k-panel-body stack">
               <Field id="{id}-idle" label={m.idle()} help={m.idleHelp()} error={problems.idle}>
                 {#snippet control(at)}
-                  <select
-                    class="k-select"
-                    {...at}
-                    value={shown("idle")}
-                    onchange={(e) => type("idle", e.currentTarget.value)}
-                  >
-                    {#each idleChoices(base("idle")) as minutes (minutes)}
-                      <option value={String(minutes)}>{idleWord(minutes)}</option>
-                    {/each}
-                  </select>
+                  <span class="k-select-wrap">
+                    <select
+                      class="k-select"
+                      {...at}
+                      value={shown("idle")}
+                      onchange={(e) => type("idle", e.currentTarget.value)}
+                    >
+                      {#each idleChoices(base("idle")) as minutes (minutes)}
+                        <option value={String(minutes)}>{idleWord(minutes)}</option>
+                      {/each}
+                    </select>
+                    <Icon name="cd" small />
+                  </span>
                 {/snippet}
               </Field>
               <Field id="{id}-token" label={m.token()} help={m.tokenHelp()} error={problems.token}>

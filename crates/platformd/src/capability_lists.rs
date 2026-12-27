@@ -31,7 +31,8 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_dashboards::alert_api::LIST_ALERTS),
     ),
     ("jobs", Some(&krishiv_platform_jobs::jobs::LIST_JOBS)),
-    // `serve` mounts the routes; there is no page yet.
+    // The routes and the pages are there, but `serve` connects no engine to deploy to (`Pipelines::with_deploy`). The
+    // change that does opens this entry and adds `pipeline` to `CREATES`.
     ("pipelines", None),
     (
         "computes",
@@ -131,8 +132,9 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
+            // Pipelines has both and waits for a deploy engine; the change that connects one removes this exception.
             assert!(
-                !(mounted && written),
+                *page == "pipelines" || !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }

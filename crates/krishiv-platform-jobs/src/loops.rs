@@ -21,7 +21,7 @@
 //! are dropped where they are, and their leases are given back, so another copy goes on at its next Reaper pass and does
 //! not wait for the lease to lapse. Nothing is stopped in an engine: the next holder follows the same work.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -246,12 +246,15 @@ struct Held {
 struct Running {
     tasks: JoinSet<()>,
     held: HashMap<Id, Held>,
+    /// The tasks that only wait for another run; they take no slot, or a chain of them would starve its own runs.
+    watching: HashSet<Id>,
 }
 
 impl Running {
-    fn spawn(&mut self, held: Held, work: impl Future<Output = ()> + Send + 'static) {
+    fn spawn(&mut self, held: Held, work: impl Future<Output = ()> + Send + 'static) -> Id {
         let id = self.tasks.spawn(work).id();
         self.held.insert(id, held);
+        id
     }
 
     /// Frees the slot of a task that ended.
@@ -260,6 +263,7 @@ impl Running {
             Ok((id, ())) => (id, None),
             Err(e) => (e.id(), Some(e)),
         };
+        self.watching.remove(&id);
         let held = self.held.remove(&id);
         if let (Some(held), Some(e)) = (held, panic) {
             observe(Report::Panicked(&held.attempt, &e));
@@ -411,7 +415,9 @@ impl Loops {
                 }
             };
             reaper_first = !reap;
-            let free = self.slots.saturating_sub(running.tasks.len());
+            let free = self
+                .slots
+                .saturating_sub(running.tasks.len() - running.watching.len());
             if reap {
                 let pass = reaper.pass(free).await;
                 (self.observe)(Report::Reaper(&pass));
@@ -461,7 +467,11 @@ impl Loops {
             attempt: claim.attempt.clone(),
             lease_epoch: claim.lease_epoch,
         };
-        running.spawn(held, async move { runner.run(&claim).await });
+        let watches = claim.kind == TaskKind::RunJob;
+        let id = running.spawn(held, async move { runner.run(&claim).await });
+        if watches {
+            running.watching.insert(id);
+        }
     }
 
     /// Stops what an earlier attempt left, again and again until it is gone, then hands its retry to Dispatch.

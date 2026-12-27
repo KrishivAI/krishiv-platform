@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-store"
-description = "Krishiv Platform store: the pools, the tenant, organization and cross-organization transactions, the migrations (layer 1)"
+description = "Krishiv Data Platform store: the pools, the tenant, organization and cross-organization transactions, the migrations (layer 1)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,7 +22,7 @@ sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "time"] }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }

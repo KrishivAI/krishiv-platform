@@ -8,7 +8,7 @@ import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
 /** A palette command. */
-export type Command = { id: string; label: string; run: () => void };
+export type Command = { id: string; label: string; /** Said beside the label. */ kind?: string; run: () => void };
 
 /** Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). */
 export type Area =
@@ -69,8 +69,11 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
- * an area whose page ships in a later release (pipelines): its entry
+ * an area whose page ships in a later release: its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
+ *
+ * "pipelines" has its pages but not its entry: the server connects no engine to deploy to yet. The change that does adds
+ * "pipelines" here and "pipeline" to `NEW_PAGES`, with the server's `capability_lists.rs`.
  *
  * "files" has its page but not its entry: no server route makes a volume yet, so the page would always be empty. Add it
  * here, and in the server's `capability_lists.rs`, when one does.

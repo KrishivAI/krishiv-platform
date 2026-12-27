@@ -1,6 +1,6 @@
 [package]
 name = "krishiv-platform-pipelines"
-description = "The pipelines module of the Krishiv platform: pipelines, their versions, files and storage folders"
+description = "The pipelines module of the Krishiv Data Platform: pipelines, their versions, files and storage folders"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

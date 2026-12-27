@@ -12,7 +12,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/signin.ts";
   import { keys } from "#lib/query.ts";
-  import { isHttps, losesAdmins, type Provider, type ProviderCheck, providersQuery } from "./model.ts";
+  import { isHttps, losesAdmins, outcomeWord, type Provider, type ProviderCheck, providersQuery } from "./model.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
@@ -234,9 +234,7 @@
           <p>{passed ? m.testPassed({ name: outcome.name }) : m.testFailed({ name: outcome.name })}</p>
           <ul class="si-checks">
             {#each outcome.checks as c, i (i)}
-              <li>
-                {m.testCheck({ check: checkWord(c.check), outcome: c.outcome === "ok" ? m.checkOk() : c.outcome })}
-              </li>
+              <li>{m.testCheck({ check: checkWord(c.check), outcome: outcomeWord(c) })}</li>
             {/each}
           </ul>
         </div>

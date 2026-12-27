@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -70,11 +70,11 @@ fn socket() -> PathBuf {
 /// An example program of this crate, which Cargo builds next to the tests.
 fn program(name: &str) -> Result<PathBuf> {
     let test = std::env::current_exe()?;
-    let built = test
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("the test is not in a target folder")?;
-    Ok(built.join("examples").join(name))
+    // The test is in `deps`, or from Cargo 1.100 in `build/<package>/<hash>/out`; examples are in the profile folder.
+    test.ancestors()
+        .map(|folder| folder.join("examples").join(name))
+        .find(|program| program.is_file())
+        .ok_or_else(|| format!("no example program {name} above {}", test.display()).into())
 }
 
 async fn run(command: &mut Command) -> Result<String> {
