@@ -13,6 +13,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { branchesQuery } from "#lib/catalog/branches.ts";
   import CatalogRow from "#lib/catalog/CatalogRow.svelte";
+  import { isOwner } from "#lib/catalog/owner.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
@@ -58,7 +59,7 @@
   const set = $derived((mine ? 1 : 0) + (kind ? 1 : 0));
   const shown = $derived(
     items.filter(
-      (c) => (!mine || c.owner === me.data?.id) && (!kind || (c.kind === "foreign") === (kind === "foreign")),
+      (c) => (!mine || isOwner(c.owner, me.data?.id)) && (!kind || (c.kind === "foreign") === (kind === "foreign")),
     ),
   );
   // The server's list takes no filter, so a filter needs all of it: what matches may be on a later page.

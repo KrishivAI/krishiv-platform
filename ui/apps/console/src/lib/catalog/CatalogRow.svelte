@@ -10,13 +10,14 @@
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { isOwner } from "./owner.ts";
   import { ownerQuery, ownerText, schemasQuery } from "./queries.ts";
 
   let { ws, catalog, me }: { ws: string; catalog: components["schemas"]["CatalogItem"]; me: string | undefined } =
     $props();
 
   const foreign = $derived(catalog.kind === "foreign");
-  const mine = $derived(catalog.owner === me);
+  const mine = $derived(isOwner(catalog.owner, me));
   const owner = createQuery(() => ownerQuery(ws, mine ? undefined : { kind: "catalog", id: catalog.id }));
   // A registered database's schemas are read from the database itself: not for a list.
   const schemas = createInfiniteQuery(() => ({ ...schemasQuery(ws, catalog.id), enabled: !foreign }));
