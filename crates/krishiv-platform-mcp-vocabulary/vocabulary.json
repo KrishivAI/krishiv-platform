@@ -570,10 +570,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "complete": {
+            "type": "boolean"
           }
         },
         "required": [
-          "catalogs"
+          "catalogs",
+          "complete"
         ]
       }
     },

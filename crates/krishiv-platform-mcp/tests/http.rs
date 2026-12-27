@@ -175,7 +175,7 @@ impl StatementRoute for FakeRoute {
                 "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
-            Read::ListCatalogs {} => json!({"catalogs": ["workspace"]}),
+            Read::ListCatalogs {} => json!({"catalogs": ["workspace"], "complete": true}),
             Read::ListTables { .. } | Read::SearchTables { .. } => json!({"rows": []}),
             Read::DescribeTable { .. } => json!({"schema": null, "sample": null}),
             Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
