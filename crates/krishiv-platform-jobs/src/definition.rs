@@ -276,6 +276,13 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
     }
     // Refused until a run can expand it: a save refuses a kind this release cannot run.
     at("kind", String::from("`for_each` tasks are not run yet"));
+    // Items start when a task before it ends.
+    if task.after.is_empty() {
+        at(
+            "after",
+            String::from("a for_each task follows at least one task"),
+        );
+    }
     // The parent runs nothing itself; the nested task has the retries and the timeout.
     if task.retries > 0 {
         at("retries", String::from("set `retries` on the nested task"));
@@ -345,6 +352,34 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
             "task/timeout_seconds",
             String::from("a timeout is at least 1 second"),
         );
+    }
+}
+
+/// The task key of the attempts of item `n` of the `for_each` task `key`; `[` is in no key a job may name.
+pub(crate) fn item_key(key: &str, n: usize) -> String {
+    format!("{key}[{n}]")
+}
+
+/// The `for_each` task and item of an [`item_key`].
+pub(crate) fn split_item_key(key: &str) -> Option<(&str, usize)> {
+    let (key, n) = key.strip_suffix(']')?.split_once('[')?;
+    Some((key, n.parse().ok()?))
+}
+
+impl JobDefinition {
+    /// The retries and backoff seconds of the attempts under `key`: a task's, or for an item its nested task's.
+    pub(crate) fn retry_policy(&self, key: &str) -> Option<(u32, u32)> {
+        let (name, item) = match split_item_key(key) {
+            Some((name, _)) => (name, true),
+            None => (key, false),
+        };
+        let task = self.tasks.iter().find(|t| t.key == name)?;
+        if item {
+            let nested = task.task.as_deref()?;
+            Some((nested.retries, nested.retry_backoff_seconds))
+        } else {
+            Some((task.retries, task.retry_backoff_seconds))
+        }
     }
 }
 
@@ -834,6 +869,7 @@ mod tests {
             (json!({"items": vec!["a"; 1001]}), "items"),
             (json!({"concurrency": 0}), "concurrency"),
             (json!({"concurrency": 101}), "concurrency"),
+            (json!({"after": [], "items": []}), "after"),
             (json!({"retries": 1}), "retries"),
             (json!({"timeout_seconds": 5}), "timeout_seconds"),
             (json!({"task": null}), "task"),
