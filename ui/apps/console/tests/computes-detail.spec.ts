@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The page of one compute: Overview, Connect, Events, its tabs and Delete.
+import { expect, test } from "@playwright/test";
+import { SERVED } from "../src/lib/computes/served";
+import { COMPUTES } from "./stubs";
+import { fitsEverywhere } from "./widths";
+import { notYet, open } from "./computes-page";
+
+test("compute detail: header, state and the Connect snippets without a password", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page, "/w/acme/computes/etl-m");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("etl-m");
+  await expect(page.getByRole("group", { name: "Compute details" })).toHaveText(
+    /Running\s*M, 16 vCPU, 64 GiB\s*Engine 0\.4\.0/,
+  );
+  await expect(page.getByText("3 h 39 min")).toBeVisible();
+  await expect(page.getByText("1 running, 1 queued")).toBeVisible();
+  const snippet = page.getByLabel("PySpark snippet");
+  await expect(snippet).toContainText('"sc://c3xq7.w7k2q.local.krishiv.example.com:443/;use_ssl=true;token="');
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("SparkSession.builder.remote(");
+  await page.getByRole("button", { name: "JDBC" }).click();
+  await expect(page.getByLabel("JDBC snippet")).toContainText(
+    "jdbc:arrow-flight-sql://c3xq7-f.w7k2q.local.krishiv.example.com:443/",
+  );
+  await expect(page.getByLabel("JDBC snippet")).not.toContainText(/password/i);
+  // No MCP address in the workspace: no MCP snippet.
+  await expect(page.getByRole("button", { name: "MCP" })).toHaveCount(0);
+});
+
+test("compute detail: a full collector buffer is warned about", async ({ page }) => {
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": {
+      json: { ...COMPUTES.items[0], records_reason: "records_buffer_full" },
+    },
+  });
+  const note = page.getByText("The records collector’s buffer is full");
+  await expect(note).toBeVisible();
+  await fitsEverywhere(page, note);
+});
+
+test("router off: a member's own address, only the clients it publishes, and why", async ({ page }) => {
+  // computes: router off, endpoints are host:port with port null; Flight SQL unpublished, loopback only.
+  const off = {
+    ...COMPUTES.items[0],
+    wake: null,
+    endpoints: { spark_connect: "127.0.0.1:15002", flight_sql: null, port: null, tls_root: "platform" },
+    endpoints_note: "loopback_only",
+  };
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: off },
+  });
+  await expect(page.getByLabel("PySpark snippet")).toContainText('"sc://127.0.0.1:15002/;use_ssl=true;token="');
+  await expect(page.getByRole("button", { name: "JDBC" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Flight SQL" })).toHaveCount(0);
+  await expect(page.getByText("These addresses work only on the machine the compute runs on.")).toBeVisible();
+});
+
+test("install roots: a download and snippets that trust them for the one connection", async ({ page }) => {
+  notYet("roots");
+  const off = {
+    ...COMPUTES.items[0],
+    wake: null,
+    endpoints: { spark_connect: "10.0.0.7:15002", flight_sql: "10.0.0.7:32010", port: null, tls_root: "platform" },
+    endpoints_note: null,
+  };
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: off },
+  });
+  const link = page.getByRole("link", { name: "Download the install's roots" });
+  await expect(link).toHaveAttribute("href", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/trust-roots.pem");
+  await expect(link).toHaveAttribute("download", "krishiv-roots.pem");
+  await expect(page.getByLabel("PySpark snippet")).toContainText("root_certificates=ROOTS");
+  await page.getByRole("button", { name: "JDBC" }).click();
+  await expect(page.getByLabel("JDBC snippet")).toContainText("&tlsRootCerts=/path/to/krishiv-roots.pem");
+});
+
+test("install roots the server does not serve yet: no download; the note says whom to ask", async ({ page }) => {
+  const off = {
+    ...COMPUTES.items[0],
+    wake: null,
+    endpoints: { spark_connect: "10.0.0.7:15002", flight_sql: "10.0.0.7:32010", port: null, tls_root: "platform" },
+    endpoints_note: null,
+  };
+  const stubs = await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: off },
+  });
+  // Runs either way: closed, no link leads to the roots and the note says to ask for them; open, the test above
+  // checks the download. The snippets need the roots in both cases.
+  await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(SERVED.roots ? 1 : 0);
+  await expect(page.getByText("Ask your administrator for this file.", { exact: false })).toHaveCount(
+    SERVED.roots ? 0 : 1,
+  );
+  await expect(page.getByLabel("PySpark snippet")).toContainText("root_certificates=ROOTS");
+  expect(stubs.sent.some((s) => s.path.endsWith("/trust-roots.pem"))).toBe(false);
+});
+
+test("a registered compute: its own address, its admin's certificate, no roots download", async ({ page }) => {
+  const reg = {
+    ...COMPUTES.items[0],
+    backend: "registered",
+    wake: null,
+    endpoints: {
+      spark_connect: "spark.corp.example:15002",
+      flight_sql: "spark.corp.example:32010",
+      port: null,
+      tls_root: "admin",
+    },
+    endpoints_note: null,
+  };
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: reg },
+  });
+  await expect(page.getByLabel("PySpark snippet")).toContainText(
+    '"sc://spark.corp.example:15002/;use_ssl=true;token="',
+  );
+  await expect(page.getByText("This server's certificate is its administrator's.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(0);
+});
+
+test("a registered compute out of reach: why, its registered address, no Workload", async ({ page }) => {
+  const reg = {
+    ...COMPUTES.items[0],
+    backend: "registered",
+    state: "unreachable",
+    health_reason: "connection_refused",
+    wake: null,
+    endpoints: { spark_connect: "spark.corp.example:15002", flight_sql: null, port: null, tls_root: "admin" },
+    endpoints_note: "not_registered",
+  };
+  const stubs = await open(page, "/w/acme/computes/etl-m?tab=workload", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: reg },
+  });
+  await expect(page.getByText("Unreachable", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({ hasText: "cannot reach this server: connection refused" }),
+  ).toBeVisible();
+  await expect(page.getByText("registered no Flight SQL address", { exact: false })).toBeVisible();
+  await expect(page.getByLabel("PySpark snippet")).toContainText("spark.corp.example:15002");
+  await expect(page.getByRole("tab", { name: "Workload" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  // Says why a tab is missing only for the tabs a managed compute has.
+  await expect(page.getByText("does not read a registered server's Sessions", { exact: false })).toHaveCount(
+    SERVED.sessions ? 1 : 0,
+  );
+  expect(stubs.sent.some((s) => /\/(workload|sessions)$/.test(s.path))).toBe(false);
+});
+
+test("no client address: the panel says why and offers no snippet", async ({ page }) => {
+  const none = {
+    ...COMPUTES.items[0],
+    wake: null,
+    endpoints: { spark_connect: null, flight_sql: null, port: null, tls_root: "platform" },
+    endpoints_note: "no_client_address",
+  };
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: none },
+  });
+  await expect(page.getByText("gives clients no address for this compute", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "PySpark" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(0);
+});
+
+test("events list what happened", async ({ page }) => {
+  notYet("events");
+  await open(page, "/w/acme/computes/etl-m");
+  await page.getByRole("tab", { name: "Events" }).click();
+  await expect(page).toHaveURL(/\?tab=events$/);
+  const grid = page.getByRole("region", { name: "Events" });
+  await expect(grid.getByRole("row")).toHaveCount(3);
+  await expect(grid.getByRole("row").nth(1)).toContainText("Started");
+});
+
+test("tabs move with the arrow keys, around the ends", async ({ page }) => {
+  await open(page, "/w/acme/computes/etl-m");
+  const tabs = page.getByRole("tab");
+  const last = (await tabs.count()) - 1;
+  await tabs.first().focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(1)).toBeFocused();
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(tabs.nth(last)).toBeFocused();
+});
+
+test("a part the server does not answer yet has no tab, and its address opens Overview without a read", async ({
+  page,
+}) => {
+  const closed = (["sessions", "workload", "events"] as const).filter((part) => !SERVED[part]);
+  for (const part of closed) {
+    const stubs = await open(page, `/w/acme/computes/etl-m?tab=${part}`);
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: new RegExp(`^${part}`, "i") })).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.path.endsWith(`/etl-m/${part}`))).toEqual([]);
+  }
+});
+
+test("delete asks for the name first", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/computes/bi?tab=settings", {
+    "DELETE /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi": { status: 204 },
+  });
+  await page.getByRole("button", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete bi?" });
+  await fitsEverywhere(page, dialog, { modal: true });
+  await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
+  await dialog.getByLabel("Name of the compute").fill("bi");
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  const del = stubs.sent.find(
+    (s) => s.method === "DELETE" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi",
+  );
+  expect(del?.request.headers()["if-match"]).toBe('"4"');
+});
+
+test("a compute that is not shared is not found", async ({ page }) => {
+  await open(page, "/w/acme/computes/secret");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Compute not found");
+});
+
+test("a tab whose code does not load says so without reloading the page, and offers a reload", async ({ page }) => {
+  notYet("workload");
+  const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
+  const loaded = new Set<string>();
+  let failing = false;
+  let refused = 0;
+  await page.route(isChunk, async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!failing) loaded.add(path);
+    if (loaded.has(path)) return route.continue();
+    refused++;
+    return route.abort();
+  });
+  await open(page, "/w/acme/computes/etl-m");
+  await expect(page.getByRole("tab", { name: "Workload" })).toBeVisible();
+  failing = true;
+  await page.getByRole("tab", { name: "Workload" }).click();
+  await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
+  expect(refused).toBe(1);
+  failing = false;
+  await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
+  await expect(page.getByRole("heading", { name: "Resource groups" })).toBeVisible();
+});
