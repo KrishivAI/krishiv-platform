@@ -54,7 +54,7 @@
   {:else}
     <PageHead {title} back={{ href: resolve("/(app)/w/[ws]/files/shared-with-me", { ws }), label: m.pageBack() }} />
     {#if one.data}
-      <p class="muted facts">
+      <p class="muted sh-facts">
         <span>{m.pageBy({ name: nameOf(one.data.shared_by) })}</span>
         <span>{m.pageRan({ when: endText(one.data.ran_at) })}</span>
         {#if !over}<span>{m.pageEnds({ when: endText(one.data.ends_at) })}</span>{/if}
@@ -88,12 +88,3 @@
     {/if}
   {/if}
 </div>
-
-<style>
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
-    overflow-wrap: anywhere;
-  }
-</style>

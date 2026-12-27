@@ -121,7 +121,7 @@
 
 <dialog
   bind:this={dialog}
-  class="k-dialog sh-dialog"
+  class="k-dialog k-dialog--share"
   aria-labelledby="{id}-h"
   onclose={() => {
     if (!dialog?.open) onclose();
@@ -309,9 +309,6 @@
 </Confirm>
 
 <style>
-  .sh-dialog {
-    width: min(640px, 100%);
-  }
   .sh-people {
     display: grid;
     margin: 0;
@@ -340,15 +337,5 @@
   }
   .sh-levels dd {
     margin: 0;
-  }
-  .sh-dialog :global(.sh-choices) {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-    max-height: 14rem;
-    overflow: auto;
-    overflow-wrap: anywhere;
   }
 </style>

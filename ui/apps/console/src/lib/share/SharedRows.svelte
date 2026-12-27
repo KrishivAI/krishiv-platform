@@ -21,12 +21,6 @@
   const rows = $derived(heldRows(pages).rows);
 </script>
 
-<div class="grid">
+<div class="sh-rows">
   <ResultGrid columns={pages[0]?.columns ?? []} {rows} {label} rowCount={total ?? -1} />
 </div>
-
-<style>
-  .grid {
-    margin-block: var(--space-4);
-  }
-</style>

@@ -74,7 +74,7 @@
   {/if}
 </p>
 {#if choices.length > 0}
-  <fieldset class="people">
+  <fieldset class="sh-choices">
     <legend class="k-label">{m.peopleFound()}</legend>
     {#each choices as p (p.id)}
       <label class="k-check">
@@ -88,16 +88,3 @@
     {/each}
   </fieldset>
 {/if}
-
-<style>
-  .people {
-    display: grid;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-    max-height: 14rem;
-    overflow: auto;
-    overflow-wrap: anywhere;
-  }
-</style>

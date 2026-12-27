@@ -43,7 +43,7 @@
   );
 </script>
 
-<section aria-labelledby="{id}-h">
+<section class="sh-results" aria-labelledby="{id}-h">
   <h2 id="{id}-h" tabindex="-1" bind:this={heading}>{m.listTitle()}</h2>
   {#if problem}
     <div class="k-callout k-callout--err" role="alert">
@@ -72,7 +72,7 @@
             <td class="state wraps">
               <span>
                 {stateWord(s.state)}
-                {#if !isLive(s)}<span class="why muted">{reasonText(s)}</span>{/if}
+                {#if !isLive(s)}<br /><span class="muted">{reasonText(s)}</span>{/if}
               </span>
             </td>
             <td class="wraps" data-label={mine ? m.listTo() : m.listFrom()}>
@@ -115,19 +115,3 @@
 >
   <p>{m.endBody({ title: asked?.title ?? "" })}</p>
 </Confirm>
-
-<style>
-  section {
-    margin-block-start: var(--space-6);
-  }
-  h2 {
-    margin-block-end: var(--space-3);
-  }
-  .why {
-    display: block;
-  }
-  .wraps {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-</style>

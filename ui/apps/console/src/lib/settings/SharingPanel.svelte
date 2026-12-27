@@ -51,7 +51,7 @@
   };
 </script>
 
-<section class="k-panel s-form apart" aria-labelledby="{id}-t">
+<section class="k-panel s-form s-apart" aria-labelledby="{id}-t">
   <div class="k-panel-head"><h2 id="{id}-t">{m.setTitle()}</h2></div>
   <div class="k-panel-body stack">
     {#if setting.isPending}
@@ -93,9 +93,3 @@
 >
   <p>{m.setConfirmBody({ ws })}</p>
 </Confirm>
-
-<style>
-  .apart {
-    margin-top: var(--space-4);
-  }
-</style>

@@ -130,7 +130,7 @@
 
 <dialog
   bind:this={dialog}
-  class="k-dialog result-dialog"
+  class="k-dialog k-dialog--share"
   aria-labelledby="{id}-h"
   onclose={() => {
     if (!dialog?.open) onclose();
@@ -157,8 +157,8 @@
         <p>{m.ready()}</p>
         <div class="k-field">
           <label for="{id}-l">{m.link()}</label>
-          <div class="row link">
-            <input id="{id}-l" class="k-input" readonly value={link} bind:this={linkField} />
+          <div class="row">
+            <input id="{id}-l" class="k-input spacer" readonly value={link} bind:this={linkField} />
             <button type="button" class="k-btn" onclick={copy}>{m.copyLink()}</button>
           </div>
           <p class="help">{copied}</p>
@@ -181,12 +181,12 @@
     </footer>
   {:else}
     <form class="stack" novalidate onsubmit={submit}>
-      <div class="stack notice">
+      <div class="notice">
         <p><strong>{m.warnWho()}</strong></p>
         <p>{size}</p>
         <!-- A wide result's names scroll inside the dialog: the keyboard scrolls them too. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <ul class="columns" tabindex="0" aria-label={m.columnNames()}>
+        <ul class="sh-columns" tabindex="0" aria-label={m.columnNames()}>
           {#each columns as c, i (i)}<li><code>{c.name}</code></li>{/each}
         </ul>
         <p>{m.warnCopy()}</p>
@@ -231,27 +231,3 @@
     </form>
   {/if}
 </dialog>
-
-<style>
-  .result-dialog {
-    width: min(640px, 100%);
-  }
-  .notice p {
-    margin: 0;
-  }
-  .columns {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    margin: 0;
-    padding: 0;
-    max-height: 7rem;
-    overflow: auto;
-    list-style: none;
-    overflow-wrap: anywhere;
-  }
-  .link .k-input {
-    flex: 1;
-    min-width: 0;
-  }
-</style>
