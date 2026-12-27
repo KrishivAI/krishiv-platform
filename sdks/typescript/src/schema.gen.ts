@@ -2421,7 +2421,7 @@ export interface paths {
         /** Lists the connections that the caller may use. A page can hold fewer connections than asked for, or none, and still name a next page. */
         get: operations["list_connections"];
         put?: never;
-        /** Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on the secret with the password. Nothing connects to the database yet. */
+        /** Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on every secret that it names. Nothing connects to the database yet. */
         post: operations["create_connection"];
         delete?: never;
         options?: never;
@@ -2440,12 +2440,46 @@ export interface paths {
         get: operations["get_connection"];
         put?: never;
         post?: never;
-        /** Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secret stays. */
+        /** Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secrets stay. */
         delete: operations["delete_connection"];
         options?: never;
         head?: never;
-        /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on the stored secret, or a new secret in the same request that the caller may read, because the password is sent there. */
+        /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too. */
         patch: operations["update_connection"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connectors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the kinds of connection that this release has, all on one page, in the order of their names. */
+        get: operations["list_connectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connectors/{kind}/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shows what a connection of one kind takes: its options with their limits and defaults, its secrets, and what it can do. The check of a new connection follows the same manifest. */
+        get: operations["get_connector_manifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/w/{ws}/context": {
@@ -2994,7 +3028,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused` and `shared` narrow the list further. */
+        /** The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused`, `shared` and `compute` narrow the list further. */
         get: operations["list_jobs"];
         put?: never;
         /** Creates a job and its version 1; the creator owns it and its runs execute as the creator. */
@@ -4152,6 +4186,23 @@ export interface paths {
         };
         /** A run's task attempts by repair pass, task and attempt. */
         get: operations["list_run_tasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`. */
+        get: operations["get_task_output"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6234,6 +6285,13 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** @description One column of a kept result. */
+        CapturedColumn: {
+            /** @description The column's name. */
+            name: string;
+            /** @description The Spark SQL type name (`bigint`, `decimal(10,2)`). */
+            type: string;
+        };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
             /** @description The comment, if any. */
@@ -7041,10 +7099,12 @@ export interface components {
             /** @description The id of the principal who owns it. */
             owner: string;
             /**
-             * @description The full name of the secret with its password. Null for a caller without `MANAGE` on the connection or who does
-             *     not see the secret, and when the secret is gone.
+             * @description The full name of the secret in each slot that has one. A name is null when the caller does not see the secret
+             *     and when the secret is gone. A caller without `MANAGE` on the connection gets an empty object.
              */
-            secret_ref?: string | null;
+            secret_refs: {
+                [key: string]: string | null;
+            };
             /**
              * Format: int64
              * @description Its version, for `If-Match`.
@@ -7107,6 +7167,80 @@ export interface components {
              *     it does with every option below.
              */
             user?: string | null;
+        };
+        /** @description A kind of connection. */
+        Connector: {
+            /** @description The kind, as a connection names it. */
+            kind: string;
+            /**
+             * Format: int32
+             * @description The version of its manifest.
+             */
+            manifest_version: number;
+            /** @description The ways to load a table that the kind supports. */
+            modes: string[];
+        };
+        /** @description One option of a kind. */
+        ConnectorField: {
+            /** @description The words of a choice. */
+            choices?: string[] | null;
+            /** @description What an option that is not given means; `null` when it then means nothing or the option is required. */
+            default?: unknown;
+            /** @description Whether the option always has its default: a request may repeat it, and may not say otherwise. */
+            fixed: boolean;
+            /** @description The most characters of a text. */
+            max_length?: number | null;
+            /**
+             * Format: int64
+             * @description The largest number.
+             */
+            maximum?: number | null;
+            /**
+             * Format: int64
+             * @description The smallest number.
+             */
+            minimum?: number | null;
+            /**
+             * @description Whether the secrets go somewhere else when this changes. Such a change needs `READ` on every stored secret
+             *     that the request does not replace.
+             */
+            moves_secrets: boolean;
+            /** @description Its name in `options`. */
+            name: string;
+            /** @description Whether a new connection must have it. */
+            required: boolean;
+            /** @description What it holds. */
+            type: components["schemas"]["ConnectorFieldType"];
+        };
+        /** @description What an option holds. */
+        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean") | string;
+        /** @description What a connection of one kind takes. */
+        ConnectorManifest: {
+            /** @description The checks that a test of a connection makes, in their order. */
+            checks: string[];
+            /** @description The options, in the order in which a form asks for them. */
+            fields: components["schemas"]["ConnectorField"][];
+            /** @description The kind, as a connection names it. */
+            kind: string;
+            /**
+             * Format: int32
+             * @description The version of this manifest. It goes up when a client that knows the older one would send something wrong.
+             */
+            manifest_version: number;
+            /**
+             * @description The ways to load a table that the kind supports: `full`, `append`, `merge` and `cdc`. Whether one table can be
+             *     loaded so also depends on the table and on the engine.
+             */
+            modes: string[];
+            /** @description The secrets, by slot. A connection names a stored secret for a slot, and never a value. */
+            secrets: components["schemas"]["ConnectorSecret"][];
+        };
+        /** @description A place for one secret of a kind. */
+        ConnectorSecret: {
+            /** @description Its name in `secret_refs`. */
+            name: string;
+            /** @description Whether a connection must have a secret here. */
+            required: boolean;
         };
         /** @description What a context item holds. */
         ContextDocument: {
@@ -7247,10 +7381,12 @@ export interface components {
             /** @description Where it connects and how it reads. */
             options: components["schemas"]["ConnectionOptions"];
             /**
-             * @description The full name of the secret with the password (`catalog.schema.secret`); never the password. The caller needs
-             *     `READ` on it.
+             * @description The secret of each slot of the kind, by the slot's name: the full name of a secret (`catalog.schema.secret`),
+             *     never its value. The kind's manifest names the slots. The caller needs `READ` on each secret.
              */
-            secret_ref: string;
+            secret_refs: {
+                [key: string]: string;
+            };
         };
         /** @description `POST /org/agents/{agent}/credentials`. */
         CreateCredential: {
@@ -9802,6 +9938,8 @@ export interface components {
              */
             version: number;
         };
+        /** @description Whether an output is there. */
+        OutputState: ("captured" | "not_requested" | "unavailable") | string;
         /** @description One object a person owns. */
         OwnedObject: {
             /** @description Its id. */
@@ -11959,6 +12097,39 @@ export interface components {
         TagPolicyId: string;
         /** @description What a tag's policy does. */
         TagPolicyKind: ("mask" | "row_filter") | string;
+        /** @description The output of one attempt of a task. */
+        TaskOutput: {
+            /**
+             * Format: int32
+             * @description The attempt in the pass.
+             */
+            attempt: number;
+            /**
+             * Format: int64
+             * @description The size of the kept rows.
+             */
+            bytes: number;
+            /** @description The result's columns; not given with `rows=false`. */
+            columns?: components["schemas"]["CapturedColumn"][] | null;
+            /** @description Why there is none, when `state` is `unavailable`. */
+            reason?: string | null;
+            /**
+             * Format: int32
+             * @description The repair pass of the attempt that is answered.
+             */
+            repair_pass: number;
+            /**
+             * Format: int64
+             * @description How many rows the result has, those left out included.
+             */
+            row_count: number;
+            /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
+            rows?: Record<string, never>[][] | null;
+            /** @description Whether an output is there. */
+            state: components["schemas"]["OutputState"];
+            /** @description The result had more rows than were kept. */
+            truncated: boolean;
+        };
         /** @description The tasks of one run. */
         TasksOfRun: {
             /** @description The run (`run_…`). */
@@ -12229,8 +12400,13 @@ export interface components {
             /** @description The new name. */
             name?: string | null;
             options?: components["schemas"]["ConnectionOptions"] | null;
-            /** @description The full name of another secret. The caller needs `READ` on it. */
-            secret_ref?: string | null;
+            /**
+             * @description The slots to change: the full name of another secret, on which the caller needs `READ`, or `null` to empty a
+             *     slot that the kind does not require. A slot that is not named keeps its secret.
+             */
+            secret_refs?: {
+                [key: string]: string | null;
+            } | null;
         };
         UpdateDashboard: {
             /** @description The new document, whole. */
@@ -21413,6 +21589,85 @@ export interface operations {
             };
         };
     };
+    list_connectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The kinds. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["Connector"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_connector_manifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The manifest. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectorManifest"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_context_items: {
         parameters: {
             query?: {
@@ -23288,6 +23543,8 @@ export interface operations {
                 paused?: boolean;
                 /** @description `with_me`: only jobs of other owners that a grant lets the caller read. */
                 shared?: "with_me";
+                /** @description Only jobs whose current definition names exactly this compute, for example `shared:<name>`. */
+                compute?: string;
                 /** @description Only jobs whose latest ended run, skipped ones aside, ended in this state. */
                 last_result?: "succeeded" | "failed" | "cancelled" | "timed_out";
             };
@@ -27303,6 +27560,53 @@ export interface operations {
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_task_output: {
+        parameters: {
+            query?: {
+                /** @description The repair pass; the newest that fits without it. */
+                pass?: string;
+                /** @description The attempt in the pass; the newest that fits without it. */
+                attempt?: string;
+                /** @description `false` leaves out the columns and rows. They are given only to the principal the attempt ran as. */
+                rows?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                run: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                task_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt's output. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOutput"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

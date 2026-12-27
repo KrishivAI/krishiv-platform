@@ -60,7 +60,10 @@
     <p class="help">{m.sampleNoRight()}</p>
   {:else}
     {#if state === "failed"}<ErrorState error={failure} title={m.sampleFailed()} />{/if}
-    {#if state === "unknown"}<ErrorState error={operation.error} title={m.sampleUnknown()} />{/if}
+    {#if state === "unknown"}<ErrorState
+        error={operation.error ?? failure}
+        title={operation.error ? m.sampleUnknown() : m.sampleEndUnknown()}
+      />{/if}
     <div>
       <button class={["k-btn", !quiet && "k-btn--primary"]} onclick={() => install.mutate()}>
         {state === "absent" ? m.sampleLoad() : m.sampleRetry()}

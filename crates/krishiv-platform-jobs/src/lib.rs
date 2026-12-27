@@ -32,6 +32,7 @@ mod metrics;
 pub mod model;
 mod new_run;
 pub mod outcome;
+pub mod output;
 pub mod python_task;
 pub mod reaper;
 mod record;

@@ -139,6 +139,10 @@ pub static LIST_JOBS: RouteEntry = RouteEntry::new(
         "`with_me`: only jobs of other owners that a grant lets the caller read.",
         &[SHARED_WITH_ME],
     ),
+    QueryParam::optional(
+        "compute",
+        "Only jobs whose current definition names exactly this compute, for example `shared:<name>`.",
+    ),
 ])
 .text_query(&[TextParam {
     name: "last_result",
@@ -150,7 +154,7 @@ pub static LIST_JOBS: RouteEntry = RouteEntry::new(
     operation_id: "list_jobs",
     summary: "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; \
               `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of \
-              the name; `last_result`, `paused` and `shared` narrow the list further.",
+              the name; `last_result`, `paused`, `shared` and `compute` narrow the list further.",
     request: None,
     answers: &[Answer::json(200, "One page of jobs.", page_of::<Job>)],
 });
@@ -295,6 +299,7 @@ struct ListQuery {
     paused: Option<bool>,
     last_result: Option<String>,
     shared: Option<String>,
+    compute: Option<String>,
 }
 
 /// The delete's query.
@@ -1337,6 +1342,9 @@ impl Jobs {
             Some(q) if q.contains('\0') => return Ok(Page::last(Vec::new())),
             q => q.map(names::name_key),
         };
+        if query.compute.as_deref().is_some_and(|c| c.contains('\0')) {
+            return Ok(Page::last(Vec::new()));
+        }
         // Someone who holds READ on the workspace's jobs sees them all; anyone else their own and those granted to them.
         let only = self.reach(&caller, "read", ws).await?;
         let shared = match &query.shared {
@@ -1383,6 +1391,12 @@ impl Jobs {
                 text.push_str(&format!(" AND j.id = ANY(${})", next()));
             }
         }
+        if query.compute.is_some() {
+            text.push_str(&format!(
+                " AND coalesce(v.definition->>'compute', 'auto') = ${}",
+                next()
+            ));
+        }
         if after.is_some() {
             let (a, b) = (next(), next());
             text.push_str(&format!(
@@ -1414,6 +1428,9 @@ impl Jobs {
             if let Granted::Only(ids) = granted {
                 sql = sql.bind(ids);
             }
+        }
+        if let Some(compute) = query.compute.clone() {
+            sql = sql.bind(compute);
         }
         if let Some((micros, id)) = after {
             sql = sql.bind(micros).bind(id);

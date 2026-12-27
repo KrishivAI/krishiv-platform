@@ -25,6 +25,8 @@ mod release_digests;
 mod release_uat;
 mod release_workflow;
 mod review_carry;
+#[cfg(test)]
+mod scan_exceptions_tests;
 mod sdks;
 mod security_review;
 mod source_hash;

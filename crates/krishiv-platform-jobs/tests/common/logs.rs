@@ -9,7 +9,10 @@ use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, Wrote}
 
 /// Every log's chunks by their starts.
 #[derive(Debug, Default)]
-pub(crate) struct MemoryLogs(Mutex<HashMap<LogKey, BTreeMap<u64, Vec<u8>>>>);
+pub(crate) struct MemoryLogs(
+    Mutex<HashMap<LogKey, BTreeMap<u64, Vec<u8>>>>,
+    Mutex<HashMap<LogKey, Vec<u8>>>,
+);
 
 impl MemoryLogs {
     fn lock(&self) -> MutexGuard<'_, HashMap<LogKey, BTreeMap<u64, Vec<u8>>>> {
@@ -60,6 +63,24 @@ impl LogStore for MemoryLogs {
             }
             chunks.insert(start, body);
             Ok(Wrote::Written)
+        })
+    }
+
+    fn write_output<'a>(&'a self, key: &'a LogKey, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async move {
+            let mut outputs = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+            if outputs.contains_key(key) {
+                return Ok(Wrote::Exists);
+            }
+            outputs.insert(key.clone(), body);
+            Ok(Wrote::Written)
+        })
+    }
+
+    fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let outputs = self.1.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(outputs.get(key).cloned())
         })
     }
 }

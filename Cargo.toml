@@ -46,7 +46,7 @@ arrow-schema = { version = "60.2.0", default-features = false }
 parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 axum = { version = "0.8.9", default-features = false }
-base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 getrandom = { version = "0.4.3", default-features = false }
 http-body = { version = "1.0", default-features = false }
@@ -64,6 +64,7 @@ webpki = { package = "rustls-webpki", version = "0.103.17", default-features = f
 # The same roots as whole certificates: what the sandbox agent writes into a trust bundle for user code.
 webpki-root-certs = { version = "1.0.12", default-features = false }
 bytes = { version = "1.12", default-features = false }
+cel = { version = "0.16.1", default-features = false }
 # JWS verification of an ID token: RS256 and ES256, no jsonwebtoken, no ring; already in the lock via rustls.
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 # `tzdb-bundle-always`: a result page shows a timestamp in its IANA zone even in an image without zoneinfo
@@ -131,6 +132,7 @@ krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
 krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
 krishiv-platform-testkit = { path = "crates/krishiv-platform-testkit" }
+krishiv-router = { path = "crates/krishiv-router" }
 krishiv-platform-types = { path = "crates/krishiv-platform-types" }
 krishiv-sandbox-protocol = { path = "crates/krishiv-sandbox-protocol" }
 krishiv-sandboxd = { path = "crates/krishiv-sandboxd" }

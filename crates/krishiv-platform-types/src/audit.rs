@@ -205,9 +205,9 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
-/// What may change of a connection: its name, its options as JSON text, and the id of the secret it signs in with. The
-/// secret's value is nowhere in a connection.
-const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_ref")];
+/// What may change of a connection: its name, its options as JSON text, and the ids of its secrets by slot. The
+/// values of the secrets are nowhere in a connection.
+const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_refs")];
 
 /// What may change of a storage credential: its name and the cloud identity it names, as JSON text (never a key).
 const STORAGE_CREDENTIAL: &[AuditField] = &[plain("name"), plain("identity")];
@@ -564,6 +564,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("job.backfill", &["backfill_job"]),
     changing("job.create", &["create_job"], NEW_JOB),
     action("job.delete", &["delete_job"]),
+    AuditAction {
+        audited_read: true,
+        ..action("job.output.read", &["get_task_output"])
+    },
     action("job.pause", &["pause_job"]),
     action("job.resume", &["resume_job"]),
     action("job.run", &["run_job"]),

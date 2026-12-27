@@ -179,6 +179,15 @@ test("an install whose operation cannot be read is not called failed", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible();
 });
 
+test("an install that ended in a state not known here is neither running nor failed", async ({ page }) => {
+  const over = { ...op("superseded"), finished_at: "2026-12-02T10:01:00Z" };
+  await sampleOnly(page, { status: 202, json: op("running") }, [over]);
+  await expect(page.getByRole("alert")).toContainText("The loading ended, but it is not known");
+  await expect(page.getByRole("main")).not.toContainText("It may still be running");
+  await expect(page.getByRole("main")).not.toContainText("Loading the sample data failed");
+  await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
+});
+
 test("a refused sample install shows the API's error and support id, and keeps Load again", async ({ page }) => {
   await stubApi(page);
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/samples:install", (route) =>
