@@ -20,6 +20,9 @@ pub const MAX_TASKS: usize = 100;
 /// Most retries of one task.
 pub const MAX_RETRIES: u32 = 10;
 /// The longest list of a `for_each`, and the most items of it at once.
+/// The parameter a `for_each` item has in its attempt.
+pub(crate) const ITEM_PARAMETER: &str = "item";
+
 pub(crate) const MAX_ITEMS: usize = 1000;
 const MAX_CONCURRENCY: u32 = 100;
 /// Most triggers of one job.
@@ -175,6 +178,30 @@ pub struct NestedTask {
     /// As [`TaskDefinition::timeout_seconds`], for each item's attempt.
     #[serde(default)]
     pub timeout_seconds: Option<u32>,
+}
+
+impl NestedTask {
+    /// The task an item's attempt runs, under the `for_each`'s key.
+    pub(crate) fn into_task(self, key: String) -> TaskDefinition {
+        TaskDefinition {
+            key,
+            kind: self.kind,
+            statements: self.statements,
+            file: None,
+            expression: None,
+            job: self.job,
+            parameters: self.parameters,
+            items: None,
+            concurrency: None,
+            task: None,
+            when: BTreeMap::new(),
+            after: Vec::new(),
+            run_if: RunIf::default(),
+            retries: self.retries,
+            retry_backoff_seconds: self.retry_backoff_seconds,
+            timeout_seconds: self.timeout_seconds,
+        }
+    }
 }
 
 /// A trigger of this bundle.
@@ -357,13 +384,18 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
 
 /// The task key of the attempts of item `n` of the `for_each` task `key`; `[` is in no key a job may name.
 pub(crate) fn item_key(key: &str, n: usize) -> String {
-    format!("{key}[{n}]")
+    format!("{key}.{n}")
 }
 
 /// The `for_each` task and item of an [`item_key`].
 pub(crate) fn split_item_key(key: &str) -> Option<(&str, usize)> {
-    let (key, n) = key.strip_suffix(']')?.split_once('[')?;
+    let (key, n) = key.split_once('.')?;
     Some((key, n.parse().ok()?))
+}
+
+/// A key an attempt can have: a task's, or an [`item_key`].
+pub(crate) fn attempt_key_ok(key: &str) -> bool {
+    key_ok(split_item_key(key).map_or(key, |(name, _)| name))
 }
 
 impl JobDefinition {

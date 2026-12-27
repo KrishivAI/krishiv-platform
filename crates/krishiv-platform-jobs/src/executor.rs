@@ -21,6 +21,7 @@ use sqlx::Row as _;
 use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
+use crate::definition::{ITEM_PARAMETER, Items, split_item_key};
 use crate::dispatch::Claim;
 use crate::model::AttemptState;
 use crate::outcome::{self, End, LockedRun};
@@ -93,6 +94,8 @@ pub(crate) struct Started {
     pub(crate) job: Option<String>,
     /// A `run_job` task's parameters for the run it starts.
     pub(crate) task_parameters: BTreeMap<String, String>,
+    /// The item of a `for_each` attempt; it is the parameter `item` in `parameters` too.
+    pub(crate) item: Option<String>,
     /// The run-as principal is a service principal.
     pub(crate) service: bool,
     /// What runs the attempt outside this copy: the id of a `python` task's sandbox, or of a `run_job`
@@ -227,9 +230,32 @@ impl Executor<'_> {
     pub(crate) async fn started(&self, claim: &Claim) -> Result<Started, StoreError> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
-        let task = outcome::definition(&mut tx, &claim.holder, claim.job_version_id)
-            .await?
-            .and_then(|d| d.tasks.into_iter().find(|t| t.key == key.task_key));
+        let definition = outcome::definition(&mut tx, &claim.holder, claim.job_version_id).await?;
+        let (task, item) = match definition {
+            None => (None, None),
+            Some(d) => match split_item_key(&key.task_key) {
+                None => (d.tasks.into_iter().find(|t| t.key == key.task_key), None),
+                Some((name, n)) => {
+                    let parent = d.tasks.into_iter().find(|t| t.key == name);
+                    let items = match parent.as_ref().and_then(|t| t.items.as_ref()) {
+                        Some(Items::List(items)) => Some(items.clone()),
+                        Some(Items::Value(from)) => {
+                            outcome::list_value(&mut tx, &claim.holder, key.run_id, from).await?
+                        }
+                        None => None,
+                    };
+                    let item = items.and_then(|items| items.into_iter().nth(n));
+                    let nested = parent.and_then(|t| Some((*t.task?, t.key)));
+                    // Without its item there is nothing to run.
+                    match (nested, item) {
+                        (Some((nested, key)), Some(item)) => {
+                            (Some(nested.into_task(key)), Some(item))
+                        }
+                        _ => (None, None),
+                    }
+                }
+            },
+        };
         let asked = crate::held::now();
         let row = sqlx::query(
             "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
@@ -263,11 +289,17 @@ impl Executor<'_> {
             .map_or_else(Default::default, |t| {
                 (t.statements, t.file, t.timeout_seconds, t.job, t.parameters)
             });
+        let mut parameters: BTreeMap<String, String> =
+            serde_json::from_value(row.try_get("parameters")?).map_err(decode)?;
+        if let Some(item) = &item {
+            parameters.insert(ITEM_PARAMETER.to_owned(), item.clone());
+        }
         Ok(Started {
             deleted,
             job_id: row.try_get("job_id")?,
             run_as: row.try_get("run_as_principal")?,
-            parameters: serde_json::from_value(row.try_get("parameters")?).map_err(decode)?,
+            parameters,
+            item,
             statements,
             file,
             job,

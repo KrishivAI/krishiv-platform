@@ -26,7 +26,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::condition::{Expression, Scope};
-use crate::definition::{Items, JobDefinition, MAX_ITEMS, TaskDefinition, item_key};
+use crate::definition::{Items, ItemsValue, JobDefinition, MAX_ITEMS, TaskDefinition, item_key};
 use crate::jobs::KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
 use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunIf, RunState, TaskKind, TriggerKind};
@@ -790,26 +790,14 @@ async fn expand<T: HeldTx>(
         let len = match items {
             Items::List(items) => Some(items.len()),
             Items::Value(from) => {
-                let value: Option<Value> = sqlx::query_scalar(
-                    "SELECT value FROM task_values \
-                     WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND task_key = $4 AND name = $5",
-                )
-                .bind(run.id)
-                .bind(holder.org_id)
-                .bind(holder.workspace_id)
-                .bind(&from.task)
-                .bind(&from.value)
-                .fetch_optional(&mut **tx)
-                .await?;
                 // A task that did not succeed may still hold the values of an earlier pass.
                 let succeeded = last
                     .get(&from.task)
                     .is_some_and(|l| l.state == Some(AttemptState::Succeeded));
-                value
-                    .filter(|_| succeeded)
-                    .and_then(|v| serde_json::from_value::<Vec<String>>(v).ok())
+                list_value(tx, holder, run.id, from)
+                    .await?
+                    .filter(|v| succeeded && v.len() <= MAX_ITEMS)
                     .map(|v| v.len())
-                    .filter(|len| *len <= MAX_ITEMS)
             }
         };
         let concurrency = task.concurrency.unwrap_or(1) as usize;
@@ -1131,6 +1119,27 @@ async fn fail_condition<T: HeldTx>(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// The list of strings a task of the run stored under a value's name; `None` when it stored no such list.
+pub(crate) async fn list_value<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: Uuid,
+    from: &ItemsValue,
+) -> Result<Option<Vec<String>>, StoreError> {
+    let value: Option<Value> = sqlx::query_scalar(
+        "SELECT value FROM task_values \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND task_key = $4 AND name = $5",
+    )
+    .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(&from.task)
+    .bind(&from.value)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// The definition of a job version; `None` when the job was deleted.
