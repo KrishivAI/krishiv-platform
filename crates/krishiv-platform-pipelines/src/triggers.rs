@@ -48,7 +48,8 @@ const SECOND: i64 = 1_000_000;
 pub struct Fired {
     /// Runs that it asked for.
     pub started: u32,
-    /// Triggers that were due and could not start a run, by their pipeline, and why.
+    /// Triggers that were due and could not start a run, by their pipeline, and why. One that fails for the same
+    /// reason time after time is here the first time only: its `last_error` goes on showing it.
     pub skipped: Vec<(Uuid, String)>,
 }
 
@@ -287,10 +288,14 @@ impl Pipelines {
                 Err(e) => {
                     let why = e.message().to_owned();
                     // Its transaction is gone, and with it the move to the next time.
-                    if let Err(e) = self.fire(org, ws, pipeline, id, Some(&why)).await {
-                        fired.skipped.push((pipeline, e.message().to_owned()));
+                    match self.fire(org, ws, pipeline, id, Some(&why)).await {
+                        Ok(true) => fired.skipped.push((pipeline, why)),
+                        Ok(false) => {}
+                        Err(e) => fired.skipped.push((
+                            pipeline,
+                            format!("{why} (which could not be noted: {})", e.message()),
+                        )),
                     }
-                    fired.skipped.push((pipeline, why));
                 }
             }
         }
@@ -298,7 +303,7 @@ impl Pipelines {
     }
 
     /// Starts the run of one trigger if it is still due, and says whether it did. With `failed`, why that could not be
-    /// done, it starts nothing and only notes it.
+    /// done, it starts nothing, notes it, and says whether that is news.
     async fn fire(
         &self,
         org: Uuid,
@@ -335,10 +340,18 @@ impl Pipelines {
                 let Some(at) = at.filter(|at| *at <= now.as_microsecond()) else {
                     return Ok(false);
                 };
-                let next = self
-                    .calendar()?
-                    .next(expression, time_zone, now)
-                    .map_err(|problem| ApiError::new(ErrorCode::Conflict, problem))?;
+                let next = match self.calendar()?.next(expression, time_zone, now) {
+                    Ok(Some(next)) if next <= now => {
+                        Err("The schedule gives no time that is still to come.".to_owned())
+                    }
+                    next => next,
+                };
+                let next = match next {
+                    Ok(next) => next,
+                    // Trying again would say the same: it waits for another schedule.
+                    Err(_) if failed.is_some() => None,
+                    Err(problem) => return Err(ApiError::new(ErrorCode::Conflict, problem)),
+                };
                 sqlx::query(
                     "UPDATE pipeline_triggers SET next_fire_at = timestamptz 'epoch' + $2 * interval '1 microsecond' \
                      WHERE id = $1",
@@ -359,18 +372,21 @@ impl Pipelines {
         if starts {
             self.start_for(&mut tx, ws, org, &row, &trigger).await?;
         }
+        let mut news = false;
         if starts || failed.is_some() {
-            sqlx::query(
+            news = sqlx::query(
                 "UPDATE pipeline_triggers SET last_error = $2 WHERE id = $1 AND last_error IS DISTINCT FROM $2",
             )
             .bind(id)
             .bind(failed)
             .execute(&mut *tx)
             .await
-            .map_err(sql_error)?;
+            .map_err(sql_error)?
+            .rows_affected()
+                > 0;
         }
         tx.commit().await.map_err(store_error)?;
-        Ok(starts)
+        Ok(starts || (failed.is_some() && news))
     }
 
     async fn start_for(
@@ -381,6 +397,22 @@ impl Pipelines {
         row: &Row,
         trigger: &PipelineTrigger,
     ) -> Result<(), ApiError> {
+        // A request is let in by its session; nobody has looked at this one yet.
+        let acts: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM principals p WHERE p.id = $2 AND p.state = 'active' \
+             AND (p.kind <> 'person' OR EXISTS (SELECT FROM workspace_memberships_of($1, $2))))",
+        )
+        .bind(ws)
+        .bind(row.owner)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if !acts {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "The owner of the pipeline is no longer active in this workspace, and its runs run as the owner.",
+            ));
+        }
         let caller = Caller {
             org_id: org,
             principal_id: row.owner,
@@ -449,7 +481,7 @@ async fn has_open_run(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiErro
 async fn lag(tx: &mut TenantTx, pipeline: Uuid, seconds: i64) -> Result<Lag, ApiError> {
     let (now, fresh_from, p90, left_at) = sqlx::query_as(
         "WITH whole AS (SELECT started_at, ended_at FROM updates WHERE pipeline_id = $1 AND state = 'completed' \
-             AND requested_datasets = '{}' AND full_refresh = '{}' AND started_at IS NOT NULL \
+             AND every_dataset AND started_at IS NOT NULL \
              ORDER BY started_at DESC LIMIT 20), \
          newest AS (SELECT state, ended_at FROM updates WHERE pipeline_id = $1 AND ended_at IS NOT NULL \
              ORDER BY ended_at DESC LIMIT 1) \

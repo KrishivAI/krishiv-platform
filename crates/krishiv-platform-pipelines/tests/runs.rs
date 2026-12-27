@@ -878,9 +878,9 @@ async fn old_runs_and_events_are_removed_and_what_is_still_needed_stays() -> Fal
     // The name of a run is its reason: its state, how many days ago it ended, and what else sets it apart.
     it.sql(
         "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, state, trigger_kind, requested_by, \
-             request_id, requested_datasets, engine_run_id, reason, queued_at, started_at, ended_at, settled_at) \
+             request_id, requested_datasets, every_dataset, engine_run_id, reason, queued_at, started_at, ended_at, settled_at) \
          SELECT p.org_id, p.workspace_id, gen_random_uuid(), p.id, gen_random_uuid(), r.state, 'manual', \
-             gen_random_uuid(), gen_random_uuid(), r.asked::text[], r.engine, r.name, \
+             gen_random_uuid(), gen_random_uuid(), r.asked::text[], r.asked = '{}', r.engine, r.name, \
              now() - make_interval(days => r.days), now() - make_interval(days => r.days), \
              now() - make_interval(days => r.days), \
              CASE WHEN r.settled THEN now() - make_interval(days => r.days) END \
@@ -1098,9 +1098,38 @@ impl Running {
 
     /// Sets the triggers, which have to be taken.
     async fn triggered(&self, triggers: Value) -> Fallible {
+        self.owned().await?;
         let answer = self.put(triggers).await?;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
         Ok(())
+    }
+
+    /// Makes the pipeline's owner a member of the workspace, whom its triggers can run as.
+    async fn owned(&self) -> Fallible {
+        let place = self.case.place;
+        let mut tx = self.case.db.store.workspace(place.org, place.ws).await?;
+        for statement in [
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             SELECT org_id, owner_principal, 'person', 'Olga', 'olga', 'olga@example.com', 'olga@example.com' \
+             FROM pipelines ON CONFLICT DO NOTHING",
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines ON CONFLICT DO NOTHING",
+        ] {
+            sqlx::query(statement).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Why a pass over the triggers could not start a run, for each that it speaks of. It starts none.
+    async fn refused(&self) -> Fallible<Vec<String>> {
+        let fired = self
+            .pipelines
+            .fire_triggers()
+            .await
+            .map_err(|e| e.message().to_owned())?;
+        assert_eq!(fired.started, 0);
+        Ok(fired.skipped.into_iter().map(|(_, why)| why).collect())
     }
 
     async fn sql(&self, statement: &'static str) -> Fallible {
@@ -1274,17 +1303,164 @@ async fn a_schedule_that_cannot_be_read_any_more_says_so_and_starts_nothing() ->
          spec = jsonb_set(spec, '{expression}', '\"gone\"')",
     )
     .await?;
-    let fired = it
-        .pipelines
-        .fire_triggers()
-        .await
-        .map_err(|e| e.message().to_owned())?;
-    assert_eq!(fired.started, 0);
-    assert!(!fired.skipped.is_empty());
+    assert_eq!(it.refused().await?, ["it is no schedule"]);
+    assert_eq!(it.fire().await?, 0, "it is not due again");
     assert!(it.work.shop().queued.is_empty());
     let shown = send(&it.owner, "GET", &it.case.at("/triggers"), None).await?;
     let error = &shown.body["triggers"][0]["last_error"];
     assert_eq!(*error, "it is no schedule", "{}", shown.body);
+    assert!(shown.body["triggers"][0].get("next_run_at").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_trigger_starts_nothing_for_an_owner_who_left_or_is_not_active() -> Fallible {
+    const LEFT: &str = "The owner of the pipeline is no longer active in this workspace, and its runs run as the owner.";
+    let it = Running::new().await?;
+    it.triggered(json!([lag(3600)])).await?;
+    it.sql("DELETE FROM workspace_members").await?;
+    assert_eq!(it.refused().await?, [LEFT]);
+    assert_eq!(it.fire().await?, 0, "it is said once");
+    let shown = send(&it.owner, "GET", &it.case.at("/triggers"), None).await?;
+    assert_eq!(shown.body["triggers"][0]["last_error"], LEFT);
+
+    it.owned().await?;
+    it.sql("UPDATE principals SET state = 'deactivated'")
+        .await?;
+    assert_eq!(it.fire().await?, 0, "for the same reason");
+    assert!(it.work.shop().queued.is_empty());
+
+    it.sql("UPDATE principals SET state = 'active'").await?;
+    assert_eq!(it.fire().await?, 1);
+    let shown = send(&it.owner, "GET", &it.case.at("/triggers"), None).await?;
+    assert!(shown.body["triggers"][0].get("last_error").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_schedule_needs_a_calendar() -> Fallible {
+    let it = Running::new().await?;
+    let without = Setup {
+        calendar: None,
+        ..setup(&it.case, &it.work, &["write"])
+    };
+    let caller = app(&it.case.db, it.case.place.person(), without)?;
+    let path = it.case.at("/triggers");
+    let body = json!({ "triggers": [hourly()] });
+    let answer = send(&caller, "PUT", &path, Some(&body)).await?;
+    assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_triggers_show_the_next_run_and_whether_the_lag_can_be_met() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([hourly(), lag(3600)])).await?;
+    let path = it.case.at("/triggers");
+    let shown = send(&it.owner, "GET", &path, None).await?;
+    assert!(shown.body["triggers"][1].get("attainable").is_none());
+    it.completed().await?;
+    let shown = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(shown.body["triggers"][1]["attainable"], true);
+    it.sql("UPDATE updates SET started_at = ended_at - interval '2 hours'")
+        .await?;
+    it.call(":pause").await?;
+    let shown = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(shown.body["triggers"][1]["attainable"], false);
+    // The schedule goes on while the pipeline is paused; only its runs are left out.
+    assert!(shown.body["triggers"][0]["next_run_at"].is_string());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_whole_run_that_a_full_refresh_joined_still_counts_as_whole() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([lag(3600)])).await?;
+    let job_run = it.queued().await?;
+    let full = json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"] });
+    let answer = it.run(&full).await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let asked = "SELECT concat_ws(' ', requested_datasets::text, every_dataset) FROM updates";
+    assert_eq!(it.texts(asked).await?, ["{orders} t"]);
+    assert_ne!(it.step(job_run).await?, COMPLETED);
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.fire().await?, 0, "fresh");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_event_of_an_open_run_stays_however_old_it_is() -> Fallible {
+    let it = Running::new().await?;
+    it.started().await?;
+    it.sql(
+        "INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source, at) \
+         SELECT org_id, workspace_id, id, s, 'test', 'platform', now() - interval '40 days' \
+         FROM updates, generate_series(1001, 1002) s",
+    )
+    .await?;
+    let trimmed = it.pipelines.trim_events().await;
+    assert_eq!(trimmed.map_err(|e| e.message().to_owned())?, 1);
+    let left = "SELECT seq::text FROM pipeline_events WHERE kind = 'test'";
+    assert_eq!(it.texts(left).await?, ["1002"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn events_of_one_time_come_page_by_page_without_what_is_hidden() -> Fallible {
+    let it = Running::new().await?;
+    let answer = it.run(&json!({ "datasets": ["orders"] })).await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    // The odd ones are of the dataset, and all are of one time.
+    it.sql(
+        "INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source, dataset_name, at) \
+         SELECT org_id, workspace_id, id, 1000 + s, 'test', 'platform', \
+             CASE WHEN s % 2 = 1 THEN 'orders' END, now() + interval '1 minute' \
+         FROM updates, generate_series(1, 5) s",
+    )
+    .await?;
+    let reader = it.other(&["read"])?;
+    let pages = async |hidden: &[&str]| -> Fallible<Vec<Vec<i64>>> {
+        it.case.fake.world().hidden = hidden.iter().map(|n| (*n).to_owned()).collect();
+        let (mut pages, mut path) = (Vec::new(), it.case.at("/events?page_size=2"));
+        loop {
+            let page = send(&reader, "GET", &path, None).await?;
+            assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+            let items = page.body["items"].as_array().ok_or("no items")?;
+            let of_test = items.iter().filter(|e| e["kind"] == "test");
+            let seqs: Vec<i64> = of_test.filter_map(|e| e["seq"].as_i64()).collect();
+            // The run's own events are older, and end the list.
+            if !seqs.is_empty() {
+                pages.push(seqs);
+            }
+            let Some(token) = page.body["next_page_token"].as_str() else {
+                return Ok(pages);
+            };
+            path = it
+                .case
+                .at(&format!("/events?page_size=2&page_token={token}"));
+        }
+    };
+    assert_eq!(
+        pages(&[]).await?,
+        [vec![1005, 1004], vec![1003, 1002], vec![1001]]
+    );
+    assert_eq!(pages(&["orders"]).await?, [vec![1004, 1002]]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_graph_says_that_it_leaves_out_a_hidden_dataset() -> Fallible {
+    let it = Running::new().await?;
+    let path = it.case.at("/graph");
+    let all = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(all.body["datasets"][0]["name"], "orders", "{}", all.body);
+    assert_eq!(all.body["hidden"], false);
+    it.case.fake.world().hidden = vec!["orders".to_owned()];
+    let less = send(&it.other(&["read"])?, "GET", &path, None).await?;
+    assert_eq!(less.status, StatusCode::OK, "{}", less.body);
+    assert_eq!(less.body["hidden"], true);
+    assert!(!less.body["datasets"].to_string().contains("\"orders\""));
     Ok(())
 }
 

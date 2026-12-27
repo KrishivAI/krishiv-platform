@@ -13,7 +13,8 @@ CREATE TABLE pipeline_triggers (
     kind text NOT NULL,
     -- `cron`: {expression, time_zone}. `target_lag`: {seconds}.
     spec jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object'),
-    -- When a `cron` starts a run next; absent for one that no date matches any more, and for the other kinds.
+    -- When a `cron` starts a run next; absent for one that no date matches any more or whose schedule can no
+    -- longer be read, and for the other kinds.
     next_fire_at timestamptz,
     -- Why it could not start a run the last time that it was due; absent once it could.
     last_error text,
@@ -25,6 +26,10 @@ CREATE TABLE pipeline_triggers (
 CREATE INDEX pipeline_triggers_pipeline ON pipeline_triggers (org_id, workspace_id, pipeline_id, id);
 CREATE INDEX pipeline_triggers_due ON pipeline_triggers (next_fire_at) WHERE next_fire_at IS NOT NULL;
 SELECT tenancy_apply('pipeline_triggers', 'workspace');
+
+-- Whether a run was asked for every dataset, also when a full refresh that joined it made `requested_datasets` name
+-- each of them.
+ALTER TABLE updates ADD COLUMN every_dataset boolean NOT NULL DEFAULT false;
 
 -- Finds the runs that are too old to keep.
 CREATE INDEX updates_ended ON updates (ended_at) WHERE ended_at IS NOT NULL;

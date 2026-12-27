@@ -30,21 +30,33 @@ const TRIM_BATCH: i64 = 5_000;
 const TRIM_ROUNDS: u32 = 20;
 
 /// The runs `u` that are over for `$1` days and that nothing needs any more. What stays however old it is: a run that
-/// the engine may still be at, the last run of a pipeline, and its last completed run of every dataset, which says how
-/// old the data is.
+/// the engine may still be at, the last run of a pipeline, and its last completed run that was of all its datasets
+/// together, which says how old the data is.
 macro_rules! old_runs {
     () => {
         "FROM updates u WHERE u.ended_at < now() - make_interval(days => $1) \
          AND (u.engine_run_id IS NULL OR u.settled_at IS NOT NULL) \
          AND EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
              AND n.pipeline_id = u.pipeline_id AND (n.ended_at, n.id) > (u.ended_at, u.id)) \
-         AND (u.state <> 'completed' OR u.requested_datasets <> '{}' OR u.full_refresh <> '{}' \
-             OR u.started_at IS NULL \
+         AND (u.state <> 'completed' OR NOT u.every_dataset OR u.started_at IS NULL \
              OR EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
-                 AND n.pipeline_id = u.pipeline_id AND n.state = 'completed' AND n.requested_datasets = '{}' \
-                 AND n.full_refresh = '{}' AND n.ended_at IS NOT NULL \
+                 AND n.pipeline_id = u.pipeline_id AND n.state = 'completed' AND n.every_dataset \
+                 AND n.ended_at IS NOT NULL \
                  AND (n.started_at, n.id) > (u.started_at, u.id))) \
          ORDER BY u.ended_at LIMIT $2"
+    };
+}
+
+/// The events that are older than `$1` days. The last one of a run that is not over stays: the next event of the run
+/// takes its number from it.
+macro_rules! old_events {
+    () => {
+        "FROM pipeline_events e WHERE e.at < now() - make_interval(days => $1) \
+         AND (EXISTS (SELECT FROM updates u WHERE u.org_id = e.org_id AND u.workspace_id = e.workspace_id \
+                 AND u.id = e.update_id AND u.ended_at IS NOT NULL) \
+             OR EXISTS (SELECT FROM pipeline_events n WHERE n.org_id = e.org_id \
+                 AND n.workspace_id = e.workspace_id AND n.update_id = e.update_id AND n.seq > e.seq)) \
+         ORDER BY e.at LIMIT $2"
     };
 }
 
@@ -148,11 +160,17 @@ impl Pipelines {
     /// The database refused.
     pub async fn trim_events(&self) -> Result<u64, ApiError> {
         self.trim(
-            "SELECT DISTINCT org_id, workspace_id FROM (SELECT org_id, workspace_id FROM pipeline_events \
-             WHERE at < now() - make_interval(days => $1) ORDER BY at LIMIT $2) old",
-            "DELETE FROM pipeline_events WHERE (org_id, workspace_id, update_id, seq) IN \
-             (SELECT org_id, workspace_id, update_id, seq FROM pipeline_events \
-             WHERE at < now() - make_interval(days => $1) ORDER BY at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+            concat!(
+                "SELECT DISTINCT org_id, workspace_id FROM (SELECT e.org_id, e.workspace_id ",
+                old_events!(),
+                ") old"
+            ),
+            concat!(
+                "DELETE FROM pipeline_events WHERE (org_id, workspace_id, update_id, seq) IN \
+                 (SELECT e.org_id, e.workspace_id, e.update_id, e.seq ",
+                old_events!(),
+                " FOR UPDATE OF e SKIP LOCKED)"
+            ),
         )
         .await
     }

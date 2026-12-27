@@ -599,7 +599,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("pipeline.run", &["run_pipeline"]),
     action("pipeline.stop", &["stop_pipeline"]),
     action("pipeline.undelete", &["undelete_pipeline"]),
-    changing("pipeline.update", &["update_pipeline"], PIPELINE),
+    changing(
+        "pipeline.update",
+        &["set_pipeline_triggers", "update_pipeline"],
+        PIPELINE,
+    ),
     action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),

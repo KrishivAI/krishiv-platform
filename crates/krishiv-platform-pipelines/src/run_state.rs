@@ -91,6 +91,13 @@ pub struct Asked {
     pub full_refresh: Vec<String>,
 }
 
+impl Asked {
+    /// Whether this asks for every dataset.
+    pub(crate) fn whole(&self) -> bool {
+        self.datasets.is_empty() && self.full_refresh.is_empty()
+    }
+}
+
 /// What the engine is asked to compute: it computes the named datasets and no other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {

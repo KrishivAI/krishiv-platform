@@ -29,7 +29,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 11] = [
+const OPERATIONS: [&str; 12] = [
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
@@ -37,6 +37,7 @@ const OPERATIONS: [&str; 11] = [
     "resume_pipeline",
     "resume_pipeline_deploy",
     "run_pipeline",
+    "set_pipeline_triggers",
     "stop_pipeline",
     "undelete_pipeline",
     "update_pipeline",
@@ -57,6 +58,16 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     run.fails(
         "update_pipeline",
         stale(&id, json!({"description": "other"})),
+    )
+    .await?;
+    run.made("set_pipeline_triggers", with(&id, json!({"triggers": []})))
+        .await?;
+    run.fails(
+        "set_pipeline_triggers",
+        with(
+            &id,
+            json!({"triggers": [{"kind": "target_lag", "seconds": 1}]}),
+        ),
     )
     .await?;
     run.fails_with(409, "validate_pipeline", to(&id)).await?;

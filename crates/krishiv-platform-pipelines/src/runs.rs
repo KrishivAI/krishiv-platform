@@ -295,7 +295,7 @@ impl Pipelines {
         }
 
         let mut waiting = sqlx::query(
-            "SELECT id, job_run_id, requested_datasets, include_downstream, full_refresh FROM updates \
+            "SELECT id, job_run_id, requested_datasets, include_downstream, full_refresh, every_dataset FROM updates \
              WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
         )
         .bind(row.id)
@@ -313,12 +313,14 @@ impl Pipelines {
         }
         let id = if let Some(waiting) = waiting {
             let id: Uuid = waiting.try_get("id").map_err(sql_error)?;
-            wanted = joined(
+            let whole;
+            (wanted, whole) = joined(
                 Asked {
                     datasets: waiting.try_get("requested_datasets").map_err(sql_error)?,
                     include_downstream: waiting.try_get("include_downstream").map_err(sql_error)?,
                     full_refresh: waiting.try_get("full_refresh").map_err(sql_error)?,
                 },
+                waiting.try_get("every_dataset").map_err(sql_error)?,
                 wanted,
                 || {
                     plan.run
@@ -331,7 +333,7 @@ impl Pipelines {
             );
             sqlx::query(
                 "UPDATE updates SET requested_datasets = $2, include_downstream = $3, full_refresh = $4, \
-                 reason = CASE WHEN $6 THEN $5 ELSE coalesce(reason, $5) END WHERE id = $1",
+                 reason = CASE WHEN $6 THEN $5 ELSE coalesce(reason, $5) END, every_dataset = $7 WHERE id = $1",
             )
             .bind(id)
             .bind(&wanted.datasets)
@@ -340,6 +342,7 @@ impl Pipelines {
             .bind(reason)
             // The first reason stays, except that a full refresh is always explained by its own.
             .bind(full)
+            .bind(whole)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -350,8 +353,8 @@ impl Pipelines {
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
-                 requested_datasets, include_downstream, full_refresh, reason, request_id) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                 requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
             )
             .bind(caller.org_id)
             .bind(ws)
@@ -365,6 +368,7 @@ impl Pipelines {
             .bind(&wanted.full_refresh)
             .bind(reason)
             .bind(Uuid::now_v7())
+            .bind(wanted.whole())
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -699,10 +703,15 @@ fn may_lose_data(datasets: &BTreeSet<&str>) -> ApiError {
 }
 
 /// What both ask for. `every` names all the datasets that run: asking for all of them and for a full refresh of some
-/// cannot be said with an empty list, which then stands for the ones to refresh in full alone.
-fn joined(first: Asked, second: Asked, every: impl FnOnce() -> Vec<String>) -> Asked {
-    let all = |a: &Asked| a.datasets.is_empty() && a.full_refresh.is_empty();
-    let whole = all(&first) || all(&second);
+/// cannot be said with an empty list, which then stands for the ones to refresh in full alone. So whether the first is
+/// for all of them is given apart, and whether both together are is returned.
+fn joined(
+    first: Asked,
+    first_whole: bool,
+    second: Asked,
+    every: impl FnOnce() -> Vec<String>,
+) -> (Asked, bool) {
+    let whole = first_whole || second.whole();
     let union = |a: Vec<String>, b: Vec<String>| -> Vec<String> {
         a.into_iter()
             .chain(b)
@@ -716,11 +725,12 @@ fn joined(first: Asked, second: Asked, every: impl FnOnce() -> Vec<String>) -> A
         (true, false) => every(),
         (false, _) => union(first.datasets, second.datasets),
     };
-    Asked {
+    let asked = Asked {
         datasets,
         include_downstream: first.include_downstream || second.include_downstream,
         full_refresh,
-    }
+    };
+    (asked, whole)
 }
 
 /// Writes down that something happened in a run. The caller holds the run's row.
@@ -856,9 +866,8 @@ mod tests {
     }
 
     fn both(first: Asked, second: Asked) -> (Vec<String>, Vec<String>) {
-        let made = joined(first, second, || {
-            vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]
-        });
+        let whole = first.whole();
+        let (made, _) = joined(first, whole, second, || names(&["a", "b", "c"]));
         (made.datasets, made.full_refresh)
     }
 
@@ -886,6 +895,19 @@ mod tests {
             both(asked(&[], &[]), asked(&[], &["b"])),
             (names(&["a", "b", "c"]), names(&["b"]))
         );
+    }
+
+    #[test]
+    fn a_run_of_all_of_them_that_names_each_stays_one() {
+        let every = || names(&["a", "b", "c"]);
+        let (named, whole) = joined(asked(&[], &[]), true, asked(&[], &["b"]), every);
+        assert!(whole);
+        assert_eq!(named.datasets, every());
+        let (named, whole) = joined(named, whole, asked(&["a"], &[]), every);
+        assert!(whole);
+        assert_eq!(named.datasets, every());
+        let (_, whole) = joined(asked(&["a"], &[]), false, asked(&["b"], &[]), every);
+        assert!(!whole);
     }
 
     #[test]
