@@ -210,7 +210,10 @@ async fn a_kit_of_other_keys_or_of_another_install_is_refused() -> TestResult {
     init(host.var(), true).await?;
     let said = refusal(kit(host.var(), &replaced).await)?;
     assert!(said.contains("has replaced"), "{said}");
+    assert!(kit(host.var(), b"not a kit").await.is_err());
 
+    // One `TestDb` at a time: a second one waits for good once `altering_roles` queues behind the first.
+    drop(host);
     let other = Host::new(TestDb::new().await?).await?;
     other.set_up().await?;
     let said = refusal(kit(other.var(), &replaced).await)?;
@@ -218,8 +221,6 @@ async fn a_kit_of_other_keys_or_of_another_install_is_refused() -> TestResult {
     init(other.var(), false).await?;
     let said = refusal(kit(other.var(), &replaced).await)?;
     assert!(said.contains("another install"), "{said}");
-
-    assert!(kit(host.var(), b"not a kit").await.is_err());
     Ok(())
 }
 
