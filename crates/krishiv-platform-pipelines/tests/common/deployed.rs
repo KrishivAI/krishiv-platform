@@ -61,6 +61,8 @@ pub(crate) struct World {
     pub(crate) hidden: Vec<String>,
     /// Why the files make no graph.
     pub(crate) problems: Vec<GraphProblem>,
+    /// The connection that every source is read through.
+    pub(crate) connection: Option<Uuid>,
 }
 
 /// Holds a dry run until the test lets it go.
@@ -224,7 +226,7 @@ impl Fake {
                     name: name.clone(),
                     path: Some(format!("s3://raw/{name}")),
                     policy_version: 3,
-                    connection_id: None,
+                    connection_id: self.world().connection,
                 })
             })
             .collect())

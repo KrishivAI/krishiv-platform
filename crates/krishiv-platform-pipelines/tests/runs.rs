@@ -28,10 +28,10 @@ use krishiv_platform_api::lineage::{
 };
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    DatasetRun, EngineRun, Generation, Queue, RunAsk, Runs, SeamFuture, Subject, UsedName,
+    DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject, UsedName,
 };
 use krishiv_platform_pipelines::{
-    COMPUTE_LOST, NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_LOST, RUN_STALE,
+    COMPUTE_LOST, Left, NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -56,6 +56,8 @@ struct Shop {
     cancelled: Vec<Uuid>,
     recorded: Vec<LineageRecord>,
     no_lineage: Option<ErrorCode>,
+    /// The job runs that are over, by how; `None` for one that cannot be read.
+    ended: BTreeMap<Uuid, Option<JobEnd>>,
 }
 
 #[derive(Clone, Default)]
@@ -168,6 +170,16 @@ impl Queue for Work {
         Box::pin(async move {
             self.shop().cancelled.push(job_run);
             Ok(())
+        })
+    }
+
+    fn ended<'a>(&'a self, _tx: &'a mut TenantTx, job_run: Uuid) -> SeamFuture<'a, Option<JobEnd>> {
+        Box::pin(async move {
+            match self.shop().ended.get(&job_run) {
+                Some(None) => Err(no_answer()),
+                Some(end) => Ok(end.clone()),
+                None => Ok(None),
+            }
         })
     }
 }
@@ -749,5 +761,104 @@ async fn another_organization_sees_and_moves_no_run() -> Fallible {
         .texts(&it.case.db, "SELECT id::text FROM updates")
         .await?;
     assert!(seen.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_run_cancelled_before_its_run_started_ends_it() -> Fallible {
+    let it = Running::new().await?;
+    let place = it.case.place;
+    let first = it.queued().await?;
+    it.pipelines
+        .cancel_run(place.org, place.ws, first)
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    assert_eq!(it.last("state").await?, "cancelled");
+    assert_ne!(
+        it.queued().await?,
+        first,
+        "the next request has its own run"
+    );
+    assert_eq!(it.last("state").await?, "queued");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_job_run_is_over_is_ended() -> Fallible {
+    let it = Running::new().await?;
+    let sweep = async || {
+        it.pipelines
+            .end_left_runs()
+            .await
+            .map_err(|e| e.message().to_owned())
+    };
+    let first = it.queued().await?;
+    assert_eq!(sweep().await?, Left::default(), "its job run is not over");
+    assert_eq!(it.last("state").await?, "queued");
+
+    it.work.shop().ended.insert(first, None);
+    let left = sweep().await?;
+    assert_eq!((left.ended, left.skipped.len()), (0, 1));
+    assert_eq!(it.last("state").await?, "queued");
+
+    let timed_out = JobEnd {
+        class: Some("TASK_TIMEOUT".to_owned()),
+        ..JobEnd::default()
+    };
+    it.work.shop().ended.insert(first, Some(timed_out));
+    assert_eq!(sweep().await?.ended, 1);
+    assert_eq!(it.last("state").await?, "failed");
+    assert_eq!(it.last("class").await?, "TASK_TIMEOUT");
+
+    // One that started ends when the engine says so.
+    let second = it.started().await?;
+    let cancelled = JobEnd {
+        cancelled: true,
+        ..JobEnd::default()
+    };
+    it.work.shop().ended.insert(second, Some(cancelled));
+    assert_eq!(sweep().await?, Left::default());
+    assert_eq!(it.last("cancel").await?, "true");
+    assert_eq!(it.work.shop().stops, ["run-1"]);
+    it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+    assert_eq!(sweep().await?.ended, 1);
+    assert_eq!(it.last("state").await?, "cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_was_joined_keeps_its_first_reason_except_for_a_full_refresh() -> Fallible {
+    let it = Running::new().await?;
+    let full = json!({ "full_refresh": ["orders"], "reason": "the source was repaired" });
+    for (body, reason) in [
+        (json!({ "reason": "the nightly load" }), "the nightly load"),
+        (json!({ "reason": "me too" }), "the nightly load"),
+        (full, "the source was repaired"),
+        (json!({}), "the source was repaired"),
+    ] {
+        let answer = it.run(&body).await?;
+        assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+        assert_eq!(it.texts("SELECT reason FROM updates").await?, [reason]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_that_reads_a_connection_shows_no_error_text() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "FAILED", vec![dataset("FAILED")])?;
+    for run in it.work.shop().runs.values_mut() {
+        run.error_message = Some("the row 4711 is wrong".to_owned());
+    }
+    it.step(job_run).await?;
+    let path = it.case.at("/updates");
+    let seen = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert!(seen.body.to_string().contains("4711"), "{}", seen.body);
+    it.case.fake.world().connection = Some(Uuid::from_u128(9));
+    let seen = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
+    assert!(!seen.body.to_string().contains("4711"), "{}", seen.body);
     Ok(())
 }

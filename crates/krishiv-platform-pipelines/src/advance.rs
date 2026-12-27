@@ -145,7 +145,7 @@ impl Run {
 }
 
 /// How a run ends.
-struct Ending<'a> {
+pub(crate) struct Ending<'a> {
     end: RunEnd,
     class: Option<&'a str>,
     message: Option<&'a str>,
@@ -154,14 +154,14 @@ struct Ending<'a> {
 }
 
 impl<'a> Ending<'a> {
-    const CANCELLED: Ending<'static> = Ending {
+    pub(crate) const CANCELLED: Ending<'static> = Ending {
         end: RunEnd::Cancelled,
         class: None,
         message: None,
         settled: true,
     };
 
-    const fn failed(class: &'a str, message: &'a str, settled: bool) -> Self {
+    pub(crate) const fn failed(class: &'a str, message: &'a str, settled: bool) -> Self {
         Self {
             end: RunEnd::Failed,
             class: Some(class),
@@ -216,21 +216,53 @@ impl Pipelines {
         }
     }
 
-    /// Asks that the run of the job run `job_run` stops. [`Self::advance`] says when it has.
+    /// Asks that the run of the job run `job_run` stops. One that has not started is over at once; [`Self::advance`]
+    /// says when another has stopped.
     ///
     /// # Errors
     /// A database that does not answer.
     pub async fn cancel_run(&self, org: Uuid, ws: Uuid, job_run: Uuid) -> Result<(), ApiError> {
+        self.give_up(org, ws, job_run, &Ending::CANCELLED).await?;
+        Ok(())
+    }
+
+    /// Ends the run of the job run `job_run` as `ending` when it has not started, and else asks that it stops.
+    /// Returns whether it is over.
+    pub(crate) async fn give_up(
+        &self,
+        org: Uuid,
+        ws: Uuid,
+        job_run: Uuid,
+        ending: &Ending<'_>,
+    ) -> Result<bool, ApiError> {
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
-        sqlx::query(
-            "UPDATE updates SET cancel_requested_at = now() \
-             WHERE job_run_id = $1 AND cancel_requested_at IS NULL AND ended_at IS NULL",
-        )
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "{RUN_COLUMNS} WHERE u.job_run_id = $1 AND u.ended_at IS NULL"
+        )))
         .bind(job_run)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        let Some(row) = row else {
+            return Ok(true);
+        };
+        let (_, now) = locked(&mut tx, &Run::of(&row)?).await?;
+        if now.over().is_some() {
+            return Ok(true);
+        }
+        if now.unstarted() {
+            over(tx, &now, ending).await?;
+            return Ok(true);
+        }
+        sqlx::query(
+            "UPDATE updates SET cancel_requested_at = now() WHERE id = $1 AND cancel_requested_at IS NULL",
+        )
+        .bind(now.id)
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
-        tx.commit().await.map_err(store_error)
+        tx.commit().await.map_err(store_error)?;
+        Ok(false)
     }
 
     /// Marks the runs under way that read through one of `views`, in the transaction that changes the views: they may
@@ -589,7 +621,12 @@ impl Pipelines {
             } else if lost {
                 Ending::failed(COMPUTE_LOST, "The compute stopped during the run.", true)
             } else {
-                Ending::failed(RUN_LOST, "The engine no longer knows this run.", false)
+                Ending::failed(
+                    RUN_LOST,
+                    "The engine no longer knows this run, so it may still write. The next run starts once the \
+                     pipeline's compute is stopped or restarted.",
+                    false,
+                )
             };
             return over(tx, &now, &ending).await;
         };
@@ -658,11 +695,24 @@ impl Pipelines {
                     name_at_time: Some(name.clone()),
                 }],
             };
-            match sink.record(&mut **tx, &record).await {
-                Ok(_) => {}
+            // A refusal can come from a statement that failed, and that would end the whole transaction.
+            sqlx::query("SAVEPOINT lineage")
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+            let recorded = sink.record(&mut **tx, &record).await;
+            let undo = match &recorded {
+                Ok(_) => "RELEASE SAVEPOINT lineage",
                 // It will be refused each time, and the run does not depend on it.
-                Err(e) if refused(&e) => continue,
-                Err(e) => return Err(e),
+                Err(e) if refused(e) => "ROLLBACK TO SAVEPOINT lineage",
+                Err(_) => return recorded.map(|_| ()),
+            };
+            sqlx::query(undo)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+            if recorded.is_err() {
+                continue;
             }
             sqlx::query(
                 "UPDATE table_refreshes SET lineage_recorded = true WHERE update_id = $1 AND dataset_name = $2",

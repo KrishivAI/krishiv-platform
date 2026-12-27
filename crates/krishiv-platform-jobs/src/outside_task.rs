@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::dispatch::Claim;
 use crate::executor::{Ended, Executor};
-use crate::held::{Held, Stop, now};
+use crate::held::{Held, Stop};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
@@ -263,22 +263,13 @@ impl Attempt<'_> {
         let (runner, claim) = (self.runner, self.claim);
         self.held.deadline = None;
         loop {
-            let asked = now();
-            // A cancel mark ends either wait at once, and what it ended is asked again at the same pace.
-            match self
-                .held
-                .renewing(runner.stopped(&claim.holder, claim.attempt.run_id))
-                .await
-            {
-                Ok(true) => return Ok(()),
-                Err(Stop::Left(left)) => return Err(left),
-                Ok(false) | Err(Stop::End(..)) => {}
+            let stopped = runner.stopped(&claim.holder, claim.attempt.run_id);
+            if self.held.renewing_through_cancel(stopped).await? {
+                return Ok(());
             }
-            if let Err(Stop::Left(left)) = self.held.renewing(sleep(runner.timing.retry)).await {
-                return Err(left);
-            }
-            let spent = now().saturating_sub(asked);
-            sleep(runner.timing.retry.saturating_sub(spent)).await;
+            self.held
+                .renewing_through_cancel(sleep(runner.timing.retry))
+                .await?;
         }
     }
 

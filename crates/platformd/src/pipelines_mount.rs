@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in, and
-//! the loop that sweeps their deploys.
+//! the loop that sweeps their deploys and the runs their jobs left.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +30,7 @@ const SWEEP_EVERY: Duration = Duration::from_mins(1);
 /// How long a deploy may stand still before the sweep takes it up. One that runs holds its lock, whatever its age.
 const DEPLOY_IDLE: Duration = Duration::from_mins(2);
 
-/// Sweeps the pipelines' deploys until `stop`.
+/// Sweeps the pipelines' deploys, and the runs whose job run is over, until `stop`.
 pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output = ()> + Send) {
     tokio::pin!(stop);
     let work = async {
@@ -48,6 +48,17 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                     }
                 }
                 Err(e) => log_error("pipeline_deploy_sweep_failed", None, &e),
+            }
+            match pipelines.end_left_runs().await {
+                Ok(left) => {
+                    if left.ended > 0 {
+                        log("pipeline_runs_ended", &format!("ended {}", left.ended));
+                    }
+                    for (job_run, why) in &left.skipped {
+                        log("pipeline_run_not_ended", &format!("{job_run}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_run_sweep_failed", None, &e),
             }
             tokio::time::sleep(SWEEP_EVERY).await;
         }

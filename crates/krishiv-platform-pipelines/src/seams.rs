@@ -479,4 +479,19 @@ pub trait Queue: Send + Sync + 'static {
         subject: &'a Subject,
         job_run: Uuid,
     ) -> SeamFuture<'a, ()>;
+
+    /// How the job run `job_run` ended, read in `tx`; `None` while it is not over. One that is not there any more
+    /// ended as cancelled.
+    fn ended<'a>(&'a self, tx: &'a mut TenantTx, job_run: Uuid) -> SeamFuture<'a, Option<JobEnd>>;
+}
+
+/// How a job run ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JobEnd {
+    /// Whether it was cancelled.
+    pub cancelled: bool,
+    /// The class its last attempt failed with, when there was one.
+    pub class: Option<String>,
+    /// The text its last attempt failed with, when there was one.
+    pub message: Option<String>,
 }

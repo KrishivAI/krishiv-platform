@@ -83,6 +83,8 @@ struct Script {
     looked: Mutex<Vec<Uuid>>,
     /// Looks since the first cancel.
     since: Mutex<usize>,
+    /// How long a look takes once the work was asked to stop.
+    slow: Duration,
 }
 
 fn locked<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -95,13 +97,18 @@ impl Script {
     }
 
     fn stopping_after(looks: Vec<Result<Look, ErrorCode>>, stops_after: usize) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::with(looks, stops_after, Duration::ZERO))
+    }
+
+    fn with(looks: Vec<Result<Look, ErrorCode>>, stops_after: usize, slow: Duration) -> Self {
+        Self {
             looks: Mutex::new(looks.into()),
             stops_after,
+            slow,
             cancels: Mutex::new(Vec::new()),
             looked: Mutex::new(Vec::new()),
             since: Mutex::new(0),
-        })
+        }
     }
 
     fn cancelled(&self) -> bool {
@@ -135,7 +142,12 @@ impl Outside for Script {
     }
 
     fn look<'a>(&'a self, _: &'a Holder, run: Uuid) -> RunnerFuture<'a, Result<Look, ApiError>> {
-        Box::pin(async move { self.next(run) })
+        Box::pin(async move {
+            if self.cancelled() {
+                tokio::time::sleep(self.slow).await;
+            }
+            self.next(run)
+        })
     }
 
     fn cancel<'a>(&'a self, _: &'a Holder, run: Uuid) -> RunnerFuture<'a, Result<(), ApiError>> {
@@ -388,6 +400,25 @@ async fn a_cancelled_run_is_over_only_when_its_work_has_stopped() -> TestResult 
     assert_eq!(texts(&db, w, RUNS).await?, ["cancelled"]);
     assert!(*locked(&script.since) > script.stops_after);
     assert!(locked(&script.cancels).iter().all(|asked| *asked == run));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_run_ends_though_each_look_outlasts_a_renewal() -> TestResult {
+    let (db, w, run) = queued().await?;
+    let slow = Duration::from_millis(700);
+    let script = Arc::new(Script::with(vec![Ok(Look::Going)], 0, slow));
+    let claim = claim_one(&db).await?;
+    let runner = runner(&db, COPY, &script);
+    tokio::try_join!(follow(&runner, &claim), async {
+        until("a look", || !locked(&script.looked).is_empty()).await?;
+        let mut tx = db.store.workspace(w.org, w.ws).await?;
+        cancel_run(&mut tx, &caller(w), w.ws, PIPELINE, run).await?;
+        tx.commit().await?;
+        Ok(())
+    })?;
+    assert_eq!(texts(&db, w, RUNS).await?, ["cancelled"]);
+    assert_eq!(*locked(&script.since), 1);
     Ok(())
 }
 

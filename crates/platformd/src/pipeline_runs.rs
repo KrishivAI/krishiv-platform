@@ -23,7 +23,7 @@ use krishiv_platform_jobs::outside_task::{Look, Outside};
 use krishiv_platform_jobs::scheduler::Holder;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    DatasetRun, EngineRun, Generation, Queue, RunAsk, Runs, SeamFuture, Subject,
+    DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject,
 };
 use krishiv_platform_pipelines::{NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE};
 use krishiv_platform_store::{Store, TenantTx};
@@ -141,6 +141,17 @@ impl Queue for JobQueue {
             subject.pipeline_id,
             job_run,
         ))
+    }
+
+    fn ended<'a>(&'a self, tx: &'a mut TenantTx, job_run: Uuid) -> SeamFuture<'a, Option<JobEnd>> {
+        Box::pin(async move {
+            let end = managed::run_end(tx, job_run).await?;
+            Ok(end.map(|end| JobEnd {
+                cancelled: end.cancelled,
+                class: end.class,
+                message: end.message,
+            }))
+        })
     }
 }
 

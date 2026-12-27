@@ -179,7 +179,8 @@ async fn settle_job(
         }
     };
     sqlx::query(
-        "UPDATE jobs SET name = $2, owner_principal = $3, run_as_principal = $3, current_version_id = $4 \
+        "UPDATE jobs SET name = $2, owner_principal = $3, run_as_principal = $3, current_version_id = $4, \
+         version = version + 1, updated_at = now() \
          WHERE id = $1 AND (name, owner_principal, run_as_principal, current_version_id) \
                            IS DISTINCT FROM ($2, $3, $3, $4)",
     )
@@ -220,6 +221,48 @@ pub async fn cancel_run(
             .map_err(store_error)?;
     }
     Ok(())
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    /// Whether it was cancelled.
+    pub cancelled: bool,
+    /// The class its last attempt failed with, when there was one.
+    pub class: Option<String>,
+    /// The text its last attempt failed with, when there was one.
+    pub message: Option<String>,
+}
+
+/// How the run `run` ended; `None` while it is not over. One that is not there any more counts as cancelled.
+///
+/// # Errors
+/// The store failed.
+pub async fn run_end(tx: &mut TenantTx, run: Uuid) -> Result<Option<Ended>, ApiError> {
+    let row: Option<(bool, bool, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT r.ended_at IS NOT NULL, r.state = 'cancelled', a.error_class, a.error_message FROM runs r \
+         LEFT JOIN LATERAL (SELECT t.error_class, t.error_message FROM task_attempts t \
+             WHERE t.org_id = r.org_id AND t.workspace_id = r.workspace_id AND t.run_id = r.id \
+             ORDER BY t.repair_pass DESC, t.attempt DESC LIMIT 1) a ON true \
+         WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(match row {
+        None => Some(Ended {
+            cancelled: true,
+            class: None,
+            message: None,
+        }),
+        Some((false, ..)) => None,
+        Some((true, cancelled, class, message)) => Some(Ended {
+            cancelled,
+            class,
+            message,
+        }),
+    })
 }
 
 #[cfg(test)]

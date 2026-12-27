@@ -72,7 +72,8 @@ const RUN_SELECT: &str = "SELECT u.id, u.state, u.wait_reason, u.trigger_kind, u
 struct Sight {
     /// The datasets the caller may see; `None` for every one.
     datasets: Option<BTreeSet<String>>,
-    /// Whether the caller may read the errors' texts.
+    /// Whether the caller may read the errors' texts, which can hold values of rows: it takes the right to read every
+    /// source, and a pipeline that reads a connection shows them to nobody.
     messages: bool,
 }
 
@@ -215,13 +216,15 @@ impl Pipelines {
             );
             sqlx::query(
                 "UPDATE updates SET requested_datasets = $2, include_downstream = $3, full_refresh = $4, \
-                 reason = coalesce($5, reason) WHERE id = $1",
+                 reason = CASE WHEN $6 THEN $5 ELSE coalesce(reason, $5) END WHERE id = $1",
             )
             .bind(id)
             .bind(&wanted.datasets)
             .bind(wanted.include_downstream)
             .bind(&wanted.full_refresh)
             .bind(reason)
+            // The first reason stays, except that a full refresh is always explained by its own.
+            .bind(full)
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
@@ -546,7 +549,8 @@ impl Pipelines {
                     .resolve(tx, caller, &subject, &plan.run)
                     .await
                 {
-                    Ok(_) => true,
+                    // A connection has no right to read, so nobody is known to have it.
+                    Ok(sources) => sources.iter().all(|s| s.connection_id.is_none()),
                     Err(e) if refused(&e) => false,
                     Err(e) => return Err(e),
                 }
