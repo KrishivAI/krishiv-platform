@@ -345,7 +345,6 @@ export const FORECAST = {
   month: "2026-11",
   spent: 770_000,
   expected: 825_000 as number | null,
-  currency: "EUR",
   pace_days: 7 as number | null,
   reason: null as string | null,
   cost_missing_sizes: [] as string[],

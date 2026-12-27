@@ -5134,8 +5134,6 @@ export interface components {
     };
     /** @description What the present month has cost and is expected to cost. */
     UsageForecast: {
-      /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
-      currency?: string | null;
       /** @description The sizes that ran this month and have no rate. */
       cost_missing_sizes: string[];
       /**

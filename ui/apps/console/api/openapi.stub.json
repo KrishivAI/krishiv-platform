@@ -27199,10 +27199,6 @@
       "UsageForecast": {
         "description": "What the present month has cost and is expected to cost.",
         "properties": {
-          "currency": {
-            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
-            "type": ["string", "null"]
-          },
           "cost_missing_sizes": {
             "description": "The sizes that ran this month and have no rate.",
             "items": {

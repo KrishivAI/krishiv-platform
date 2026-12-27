@@ -124,7 +124,7 @@ test("a size with no rate leaves a dash, never a zero, and is named", async ({ p
 test("an admin reads what the month is expected to cost, and from how many days", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
-  await expect(page.getByText("Expected this month: about €8,250", { exact: true })).toBeVisible();
+  await expect(page.getByText("Expected cost this month: about 825,000", { exact: true })).toBeVisible();
   await expect(page.getByText("From the median daily cost of the last 7 days,")).toBeVisible();
 
   await stubApi(page, { [FORECAST_READ]: { json: { ...FORECAST, pace_days: 4 } } });
@@ -139,14 +139,14 @@ test("with no expected cost the page names the sizes with no rate, and is silent
   const noRate = { ...none, spent: null, reason: "no_rate", cost_missing_sizes: ["L", "XL"] };
   await stubApi(page, { [FORECAST_READ]: { json: noRate } });
   await page.goto("/w/acme/usage");
-  await expect(page.getByText("because these sizes have no rate: L and XL. Your operator sets rates")).toBeVisible();
+  await expect(page.getByText("because these sizes have no rate: L and XL.")).toBeVisible();
 
   await stubApi(page, { [FORECAST_READ]: { json: { ...none, reason: "month_too_young" } } });
   const answered = page.waitForResponse((r) => r.url().endsWith("/usage/forecast"));
   await page.reload();
   await answered;
   await expect(page.getByRole("region", { name: "Usage by Person" })).toBeVisible();
-  await expect(page.getByText(/expected (cost of )?this month/i)).toHaveCount(0);
+  await expect(page.getByText(/expected cost/i)).toHaveCount(0);
 });
 
 test("a member's page does not ask for the expected cost", async ({ page }) => {

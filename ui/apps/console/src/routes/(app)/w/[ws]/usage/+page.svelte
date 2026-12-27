@@ -27,7 +27,7 @@
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
-  import { aboutMoney, forecastQuery } from "#lib/usage/forecast.ts";
+  import { forecastQuery } from "#lib/usage/forecast.ts";
   import {
     daysOf,
     figureOf,
@@ -389,8 +389,8 @@
         </ul>
       {/if}
       {@const f = u.scope === "workspace" ? forecast.data : undefined}
-      {#if f?.expected != null && f.currency}
-        <p class="us-expected">{m.expected({ amount: aboutMoney(f.expected, f.currency, loc) })}</p>
+      {#if f?.expected != null}
+        <p class="us-expected">{m.expected({ amount: nf.format(f.expected) })}</p>
         <p class="us-line">{m.expectedHow({ days: nf.format(f.pace_days ?? 7) })}</p>
       {:else if f?.reason === "no_rate"}
         <p class="us-line">{m.expectedNoRate({ sizes: list.format(f.cost_missing_sizes) })}</p>
