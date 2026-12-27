@@ -7,6 +7,7 @@
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
+  import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import { namesWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
@@ -45,6 +46,7 @@
     principal,
     people = [],
     me,
+    personHref,
   }: {
     /** The workspace, or "/org": what the cached pages belong to. */
     scope: string;
@@ -59,8 +61,12 @@
     principal?: string;
     people?: { id: string; name: string }[];
     me?: { id: string; name: string } | undefined;
+    /** The page of a person, if there is one the reader may open; without it names are plain text. */
+    personHref?: ((id: string) => string | undefined) | undefined;
   } = $props();
 
+  // A second link of a finger's height would make a phone's rows half as tall again; the opened record has it.
+  const phone = new MediaQuery("(max-width: 767px)");
   const params = $derived(shownUrl().searchParams);
   const filters = $derived.by(() => {
     const typed = filtersOf(params);
@@ -154,8 +160,14 @@
 {/snippet}
 
 {#snippet whoCell(e: AuditEntry)}
+  {@const href = !phone.current && e.principal && personHref?.(e.principal.id)}
   <span class="au-wrap">
-    {whoText(e)}
+    {#if href}
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it -->
+      <a {href}>{whoText(e)}</a>
+    {:else}
+      {whoText(e)}
+    {/if}
     {#if e.actor}<span class="au-quiet">{m.through({ name: partyName(e.actor) })}</span>{/if}
   </span>
 {/snippet}
@@ -234,4 +246,4 @@
   {/if}
 {/if}
 
-<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} />
+<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} {personHref} />
