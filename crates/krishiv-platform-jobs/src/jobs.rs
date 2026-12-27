@@ -70,16 +70,19 @@ pub(crate) use crate::errors::{
     bad_field, internal, not_found, signed_in, sql_error, workspace_of,
 };
 use crate::granted::{Granted, JobGrants};
+use crate::managed::OF_THE_USER;
 use crate::metrics::RunEnd;
 use crate::outcome;
 use crate::record::By;
 use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
 
-mod checks;
+pub(crate) mod checks;
 mod mount;
 
-pub(crate) use checks::{checked_definition, definition_problems, object_body, parameters_fit};
+pub(crate) use checks::{
+    checked_definition, definition_json, definition_problems, object_body, parameters_fit,
+};
 use checks::{name_key, path_key};
 pub use mount::mount_jobs;
 
@@ -560,8 +563,10 @@ impl Target {
     pub(crate) async fn read(tx: &mut TenantTx, job: &str) -> Result<Self, ApiError> {
         let id = job.parse::<JobId>().ok().map(|id| id.as_uuid());
         let found: Option<(Uuid, String)> = sqlx::query_as(
-            "SELECT id, name FROM jobs WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 ELSE id = $1 END FOR UPDATE",
-        )
+            sqlx::AssertSqlSafe(format!(
+            "SELECT id, name FROM jobs j WHERE CASE WHEN $1::uuid IS NULL THEN name_key = $2 ELSE id = $1 END \
+             AND {OF_THE_USER} FOR UPDATE",
+        )))
         .bind(id)
         .bind(path_key(job))
         .fetch_optional(&mut **tx)
@@ -762,16 +767,20 @@ impl Jobs {
         if lock {
             let found: Option<Uuid> = match id {
                 Some(id) => {
-                    sqlx::query_scalar("SELECT id FROM jobs WHERE id = $1 FOR UPDATE")
-                        .bind(id)
-                        .fetch_optional(&mut **tx)
-                        .await
+                    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                        "SELECT id FROM jobs j WHERE id = $1 AND {OF_THE_USER} FOR UPDATE"
+                    )))
+                    .bind(id)
+                    .fetch_optional(&mut **tx)
+                    .await
                 }
                 None => {
-                    sqlx::query_scalar("SELECT id FROM jobs WHERE name_key = $1 FOR UPDATE")
-                        .bind(path_key(job))
-                        .fetch_optional(&mut **tx)
-                        .await
+                    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                        "SELECT id FROM jobs j WHERE name_key = $1 AND {OF_THE_USER} FOR UPDATE"
+                    )))
+                    .bind(path_key(job))
+                    .fetch_optional(&mut **tx)
+                    .await
                 }
             }
             .map_err(sql_error)?;
@@ -782,14 +791,14 @@ impl Jobs {
         }
         let found = match id {
             Some(id) => {
-                let text = format!("{ROW_SELECT} WHERE j.id = $1");
+                let text = format!("{ROW_SELECT} WHERE j.id = $1 AND {OF_THE_USER}");
                 sqlx::query(sqlx::AssertSqlSafe(text))
                     .bind(id)
                     .fetch_optional(&mut **tx)
                     .await
             }
             None => {
-                let text = format!("{ROW_SELECT} WHERE j.name_key = $1");
+                let text = format!("{ROW_SELECT} WHERE j.name_key = $1 AND {OF_THE_USER}");
                 sqlx::query(sqlx::AssertSqlSafe(text))
                     .bind(path_key(job))
                     .fetch_optional(&mut **tx)
@@ -1219,10 +1228,12 @@ impl Jobs {
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(sql_error)?;
+        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM jobs j WHERE {OF_THE_USER}"
+        )))
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
         if count >= MAX_JOBS {
             return Err(ApiError::new(
                 ErrorCode::QuotaExceeded,
@@ -1351,7 +1362,7 @@ impl Jobs {
             None => None,
             Some(_) => Some(self.granted(&caller, "read", ws).await?),
         };
-        let mut text = format!("{ROW_SELECT} WHERE true");
+        let mut text = format!("{ROW_SELECT} WHERE {OF_THE_USER}");
         let mut n = 0;
         let mut next = || {
             n += 1;

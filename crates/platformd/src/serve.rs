@@ -466,17 +466,20 @@ fn routes(
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
+    // Runs need the job loops, so an installation without the compute loop has none.
+    let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
+    let pipelines =
+        crate::pipelines_mount::pipelines(store, config.storage_root.as_ref(), engine_calls);
     let job_loops = job_loops(
-        config,
         store,
-        authority.as_ref(),
+        config.computes.as_ref().and(authority.as_ref()),
         computes,
         clock,
         metrics,
         task_logs.clone(),
+        &pipelines,
     );
     let (router, run_logs) = features::jobs::mount(router, store, metrics, task_logs)?;
-    let pipelines = crate::pipelines_mount::pipelines(store, config.storage_root.as_ref());
     let router = features::jobs::mount_pipelines(router, &pipelines)?;
     let ManagedStorage {
         commits,
