@@ -62,9 +62,13 @@ impl SweepLease {
     }
 
     /// Claims the row when a pass is due, with its transaction, in which the sweep lists its work and which
-    /// [`Self::held`] commits; `None` when nothing is due or another worker has the lease.
+    /// [`Self::held`] commits; `None` when nothing is due, another worker has the lease, or the install is held after a
+    /// restore: a file no row names may belong to what was written after the backup.
     pub(super) async fn claim(&self) -> Result<Option<(CrossOrgTx, Claim)>, StoreError> {
         let mut tx = self.store.cross_organization().await?;
+        if krishiv_platform_store::restore::held(&mut tx).await? {
+            return Ok(None);
+        }
         let names = [self.task.to_owned()];
         let now = self.clock.now();
         let claim = queue::claim(&mut tx, &names, self.holder, now, self.lease).await?;

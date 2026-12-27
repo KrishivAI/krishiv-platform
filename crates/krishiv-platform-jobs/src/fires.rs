@@ -387,11 +387,7 @@ impl Jobs {
             now,
             after.map(|(_, _, from)| from),
         )?;
-        let only = if self.holds(&caller, "read", ws).await? {
-            None
-        } else {
-            Some(caller.principal_id)
-        };
+        let only = self.reach(&caller, "read", ws).await?;
         let triggers = self.cron_triggers(&caller, ws, only, job.as_ref()).await?;
         let mut fires = merged(
             &triggers,
@@ -434,15 +430,17 @@ impl Jobs {
         })
     }
 
-    /// The cron triggers of the workspace's jobs: those `only` owns, and those of `job`, when given. One whose stored
+    /// The cron triggers of the workspace's jobs: those `only`'s id owns or its list names, and those of
+    /// `job`, when given. One whose stored
     /// spec this release cannot read is left out, as the Trigger loop cannot fire it either.
     async fn cron_triggers(
         &self,
         caller: &Caller,
         ws: Uuid,
-        only: Option<Uuid>,
+        only: Option<(Uuid, Vec<Uuid>)>,
         job: Option<&JobFilter>,
     ) -> Result<Vec<Trigger>, ApiError> {
+        let (me, granted) = only.unzip();
         let mut tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -452,15 +450,16 @@ impl Jobs {
             "SELECT t.id, t.spec, j.id AS job_id, j.name, j.paused FROM job_triggers t \
              JOIN jobs j ON j.org_id = t.org_id AND j.workspace_id = t.workspace_id AND j.id = t.job_id \
              WHERE t.org_id = $3 AND t.workspace_id = $4 AND t.kind = 'cron' \
-               AND ($1::uuid IS NULL OR j.owner_principal = $1) \
+               AND ($1::uuid IS NULL OR j.owner_principal = $1 OR j.id = ANY($7)) \
                AND ($2 OR j.id = $5 OR j.name_key = $6)",
         )
-        .bind(only)
+        .bind(me)
         .bind(job.is_none())
         .bind(caller.org_id)
         .bind(ws)
         .bind(job.and_then(|job| job.id))
         .bind(job.and_then(|job| job.name_key.as_deref()))
+        .bind(granted)
         .fetch_all(&mut *tx)
         .await
         .map_err(sql_error)?;

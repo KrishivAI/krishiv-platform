@@ -1,8 +1,12 @@
 {
   "title": "[Šýštém héálth ····]",
-  "intro": "[Whéthér thîš îñštáll îš héálthý, áñd whát tö dö whéñ á párt îš ñöt. ·························]",
-  "processNote": "[Thé dátábášé çöññéçtîöñš, thé šîgñîñg kéý áñd thé réçördš çölléçtör áré áš thé šérvér pröçéšš thát áñšwéréd šééš thém. Thé dátábášé'š öwñ dîšk îš ñöt çhéçkéd. ······························································]",
-  "tableLabel": "[Pártš öf thîš îñštáll ·······]",
+  "help": "[Réád ágáîñ évérý 30 šéçöñdš whîlé thîš págé îš öpéñ. Thé dátábášé çöññéçtîöñš, thé šîgñîñg kéý áñd thé réçördš çölléçtör áré áš thé šérvér pröçéšš thát áñšwéréd šééš thém. Thé dátábášé'š öwñ dîšk îš ñöt çhéçkéd. Thîš págé döéš ñöt löök för üpdátéš. ··································································································]",
+  "tableLabel": "[Çhéçkš tö löök át ·····]",
+  "passed": {
+    "one": "[{count} çhéçk páššéd ······]",
+    "other": "[{count} çhéçkš páššéd ·······]"
+  },
+  "passedLabel": "[Çhéçkš thát páššéd ······]",
   "colPart": "[Párt ·]",
   "colState": "[Štáté ·]",
   "colFigures": "[Fîgüréš ·]",
@@ -53,7 +57,6 @@
   "versionSchema": "[Dátábášé šçhémá mádé bý ········]",
   "versionOldest": "[Öldéšt réléášé thé šçhémá šérvéš ···········]",
   "versionNotRead": "[Çöüld ñöt bé réád ·····]",
-  "versionNote": "[Thîš págé döéš ñöt löök för üpdátéš. ·············]",
   "unreachableTitle": "[Krîšhîv çáññöt réáçh îtš dátábášé ············]",
   "unreachableBody": "[Ñö párt çáñ bé çhéçkéd üñtîl ît çáñ. Öñ thé máçhîñé thát rüñš Krîšhîv, îñ thé îñštáll földér, thîš çömmáñd šáýš whéthér thé îñštáll îš réádý, áñd prîñtš thé çáüšé whéñ thé dátábášé çáññöt bé réád: ·············································································]"
 }

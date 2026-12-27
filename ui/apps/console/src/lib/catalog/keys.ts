@@ -16,6 +16,8 @@ export const catalogKeys = {
   lookup: (ws: string, name: string, kind?: string) => ["w", ws, "object", "lookup", name, kind ?? ""] as const,
   /** The names that hold a text. Under `object` as the lookup is: a rename or a drop reads it again. */
   search: (ws: string, q: string) => ["w", ws, "object", "search", q] as const,
+  /** What is certified or deprecated. Under `object`: a change of an object may be a change since it was certified. */
+  certifications: (ws: string) => ["w", ws, "object", "certifications"] as const,
   catalog: (ws: string, cat: string) => ["w", ws, "catalog", "one", cat] as const,
   schema: (ws: string, sch: string) => ["w", ws, "schema", "one", sch] as const,
   // External databases: `connection` is the subject type of `connection.*`; a registered database's live lists sit
@@ -29,8 +31,9 @@ export const catalogKeys = {
   branchAll: (ws: string) => ["w", ws, "branch"] as const,
   branches: (ws: string, table?: string) => ["w", ws, "branch", "list", table ?? ""] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
-  /** Under the same root as the commits: a commit changes both. */
+  /** These two are under the same root as the commits: a commit changes them all. */
   stats: (ws: string, id: string) => ["w", ws, "table", "stats", id] as const,
+  health: (ws: string, id: string) => ["w", ws, "table", "health", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
   /**
    * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.

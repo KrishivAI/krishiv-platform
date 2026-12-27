@@ -52,6 +52,7 @@
   "badStop": "Stop; I will fix the file",
   "badCell": "does not read as {type}",
   "shown": "Showing {count} of the {total} rows read. Types are checked against all {total}; the whole file is checked when the table is created.",
+  "oversizedRow": "At least one of the rows read is larger than 16 MiB.",
   "chooseFirst": "Choose what happens to the values that do not fit first.",
   "stopped": "Stopped: fix the file, upload it again, and read it again.",
   "catalog": "Catalog",

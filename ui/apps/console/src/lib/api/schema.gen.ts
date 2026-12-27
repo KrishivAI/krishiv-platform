@@ -3636,7 +3636,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Reads a volume's file for a preview, or loads it into a table. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** Previews a CSV, JSON or Parquet file of a volume, creates a managed table from it, or appends it to a table. */
     post: operations["load_table"];
     delete?: never;
     options?: never;
@@ -3651,7 +3651,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A page of a preview's rows, for the person who asked for it. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
+    /** One page of the rows of the caller's own table-load preview, read from its compute and never kept. */
     get: operations["get_table_load_preview"];
     put?: never;
     post?: never;
@@ -4113,6 +4113,94 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/certifications": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the certifications of the objects the caller sees. */
+    get: operations["list_certifications"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/objects/{type}/{id}/certification": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /** Certifies or deprecates an object; a person only, with `WRITE` on the tag `krishiv.certification` and `SELECT` on the object. */
+    put: operations["set_certification"];
+    post?: never;
+    /** Removes an object's certification; the same rights as setting it. */
+    delete: operations["remove_certification"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tables/{id}/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's health: a score of 0 to 100, its grade and the checks behind it, from the table's last commit and metadata. Needs `READ` on the table, as its statistics do. */
+    get: operations["get_table_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/tables/{id}/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The table's maintenance settings as they apply, each with where it is set: on the table, on the workspace or by default. Needs `READ` on the table. */
+    get: operations["get_table_maintenance"];
+    /** Replaces the table's own maintenance settings; a key left out is inherited from the workspace. `If-Match` on their version. Needs `MANAGE` on the table or ownership. */
+    put: operations["set_table_maintenance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/maintenance": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The maintenance settings the workspace's tables inherit, each with where it is set. */
+    get: operations["get_workspace_maintenance"];
+    /** Replaces the workspace's maintenance settings; a key left out is the default again. `If-Match` on their version. For an admin of the workspace. */
+    put: operations["set_workspace_maintenance"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4262,7 +4350,7 @@ export interface components {
       /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
     };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
+    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_refs` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
     ConnectionOptions: {
       host: string;
       port?: number;
@@ -4281,8 +4369,10 @@ export interface components {
       /** @description postgres; open value. */
       kind: string;
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The secret's name; its value never leaves the server. Null for a caller without `MANAGE` or who does not see the secret, and when the secret is gone. */
-      secret_ref?: string | null;
+      /** @description The name of each secret, by slot; a value never leaves the server. Null when the caller does not see the secret and when it is gone. Empty for a caller without `MANAGE`. */
+      secret_refs?: {
+        [key: string]: string | null;
+      };
       owner: string;
       created_at: string;
       version: number;
@@ -4297,7 +4387,10 @@ export interface components {
       /** @enum {string} */
       kind: "postgres";
       options: components["schemas"]["ConnectionOptions"];
-      secret_ref: string;
+      /** @description The name of a secret for each slot of the kind. */
+      secret_refs: {
+        [key: string]: string | null;
+      };
     };
     /** @description One answer of the connection test, with the fix when it is no. */
     Capability: {
@@ -4909,6 +5002,16 @@ export interface components {
        * @description Rows in the table after the commit.
        */
       total_records?: number | null;
+      /**
+       * Format: int64
+       * @description Data files after the commit; `null` too for a commit from before the platform kept this count.
+       */
+      total_data_files?: number | null;
+      /**
+       * Format: int64
+       * @description Delete files after the commit; `null` as `total_data_files` is.
+       */
+      total_delete_files?: number | null;
     };
     /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
     CommitItem: {
@@ -6504,24 +6607,43 @@ export interface components {
       /** @description Proposed: the run's metered cost in credits once finished (UI8), cloud only; absent in the open edition. */
       credits?: number;
     };
+    /** @description One result column. */
     ResultColumn: {
+      /** @description The name. */
       name: string;
-      /** @description The Spark SQL type name (bigint, decimal(10,2), string, ...). */
+      /** @description Whether it may hold NULL. */
+      nullable: boolean;
+      /** @description The Spark SQL type name. */
       type: string;
-      nullable?: boolean;
     };
+    /** @description The page limits of an answer (the console's, stated in it). */
+    ResultLimits: {
+      /**
+       * Format: int64
+       * @description Bytes a page holds at most.
+       */
+      bytes: number;
+      /**
+       * Format: int32
+       * @description Rows a page holds at most.
+       */
+      rows: number;
+    };
+    /** @description One JSON page of a result. Its `Debug` leaves the rows out. */
     ResultPage: {
+      /** @description The columns. */
       columns: components["schemas"]["ResultColumn"][];
-      /** @description Values in column order: null, boolean, number, or a string (64-bit integers, decimals, dates, times, binary as base64, nested values as JSON text). */
-      rows: unknown[][];
+      /** @description The limits of this answer. */
+      limits: components["schemas"]["ResultLimits"];
+      /** @description The next page's token; absent after the last page. */
       next_page_token?: string;
-      /** @description This page is one row larger than 16 MiB. */
+      /** @description This page is one row over the page's byte limit. */
       oversized_row?: boolean;
-      /** @description The page limits of this answer ("the console's limit stated in the answer"). */
-      limits?: {
-        rows?: number;
-        bytes?: number;
-      };
+      /**
+       * @description The rows, values in column order. A cell is any JSON value: `null`, a boolean, a number, a string (a
+       *     64-bit integer, a decimal, a date, a time or a timestamp), or JSON text of a nested value.
+       */
+      rows: unknown[][];
     };
     TicketRequest: {
       /** @enum {string} */
@@ -6767,11 +6889,17 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python";
+      kind: "sql" | "python" | "condition";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A condition task's expression. */
+      expression?: string | null;
+      /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
+      when?: {
+        [key: string]: boolean;
+      };
       /** @description Keys of the tasks this one runs after. */
       after?: string[];
       /** @description How the tasks of `after` must have ended for this one to run; `all_succeeded` by default. */
@@ -8960,50 +9088,91 @@ export interface components {
       /** @description The only sizes that may be chosen. */
       sizes_allowed?: string[] | null;
     };
-    /** @description How the file is read. Draft shapes of the table-load API (WR1-e2): not yet in openapi.json. */
-    TableLoadFormat:
+    /**
+     * @description A CSV file's encoding.
+     * @enum {string}
+     */
+    LoadEncoding: "utf8" | "latin1" | "utf16";
+    /** @description How a file is read. A variant has braces so that an unknown option is refused. */
+    LoadFormat:
       | {
-          /** @enum {string} */
-          type: "csv";
+          /** @description The text's encoding. */
+          encoding?: components["schemas"]["LoadEncoding"];
+          /** @description Whether the first line holds the columns' names. */
           header?: boolean;
+          /** @description Whether a quoted value may hold a line break. */
+          multi_line?: boolean;
+          /** @description The one character between two values. */
           separator?: string;
           /** @enum {string} */
-          encoding?: "utf8" | "latin1" | "utf16";
-          multi_line?: boolean;
+          type: "csv";
         }
       | {
+          /** @description Whether the file is one document and not one object a line. */
+          multi_line?: boolean;
           /** @enum {string} */
           type: "json";
-          multi_line?: boolean;
         }
       | {
           /** @enum {string} */
           type: "parquet";
         };
-    TableLoadColumn: {
+    /** @description One column to load. */
+    LoadColumn: {
+      /** @description What a value that does not fit the type does. */
+      misfit?: components["schemas"]["LoadMisfit"];
+      /** @description The column's name, in the file and in the table. */
       name: string;
-      /** @description string, bigint, int, double, boolean, date, timestamp or decimal(p,s). */
+      /** @description `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` or `decimal(precision, scale)`. */
       type: string;
-      /** @enum {string} */
-      misfit?: "fail" | "empty";
     };
+    /**
+     * @description What a value that does not fit its column's type does.
+     * @enum {string}
+     */
+    LoadMisfit: "fail" | "empty";
+    /**
+     * @description What a load does with the rows.
+     * @enum {string}
+     */
+    LoadMode: "preview" | "create" | "append";
+    /** @description One version of one file of a volume. */
+    LoadSourceFile: {
+      /** @description The file's path in the volume. */
+      path: string;
+      /**
+       * @description The version to load, as the volume's version list names it. A load of a file that has a newer version is
+       *     refused with `KRISHIV_FILE_CHANGED`.
+       */
+      version: string;
+      /** @description The volume's id (`vol_...`). */
+      volume: string;
+    };
+    /** @description The table a load writes, by name. */
+    LoadTarget: {
+      /** @description The catalog. */
+      catalog: string;
+      /** @description The schema. */
+      schema: string;
+      /** @description The table. */
+      table: string;
+    };
+    /** @description What to load, and where to. */
     TableLoadRequest: {
-      /** @description The compute's name. */
+      /**
+       * @description The columns to load, matched to the file and to the table by name; required by `create` and `append`, refused
+       *     for `preview`.
+       */
+      columns?: components["schemas"]["LoadColumn"][] | null;
+      /** @description The compute that reads the file, by name. The caller needs `RUN` on it. */
       compute: string;
-      source: {
-        volume: string;
-        path: string;
-        version: string;
-      };
-      format: components["schemas"]["TableLoadFormat"];
-      /** @enum {string} */
-      mode: "preview" | "create" | "append";
-      target?: {
-        catalog: string;
-        schema: string;
-        table: string;
-      };
-      columns?: components["schemas"]["TableLoadColumn"][];
+      /** @description How to read the file. */
+      format: components["schemas"]["LoadFormat"];
+      /** @description What to do with its rows. */
+      mode: components["schemas"]["LoadMode"];
+      /** @description The file. */
+      source: components["schemas"]["LoadSourceFile"];
+      target?: components["schemas"]["LoadTarget"] | null;
     };
     GitCopyList: {
       copies: components["schemas"]["GitCopy"][];
@@ -9457,10 +9626,219 @@ export interface components {
     };
     /** @description The state of an access request. */
     AccessRequestState: ("open" | "approved" | "declined" | "withdrawn") | string;
+    /** @description One page of `GET /api/v1/w/{ws}/certifications`: only the objects the caller sees. */
+    CertificationPage: {
+      /** @description The certifications, by when they were set. */
+      items: components["schemas"]["Certification"][];
+      /** @description The token for the next page; absent on the last, and when `truncated`. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The scan stopped at its bound (1,000 certifications) before the page was full: the list ends here. */
+      truncated?: boolean;
+    };
+    /** @description The certification of one object. */
+    Certification: {
+      /**
+       * Format: date-time
+       * @description When it was set.
+       */
+      certified_at: string;
+      /** @description Who set it. */
+      certified_by: components["schemas"]["PrincipalRef"];
+      /**
+       * Format: date-time
+       * @description When the object first changed after that (its schema, owner or view definition); absent while it has not.
+       */
+      changed_since?: string;
+      /** @description The object's id, the list's second order key. */
+      id: string;
+      /** @description The object's full name, as the reader may see it. */
+      name?: string;
+      /** @description Why, in the words of whoever set it. */
+      note: string;
+      /** @description The object, `<kind>/<id>`. */
+      object: string;
+      /** @description The object to use instead, `<kind>/<id>`; absent when none was named, or when the reader may not see it. */
+      replacement?: string;
+      /** @description Certified or deprecated. */
+      status: components["schemas"]["CertificationStatus"];
+    };
+    /** @description Whether an object is certified or deprecated. */
+    CertificationStatus: ("certified" | "deprecated") | string;
+    /**
+     * @description The grade of a [`TableHealth`].
+     * @enum {string}
+     */
+    HealthGrade: "A" | "B" | "C" | "D" | "F";
+    /**
+     * @description What a [`HealthCheck`] looks at.
+     * @enum {string}
+     */
+    HealthCheckKind: "small_files" | "many_files" | "delete_files" | "snapshots" | "manifests" | "orphan_files";
+    /**
+     * @description The level of a [`HealthCheck`].
+     * @enum {string}
+     */
+    HealthLevel: "ok" | "warning" | "critical" | "unknown";
+    /**
+     * @description Why a [`HealthCheck`] is `unknown`.
+     * @enum {string}
+     */
+    HealthUnknown: "not_recorded" | "inconsistent" | "unreadable" | "not_measured";
+    /** @description One check of a [`TableHealth`]. */
+    HealthCheck: {
+      /** @description What is checked. */
+      check: components["schemas"]["HealthCheckKind"];
+      /** @description How it is. */
+      level: components["schemas"]["HealthLevel"];
+      /** @description Why it is `unknown`; `null` for any other level. */
+      cause?: null | components["schemas"]["HealthUnknown"];
+    };
+    /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
+    Maintenance: {
+      /**
+       * Format: int64
+       * @description The version of this level's own settings, for `If-Match`; 0 when it never set any.
+       */
+      version: number;
+      /** @description Whether the caller may change them. */
+      can_change: boolean;
+      /** @description Whether Krishiv cleans this table; `false` for a foreign, an external and a system table. `true` for a workspace. */
+      applies: boolean;
+      snapshot_expiry: components["schemas"]["MaintenanceExpiry"];
+      orphans: components["schemas"]["MaintenanceOrphans"];
+    };
+    /** @description How long a table's old snapshots stay. */
+    MaintenanceExpiry: {
+      enabled: components["schemas"]["MaintenanceFlag"];
+      keep_days: components["schemas"]["MaintenanceNumber"];
+      keep_last: components["schemas"]["MaintenanceNumber"];
+    };
+    /** @description What happens to files no snapshot refers to. */
+    MaintenanceOrphans: {
+      enabled: components["schemas"]["MaintenanceFlag"];
+      older_than_days: components["schemas"]["MaintenanceNumber"];
+    };
+    /** @description A maintenance setting that is on or off. */
+    MaintenanceFlag: {
+      /** @description The value that applies. */
+      value: boolean;
+      source: components["schemas"]["MaintenanceSource"];
+      /** @description The value that applies when this level sets none. */
+      inherited: boolean;
+    };
+    /** @description A maintenance setting that is a number. */
+    MaintenanceNumber: {
+      /**
+       * Format: int64
+       * @description The value that applies.
+       */
+      value: number;
+      source: components["schemas"]["MaintenanceSource"];
+      /**
+       * Format: int64
+       * @description The value that applies when this level sets none.
+       */
+      inherited: number;
+      /**
+       * Format: int64
+       * @description The lowest value it takes.
+       */
+      floor: number;
+      /**
+       * Format: int64
+       * @description The highest value it takes.
+       */
+      ceiling: number;
+    };
+    /**
+     * @description Where a maintenance setting that applies is set.
+     * @enum {string}
+     */
+    MaintenanceSource: "default" | "workspace" | "table";
+    /** @description `PUT /maintenance` and `PUT /tables/{id}/maintenance` body: all of this level's own settings. A key left out, or `null`, is inherited. Takes `If-Match`. */
+    MaintenanceUpdate: {
+      snapshot_expiry?: components["schemas"]["MaintenanceExpiryUpdate"];
+      orphans?: components["schemas"]["MaintenanceOrphansUpdate"];
+    };
+    /** @description `snapshot_expiry` of a `MaintenanceUpdate`. */
+    MaintenanceExpiryUpdate: {
+      enabled?: boolean | null;
+      /** Format: int64 */
+      keep_days?: number | null;
+      /** Format: int64 */
+      keep_last?: number | null;
+    };
+    /** @description `orphans` of a `MaintenanceUpdate`. */
+    MaintenanceOrphansUpdate: {
+      enabled?: boolean | null;
+      /** Format: int64 */
+      older_than_days?: number | null;
+    };
+    /** @description `GET /tables/{id}/health` answer: the health of the whole table, from the numbers of its last commit, its metadata file and its manifest list. No data file is read. */
+    TableHealth: {
+      /**
+       * Format: int64
+       * @description 100, less 8 for each check at `warning` and 20 for each at `critical`. `null` when a check is
+       *     `unknown`, except for the cause `not_measured`: such a check takes nothing off, so the score is then the best
+       *     the table can have.
+       */
+      score?: number | null;
+      /** @description The score's grade; `null` without a score. */
+      grade?: null | components["schemas"]["HealthGrade"];
+      /**
+       * @description The snapshot the head of `main` points at (its decimal id as a string); `null` for a table without one, and
+       *     when it is not known.
+       */
+      snapshot_id?: string | null;
+      /** @description When the commit that moved the head there was made; `null` when it is not known. */
+      committed_at?: string | null;
+      /**
+       * Format: int64
+       * @description Data files.
+       */
+      data_files?: number | null;
+      /**
+       * Format: int64
+       * @description Delete files.
+       */
+      delete_files?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes of the data files and delete files.
+       */
+      total_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Snapshots the table keeps.
+       */
+      snapshots?: number | null;
+      /**
+       * Format: int64
+       * @description Manifests of the head's snapshot.
+       */
+      manifests?: number | null;
+      /** @description Every check, always all of them and in the same order. */
+      checks: components["schemas"]["HealthCheck"][];
+    };
     /** @description `POST /api/v1/me/credentials/{credential}:rename`. */
     CredentialRename: {
       /** @description The new name: trimmed, NFC, 1 to 255 characters, no control character (setup's rule; else `400 name`). */
       name: string;
+    };
+    /** @description The body of `PUT /api/v1/w/{ws}/objects/{type}/{id}/certification`. */
+    CertificationBody: {
+      /** @description Why (1 to 2,000 characters). */
+      note: string;
+      /**
+       * @description The object to use instead, `<kind>/<id>`: a table, view, materialized view or streaming table that the caller
+       *     sees.
+       */
+      replacement?: string;
+      /**
+       * @description Certified or deprecated.
+       * @enum {string}
+       */
+      status: "certified" | "deprecated";
     };
   };
   responses: never;
@@ -20594,10 +20972,14 @@ export interface operations {
   load_table: {
     parameters: {
       query?: never;
-      header: {
-        "Idempotency-Key": string;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
       };
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
       };
       cookie?: never;
@@ -20608,22 +20990,35 @@ export interface operations {
       };
     };
     responses: {
-      /** @description OK */
+      /** @description The load's operation. */
       202: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["Operation"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description The schema already has a table of that name. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -20631,33 +21026,40 @@ export interface operations {
   get_table_load_preview: {
     parameters: {
       query?: {
+        /** @description The previous page's `next_page_token`; none for the first page. */
         page_token?: string;
       };
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         operation: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description The page. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["ResultPage"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
@@ -22176,6 +22578,319 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_certifications: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order certified_at, id. */
+        page_token?: string;
+        /** @description Only `certified` or only `deprecated` objects. */
+        status?: string;
+        /** @description `true`: only objects that changed after they were certified; `false`: only those that did not. */
+        changed?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of certifications. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CertificationPage"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  set_certification: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CertificationBody"];
+      };
+    };
+    responses: {
+      /** @description The certification. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Certification"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  remove_certification: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        type: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_table_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The table's health. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TableHealth"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_table_maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The table's settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_table_maintenance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceUpdate"];
+      };
+    };
+    responses: {
+      /** @description The table's settings after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_maintenance: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The workspace's settings. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  set_workspace_maintenance: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MaintenanceUpdate"];
+      };
+    };
+    responses: {
+      /** @description The workspace's settings after the change. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Maintenance"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
         };
       };
     };

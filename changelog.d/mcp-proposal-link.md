@@ -1,0 +1,1 @@
+- Fixed: the `url` that `propose_change` answers with opens the proposal in the console.

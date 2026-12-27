@@ -53,6 +53,10 @@ pub struct CommitStats {
     pub total_equality_deletes: Option<i64>,
     /// `total-files-size`.
     pub total_bytes: Option<i64>,
+    /// `total-data-files`.
+    pub total_data_files: Option<i64>,
+    /// `total-delete-files`.
+    pub total_delete_files: Option<i64>,
     /// `total-records` is not the old head's plus added minus deleted.
     pub inconsistent: bool,
 }
@@ -109,6 +113,8 @@ pub fn of(old: &TableMetadata, new: &TableMetadata) -> Option<CommitStats> {
         total_position_deletes: number(snapshot, "total-position-deletes"),
         total_equality_deletes: number(snapshot, "total-equality-deletes"),
         total_bytes: number(snapshot, "total-files-size"),
+        total_data_files: number(snapshot, "total-data-files"),
+        total_delete_files: number(snapshot, "total-delete-files"),
         inconsistent,
     })
 }
@@ -224,6 +230,12 @@ mod tests {
                 written("total-position-deletes")
             );
             assert_eq!(got.total_bytes, written("total-files-size"), "{case}");
+            assert_eq!(got.total_data_files, written("total-data-files"), "{case}");
+            assert_eq!(
+                got.total_delete_files,
+                written("total-delete-files"),
+                "{case}"
+            );
             assert!(!got.inconsistent);
         }
         assert!(!cases.is_empty());
@@ -294,7 +306,8 @@ mod tests {
         let bad = snapshot(
             1,
             None,
-            &json!({"operation": "append", "added-records": "-1", "total-records": "many"}),
+            &json!({"operation": "append", "added-records": "-1", "total-records": "many",
+                "total-data-files": "-3"}),
         );
         let got = of(&md(2, None, &[]), &md(2, Some(1), &[bad]));
         assert_eq!(
@@ -302,9 +315,11 @@ mod tests {
                 s.total_records,
                 s.added_records,
                 s.total_bytes,
+                s.total_data_files,
+                s.total_delete_files,
                 s.inconsistent
             )),
-            Some((None, None, None, false))
+            Some((None, None, None, None, None, false))
         );
     }
 
