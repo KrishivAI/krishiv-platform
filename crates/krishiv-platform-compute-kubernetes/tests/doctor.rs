@@ -5,8 +5,8 @@
 use std::convert::Infallible;
 
 use http::{Request, Response};
-use krishiv_platform_compute_kubernetes::crd::CRD_REVISION;
 use krishiv_platform_compute_kubernetes::doctor::Definition;
+use krishiv_platform_compute_kubernetes::engine_cluster::CRD_REVISION;
 use krishiv_platform_types::doctor::{Check, CheckStatus};
 use kube::Client;
 use kube::client::Body;
@@ -47,7 +47,7 @@ fn refused(code: u16) -> Answer {
 
 fn listed() -> Answer {
     let list = json!({
-        "apiVersion": "compute.krishiv.ai/v1alpha1", "kind": "KrishivComputeList",
+        "apiVersion": "cluster.krishiv.ai/v1alpha1", "kind": "KrishivClusterList",
         "metadata": {}, "items": [],
     });
     (200, list)
@@ -57,10 +57,10 @@ fn defined(revision: Option<u32>) -> Answer {
     let annotations = revision.map(|r| json!({ "krishiv.ai/crd-revision": r.to_string() }));
     let definition = json!({
         "apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
-        "metadata": { "name": "krishivcomputes.compute.krishiv.ai", "annotations": annotations },
+        "metadata": { "name": "krishivclusters.cluster.krishiv.ai", "annotations": annotations },
         "spec": {
-            "group": "compute.krishiv.ai", "scope": "Namespaced",
-            "names": { "kind": "KrishivCompute", "plural": "krishivcomputes" },
+            "group": "cluster.krishiv.ai", "scope": "Namespaced",
+            "names": { "kind": "KrishivCluster", "plural": "krishivclusters" },
             "versions": [],
         },
     });
