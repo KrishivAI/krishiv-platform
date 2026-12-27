@@ -33,10 +33,12 @@
 //! ([`krishiv_platform_api::forwarded`]), with [`PUBLIC_TRUSTED_NETWORKS`] required beside it (the networks the
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
-//! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position connections
-//! (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute loop and the volumes' copy
-//! worker hold up to 5 of the cross-organization 8), and one housekeeping connection (the records partitions, at
-//! start and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the replicas.
+//! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position
+//! connections (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute
+//! loop and the volumes' copy worker and, with a router domain, the router table hold up to 6 of
+//! the cross-organization 8), and one housekeeping connection (the records partitions, at start
+//! and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the
+//! replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
@@ -81,7 +83,6 @@ use std::{fmt, io};
 use axum::Router;
 use axum::http::HeaderValue;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::internal::{CertPrograms, PeerPrograms, Program};
 use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::product_events::EventQueue;
@@ -91,14 +92,14 @@ use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
+use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::statement_api::StatementEngine;
+use krishiv_platform_computes::wake_route::WakeApi;
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
-use krishiv_platform_mcp::internal::MCP_ROLE;
-use krishiv_platform_mcp::reads::McpReads;
 use krishiv_platform_mcp::spool::Spool;
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
@@ -170,9 +171,9 @@ pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, INSTALL_ROOT_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS,
     LISTEN_NOT_IP, LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES,
-    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PUBLIC_BIND_NEEDS_TLS,
-    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, SAMPLES_DIR,
-    ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
+    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PROGRAMS_ROUTER_UID, PUBLIC_BIND_NEEDS_TLS,
+    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, ROUTER_DOMAIN,
+    RouterSettings, SAMPLES_DIR, ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
@@ -180,7 +181,7 @@ use jobs::job_loops;
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::Ready;
-use programs::programs_router;
+use programs::RouterRoutes;
 pub use routes::{public_entries, public_entries_with};
 pub use sign_in::oidc_client;
 
@@ -270,6 +271,8 @@ pub struct Started {
     pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.
     run_logs: RunLogs,
+    /// The router table's streams, which end when the copy stops.
+    router_relay: Option<Arc<RouterRelay>>,
 }
 
 impl fmt::Debug for Started {
@@ -324,7 +327,69 @@ pub async fn start_with(config: &ServeConfig, ext: &Extensions) -> Result<Starte
     Box::pin(start_parts(config, ext)).await
 }
 
+/// What [`prepare`] builds before the routes are mounted.
+struct Prepared {
+    clock: Arc<dyn Clock>,
+    store: Store,
+    metrics: Arc<Metrics>,
+    authority: Option<Arc<InstallAuthority>>,
+    signer: TokenSignerSlot,
+    assertions: Assertions,
+    engine: Arc<dyn StatementEngine>,
+    agent_sweep: Option<Arc<dyn Work>>,
+    records: Arc<IngestCounters>,
+    ready: Arc<Ready>,
+    ops_router: Router,
+    volumes: Option<VolumeStore>,
+    with_loads: bool,
+    operations: Operations,
+    computes: ComputeApi,
+    sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    frame: FrameConfig,
+    events: Option<events::ProductEvents>,
+    auto_work: Vec<Arc<dyn Work>>,
+}
+
+/// The mounted routes and what [`finish`] still needs from mounting them.
+struct Routed {
+    router: krishiv_platform_api::ApiRouter<PublicState>,
+    access: Arc<dyn krishiv_platform_api::access::AccessCheck>,
+    public_state: PublicState,
+    queries: Queries,
+    view_lineage: ViewLineage,
+    log_retention: Option<LogRetention>,
+    job_loops: Option<JobLoops>,
+    run_logs: RunLogs,
+    pipelines: krishiv_platform_pipelines::pipelines::Pipelines,
+    bundle: Arc<dyn krishiv_platform_catalog::samples::install::SampleData>,
+    storage_health: storage::StorageHealth,
+    browse: krishiv_platform_catalog::api::browse::BrowseRoutes,
+    iceberg_state: krishiv_platform_catalog::iceberg::routes::IcebergState,
+    branch_work: Vec<Arc<dyn Work>>,
+    ingest: IngestService,
+}
+
+/// Builds the start in three stages. Each has its own stack frame: as one function, the locals held while the routes
+/// were mounted overflowed a test thread's stack.
 async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, ServeError> {
+    let (prepared, public_table, auth, sandboxes) = Box::pin(prepare(config, ext)).await?;
+    let routed = routes(config, ext, &prepared, public_table, auth, sandboxes)?;
+    Box::pin(finish(config, ext, prepared, routed)).await
+}
+
+/// The settings' checks, the store and the services the routes use.
+async fn prepare(
+    config: &ServeConfig,
+    ext: &Extensions,
+) -> Result<
+    (
+        Box<Prepared>,
+        RouteTable,
+        krishiv_platform_identity::routes::AuthApi,
+        krishiv_platform_sandboxes::sandbox_api::SandboxApi,
+    ),
+    ServeError,
+> {
     // Before anything else, as `from_vars` does: a config built by hand is checked too.
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
@@ -413,12 +478,58 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let events = product_events(config, ext, &store, &metrics).await?;
     // Plain functions from here on (`parts`): what they move stays off this future's stack frame, which every start
     // pays for.
+    let prepared = Box::new(Prepared {
+        clock,
+        store,
+        metrics,
+        authority,
+        signer,
+        assertions,
+        engine,
+        agent_sweep,
+        records,
+        ready,
+        ops_router,
+        volumes,
+        with_loads,
+        operations,
+        computes,
+        sandbox_manager,
+        frame,
+        events,
+        auto_work,
+    });
+    Ok((prepared, public_table, auth, sandboxes))
+}
+
+/// Mounts the public routes.
+fn routes(
+    config: &ServeConfig,
+    ext: &Extensions,
+    prepared: &Prepared,
+    public_table: RouteTable,
+    auth: krishiv_platform_identity::routes::AuthApi,
+    sandboxes: krishiv_platform_sandboxes::sandbox_api::SandboxApi,
+) -> Result<Box<Routed>, ServeError> {
+    let Prepared {
+        clock,
+        store,
+        metrics,
+        authority,
+        signer,
+        engine,
+        volumes,
+        computes,
+        events,
+        records,
+        ..
+    } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
     let (router, access) = api_routes(
         public_table,
         &auth,
-        &store,
-        &clock,
+        store,
+        clock,
         config.limits,
         recorder,
         ext,
@@ -444,40 +555,104 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         auth,
         computes.clone(),
         sandboxes,
-        Arc::clone(&engine),
+        Arc::clone(engine),
         webhooks,
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
     // One records ingest for the members that post over HTTP, the collectors this process runs and the engines of
     // registered computes.
-    let ingest = IngestService::new(store.clone(), records);
+    let ingest = IngestService::new(store.clone(), Arc::clone(records));
     let router = mount_report(router, &ingest)?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
-    let view_lineage = ViewLineage::over(&store, &statements, &clock);
-    let router = workspace_routes(router, &store, &queries, &signer, statements)?;
-    let task_logs = VolumeLogs::open(&store, volumes.as_ref());
-    let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
+    let view_lineage = ViewLineage::over(store, &statements, clock);
+    let router = workspace_routes(router, store, &queries, signer, statements)?;
+    let task_logs = VolumeLogs::open(store, volumes.as_ref());
+    let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
     let job_loops = job_loops(
         config,
-        &store,
+        store,
         authority.as_ref(),
-        &computes,
-        &clock,
-        &metrics,
+        computes,
+        clock,
+        metrics,
         task_logs.clone(),
     );
-    let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
-    let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
+    let (router, run_logs) = job_routes(router, store, metrics, task_logs)?;
+    let pipelines = crate::pipelines_mount::pipelines(store, config.storage_root.as_ref());
     let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
         commits,
         bundle,
         health: storage_health,
-    } = ManagedStorage::open(config, &store)?;
+    } = ManagedStorage::open(config, store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
+    Ok(Box::new(Routed {
+        router,
+        access,
+        public_state,
+        queries,
+        view_lineage,
+        log_retention,
+        job_loops,
+        run_logs,
+        pipelines,
+        bundle,
+        storage_health,
+        browse,
+        iceberg_state,
+        branch_work,
+        ingest,
+    }))
+}
+
+/// Mounts the rest, binds the listeners and collects what runs.
+async fn finish(
+    config: &ServeConfig,
+    ext: &Extensions,
+    prepared: Box<Prepared>,
+    routed: Box<Routed>,
+) -> Result<Started, ServeError> {
+    let Prepared {
+        clock,
+        store,
+        metrics,
+        authority,
+        signer,
+        assertions,
+        engine,
+        agent_sweep,
+        records: _,
+        ready,
+        ops_router,
+        volumes,
+        with_loads,
+        operations,
+        computes,
+        sandbox_manager,
+        frame,
+        events,
+        auto_work,
+    } = *prepared;
+    let Routed {
+        router,
+        access,
+        public_state,
+        queries,
+        view_lineage,
+        log_retention,
+        job_loops,
+        run_logs,
+        pipelines,
+        bundle,
+        storage_health,
+        browse,
+        iceberg_state,
+        branch_work,
+        ingest,
+    } = *routed;
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let (purge_files, temporary_files) =
@@ -510,20 +685,22 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     )?;
     let keys = PlatformKeys::new();
     let install_id = install_id(&store).await?;
-    let own_uid = rustix::process::geteuid().as_raw();
-    let peers = PeerPrograms::new(
-        install_id,
-        [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
-    );
-    let tls_reads: Arc<dyn McpReads> = mcp_reads.clone();
-    let tls_metrics = Arc::clone(&metrics);
-    let program_routes = programs_router(
+    // Boxed: its future would otherwise add to this one's stack frame.
+    let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
+    // A plain function: the routers it assembles stay off this future's stack frame.
+    let programs::Routers {
+        socket: socket_routes,
+        public: program_routes,
+        tls: programs_tls_router,
+    } = programs::routers(
+        config,
         &store,
-        Arc::clone(&engine),
-        mcp_reads,
-        Arc::clone(&metrics),
-        Arc::new(peers),
-        true,
+        &engine,
+        mcp_reads.clone(),
+        &metrics,
+        install_id,
+        authority.as_ref().map(|authority| authority.install_id()),
+        router_routes.as_ref(),
     )?;
     let spool = open_spool(config)?;
     let public_router = match mcp_mount::router(
@@ -539,23 +716,6 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         None => public_router,
     };
     let public_router = with_console(config, public_router)?;
-
-    let programs_tls_router = match (&config.programs_tls, &authority) {
-        (Some(_), Some(authority)) => Some(programs_router(
-            &store,
-            Arc::clone(&engine),
-            tls_reads,
-            tls_metrics,
-            Arc::new(CertPrograms::new(authority.install_id())),
-            false,
-        )?),
-        (Some(_), None) => {
-            return Err(ServeError::Config(format!(
-                "{LISTEN_PROGRAMS_TLS} is set but {AUTHORITY_DIR} is not"
-            )));
-        }
-        (None, _) => None,
-    };
 
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
@@ -579,7 +739,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     ))
     .await?;
     let programs_tls = Box::pin(open_programs_tls(config, programs_tls_router)).await?;
-    let programs = open_programs_socket(config, &program_routes)?;
+    let programs = open_programs_socket(config, &socket_routes)?;
     // The agents' sweep, auto's loop and the branches' housekeeping.
     let mut extra_work: Vec<Arc<dyn Work>> = agent_sweep.into_iter().chain(auto_work).collect();
     extra_work.extend(branch_work);
@@ -617,7 +777,44 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         view_lineage,
         pipelines,
         run_logs,
+        router_relay: router_routes.map(|r| r.relay),
     })
+}
+
+/// The router's routes, when the router is configured: they are mounted on the program listeners.
+async fn start_router(
+    config: &ServeConfig,
+    store: &Store,
+    metrics: &Arc<Metrics>,
+) -> Result<Option<RouterRoutes>, ServeError> {
+    if config
+        .router
+        .as_ref()
+        .is_some_and(|r| r.socket_uid.is_none())
+        && config.programs_tls.is_none()
+    {
+        log(
+            "router",
+            &format!(
+                "no router can reach its routes: no {PROGRAMS_ROUTER_UID} and no TLS listener"
+            ),
+        );
+    }
+    let Some(router) = &config.router else {
+        return Ok(None);
+    };
+    let relay = RouterRelay::start(store.clone(), &router.domain)
+        .await
+        .map_err(ServeError::Store)?;
+    Ok(Some(RouterRoutes {
+        relay: Arc::new(relay),
+        wake: WakeApi::new(
+            store.clone(),
+            Arc::new(RoleComputes::new(store.clone())),
+            config.admission,
+            Arc::clone(metrics),
+        ),
+    }))
 }
 
 /// The install's id: its organization's. Before `platformd init` there is none, and no token row exists either, so
