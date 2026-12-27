@@ -6,8 +6,9 @@
 # never starts on vps2's shared runners, and a fork's pull request runs here like ours.
 # `chart-install` installs both charts with platformd and the operator built from this commit
 # (.github/scripts/k8s-install.sh).
-# ci.yml calls it (job `kubernetes`) in the merge queue when a path of .github/scripts/k8s-paths.sh changed, and
-# nightly; `gates-ready` requires it there. A pull request into `main` does not run it.
+# kubernetes-main.yml calls it on a push to main, and ci.yml (job `kubernetes`) nightly and on a ready pull
+# request that changes a path of .github/scripts/k8s-paths.sh; `gates-ready` requires it there. The merge queue does not
+# run it (owner, 2026-12-27), so a change elsewhere that breaks the install shows on main, not before.
 name: kubernetes
 on:
   workflow_call:
