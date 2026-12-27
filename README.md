@@ -1,6 +1,6 @@
 <p align="center">
   <a href="https://krishiv.ai">
-    <img src="docs/assets/krishiv-platform-banner.svg" alt="Krishiv Platform: the open lakehouse for humans and agents. Iceberg REST catalog, Spark SQL and PySpark, access control, MCP" width="100%">
+    <img src="docs/assets/krishiv-platform-banner.svg" alt="Krishiv Data Platform: the open lakehouse for humans and agents. Iceberg REST catalog, Spark SQL and PySpark, access control, MCP" width="100%">
   </a>
 </p>
 
@@ -19,15 +19,15 @@
 
 ---
 
-**Krishiv Platform is an open-source, self-hostable lakehouse platform with a built-in Apache Iceberg REST
-catalog**, built around the [Krishiv Engine](https://github.com/KrishivAI/krishiv-engine), a batch and streaming
+**Krishiv Data Platform is an open-source, self-hostable lakehouse platform with a built-in Apache Iceberg REST
+catalog**, built around the [Krishiv Data Engine](https://github.com/KrishivAI/krishiv-engine), a batch and streaming
 engine written in Rust that runs Apache Spark SQL and PySpark workloads over Spark Connect. The platform adds what is
 needed around an engine: the catalog, computes that start on demand and stop when idle, sign-in and access control,
 query history and a web console. People, teams and a Model Context Protocol (MCP) server for AI agents come after 0.1.
 
 | | |
 |---|---|
-| **What** | A self-hosted lakehouse: your data as Apache Iceberg tables, a built-in Iceberg REST catalog, on-demand compute on the [Krishiv Engine](https://github.com/KrishivAI/krishiv-engine), sign-in, access control and a web console. |
+| **What** | A self-hosted lakehouse: your data as Apache Iceberg tables, a built-in Iceberg REST catalog, on-demand compute on [Krishiv Data Engine](https://github.com/KrishivAI/krishiv-engine), sign-in, access control and a web console. |
 | **Why** | One copy of the data and one access model for the people, applications and AI agents that use it, on machines you run. |
 | **How** | Install it with Docker on one Linux machine ([Install](#install)), sign in, load the sample data and query it from the console. |
 
@@ -53,7 +53,7 @@ query history and a web console. People, teams and a Model Context Protocol (MCP
 On one Linux machine with Docker, 0.1 gives one person:
 
 - a console, with sign-in by password and passkey (setup needs a browser that supports passkeys),
-- workspaces, and computes that run the Krishiv Engine,
+- workspaces, and computes that run the engine,
 - sample data in Apache Iceberg tables, loaded with one button,
 - a SQL editor for queries that read, with their results, and a history of the queries.
 
@@ -67,7 +67,7 @@ It does not do these yet:
 
 ## FAQ: why, what and how
 
-### Why does Krishiv Platform exist?
+### Why does Krishiv Data Platform exist?
 
 Most data is no longer typed in by people. It is produced by applications, sensors, machines and, more and more,
 by AI agents, and it is read by them too. Data platforms were designed for analysts running queries by hand, with
@@ -81,15 +81,15 @@ We think the next generation of data platforms has three kinds of users from the
   what to do next.
 
 All three should work on one copy of the data, in open formats, with one access model and one audit trail, and
-without paying for capacity they do not use. Krishiv Platform is built towards that, and 0.1 is the first step.
+without paying for capacity they do not use. The platform is built towards that, and 0.1 is the first step.
 
-### What is Krishiv Platform?
+### What is Krishiv Data Platform?
 
 It is a self-hostable server (`platformd`) and a web console that together provide:
 
 - **Krishiv Catalog, an Iceberg catalog**: powered by Apache Iceberg, it serves the Iceberg REST catalog API. Catalogs,
   schemas and tables sit under one access model. Views and volumes are *(planned)*.
-- **Computes**: Krishiv Engine servers that the platform starts and stops for a workspace.
+- **Computes**: engine servers that the platform starts and stops for a workspace.
 - **Identity and access**: sign-in, sessions and personal tokens, and a check of the caller's access on each request.
   People, teams and service principals are *(planned)*.
 - **Records**: query history and metrics. A readable audit trail is *(planned)*.
@@ -102,7 +102,7 @@ code is not here.
 ### How does it work?
 
 <p align="center">
-  <img src="docs/assets/architecture.png" alt="Krishiv Platform architecture: people, tools, AI agents and Iceberg clients reach platformd, the control plane with identity, access, Krishiv Catalog (Iceberg REST), compute manager, MCP server and records over PostgreSQL; a router passes connections to Krishiv Engine computes, which read and write Apache Iceberg tables in your object storage" width="100%">
+  <img src="docs/assets/architecture.png" alt="Krishiv Data Platform architecture: people, tools, AI agents and Iceberg clients reach platformd, the control plane with identity, access, Krishiv Catalog (Iceberg REST), compute manager, MCP server and records over PostgreSQL; a router passes connections to engine computes, which read and write Apache Iceberg tables in your object storage" width="100%">
 </p>
 
 The picture shows the whole design, and much of it is planned. 0.1 has no MCP server, teams, service principals, single
@@ -113,7 +113,7 @@ sign-on, views, volumes, `UNDROP`, router, isolated computes or S3-compatible st
    *(planned)*.
 2. `platformd` is the control plane. It keeps metadata in PostgreSQL, where every tenant table is under forced
    row-level security, so one organization's rows are never visible to another's queries.
-3. Queries run on computes: Krishiv Engine servers that `platformd` reaches over Spark Connect. In 0.1 a compute is a
+3. Queries run on computes: engine servers that `platformd` reaches over Spark Connect. In 0.1 a compute is a
    process inside the `platformd` container, running as the same system user, so it is not isolated from the platform.
    Isolated computes and a router for drivers are *(planned)*.
 4. Data stays in your storage as Apache Iceberg tables. In 0.1 that is a local folder. Any S3-compatible store, with
@@ -127,14 +127,14 @@ open, standard API for that catalog, so any engine or library that speaks it can
 Krishiv Catalog serves this API, and the tables are plain Apache Iceberg tables, so they are not tied to Krishiv. In 0.1
 the table files are in the install's own folder, which tools outside the install cannot reach.
 
-### Is Krishiv Platform open source?
+### Is Krishiv Data Platform open source?
 
-Yes. The platform is licensed under the GNU AGPLv3 and the Krishiv Engine under Apache-2.0. You can self-host the
+Yes. The platform is licensed under the GNU AGPLv3 and the engine under Apache-2.0. You can self-host the
 whole stack. A managed cloud edition is a separate, optional product.
 
 ### Is it compatible with Apache Spark?
 
-Queries run on the Krishiv Engine, which accepts Spark SQL and PySpark through Spark Connect. Compatibility is
+Queries run on the engine, which accepts Spark SQL and PySpark through Spark Connect. Compatibility is
 tracked in the [engine's repository](https://github.com/KrishivAI/krishiv-engine). Through the platform, 0.1 runs SQL
 that reads; connecting PySpark to a platform compute is *(planned)*. Krishiv is not affiliated with or endorsed by the
 Apache Software Foundation.
@@ -167,7 +167,7 @@ What has no *(planned)* mark is in 0.1.
 
 ### Compute
 
-- Computes that run Krishiv Engine servers: created, edited, started, stopped, restarted and deleted through the API
+- Computes that run engine servers: created, edited, started, stopped, restarted and deleted through the API
   or the console.
 - Start on demand when a query needs a stopped compute, and stop after an idle time.
 - Resizing, enforced limits on CPU and memory, and a separate system user or container for each compute *(planned)*.
@@ -221,7 +221,7 @@ We build on open standards and give back to them:
   to export from.
 - **Open protocols.** Computes speak Spark Connect and the catalog speaks Iceberg REST. Agents will use the Model
   Context Protocol *(planned)*.
-- **Open engine.** The [Krishiv Engine](https://github.com/KrishivAI/krishiv-engine) is Apache-2.0: a Rust engine
+- **Open engine.** [Krishiv Data Engine](https://github.com/KrishivAI/krishiv-engine) is Apache-2.0: a Rust engine
   for Spark SQL and PySpark workloads, from one laptop core to a cluster, with batch, streaming and incremental
   processing in one engine.
 - **Open platform.** The platform in this repository is AGPLv3, so improvements to a hosted copy stay open too.
@@ -287,10 +287,10 @@ Problems in query results, SQL or Spark compatibility belong to the
 
 The platform is licensed under the GNU Affero General Public License, version 3 only ([LICENSE](LICENSE)). The
 paths listed in [`licensing.toml`](licensing.toml) are under Apache-2.0 instead ([LICENSE-APACHE](LICENSE-APACHE));
-[NOTICE](NOTICE) names the files copied from other repositories. The Krishiv Engine is a separate repository under
+[NOTICE](NOTICE) names the files copied from other repositories. The engine is a separate repository under
 Apache-2.0.
 
-"Krishiv", "Krishiv Engine", "Krishiv Platform", "Krishiv Catalog" and the Krishiv logo are covered by
+"Krishiv", "Krishiv Data Engine", "Krishiv Data Platform", "Krishiv Catalog" and the Krishiv logo are covered by
 [TRADEMARKS.md](TRADEMARKS.md), not by either licence. Apache Spark, Apache Iceberg, Spark and Iceberg are
 trademarks of the Apache Software Foundation. PostgreSQL, Docker and other names are trademarks of their
 respective owners. Krishiv is not affiliated with or endorsed by any of them.
