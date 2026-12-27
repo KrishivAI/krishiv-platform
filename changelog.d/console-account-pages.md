@@ -1,0 +1,2 @@
+- Changed: the console's My profile, My tokens and shared lists use the same rows and filters as the other pages; Sign out for one session and Revoke for a token are in the row's "…" menu.
+- Changed: the console's start page, shown when there is no workspace to open or one is still being created, looks like the sign-in pages.

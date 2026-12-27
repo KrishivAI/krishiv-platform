@@ -9,6 +9,8 @@
 //! **Decisions of this module** *(mine)*:
 //! - An answer that did not come decides nothing: it is asked for again, for as long as the lease holds. The module says
 //!   when its work is over, so an unreachable engine never ends a task.
+//! - A refusal is an answer, and does not get better by asking again. It fails the task, and the module is asked once
+//!   more to stop the work.
 //! - Only a timeout that the definition names ends the task, not the default one of a SQL task: a pipeline's first
 //!   refresh may take days.
 //! - A task that is cancelled or times out is over once the module says that its work has stopped, not before. A
@@ -31,12 +33,22 @@ use crate::held::{Held, Stop};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
+use crate::python_task::TASK_FAILED;
 use crate::reaper::Work;
 use crate::scheduler::{AttemptKey, Holder, stored};
 use crate::sql_task::{Left, Timing};
 
 /// The wait between two looks at the work.
 const POLL: Duration = Duration::from_secs(2);
+
+/// What a task says whose module refused to go on with its work. The refusal's own text may name what not everyone who
+/// reads the job run may see.
+const REFUSED: &str = "The task's work was refused.";
+
+/// Whether the module answered with a refusal. Anything else leaves open what happened.
+fn refused(error: &ApiError) -> bool {
+    error.status() < 500
+}
 
 /// How far the work of a task is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,11 +81,13 @@ pub trait Outside: Send + Sync + 'static {
         run: Uuid,
     ) -> RunnerFuture<'a, Result<Look, ApiError>>;
 
-    /// Asks the work of `run` to stop. [`Self::look`] says when it has.
+    /// Asks the work of `run` to stop, with the reason when its task failed or ran out of time. [`Self::look`] says
+    /// when it has.
     fn cancel<'a>(
         &'a self,
         holder: &'a Holder,
         run: Uuid,
+        why: Option<&'a Failure>,
     ) -> RunnerFuture<'a, Result<(), ApiError>>;
 }
 
@@ -118,13 +132,13 @@ impl OutsideRunner {
         }
     }
 
-    /// Asks the work of `run` to stop; `true` once it is over.
-    async fn stopped(&self, holder: &Holder, run: Uuid) -> bool {
-        self.outside.cancel(holder, run).await.is_ok()
-            && matches!(
-                self.outside.look(holder, run).await,
-                Ok(Look::Succeeded | Look::Cancelled | Look::Failed { .. })
-            )
+    /// Asks the work of `run` to stop; `true` once it is over, or the module refuses to say.
+    async fn stopped(&self, holder: &Holder, run: Uuid, why: Option<&Failure>) -> bool {
+        self.outside.cancel(holder, run, why).await.is_ok()
+            && match self.outside.look(holder, run).await {
+                Ok(look) => look != Look::Going,
+                Err(e) => refused(&e),
+            }
     }
 
     /// The attempt's state, if it is there.
@@ -159,7 +173,7 @@ impl OutsideRunner {
             // The Reaper asks again.
             let _ = self
                 .outside
-                .cancel(&claim.holder, claim.attempt.run_id)
+                .cancel(&claim.holder, claim.attempt.run_id, None)
                 .await;
         }
     }
@@ -211,7 +225,7 @@ impl TaskRunner for OutsideRunner {
         budget: Duration,
     ) -> RunnerFuture<'a, bool> {
         Box::pin(async move {
-            timeout(budget, self.stopped(holder, work.attempt.run_id))
+            timeout(budget, self.stopped(holder, work.attempt.run_id, None))
                 .await
                 .unwrap_or(false)
         })
@@ -243,6 +257,13 @@ impl Attempt<'_> {
         loop {
             let look = runner.outside.look(&claim.holder, claim.attempt.run_id);
             let end = match self.held.renewing(look).await? {
+                Err(e) if refused(&e) => {
+                    return Err(End::Failed(Failure {
+                        class: e.class().unwrap_or(TASK_FAILED).to_owned(),
+                        message: REFUSED.to_owned(),
+                    })
+                    .into());
+                }
                 Ok(Look::Going) | Err(_) => None,
                 Ok(Look::Succeeded) => Some(End::Succeeded),
                 Ok(Look::Cancelled) => Some(End::Cancelled),
@@ -258,12 +279,12 @@ impl Attempt<'_> {
         }
     }
 
-    /// Asks the work to stop and waits until it has.
-    async fn stop_work(&mut self) -> Result<(), Left> {
+    /// Asks the work to stop, for the reason `why`, and waits until it has.
+    async fn stop_work(&mut self, why: Option<&Failure>) -> Result<(), Left> {
         let (runner, claim) = (self.runner, self.claim);
         self.held.deadline = None;
         loop {
-            let stopped = runner.stopped(&claim.holder, claim.attempt.run_id);
+            let stopped = runner.stopped(&claim.holder, claim.attempt.run_id, why);
             if self.held.renewing_through_cancel(stopped).await? {
                 return Ok(());
             }
@@ -276,7 +297,7 @@ impl Attempt<'_> {
     /// Writes how the attempt ended, once nothing of its work is left.
     async fn end(&mut self, end: &End) -> Left {
         if !self.over
-            && let Err(left) = self.stop_work().await
+            && let Err(left) = self.stop_work(end.failure()).await
         {
             return left;
         }

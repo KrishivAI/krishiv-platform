@@ -52,6 +52,8 @@ struct Shop {
     lost: bool,
     refuses: Option<&'static str>,
     unreachable: bool,
+    /// The class the engine refuses to read a run with.
+    unread: Option<&'static str>,
     /// The compute of every run is confirmed as stopped.
     stopped: bool,
     stops: Vec<String>,
@@ -128,6 +130,10 @@ impl Runs for Work {
             let shop = self.shop();
             if shop.unreachable {
                 return Err(no_answer());
+            }
+            if let Some(class) = shop.unread {
+                return Err(ApiError::new(ErrorCode::Conflict, "The engine refuses.")
+                    .with_class(class, None));
             }
             Ok(shop.runs.values().find(|r| r.run_id == run_id).cloned())
         })
@@ -653,7 +659,7 @@ async fn a_cancelled_run_whose_compute_stopped_is_cancelled() -> Fallible {
     let job_run = it.started().await?;
     let place = it.case.place;
     it.pipelines
-        .cancel_run(place.org, place.ws, job_run)
+        .cancel_run(place.org, place.ws, job_run, None)
         .await
         .map_err(|e| e.message().to_owned())?;
     it.work.shop().stopped = true;
@@ -936,7 +942,7 @@ async fn another_organization_sees_and_moves_no_run() -> Fallible {
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(theirs, CANCELLED, "no such run there");
     it.pipelines
-        .cancel_run(other.org, other.ws, job_run)
+        .cancel_run(other.org, other.ws, job_run, None)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(it.last("state").await?, "queued");
@@ -986,7 +992,7 @@ async fn a_job_run_cancelled_before_its_run_started_ends_it() -> Fallible {
     let place = it.case.place;
     let first = it.queued().await?;
     it.pipelines
-        .cancel_run(place.org, place.ws, first)
+        .cancel_run(place.org, place.ws, first, None)
         .await
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(it.last("state").await?, "cancelled");
@@ -1056,6 +1062,62 @@ async fn a_run_whose_job_run_is_over_is_ended() -> Fallible {
     it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
     assert_eq!(sweep().await?.ended, 1);
     assert_eq!(it.last("state").await?, "cancelled");
+
+    // One whose job run failed keeps that failure, though the engine only says that it was cancelled.
+    let third = it.started().await?;
+    let timed_out = JobEnd {
+        class: Some("TASK_TIMEOUT".to_owned()),
+        ..JobEnd::default()
+    };
+    it.work.shop().ended.insert(third, Some(timed_out));
+    assert_eq!(sweep().await?, Left::default());
+    assert_eq!(it.last("cancel").await?, "true");
+    it.work.says(1, "CANCELLED", vec![dataset("CANCELLED")])?;
+    assert_eq!(sweep().await?.ended, 1);
+    assert_eq!(it.last("state").await?, "failed");
+    assert_eq!(it.last("class").await?, "TASK_TIMEOUT");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_stopped_for_a_failure_fails_with_it_unless_someone_cancelled_it_first() -> Fallible {
+    const WHY: Option<(&str, &str)> = Some(("TASK_TIMEOUT", "The task ran out of time."));
+    for (asked, state) in [([WHY, None], "failed"), ([None, WHY], "cancelled")] {
+        for compute_stopped in [false, true] {
+            let it = Running::new().await?;
+            let job_run = it.started().await?;
+            let place = it.case.place;
+            for why in asked {
+                it.pipelines
+                    .cancel_run(place.org, place.ws, job_run, why)
+                    .await
+                    .map_err(|e| e.message().to_owned())?;
+            }
+            if compute_stopped {
+                it.work.shop().stopped = true;
+            } else {
+                it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+            }
+            it.step(job_run).await?;
+            assert_eq!(it.last("state").await?, state, "{compute_stopped}");
+            if state == "failed" {
+                assert_eq!(it.last("class").await?, "TASK_TIMEOUT");
+            }
+            assert_eq!(it.last("settled").await?, "true");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_the_engine_refuses_to_read_fails_and_may_still_write() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.shop().unread = Some(NOT_DEPLOYED);
+    assert_eq!(it.step(job_run).await?, failed(NOT_DEPLOYED));
+    assert_eq!(it.last("state").await?, "failed");
+    assert_eq!(it.last("class").await?, NOT_DEPLOYED);
+    assert_eq!(it.last("settled").await?, "false");
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-catalog"
-description = "Krishiv Platform catalog module: names and their fold, the catalog's store rows, the trash and UNDROP (layer 3; catalog spec sections 2, 10)"
+description = "Krishiv Data Platform catalog module: names and their fold, the catalog's store rows, the trash and UNDROP (layer 3; catalog spec sections 2, 10)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -31,6 +31,9 @@ use crate::{
     seams::{DatasetRun, EngineRun, Generation, JobEnd, RunAsk, Source, Subject},
 };
 
+/// What a run says that was stopped because its job run failed without a message.
+const JOB_ENDED: &str = "The run's job ended before the run did.";
+
 /// The class of a run that the engine failed without saying why.
 pub const RUN_FAILED: &str = "KRISHIV_PIPELINE_RUN_FAILED";
 /// The class of a run whose compute stopped under it.
@@ -75,6 +78,7 @@ struct Run {
     cancel: bool,
     stale: bool,
     error_class: Option<String>,
+    error_message: Option<String>,
 }
 
 const RUN_COLUMNS: &str = "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, u.job_run_id, u.state, \
@@ -82,7 +86,7 @@ const RUN_COLUMNS: &str = "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id,
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
      u.engine_run_id, u.compute_id, u.compute_generation, u.sources, \
-     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class FROM updates u";
+     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message FROM updates u";
 
 impl Run {
     fn of(row: &PgRow) -> Result<Self, ApiError> {
@@ -113,6 +117,7 @@ impl Run {
             cancel: row.try_get("cancel").map_err(sql_error)?,
             stale: row.try_get("stale").map_err(sql_error)?,
             error_class: row.try_get("error_class").map_err(sql_error)?,
+            error_message: row.try_get("error_message").map_err(sql_error)?,
         })
     }
 
@@ -123,6 +128,20 @@ impl Run {
     /// Whether the engine was never asked to start it.
     fn unstarted(&self) -> bool {
         matches!(self.state.as_str(), "queued" | "waiting" | "initializing")
+    }
+
+    /// How this run ends once it has stopped because it was asked to: as cancelled, or with the failure it was stopped
+    /// for.
+    fn stopped(&self) -> Ending<'_> {
+        self.error_class
+            .as_deref()
+            .map_or(Ending::CANCELLED, |class| {
+                Ending::failed(
+                    class,
+                    self.error_message.as_deref().unwrap_or(JOB_ENDED),
+                    true,
+                )
+            })
     }
 
     fn over(&self) -> Option<Progress> {
@@ -184,9 +203,7 @@ impl<'a> Ending<'a> {
         }
         Self::failed(
             end.class.as_deref().unwrap_or(RUN_FAILED),
-            end.message
-                .as_deref()
-                .unwrap_or("The run's job ended before the run did."),
+            end.message.as_deref().unwrap_or(JOB_ENDED),
             true,
         )
     }
@@ -231,17 +248,27 @@ impl Pipelines {
     }
 
     /// Asks that the run of the job run `job_run` stops. One that has not started is over at once; [`Self::advance`]
-    /// says when another has stopped.
+    /// says when another has stopped. With `why`, the class and the message of a failure, it ends as failed with them,
+    /// and else as cancelled.
     ///
     /// # Errors
     /// A database that does not answer.
-    pub async fn cancel_run(&self, org: Uuid, ws: Uuid, job_run: Uuid) -> Result<(), ApiError> {
-        self.give_up(org, ws, job_run, &Ending::CANCELLED).await?;
+    pub async fn cancel_run(
+        &self,
+        org: Uuid,
+        ws: Uuid,
+        job_run: Uuid,
+        why: Option<(&str, &str)>,
+    ) -> Result<(), ApiError> {
+        let ending = why.map_or(Ending::CANCELLED, |(class, message)| {
+            Ending::failed(class, message, true)
+        });
+        self.give_up(org, ws, job_run, &ending).await?;
         Ok(())
     }
 
-    /// Ends the run of the job run `job_run` as `ending` when it has not started, and else asks that it stops.
-    /// Returns whether it is over.
+    /// Ends the run of the job run `job_run` as `ending` when it has not started, and else asks that it stops and keeps
+    /// `ending` for then. The first who asks decides how it ends. Returns whether it is over.
     pub(crate) async fn give_up(
         &self,
         org: Uuid,
@@ -269,9 +296,12 @@ impl Pipelines {
             return Ok(true);
         }
         sqlx::query(
-            "UPDATE updates SET cancel_requested_at = now() WHERE id = $1 AND cancel_requested_at IS NULL",
+            "UPDATE updates SET cancel_requested_at = now(), error_class = $2, error_message = $3 \
+             WHERE id = $1 AND cancel_requested_at IS NULL",
         )
         .bind(now.id)
+        .bind(ending.class)
+        .bind(ending.message)
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
@@ -611,14 +641,17 @@ impl Pipelines {
             Some(generation) => working.runs.is_stopped(subject, generation).await?,
             None => false,
         };
-        let engine = if lost {
-            None
+        let read = if lost {
+            Ok(None)
         } else {
             if stop {
                 // Asked again at every step until the run is over, so an error here needs no answer.
                 let _ = working.runs.stop(subject, id).await;
             }
-            working.runs.read(subject, id).await?
+            match working.runs.read(subject, id).await {
+                Err(e) if !refused(&e) => return Err(e),
+                other => other,
+            }
         };
         let mut tx = self
             .store
@@ -629,9 +662,17 @@ impl Pipelines {
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
+        let engine = match read {
+            Ok(engine) => engine,
+            // It is refused at every step from now on, and the run may still write.
+            Err(e) => {
+                let class = e.class().unwrap_or(RUN_FAILED);
+                return over(tx, &now, &Ending::failed(class, e.message(), false)).await;
+            }
+        };
         let Some(engine) = engine else {
             let ending = if lost && stop {
-                Ending::CANCELLED
+                now.stopped()
             } else if lost {
                 Ending::failed(COMPUTE_LOST, "The compute stopped during the run.", true)
             } else {
@@ -653,7 +694,12 @@ impl Pipelines {
         if end == RunEnd::Failed && now.stale && !stop && !now.cancel {
             return again(tx, &now).await;
         }
-        over(tx, &now, &ending_of(end, &engine)).await
+        let ending = if end == RunEnd::Cancelled {
+            now.stopped()
+        } else {
+            ending_of(end, &engine)
+        };
+        over(tx, &now, &ending).await
     }
 
     /// Records what each dataset that committed read, unless that is recorded already.
