@@ -4,7 +4,7 @@
 //! external locations and the trash.
 
 use krishiv_platform_types::{
-    ConnectionId, ExternalLocationId, FileWriteHandleId, OperationId, PlatformId as _,
+    CdcSlotId, ConnectionId, ExternalLocationId, FileWriteHandleId, OperationId, PlatformId as _,
     StorageCredentialId, VolumeId,
 };
 use serde_json::{Value, json};
@@ -58,6 +58,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_alert_events", [200, 200, 404, 200]),
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
+    ("list_cdc_slots", [200, 200, 404, 200]),
     ("list_connections", [200, 200, 404, 200]),
     ("list_connectors", [200, 200, 404, 200]),
     ("list_context_items", [200, 200, 404, 200]),
@@ -90,10 +91,12 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("undrop_object", [404, 404, 404, 200]),
     ("undrop_schema", [404, 404, 404, 200]),
     ("unmute_table_stats", [404, 404, 404, 200]),
+    ("unwatch_cdc_slot", [404, 404, 404, 404]),
     ("update_connection", [404, 404, 404, 404]),
     ("update_context_item", [403, 403, 404, 404]),
     ("update_external_location", [404, 404, 404, 404]),
     ("update_storage_credential", [404, 404, 404, 404]),
+    ("watch_cdc_slot", [404, 404, 404, 404]),
 ];
 
 /// See [`Area::empty`].
@@ -190,6 +193,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
     );
     // As a webhook: a connection that is not there.
     w.name("con", ConnectionId::from_uuid(Uuid::new_v4()));
+    w.name("slot", CdcSlotId::from_uuid(Uuid::new_v4()));
     w.name("scr", StorageCredentialId::from_uuid(Uuid::new_v4()));
     w.name("xlc", ExternalLocationId::from_uuid(Uuid::new_v4()));
     // As a webhook: a context item that is not there.
@@ -220,6 +224,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
             "name": "Churn", "source": "the data team", "published": true,
             "document": {"kind": "term", "definition": "Customers who left."},
         }),
+        "watch_cdc_slot" => json!({"slot_name": "walked"}),
         "create_connection" => json!({
             "name": "walked", "kind": "postgres",
             "options": {"host": "db.example.com", "database": "shop", "user": "reader"},

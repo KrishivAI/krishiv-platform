@@ -10,6 +10,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::Level;
 use krishiv_platform_catalog::trash::STOP_OBJECTS;
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::{CdcSlotId, ConnectionId, PlatformId as _};
 use platformd::trash::trash;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -35,7 +36,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 43] = [
+const OPERATIONS: [&str; 45] = [
     "abort_file_upload",
     "complete_file_upload",
     "create_branch",
@@ -75,10 +76,12 @@ const OPERATIONS: [&str; 43] = [
     "undrop_object",
     "undrop_schema",
     "unmute_table_stats",
+    "unwatch_cdc_slot",
     "update_connection",
     "update_context_item",
     "update_external_location",
     "update_storage_credential",
+    "watch_cdc_slot",
 ];
 
 /// No failing call here, and why.
@@ -234,7 +237,39 @@ async fn connections(run: &mut Run<'_>) -> TestResult {
         .await?;
     run.fails("delete_connection", stale(&id, Value::Null))
         .await?;
+    slots(run, &id).await?;
     run.made("delete_connection", to(&id)).await?;
+    Ok(())
+}
+
+/// A slot watched on the connection `connection`, and one that the platform made, which cannot be unwatched.
+async fn slots(run: &mut Run<'_>, connection: &str) -> TestResult {
+    let watch = json!({"slot_name": "debezium"});
+    let made = run
+        .made("watch_cdc_slot", with(connection, watch.clone()))
+        .await?;
+    let watched = format!("{connection}/{}", text(&made, "id")?);
+    run.fails("watch_cdc_slot", with(connection, watch)).await?;
+    // Only a pipeline makes a managed slot, and there is none here.
+    let mut admin = run.w.db.connect_admin().await?;
+    let managed = CdcSlotId::from_uuid(Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+         VALUES ($1, $2, $3, $4, 'made', 'managed', 'created', $5)",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(managed.as_uuid())
+    .bind(connection.parse::<ConnectionId>()?.as_uuid())
+    .bind(run.w.person)
+    .execute(&mut admin)
+    .await?;
+    run.fails("unwatch_cdc_slot", to(&format!("{connection}/{managed}")))
+        .await?;
+    sqlx::query("DELETE FROM cdc_slots WHERE origin = 'managed'")
+        .execute(&mut admin)
+        .await?;
+    run.made("unwatch_cdc_slot", to(&watched)).await?;
     Ok(())
 }
 
