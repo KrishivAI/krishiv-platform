@@ -49,7 +49,7 @@ pub const NO_OPEN_DEPLOY: &str = "KRISHIV_PIPELINE_NO_OPEN_DEPLOY";
 /// What the deploy lock is on.
 const LOCK: &str = "pipeline-deploy";
 /// The most characters of a reason.
-const MAX_REASON: usize = 1024;
+pub(crate) const MAX_REASON: usize = 1024;
 
 /// What a deploy asks of the engine and the catalog.
 #[derive(Clone)]
@@ -88,7 +88,7 @@ fn kept(error: &ApiError) -> Value {
 }
 
 /// Whether the engine or the catalog answered with a refusal. Anything else leaves open what happened.
-fn refused(error: &ApiError) -> bool {
+pub(crate) fn refused(error: &ApiError) -> bool {
     error.status() < 500
 }
 

@@ -45,6 +45,7 @@ use crate::project::{
 };
 use crate::record::By;
 use crate::routes::{CREATE, DELETE, PATCH, UNDELETE};
+use crate::runs::Working;
 use crate::seams::Storage;
 use crate::storage::StorageUri;
 
@@ -104,8 +105,8 @@ pub(crate) struct ListQuery {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One pipeline as the database has it.
@@ -215,6 +216,8 @@ pub struct Pipelines {
     most_stored: i64,
     /// Absent where no engine can be asked: a deploy is then refused.
     pub(crate) deploys: Option<Deploys>,
+    /// Absent where no engine can run anything: a run is then refused.
+    pub(crate) runs: Option<Working>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -233,6 +236,7 @@ impl Pipelines {
             storage,
             most_stored: MAX_STORED_BYTES,
             deploys: None,
+            runs: None,
         }
     }
 

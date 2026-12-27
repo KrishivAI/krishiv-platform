@@ -6,6 +6,7 @@
 //! says who may see and change them. It keeps which version is deployed too, and deploys through the traits of [`seams`]:
 //! it never runs Python itself and never reads the engine's state itself.
 
+mod advance;
 pub mod api;
 mod checks;
 mod deploy;
@@ -16,6 +17,7 @@ mod record;
 pub mod rewrite;
 mod routes;
 pub mod run_state;
+mod runs;
 pub mod seams;
 mod settle;
 pub mod storage;
@@ -23,6 +25,7 @@ mod sweeper;
 
 use krishiv_platform_store::owned::OwnedKind;
 
+pub use advance::{COMPUTE_LOST, Progress, RUN_FAILED, RUN_LOST, RUN_STALE};
 pub use checks::NOT_FOUND;
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
 pub use pipelines::Pipelines;
@@ -31,6 +34,7 @@ pub use plan::{
     USER_CODE_REQUIRES_OWNER,
 };
 pub use routes::{entries, mount};
+pub use runs::{NOT_DEPLOYED, RUN_UNAVAILABLE};
 pub use settle::DEPLOY_NOT_SENT;
 pub use sweeper::Swept;
 

@@ -22,7 +22,7 @@ use krishiv_platform_types::log::Cause;
 
 use crate::api::{
     CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelinePlan,
-    PipelineVersion,
+    PipelineRun, PipelineVersion, RunPipeline, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::pipelines::{ListQuery, PageQuery, Pipelines};
@@ -242,6 +242,71 @@ pub(crate) static RESUME_DEPLOY: RouteEntry = RouteEntry::new(
     )],
 });
 
+pub(crate) static RUN: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:run",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.run"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "run_pipeline",
+    summary: "Run the deployed version. While a run waits, asking again adds to that one",
+    request: Some(schema::<RunPipeline>),
+    answers: &[Answer::json(
+        202,
+        "The run that will do it.",
+        schema::<PipelineRun>,
+    )],
+});
+
+pub(crate) static STOP: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:stop",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.stop"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "stop_pipeline",
+    summary: "Stop the run under way after the dataset it is at, and cancel the one that waits",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The runs it stops. None when nothing ran.",
+        schema::<StoppedRuns>,
+    )],
+});
+
+pub(crate) static UPDATES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/updates",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["queued_at, newest first", "id"])
+.doc(Doc {
+    operation_id: "list_pipeline_updates",
+    summary: "List the runs of a pipeline",
+    request: None,
+    answers: &[Answer::json(200, "A page of runs.", page_of::<PipelineRun>)],
+});
+
+pub(crate) static UPDATE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_pipeline_update",
+    summary: "Read a run and what became of its datasets",
+    request: None,
+    answers: &[Answer::json(200, "The run.", schema::<PipelineRun>)],
+});
+
 pub(crate) static PLAN: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/pipelines/{pipeline}/plan",
@@ -276,6 +341,10 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &DEPLOY,
         &RESUME_DEPLOY,
         &PLAN,
+        &RUN,
+        &STOP,
+        &UPDATES,
+        &UPDATE,
     ]
 }
 
@@ -302,6 +371,12 @@ where
         pipelines.clone(),
     );
     let (delete, undelete, versions, version) = (
+        pipelines.clone(),
+        pipelines.clone(),
+        pipelines.clone(),
+        pipelines.clone(),
+    );
+    let (run, stop, updates, update) = (
         pipelines.clone(),
         pipelines.clone(),
         pipelines.clone(),
@@ -472,6 +547,61 @@ where
                 plan.changes(&caller, ws, &pipeline)
                     .await
                     .map(|changes| ApiJson(changes).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &RUN,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                run.run(by, ws, &pipeline, &body, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &STOP,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                stop.stop(by, ws, &pipeline, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &UPDATES,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                updates
+                    .updates(&caller, ws, &pipeline, &query, raw.as_deref())
+                    .await
+                    .map(|page| ApiJson(page).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &UPDATE,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline, id)): Path<(String, String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                update
+                    .update(&caller, ws, &pipeline, &id)
+                    .await
+                    .map(|run| ApiJson(run).into_response())
                     .map_err(HttpError)
             },
         )

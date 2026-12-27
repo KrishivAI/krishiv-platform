@@ -101,7 +101,7 @@ pub struct Selection {
 }
 
 /// Whether a run can compute `member` by itself.
-fn runs(member: &Member) -> bool {
+pub(crate) fn runs(member: &Member) -> bool {
     member.class != DatasetClass::Removed && member.kind != DatasetKind::TemporaryView
 }
 

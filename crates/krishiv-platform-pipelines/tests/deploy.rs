@@ -21,7 +21,7 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_pipelines::project::Files;
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, Decision, DeployAsk, Deployed, DryRun, Engine,
-    GRAPH_INVALID, GraphProblem, Member, SeamFuture, Source, Sources, Subject, Tables,
+    GRAPH_INVALID, GraphProblem, Member, SeamFuture, Source, Sources, Subject, Tables, UsedName,
     graph_refused,
 };
 use krishiv_platform_pipelines::{
@@ -64,6 +64,8 @@ struct World {
     /// The class a source is refused with when the graph is read, and when the deploy holds its sources.
     unreadable: Option<&'static str>,
     filtered_later: bool,
+    /// The views that a run reads through.
+    views: Vec<UsedName>,
     taken: Vec<String>,
     /// The name of a dataset whose table cannot be made.
     not_made: Option<String>,
@@ -254,6 +256,15 @@ impl Sources for Fake {
         run: &'a DryRun,
     ) -> SeamFuture<'a, Vec<Source>> {
         Box::pin(async { self.sources_of(run) })
+    }
+
+    fn used_names<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _subject: &'a Subject,
+        _run: &'a DryRun,
+    ) -> SeamFuture<'a, Vec<UsedName>> {
+        Box::pin(async { Ok(self.world().views.clone()) })
     }
 
     fn hold<'a>(

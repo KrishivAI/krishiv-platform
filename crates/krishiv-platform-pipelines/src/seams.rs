@@ -313,6 +313,27 @@ pub trait Sources: Send + Sync + 'static {
         subject: &'a Subject,
         run: &'a DryRun,
     ) -> SeamFuture<'a, Vec<Source>>;
+
+    /// The views that `run` reads through, as they are now. They stay as they are until `tx` ends, so that a change
+    /// of one either comes first and is seen here, or finds the run and marks it
+    /// ([`crate::Pipelines::mark_stale`]).
+    fn used_names<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        subject: &'a Subject,
+        run: &'a DryRun,
+    ) -> SeamFuture<'a, Vec<UsedName>>;
+}
+
+/// A view that a run read through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsedName {
+    /// Its name when the run started.
+    pub name: String,
+    /// Its id.
+    pub view_id: Uuid,
+    /// The version of it that the run read.
+    pub view_version: i64,
 }
 
 /// The tables of the catalog that datasets fill.

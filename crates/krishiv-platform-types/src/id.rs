@@ -313,6 +313,8 @@ ids! {
     PipelineId => "pl", "pipeline";
     /// One kept version of a pipeline.
     PipelineVersionId => "plv", "pipeline version";
+    /// A run of a pipeline.
+    PipelineUpdateId => "plu", "pipeline run";
     /// A catalog.
     CatalogId => "cat", "catalog";
     /// A table.
