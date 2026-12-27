@@ -783,6 +783,7 @@ class Compute(TypedDict):
     privileges: Required[list["Privilege"]]
     profile: Required[str]
     queued_queries: NotRequired[Union[int, None]]
+    records_reason: NotRequired[Union[str, None]]
     running_queries: NotRequired[Union[int, None]]
     running_since: NotRequired[Union[str, None]]
     size: Required[str]
