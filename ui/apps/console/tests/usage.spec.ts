@@ -376,7 +376,7 @@ test("each row's share is of the highest row, in the chosen figure", async ({ pa
   await expect(table.getByRole("progressbar", { name: "Asha Rao: 39% of the highest Cost" })).toBeVisible();
 });
 
-test("the search narrows the rows and the file, and the file has plain numbers", async ({ page }) => {
+test("the search narrows the rows, and the file has every row in plain numbers", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
   const rows = page.getByRole("region", { name: "Usage by Person" }).locator("tbody tr");
@@ -388,12 +388,13 @@ test("the search narrows the rows and the file, and the file has plain numbers",
   const file = await saved;
   expect(file.suggestedFilename()).toBe("usage-acme-person-2026-10-29-2026-11-28.csv");
   const lines = (await readFile(await file.path(), "utf8")).split("\r\n");
-  expect(lines).toHaveLength(3);
+  // The heading, the four rows and the end of the last line.
+  expect(lines).toHaveLength(6);
   expect(lines[0]).toMatch(/^\uFEFFPerson,/);
-  expect(lines[1]).toBe("Asha Rao,usr_asha,15000,301320,908000,1319413953331,83.7,1339.2,167400");
+  expect(lines).toContain("Asha Rao,usr_asha,15000,301320,908000,1319413953331,83.7,1339.2,167400");
   await box.fill("nobody at all");
   await expect(rows.filter({ hasText: "Asha Rao" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
   await box.fill("");
   await expect(rows).toHaveCount(4);
 });

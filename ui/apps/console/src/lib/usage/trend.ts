@@ -33,14 +33,16 @@ export const driverGroup = (by: GroupKey): GroupKey =>
 export type Driver = { row: Row; measure: "cost" | "core"; rise: number };
 
 /** The row that grew most, by cost where both weeks have a whole one, else by core hours. Nothing while either week
- * is missing a size or rows, as the difference would then not be real, and nothing for a rise under a twentieth of
- * the week before. */
+ * is missing a size or rows, as the difference would then not be real, nothing when the week before had no use to
+ * compare with, and nothing for a rise under a twentieth of it. */
 export function driverOf(last: UsageBody, before: UsageBody, by: GroupKey, locale?: string): Driver | undefined {
   if (last.truncated || before.truncated) return undefined;
   const both = [last, before];
   const cores = both.every((u) => u.totals.core_hours != null && u.cores_missing_sizes.length === 0);
   if (!cores) return undefined;
   const measure = both.every((u) => u.totals.cost != null && u.cost_missing_sizes.length === 0) ? "cost" : "core";
+  const total = (measure === "cost" ? before.totals.cost : before.totals.core_hours) ?? 0;
+  if (total <= 0) return undefined;
   const was = new Map(rowsOf(before.groups, by, locale).map((r) => [r.key, figureOf(r.figures, measure) ?? 0]));
   let top: Driver | undefined;
   for (const row of rowsOf(last.groups, by, locale)) {
@@ -48,7 +50,6 @@ export function driverOf(last: UsageBody, before: UsageBody, by: GroupKey, local
     const rise = (figureOf(row.figures, measure) ?? 0) - (was.get(row.key) ?? 0);
     if (rise > (top?.rise ?? 0)) top = { row, measure, rise };
   }
-  const total = (measure === "cost" ? before.totals.cost : before.totals.core_hours) ?? 0;
   return top && top.rise * 20 >= total ? top : undefined;
 }
 
@@ -95,6 +96,6 @@ export function csvOf(rows: readonly Row[], group: string, u: UsageBody): string
   return `\uFEFF${lines.map((l) => l.join(",")).join("\r\n")}\r\n`;
 }
 
-/** `usage-acme-tag-team-2026-11-01-2026-11-28.csv` */
+/** `usage-acme-tag-team-2026-11-01-2026-11-28.csv`; `-partial` at the end when the server left rows out. */
 export const csvName = (ws: string, by: GroupKey, u: UsageBody): string =>
-  `usage-${ws}-${by.replace(":", "-")}-${u.from.slice(0, 10)}-${u.to.slice(0, 10)}.csv`;
+  `usage-${ws}-${by.replace(":", "-")}-${u.from.slice(0, 10)}-${u.to.slice(0, 10)}${u.truncated ? "-partial" : ""}.csv`;

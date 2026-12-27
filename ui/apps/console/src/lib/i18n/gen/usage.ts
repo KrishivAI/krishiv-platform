@@ -96,7 +96,7 @@ export const filterRows = (): string => msg("usage", "filterRows", "Filter the r
 export const share = (): string => msg("usage", "share", "Share of the highest");
 export const shareOf = (values: { name: string | number; percent: string | number; measure: string | number }): string => msg("usage", "shareOf", "{name}: {percent} of the highest {measure}", values);
 export const download = (): string => msg("usage", "download", "Download");
-export const downloadHelp = (): string => msg("usage", "downloadHelp", "Download the rows as a CSV file");
+export const downloadHelp = (): string => msg("usage", "downloadHelp", "Download all rows as a CSV file, also those the search hides");
 export const csvId = (): string => msg("usage", "csvId", "ID");
 export const csvSeconds = (values: { name: string | number }): string => msg("usage", "csvSeconds", "{name} (seconds)", values);
 export const csvBytes = (values: { name: string | number }): string => msg("usage", "csvBytes", "{name} (bytes)", values);

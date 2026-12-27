@@ -89,7 +89,7 @@
   "share": "Share of the highest",
   "shareOf": "{name}: {percent} of the highest {measure}",
   "download": "Download",
-  "downloadHelp": "Download the rows as a CSV file",
+  "downloadHelp": "Download all rows as a CSV file, also those the search hides",
   "csvId": "ID",
   "csvSeconds": "{name} (seconds)",
   "csvBytes": "{name} (bytes)"

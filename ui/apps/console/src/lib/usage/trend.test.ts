@@ -88,6 +88,11 @@ describe("what grew most", () => {
     expect(driverOf(answer([compute("a", 104, 104)]), before, "compute")).toBeUndefined();
     expect(driverOf(answer([compute("a", 50, 50)]), before, "compute")).toBeUndefined();
   });
+  it("is nothing when the week before had no use to compare with", () => {
+    const last = answer([compute("a", 200, 200)]);
+    expect(driverOf(last, answer([]), "compute")).toBeUndefined();
+    expect(driverOf(last, answer([compute("a", 0, 0)]), "compute")).toBeUndefined();
+  });
   it("never names free time or work that belongs to nobody", () => {
     const last = answer([group({ kind: "idle", core_hours: 90, cost: 90 }), group({ core_hours: 50, cost: 50 })]);
     expect(driverOf(last, answer([compute("a", 1, 1)]), "compute")).toBeUndefined();
@@ -152,5 +157,8 @@ describe("the file", () => {
   });
   it("is named after the workspace, the group and the days", () => {
     expect(csvName("acme", "tag:cost_center", answer([]))).toBe("usage-acme-tag-cost_center-2026-01-08-2026-01-15.csv");
+    expect(csvName("acme", "day", answer([], { truncated: true }))).toBe(
+      "usage-acme-day-2026-01-08-2026-01-15-partial.csv",
+    );
   });
 });

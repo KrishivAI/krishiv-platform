@@ -28,6 +28,8 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(page).toHaveURL(/\/compare\?a=run_211&b=run_212$/);
   await expect(page.getByLabel("Run A", { exact: true })).toHaveValue("run_211");
   await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
+  // The wrapper of this field has no icon, so the field draws the arrow itself.
+  await expect(page.getByLabel("Run A", { exact: true })).toHaveCSS("background-image", /gradient/);
   await expect(page.getByRole("status")).toContainText(
     "Different: the outcome, the job version, the definition, the parameters, and the results of 2 tasks.",
   );

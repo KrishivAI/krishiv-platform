@@ -177,26 +177,27 @@
     const wanted = search.trim().toLocaleLowerCase(loc);
     return wanted ? rows.filter((r) => `${r.name} ${r.note}`.toLocaleLowerCase(loc).includes(wanted)) : rows;
   });
-  const sorted = $derived(
+  const inOrder = (these: Row[]) =>
     complete
       ? sortRows(
-          found,
+          these,
           columns.find((c) => c.id === sort.id),
           sort.desc,
           loc,
         )
-      : found,
-  );
+      : these;
+  const sorted = $derived(inOrder(found));
   // Back to the first rows whenever the view changes.
   let more = $state({ of: "", pages: 1 });
   const viewKey = $derived(`${ws} ${view.period} ${view.by} ${search}`);
   const pages = $derived(more.of === viewKey ? more.pages : 1);
   const shown = $derived(sorted.slice(0, PAGE * pages));
 
+  /** Every row of the answer, whatever the search shows: the file says nothing about a search. */
   function download() {
     if (!usage.data) return;
     const url = URL.createObjectURL(
-      new Blob([csvOf(sorted, groupWord(view.by), usage.data)], { type: "text/csv;charset=utf-8" }),
+      new Blob([csvOf(inOrder(rows), groupWord(view.by), usage.data)], { type: "text/csv;charset=utf-8" }),
     );
     const a = document.createElement("a");
     a.href = url;
@@ -261,7 +262,7 @@
         class="k-btn"
         type="button"
         title={m.downloadHelp()}
-        disabled={old || !usage.data || usage.isPlaceholderData || sorted.length === 0}
+        disabled={old || !usage.data || usage.isPlaceholderData || rows.length === 0}
         onclick={download}
       >
         {m.download()}

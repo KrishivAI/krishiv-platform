@@ -1144,7 +1144,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-select {
   appearance: none;
   padding-right: 30px;
-  /* The arrow, for a select without `.k-select-wrap`: two short strokes that meet at the bottom. */
+  /* The arrow, for a select whose `.k-select-wrap` has no icon or that has none: two short strokes that meet at the bottom. */
   background-image:
     linear-gradient(45deg, transparent 42%, var(--muted) 42% 58%, transparent 58%),
     linear-gradient(-45deg, transparent 42%, var(--muted) 42% 58%, transparent 58%);
@@ -1158,7 +1158,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   position: relative;
   display: block;
 }
-.k-select-wrap .k-select {
+.k-select-wrap:has(> svg) .k-select {
   background-image: none;
 }
 .k-select-wrap svg {
