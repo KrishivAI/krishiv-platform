@@ -56,7 +56,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: nextest
+          tools: nextest uv
       - name: the pinned engine, with its provenance
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,3 +83,7 @@ jobs:
           KRISHIV_PLATFORM_TEST_ENGINE="$RUNNER_TEMP/engine/amd64/krishiv"
           cargo nextest run -p platformd --all-features --locked --no-fail-fast --no-tests=fail
           --run-ignored only -E 'binary(real_engine_authority)'
+      - name: the MCP client libraries of LangChain and LlamaIndex
+        run: >-
+          cargo nextest run -p platformd --all-features --locked --no-tests=fail
+          --run-ignored only -E 'test(mcp_client_libraries)'
