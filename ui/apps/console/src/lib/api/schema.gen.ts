@@ -6898,6 +6898,8 @@ export interface components {
       image?: string | null;
       /** @description A container task's program and arguments. */
       command?: string[];
+      /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
+      capture_result?: boolean;
       /** @description A condition task's expression. */
       expression?: string | null;
       /** @description A run_job task's job, by id or name. */

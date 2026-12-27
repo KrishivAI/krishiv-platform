@@ -205,6 +205,7 @@ class Attempt(TypedDict):
     """One attempt in `GET /runs/{run}/tasks`."""
 
     attempt: Required[int]
+    child_run_id: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
     id: Required[str]
@@ -552,6 +553,13 @@ class CapabilityReport(TypedDict):
     closed: Required[list["ClosedPage"]]
     pages: Required[list[str]]
     verbs: Required[dict[str, list[str]]]
+
+
+class CapturedColumn(TypedDict):
+    """One column of a kept result."""
+
+    name: Required[str]
+    type: Required[str]
 
 
 class CatalogColumn(TypedDict):
@@ -3691,6 +3699,20 @@ class TagPolicy(TypedDict):
     value: NotRequired[str]
 
 
+class TaskOutput(TypedDict):
+    """The output of one attempt of a task."""
+
+    attempt: Required[int]
+    bytes: Required[int]
+    columns: NotRequired[Union[list["CapturedColumn"], None]]
+    reason: NotRequired[Union[str, None]]
+    repair_pass: Required[int]
+    row_count: Required[int]
+    rows: NotRequired[Union[list[list[dict[str, Any]]], None]]
+    state: Required["OutputState"]
+    truncated: Required[bool]
+
+
 class TasksOfRun(TypedDict):
     """The tasks of one run."""
 
@@ -4215,6 +4237,8 @@ Operator: TypeAlias = Literal["gt", "gte", "lt", "lte", "eq", "ne"]
 
 OrgId: TypeAlias = str
 
+OutputState: TypeAlias = Union[Literal["captured", "not_requested", "unavailable"], str]
+
 PageToken: TypeAlias = str
 
 PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "PanelSourceNone"]
@@ -4388,6 +4412,7 @@ __all__ = [
     "BudgetUnit",
     "CancelBackfill",
     "CapabilityReport",
+    "CapturedColumn",
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
@@ -4659,6 +4684,7 @@ __all__ = [
     "OrgQuotaValues",
     "OrgQuotas",
     "Organization",
+    "OutputState",
     "OwnedObject",
     "PageToken",
     "Panel",
@@ -4810,6 +4836,7 @@ __all__ = [
     "TagPolicy",
     "TagPolicyId",
     "TagPolicyKind",
+    "TaskOutput",
     "TasksOfRun",
     "TasksOfRuns",
     "Team",
@@ -5053,6 +5080,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_table_maintenance": ("GET", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "get_table_stats": ("GET", "/api/v1/w/{ws}/tables/{id}/stats"),
     "get_tag": ("GET", "/api/v1/w/{ws}/tags/{tag}"),
+    "get_task_output": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output"),
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),

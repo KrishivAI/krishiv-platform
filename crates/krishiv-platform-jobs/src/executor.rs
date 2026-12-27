@@ -100,6 +100,8 @@ pub(crate) struct Started {
     pub(crate) task_parameters: BTreeMap<String, String>,
     /// The item of a `for_each` attempt; it is the parameter `item` in `parameters` too.
     pub(crate) item: Option<String>,
+    /// The last statement's result is kept.
+    pub(crate) capture_result: bool,
     /// The run-as principal is a service principal.
     pub(crate) service: bool,
     /// What runs the attempt outside this copy: the id of a task's sandbox, or of a `run_job`
@@ -289,7 +291,7 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, image, command, timeout, job, task_parameters) =
+        let (statements, file, image, command, timeout, capture_result, job, task_parameters) =
             task.map_or_else(Default::default, |t| {
                 (
                     t.statements,
@@ -297,6 +299,7 @@ impl Executor<'_> {
                     t.image,
                     t.command,
                     t.timeout_seconds,
+                    t.capture_result,
                     t.job,
                     t.parameters,
                 )
@@ -318,6 +321,7 @@ impl Executor<'_> {
             command,
             job,
             task_parameters,
+            capture_result,
             service: row.try_get("service")?,
             executor_ref: row.try_get("executor_ref")?,
             timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),
