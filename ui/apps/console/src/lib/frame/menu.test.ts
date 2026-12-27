@@ -68,6 +68,7 @@ describe("entries without a page in this build", () => {
       "catalog",
       "sql",
       "dashboards",
+      "jobs",
       "activity",
       "computes",
       "access",
@@ -80,6 +81,7 @@ describe("entries without a page in this build", () => {
       "/sql",
       "/dashboards?new=dashboard",
       "/catalog/__connect",
+      "/jobs/new",
       "/alerts/new",
       "/computes/new",
     ]);
@@ -87,9 +89,9 @@ describe("entries without a page in this build", () => {
     expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
   });
 
-  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
+  // The entries that stay hidden although their pages are here. Files: no server route makes a volume yet, so the page
+  // would be empty.
+  const HIDDEN_UNTIL_SERVED = ["files"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     for (const e of flatPages(WORKSPACE_MENU)) {
@@ -97,7 +99,7 @@ describe("entries without a page in this build", () => {
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
     expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
-    expect(NEW_PAGES.has("job")).toBe(false);
+    expect(NEW_PAGES.has("job")).toBe(true);
   });
 });
 

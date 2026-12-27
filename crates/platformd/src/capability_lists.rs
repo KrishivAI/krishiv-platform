@@ -30,9 +30,7 @@ pub(crate) const PAGES: &[Page] = &[
         "alerts",
         Some(&krishiv_platform_dashboards::alert_api::LIST_ALERTS),
     ),
-    // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
-    // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
-    ("jobs", None),
+    ("jobs", Some(&krishiv_platform_jobs::jobs::LIST_JOBS)),
     // `serve` mounts the routes; there is no page yet.
     ("pipelines", None),
     (
@@ -74,6 +72,7 @@ pub(crate) const CREATES: &[Create] = &[
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
     ),
+    ("job", &krishiv_platform_jobs::jobs::CREATE_JOB),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),
 ];
@@ -87,7 +86,6 @@ mod tests {
     /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
     const CLOSED_ROUTES: &[(&str, &str)] = &[
         ("files", "/volumes/{vol}/files"),
-        ("jobs", "/jobs"),
         ("pipelines", "/pipelines"),
     ];
 
@@ -133,9 +131,8 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
-            // Jobs has both and waits for the engine pin (CN-E1), which removes this exception.
             assert!(
-                *page == "jobs" || !(mounted && written),
+                !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }
