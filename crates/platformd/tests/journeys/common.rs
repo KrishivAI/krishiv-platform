@@ -330,6 +330,7 @@ impl Install {
             mcp_spool_dir: None,
             compute_internal: None,
             programs_tls,
+            router: None,
             sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
             root_key: None,
