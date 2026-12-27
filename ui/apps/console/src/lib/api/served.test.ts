@@ -53,6 +53,8 @@ const WAITING: Record<string, readonly string[]> = {
     "POST /w/{}/access-requests/{}:approve",
     "POST /w/{}/access-requests/{}:decline",
   ],
+  // What a task kept of its result: asked for only when its job says `capture_result`, which no job can say yet.
+  "task output": ["GET /w/{}/runs/{}/tasks/{}/output"],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.

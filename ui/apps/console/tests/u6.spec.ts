@@ -355,7 +355,7 @@ const PAGES: {
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 25 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",

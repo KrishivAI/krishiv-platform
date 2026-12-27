@@ -247,7 +247,7 @@ test("a run whose tasks all ran: the timeline has one line for each", async ({ p
 test("jobs on one compute: the filter is in the address and sent to the server", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs");
   const grid = page.getByRole("region", { name: "List of jobs" });
-  const filter = page.getByLabel("Compute", { exact: true });
+  const filter = page.getByRole("combobox", { name: "Compute", exact: true });
   await filter.selectOption("auto");
   await expect(page).toHaveURL(/\/w\/acme\/jobs\?compute=auto$/);
   await expect(grid).toContainText("orders_rollup");
