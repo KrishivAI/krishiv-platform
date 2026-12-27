@@ -1,0 +1,2 @@
+- Added: a `sql` task with `capture_result` keeps the columns and first rows of its last result (at most 100 rows and 1 MiB), read with `GET /runs/{run}/tasks/{task_key}/output` by the run's run-as principal only.
+- Added: `GET /jobs?compute=` lists the jobs whose current definition uses a compute.
