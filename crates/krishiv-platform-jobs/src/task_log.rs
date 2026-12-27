@@ -83,6 +83,12 @@ pub trait LogStore: fmt::Debug + Send + Sync + 'static {
 
     /// Stores `body` as the chunk that starts at `start`, unless one is there.
     fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote>;
+
+    /// Stores `body` as the attempt's output ([`crate::output`]), beside its log, unless one is there.
+    fn write_output<'a>(&'a self, key: &'a LogKey, body: Vec<u8>) -> LogFuture<'a, Wrote>;
+
+    /// The attempt's stored output; `None` when none is.
+    fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>>;
 }
 
 /// The length of a log of these chunks.
