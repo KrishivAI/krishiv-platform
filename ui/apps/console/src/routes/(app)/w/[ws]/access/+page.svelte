@@ -20,7 +20,7 @@
   import { isNotServed } from "#lib/frame/absence.ts";
   import AreaHead from "#lib/frame/AreaHead.svelte";
   import { waitingCount } from "#lib/requests/list.ts";
-  import { requestsQuery } from "#lib/requests/queries.ts";
+  import { REQUEST_EVENTS, requestsQuery } from "#lib/requests/queries.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -78,7 +78,7 @@
 
   $effect(() => {
     if (!ACCESS_REQUESTS_SERVED || !mayOpen) return;
-    return getLive()?.watch(["access_request.create", "access_request.approve", "access_request.decline"]);
+    return getLive()?.watch(REQUEST_EVENTS);
   });
 
   function openObject(of: string) {
@@ -96,7 +96,7 @@
     <Loading lines={5} />
   {:else if !mayOpen}
     <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
-    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield" heading={2}>
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
@@ -119,7 +119,7 @@
       {:else if tab === "requests"}
         <Lazy load={requestsTab}>
           {#snippet children(RequestList)}
-            {#key ws}<RequestList {ws} />{/key}
+            {#key ws}<RequestList {ws} people={allowed} />{/key}
           {/snippet}
         </Lazy>
       {:else}

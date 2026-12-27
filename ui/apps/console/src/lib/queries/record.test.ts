@@ -13,6 +13,8 @@ describe("the compute a record ran on (rc.1 audit: 'compute gone' while running)
   it("is found by id, and by the stored name when the record's id is the stored UUID", () => {
     expect(ranOn(computes, record("cmp_01jde6x3rgf8xsrbaebxn7q37b"))?.name).toBe("etl");
     expect(ranOn(computes, record("0193b1c2-0000-7000-8000-000000000001", "default"))?.name).toBe("default");
+    const stored = [{ id: "cmp_01matecs7reh2tdg3rtgg8pepa", name: "default" }];
+    expect(ranOn(stored, record("01a2b4e6-64f8-7445-a6c0-78d4208b3aca"))?.name).toBe("default");
   });
 
   it("is undefined when neither the id nor the name is among the computes", () => {

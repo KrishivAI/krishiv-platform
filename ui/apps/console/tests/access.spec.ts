@@ -6,7 +6,19 @@
 // removing; "not found" for anyone who is not a workspace admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { CAPABILITIES, ME, NIGHTLY, NOW, PEOPLE, stubApi, TEAMS, WS_MEMBERS, type Overrides, GRANTS } from "./stubs";
+import {
+  CAPABILITIES,
+  GRANTS,
+  ME,
+  NIGHTLY,
+  NOW,
+  PEOPLE,
+  stubApi,
+  TEAMS,
+  THROUGH_TEAM,
+  WS_MEMBERS,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const OBJECT = "table/main.ops.readings";
@@ -65,6 +77,21 @@ test("People and Groups list who is in the workspace with their role, and an org
   await expect(page).toHaveURL(/\?tab=groups$/);
   await expect(groups(page).getByRole("row")).toHaveCount(3);
   await expect(page.getByRole("combobox", { name: "Role of data-eng" })).toHaveValue("operator");
+});
+
+test("who is in only through a group is listed with the group and its role, and has nothing to change here", async ({
+  page,
+}) => {
+  const json = { items: [...WS_MEMBERS.items, THROUGH_TEAM] };
+  const stubs = await open(page, "", { [`GET ${MEMBERS_API}`]: { json } });
+  const row = members(page).getByRole("row").filter({ hasText: "Priya Shah" });
+  await expect(row.getByRole("cell").nth(2)).toHaveText(/^Operator\s+through data-eng$/);
+  await expect(row.getByRole("combobox")).toHaveCount(0);
+  await expect(row.getByRole("button")).toHaveCount(0);
+  const asked = sentTo(stubs, "GET", MEMBERS_API).map((s) => new URL(s.request.url()).searchParams);
+  expect(asked.some((q) => q.get("include") === "team_members")).toBe(true);
+  await row.getByRole("link", { name: "Priya Shah" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
 });
 
 test("a long list is read a page at a time; a page that fails keeps what is shown", async ({ page }) => {
@@ -285,21 +312,21 @@ test("an object's grants show their source, the owner and the warnings; only a d
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(1).getByRole("cell")).toHaveText([
     "data-eng",
-    "WRITE",
+    "write",
     "This object",
     /Dec 31, 2026, 5:00\sPM/,
     "Remove",
   ]);
   await expect(rows.nth(2).getByRole("cell")).toHaveText([
     "analytics",
-    "READ",
+    "read",
     "Inherited from schema main.ops",
     "No end",
     "",
   ]);
-  await expect(rows.nth(3).getByRole("cell")).toHaveText(["Asha Rao", "MANAGE", "Role Admin", "No end", ""]);
+  await expect(rows.nth(3).getByRole("cell")).toHaveText(["Asha Rao", "manage", "Role Admin", "No end", ""]);
   await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
-  await expect(page.getByText(/data-eng also needs USE on schema main\.ops/)).toBeVisible();
+  await expect(page.getByText(/data-eng also needs use on schema main\.ops/)).toBeVisible();
   await expect(page).toHaveURL(/tab=reach&object=/);
   // Asked about anyone, the grants are the whole answer: no question is recorded.
   expect(sentTo(stubs, "POST", EXPLAIN_API)).toEqual([]);
@@ -313,9 +340,9 @@ test("an object's grants show their source, the owner and the warnings; only a d
     )
     .toEqual([null, id("analytics")]);
 
-  await page.getByRole("button", { name: "Remove WRITE from data-eng" }).click();
+  await page.getByRole("button", { name: "Remove write from data-eng" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByRole("status").getByText("Removed WRITE from data-eng.")).toBeVisible();
+  await expect(page.getByRole("status").getByText("Removed write from data-eng.")).toBeVisible();
   const gone = sentTo(stubs, "DELETE", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants");
   expect(gone.map((s) => s.request.postDataJSON())).toEqual([
     { object: OBJECT, grantee: id("data-eng"), verbs: ["WRITE"] },
@@ -375,7 +402,7 @@ test("a grant is given with an end; MANAGE has none, and an end the row keeps is
   const given = { object: OBJECT, grantee: id("data-eng"), verbs: ["WRITE"] };
   await end.fill("2026-12-31T17:00");
   await give.click();
-  await expect(page.getByRole("status")).toHaveText(/^Granted WRITE to data-eng until Dec 31, 2026, 5:00\sPM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^Granted write to data-eng until Dec 31, 2026, 5:00\sPM\.$/);
   await expect(dialog).toBeHidden();
   expect(sent()).toEqual([{ ...given, expires_at: "2026-12-31T17:00:00.000Z" }]);
 
@@ -384,7 +411,7 @@ test("a grant is given with an end; MANAGE has none, and an end the row keeps is
   await ask("WRITE");
   await expect(end).toHaveValue(""); // each opening starts empty
   await give.click();
-  await expect(page.getByRole("status")).toHaveText(/^Granted WRITE to data-eng until Jan 15, 2027, 8:00\sAM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^Granted write to data-eng until Jan 15, 2027, 8:00\sAM\.$/);
   expect(sent()[1]).toEqual(given);
 
   await ask("WRITE");
@@ -392,7 +419,7 @@ test("a grant is given with an end; MANAGE has none, and an end the row keeps is
   await dialog.getByRole("combobox", { name: "Verb" }).selectOption("MANAGE");
   await expect(end).toHaveCount(0);
   await give.click();
-  await expect(page.getByRole("status")).toHaveText("Granted MANAGE to data-eng.");
+  await expect(page.getByRole("status")).toHaveText("Granted manage to data-eng.");
   expect(sent()[2]).toEqual({ ...given, verbs: ["MANAGE"] });
 });
 
@@ -402,16 +429,16 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   const dialog = page.getByRole("dialog");
   const end = dialog.getByLabel("Ends (optional)");
   const save = dialog.getByRole("button", { name: "Save" });
-  const ask = () => page.getByRole("button", { name: "Change end of WRITE for data-eng" }).click();
+  const ask = () => page.getByRole("button", { name: "Change end of write for data-eng" }).click();
   const sent = () => sentTo(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON().expires_at);
   // Only the direct row has one to change.
   await expect(page.getByRole("button", { name: /^Change end/ })).toHaveCount(1);
 
   await ask();
-  await expect(dialog).toContainText("When does WRITE for data-eng end?");
+  await expect(dialog).toContainText("When does write for data-eng end?");
   await expect(end).toHaveValue("2026-12-31T17:00");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText(/^WRITE for data-eng ends Dec 31, 2026, 5:00\sPM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^The end of write for data-eng is now Dec 31, 2026, 5:00\sPM\.$/);
 
   await ask();
   await end.fill("2026-11-01T09:00");
@@ -426,14 +453,14 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   expect(sent()).toHaveLength(1);
   await end.fill("2026-12-05T09:30");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText(/^WRITE for data-eng ends Dec 5, 2026, 9:30\sAM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^The end of write for data-eng is now Dec 5, 2026, 9:30\sAM\.$/);
 
   await ask();
   // Opened again, it shows the row's end, not what was typed before.
   await expect(end).toHaveValue("2026-12-31T17:00");
   await end.fill("");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText("WRITE for data-eng has no end now.");
+  await expect(page.getByRole("status")).toHaveText("There is no end to write for data-eng now.");
   // Saved as it was, the end keeps its seconds.
   expect(sent()).toEqual(["2026-12-31T17:00:30Z", "2026-12-05T09:30:00.000Z", null]);
 
@@ -441,14 +468,14 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await ask();
   await save.click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText(/^The end of WRITE for data-eng was not changed\. /)).toBeVisible();
+  await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
 });
 
 test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
   const rows = page.getByRole("region", { name: `Grants on ${NAMED}` }).getByRole("row");
-  const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+  const change = page.getByRole("button", { name: "Change end of write for data-eng" });
   const save = page.getByRole("dialog").getByRole("button", { name: "Save" });
   const posts = () => sentTo(stubs, "POST", GRANTS_API);
 
@@ -456,7 +483,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await change.click();
   overrides[`GET ${GRANTS_API}`] = { status: 409, json: ERROR("conflict") };
   await save.click();
-  await expect(page.getByText(/^The end of WRITE for data-eng was not changed\. /)).toBeVisible();
+  await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
   expect(posts()).toEqual([]);
   delete overrides[`GET ${GRANTS_API}`];
   await page.reload();
@@ -468,7 +495,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
     json: { ...GRANTS, items: [{ ...first, expires_at: "2026-11-28T17:40:00Z" }, ...rest] },
   };
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of WRITE");
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
   await expect(rows.nth(1)).toContainText("Ended");
   expect(posts()).toEqual([]);
   delete overrides[`GET ${GRANTS_API}`];
@@ -477,7 +504,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await change.click();
   overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: rest } };
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of WRITE");
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(rows).toHaveCount(3);
   await expect(rows.filter({ hasText: "data-eng" })).toHaveCount(0);
@@ -488,7 +515,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await page.getByRole("button", { name: "Give access" }).click();
   await giveDialog(page).getByRole("combobox", { name: "Grant to" }).selectOption(id("data-eng"));
   await giveDialog(page).getByRole("button", { name: "Give access" }).click();
-  await expect(page.getByRole("status")).toContainText("Granted READ to data-eng");
+  await expect(page.getByRole("status")).toContainText("Granted read to data-eng");
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
 });
 
@@ -516,9 +543,9 @@ test("an object that is not there is said so", async ({ page }) => {
   await expect(page.getByText("There is no table main.ops.none, or you cannot see it.")).toBeVisible();
 });
 
-test("a grant that needs USE above it offers that grant, ready to give", async ({ page }) => {
+test("a grant that needs use above it offers that grant, ready to give", async ({ page }) => {
   const stubs = await open(page, `?tab=reach&object=${OBJECT}`);
-  const offer = page.getByRole("button", { name: "Give USE on schema main.ops" });
+  const offer = page.getByRole("button", { name: "Give use on schema main.ops" });
   await expect(offer).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
   await offer.click();
@@ -526,7 +553,7 @@ test("a grant that needs USE above it offers that grant, ready to give", async (
   await expect(dialog.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("data-eng"));
   await expect(dialog.getByRole("combobox", { name: "Verb" })).toHaveValue("USE");
   await dialog.getByRole("button", { name: "Give access" }).click();
-  await expect(page.getByRole("status")).toContainText("Granted USE to data-eng");
+  await expect(page.getByRole("status")).toContainText("Granted use to data-eng");
   expect(sentTo(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
     { object: "schema/main.ops", grantee: id("data-eng"), verbs: ["USE"] },
   ]);
@@ -539,26 +566,26 @@ test("a check says why a viewer cannot write a table, and gives what is missing"
   await page.getByRole("combobox", { name: "Do" }).selectOption("WRITE");
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
   await page.getByRole("button", { name: "Check" }).click();
-  await expect(page.getByText(`Meera Kapoor cannot write ${NAMED}: WRITE on ${NAMED} is missing.`)).toBeVisible();
+  await expect(page.getByText(`Meera Kapoor cannot write ${NAMED}: write on ${NAMED} is missing.`)).toBeVisible();
   await expect(page.getByRole("list", { name: "How it was decided" }).getByRole("listitem")).toHaveText([
-    "READ on schema main.ops, through team analytics",
-    `WRITE on ${NAMED} is missing`,
+    "read on schema main.ops, through team analytics",
+    `write on ${NAMED} is missing`,
   ]);
   const asked = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain");
   expect(asked.map((s) => s.request.postDataJSON())).toEqual([
     { principal: id("Meera Kapoor"), verb: "WRITE", object: OBJECT },
   ]);
-  await page.getByRole("button", { name: `Give WRITE on ${NAMED}` }).click();
+  await page.getByRole("button", { name: `Give write on ${NAMED}` }).click();
   const dialog = giveDialog(page);
   await expect(dialog.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
   await expect(dialog.getByRole("combobox", { name: "Verb" })).toHaveValue("WRITE");
   await dialog.getByRole("button", { name: "Give access" }).click();
-  await expect(page.getByRole("status").getByText("Granted WRITE to Meera Kapoor.")).toBeVisible();
+  await expect(page.getByRole("status").getByText("Granted write to Meera Kapoor.")).toBeVisible();
   // The same question is asked again, so the answer on the page is the new one.
   await expect.poll(() => sentTo(stubs, "POST", EXPLAIN_API).length).toBe(2);
 });
 
-test("a missing USE on the parent is what a check names and gives", async ({ page }) => {
+test("a missing use on the parent is what a check names and gives", async ({ page }) => {
   await open(page, "?tab=reach", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": {
       json: {
@@ -574,12 +601,12 @@ test("a missing USE on the parent is what a check names and gives", async ({ pag
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Meera Kapoor"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
   await page.getByRole("button", { name: "Check" }).click();
-  await expect(page.getByText(`Meera Kapoor cannot read ${NAMED}: USE on schema main.ops is missing.`)).toBeVisible();
+  await expect(page.getByText(`Meera Kapoor cannot read ${NAMED}: use on schema main.ops is missing.`)).toBeVisible();
   await expect(page.getByRole("list", { name: "How it was decided" }).getByRole("listitem").first()).toHaveText(
-    /^READ on table main\.ops\.readings, granted directly, until Dec 31, 2026, 5:00\sPM$/,
+    /^read on table main\.ops\.readings, granted directly, until Dec 31, 2026, 5:00\sPM$/,
   );
   // The answer's own button; the warning over the grants below has one for data-eng.
-  await page.getByRole("button", { name: "Give USE on schema main.ops" }).first().click();
+  await page.getByRole("button", { name: "Give use on schema main.ops" }).first().click();
   const dialog = page.getByRole("dialog", { name: "Give access to schema main.ops" });
   await expect(dialog.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
   await expect(dialog.getByRole("combobox", { name: "Verb" })).toHaveValue("USE");
@@ -628,7 +655,7 @@ test("a check says yes with the chain, and a deactivated principal's state witho
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
   await page.getByRole("button", { name: "Check" }).click();
   await expect(page.getByText("Lena Fischer is deactivated, so nothing is allowed.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Give READ/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Give read/ })).toHaveCount(0);
 });
 
 test("anyone whose capability report has no access entry reads not found, and nothing is asked", async ({ page }) => {

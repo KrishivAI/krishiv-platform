@@ -5,7 +5,7 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/people.ts";
-import { addRoleWord, roleWord, stateWord, type AddRole, type Person } from "#lib/people/state.ts";
+import { ADD_ROLES, addRoleWord, roleWord, stateWord, type AddRole, type Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 
 export {
@@ -64,12 +64,32 @@ export function teamsText(p: Person): string {
     .join(", ");
 }
 
-/** The workspaces column, one `workspace: role` per direct membership, by
- * workspace name. */
-export function workspaceRoles(p: Person): string[] {
-  return [...p.workspaces]
+/** The workspaces column, one `workspace: role` per workspace, by name: the strongest role there, whether the person's
+ * own or one of their teams'. A role only teams give names those teams, since it is changed there. */
+export function workspaceRoles(
+  p: Pick<Person, "workspaces" | "teams">,
+  teams: readonly { id: string; name: string; workspaces: readonly HeldRole[] }[] = [],
+): string[] {
+  const mine = new Set(p.teams.map((t) => t.id));
+  const held = [
+    ...p.workspaces.map((w) => ({ ...w, team: undefined })),
+    ...teams.filter((t) => mine.has(t.id)).flatMap((t) => t.workspaces.map((w) => ({ ...w, team: t.name }))),
+  ];
+  const rank = (role: string) => (ADD_ROLES as readonly string[]).indexOf(role);
+  const byId = new Map<string, { name: string; role: string; teams: string[]; own: boolean }>();
+  for (const w of held) {
+    const best = byId.get(w.id);
+    if (!best || rank(w.role) > rank(best.role))
+      byId.set(w.id, { name: w.name, role: w.role, teams: w.team === undefined ? [] : [w.team], own: !w.team });
+    else if (w.role === best.role && w.team !== undefined) best.teams.push(w.team);
+  }
+  return [...byId.values()]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }));
+    .map((w) => {
+      const role = m.workspaceRole({ workspace: w.name, role: roleWord(w.role) });
+      if (w.own) return role;
+      return m.roleThrough({ role, teams: w.teams.sort((a, b) => a.localeCompare(b)).join(", ") });
+    });
 }
 
 /** Suspend's new owner, for its refusals: their name, and a workspace's name by id (the id when unknown). */

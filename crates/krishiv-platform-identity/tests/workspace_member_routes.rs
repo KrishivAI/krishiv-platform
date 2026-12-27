@@ -640,6 +640,118 @@ async fn bad_requests_are_refused_and_a_replayed_add_answers_the_same() -> TestR
 const PUT_IN_TEAM: &str =
     "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)";
 
+/// The names of the teams `name` is a member of the workspace through, in `page`; `None` when the page has no `through`.
+fn through<'a>(page: &'a Value, name: &str) -> Option<Vec<&'a str>> {
+    page["items"]
+        .as_array()?
+        .iter()
+        .find(|m| m["name"] == json!(name))?
+        .get("through")?
+        .as_array()?
+        .iter()
+        .map(|team| team["name"].as_str())
+        .collect()
+}
+
+/// People and service principals in only through a team are listed on request, with their teams; a membership of
+/// one's own, an inactive team, a team that is no member and an agent add nothing.
+#[tokio::test]
+async fn the_list_can_include_the_members_of_the_workspaces_teams() -> TestResult {
+    let w = World::new().await?;
+    let token = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("sales").await?;
+    let anil = w.principal("person", "Anil").await?;
+    let ravi = w.principal("person", "Ravi").await?;
+    let lena = w.principal("person", "Lena").await?;
+    let mei = w.principal("person", "Mei").await?;
+    let noor = w.principal("person", "Noor").await?;
+    let export = w.principal("service", "export").await?;
+    let helper = w.principal("agent", "helper").await?;
+    let data = w.principal("team", "data").await?;
+    let bi = w.principal("team", "bi").await?;
+    let closed = w.principal("team", "closed").await?;
+    let outside = w.principal("team", "outside").await?;
+    for (team, principal) in [
+        (data, anil),
+        (data, ravi),
+        (bi, ravi),
+        (data, export),
+        (data, helper),
+        (bi, lena),
+        (closed, mei),
+        (outside, noor),
+    ] {
+        w.exec(None, PUT_IN_TEAM, &[w.org, team, principal]).await?;
+    }
+    for id in [
+        PersonId::from_uuid(anil).to_string(),
+        TeamId::from_uuid(data).to_string(),
+        TeamId::from_uuid(bi).to_string(),
+        TeamId::from_uuid(closed).to_string(),
+    ] {
+        let made = w.add(&token, ws, &id).await?;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    }
+    w.exec(
+        None,
+        "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2",
+        &[w.org, closed],
+    )
+    .await?;
+
+    let own = w.call(&token, "GET", &members(ws), None).await?;
+    assert_eq!(names(&own.body), ["Anil", "bi", "closed", "data"]);
+    assert_eq!(through(&own.body, "Anil"), None);
+
+    let every = format!("{}?include=team_members", members(ws));
+    let all = w.call(&token, "GET", &every, None).await?;
+    assert_eq!(all.status, StatusCode::OK, "{}", all.body);
+    assert_eq!(
+        names(&all.body),
+        ["Anil", "bi", "closed", "data", "export", "Lena", "Ravi"]
+    );
+    assert_eq!(through(&all.body, "Anil"), None, "a membership of its own");
+    assert_eq!(through(&all.body, "Ravi"), Some(vec!["bi", "data"]));
+    assert_eq!(through(&all.body, "Lena"), Some(vec!["bi"]));
+    assert_eq!(through(&all.body, "export"), Some(vec!["data"]));
+
+    for (query, expected) in [
+        ("kind=person", vec!["Anil", "Lena", "Ravi"]),
+        ("kind=service_principal", vec!["export"]),
+        ("q=rav", vec!["Ravi"]),
+    ] {
+        let got = w
+            .call(&token, "GET", &format!("{every}&{query}"), None)
+            .await?;
+        assert_eq!(names(&got.body), expected, "{query}");
+    }
+
+    let first = w
+        .call(&token, "GET", &format!("{every}&page_size=5"), None)
+        .await?;
+    assert_eq!(
+        names(&first.body),
+        ["Anil", "bi", "closed", "data", "export"]
+    );
+    let next = first.body["next_page_token"].as_str().ok_or("a token")?;
+    let uri = format!("{every}&page_size=5&page_token={next}");
+    let second = w.call(&token, "GET", &uri, None).await?;
+    assert_eq!(names(&second.body), ["Lena", "Ravi"]);
+    assert!(second.body["next_page_token"].is_null());
+    let other = format!("{}?page_size=5&page_token={next}", members(ws));
+    let refused = w.call(&token, "GET", &other, None).await?;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "another list's token"
+    );
+
+    let unknown = format!("{}?include=everyone", members(ws));
+    let refused = w.call(&token, "GET", &unknown, None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    Ok(())
+}
+
 /// A member who is no admin finds the workspace's active principals and nobody else; the organization is refused.
 #[tokio::test]
 async fn a_member_searches_the_workspace_and_only_an_admin_the_organization() -> TestResult {
