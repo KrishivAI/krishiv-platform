@@ -26,7 +26,7 @@ _pil_image.Image = type("Image", (), {})
 _pil.Image = _pil_image
 sys.modules.update({"PIL": _pil, "PIL.Image": _pil_image})
 
-from llama_index.tools.mcp import BasicMCPClient, McpToolSpec  # noqa: E402
+from llama_index.tools.mcp import BasicMCPClient, McpToolSpec
 
 MCP_URL = os.environ["MCP_URL"]
 CONSOLE_URL = os.environ["CONSOLE_URL"]
@@ -65,12 +65,18 @@ class Person:
     async def open(self, authorization_url: str) -> None:
         async with httpx.AsyncClient() as browser:
             to_consent = await browser.get(authorization_url)
-            assert to_consent.status_code == 303, f"{to_consent.status_code} {to_consent.text}"
+            assert to_consent.status_code == 303, (
+                f"{to_consent.status_code} {to_consent.text}"
+            )
             page = urlsplit(to_consent.headers["location"])
             assert page.path == "/authorize", page.path
             consent = await browser.post(
                 f"{CONSOLE_URL}/api/v1/me/client-consent",
-                headers={"origin": CONSOLE_URL, "cookie": SESSION_COOKIE, "x-krishiv-csrf": "1"},
+                headers={
+                    "origin": CONSOLE_URL,
+                    "cookie": SESSION_COOKIE,
+                    "x-krishiv-csrf": "1",
+                },
                 json={"request": dict(parse_qsl(page.query)), "allow": True},
             )
             assert consent.status_code == 200, f"{consent.status_code} {consent.text}"
@@ -117,9 +123,11 @@ async def llama_index() -> None:
     provider, storage = sign_in("LlamaIndex")
     spec = McpToolSpec(BasicMCPClient(MCP_URL, auth=provider))
     tools = {tool.metadata.name: tool for tool in await spec.to_tool_list_async()}
-    answer = str(await tools[TOOL].acall())
+    # LlamaIndex hands a refused call back as a result, not as an exception.
+    answer = (await tools[TOOL].acall()).raw_output
     assert storage.tokens is not None, "LlamaIndex called a tool without signing in"
-    assert "default" in answer, answer
+    assert not answer.isError, answer
+    assert "default" in str(answer.content), answer
     print(f"LlamaIndex: {TOOL} answered")
 
 
