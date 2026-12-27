@@ -166,19 +166,26 @@ export async function* followLog(
   }
 }
 
-/** The last error line of an attempt's log, or `null`: why it failed, in words. */
+/** The most pages read to find why an attempt failed. */
+export const FAILURE_PAGES = 20;
+
+/** The last error line of a log, or `null` when it has none or goes on past `FAILURE_PAGES`. */
+export async function failureLine(of: LogOf, read: typeof readPage = readPage): Promise<LogEntry | null> {
+  let found: LogEntry | null = null;
+  let after = 0;
+  for (let n = 0; n < FAILURE_PAGES; n += 1) {
+    const page = await read(of, after);
+    found = page.items.map(logEntry).findLast((l) => l.level === "error") ?? found;
+    if (page.ended || page.next_after <= after) return found;
+    after = page.next_after;
+  }
+  return null;
+}
+
+/** Why an attempt failed, in words: see `failureLine`. */
 export const failureLineQuery = (of: LogOf | undefined) => ({
   queryKey: ["w", of?.ws, "run", "one", of?.run, "failure", of?.task, of?.pass, of?.attempt] as const,
-  queryFn: async (): Promise<LogEntry | null> => {
-    let found: LogEntry | null = null;
-    if (!of) return found;
-    for (let after = 0; ;) {
-      const page = await readPage(of, after);
-      found = page.items.map(logEntry).findLast((l) => l.level === "error") ?? found;
-      if (page.ended || page.next_after <= after) return found;
-      after = page.next_after;
-    }
-  },
+  queryFn: () => (of ? failureLine(of) : null),
   enabled: of !== undefined,
   retry: false,
 });

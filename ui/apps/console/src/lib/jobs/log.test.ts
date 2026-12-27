@@ -3,7 +3,17 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import { EventParser, type StreamEvent } from "#lib/api/stream.ts";
-import { followLog, KEPT, logEntry, withLines, type LogEntry, type LogNews, type LogPage } from "./log.ts";
+import {
+  FAILURE_PAGES,
+  failureLine,
+  followLog,
+  KEPT,
+  logEntry,
+  withLines,
+  type LogEntry,
+  type LogNews,
+  type LogPage,
+} from "./log.ts";
 
 const stored = (offset: number, message = `line ${offset}`) => ({
   offset,
@@ -184,5 +194,43 @@ describe("followLog", () => {
   it("throws when the first page fails, and on an answer that stays the same", async () => {
     await expect(run([new TypeError("network")], [])).rejects.toThrow("network");
     await expect(run([page([], 0)], [new ApiError(404, undefined)])).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("failureLine", () => {
+  const OF = { ws: "acme", run: "run_1", task: "a", pass: 0, attempt: 1 };
+  const error = (offset: number) => ({ offset, line: JSON.stringify({ level: "error", message: `error ${offset}` }) });
+
+  const page = (items: LogPage["items"], next_after: number, ended = false): LogPage => ({
+    items,
+    next_after,
+    ended,
+    repair_pass: 0,
+    attempt: 1,
+  });
+
+  it("is the last error line, over all pages", async () => {
+    const pages: LogPage[] = [
+      page([error(1), stored(2)], 2),
+      page([error(3), stored(4)], 4),
+      page([stored(5)], 5, true),
+    ];
+    const asked: number[] = [];
+    const line = await failureLine(OF, async (_, after) => {
+      asked.push(after);
+      return pages[asked.length - 1]!;
+    });
+    expect(line?.text).toBe("error 3");
+    expect(asked).toEqual([0, 2, 4]);
+  });
+
+  it("gives up on a log that is too long, rather than name an earlier error", async () => {
+    let reads = 0;
+    const line = await failureLine(OF, async (_, after) => {
+      reads += 1;
+      return page([error(after + 1)], after + 1);
+    });
+    expect(line).toBeNull();
+    expect(reads).toBe(FAILURE_PAGES);
   });
 });

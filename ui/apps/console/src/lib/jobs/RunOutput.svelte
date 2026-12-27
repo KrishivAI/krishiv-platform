@@ -75,9 +75,9 @@
             <tbody>
               {#each rows as row, r (r)}
                 <tr>
-                  {#each columns as _, i (i)}
+                  {#each numeric as num, i (i)}
                     {@const text = cellText(row[i])}
-                    <td class={{ num: numeric[i] }}>
+                    <td class={{ num }}>
                       {#if text === null}<span class="nul">NULL</span>{:else}{text}{/if}
                     </td>
                   {/each}
