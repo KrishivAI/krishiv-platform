@@ -207,25 +207,34 @@
   <div class="us-filters">
     <label class="us-filter">
       <span>{m.period()}</span>
-      <select
-        class="k-select"
-        value={view.period}
-        onchange={(e) => choose({ period: PERIODS.find((p) => p === e.currentTarget.value) ?? "30d" })}
-      >
-        {#each PERIODS as p (p)}<option value={p}>{periodWord(p)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={view.period}
+          onchange={(e) => choose({ period: PERIODS.find((p) => p === e.currentTarget.value) ?? "30d" })}
+        >
+          {#each PERIODS as p (p)}<option value={p}>{periodWord(p)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="us-filter">
       <span>{m.groupBy()}</span>
-      <select class="k-select" value={view.by} onchange={(e) => choose({ by: parseGroup(e.currentTarget.value) })}>
-        {#each groups as g (g)}<option value={g}>{groupWord(g)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" value={view.by} onchange={(e) => choose({ by: parseGroup(e.currentTarget.value) })}>
+          {#each groups as g (g)}<option value={g}>{groupWord(g)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="us-filter">
       <span>{m.measure()}</span>
-      <select class="k-select" value={measure} onchange={(e) => choose({}, parseMeasure(e.currentTarget.value))}>
-        {#each measures as x (x)}<option value={x}>{measureWord(x)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" value={measure} onchange={(e) => choose({}, parseMeasure(e.currentTarget.value))}>
+          {#each measures as x (x)}<option value={x}>{measureWord(x)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
   </div>
 
