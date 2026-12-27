@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { isHttps, losesAdmins, methodWord, parse, textOf } from "./model.ts";
+import { idleChoices, idleWord, isHttps, losesAdmins, methodWord, outcomeWord, parse, textOf } from "./model.ts";
 
 describe("sign-in settings", () => {
   it("reads a number inside its range, and nothing else", () => {
@@ -16,10 +16,38 @@ describe("sign-in settings", () => {
     expect(textOf(null)).toBe("");
     expect(methodWord("ldap_only")).toBe("ldap_only");
   });
+  it("offers the idle times in words, with the one set among them", () => {
+    expect(idleChoices("720")).toEqual([60, 480, 720, 1440, 10_080]);
+    expect(idleChoices("45")).toEqual([45, 60, 480, 720, 1440, 10_080]);
+    expect(idleChoices("")).toHaveLength(5);
+    expect([45, 60, 720, 1440, 2160].map(idleWord)).toEqual(["45 minutes", "1 hour", "12 hours", "1 day", "36 hours"]);
+  });
   it("takes only an https issuer", () => {
     expect(isHttps("https://acme.okta.com")).toBe(true);
     expect(isHttps("http://acme.okta.com")).toBe(false);
     expect(isHttps("acme.okta.com")).toBe(false);
+  });
+  it("says every outcome of a provider's test in words, and one it does not know as written", () => {
+    // The words of `word`, `probe_discovery`, `probe_keys` and the default `probe` in krishiv-platform-identity.
+    const words =
+      "not_checked bad_address unresolved address_refused unreachable tls_failed http_failed timeout too_large error_status not_json issuer_mismatch incomplete refused not_a_key_set no_usable_key";
+    const said = (outcome: string, check = "discovery") => outcomeWord({ check, outcome });
+    for (const w of words.split(" "))
+      for (const check of ["discovery", "key_set"]) {
+        expect(said(w, check)).not.toContain("_");
+        expect(said(w, check)).not.toContain(`(${w})`);
+      }
+    expect(said("ok")).toBe("passed");
+    expect(said("issuer_mismatch")).toContain("add the provider again");
+    expect(said("new_word")).toBe("did not pass (new_word).");
+    expect(said("constructor")).toBe("did not pass (constructor).");
+  });
+  it("sends nobody to the issuer when the address of the keys is what failed", () => {
+    for (const outcome of ["bad_address", "unresolved", "too_large", "error_status"]) {
+      expect(outcomeWord({ check: "discovery", outcome })).toContain("issuer");
+      expect(outcomeWord({ check: "key_set", outcome })).toContain("the address of the keys");
+      expect(outcomeWord({ check: "key_set", outcome })).not.toContain("issuer");
+    }
   });
   it("knows the refusal that keeps an admin's way in", () => {
     const error = (status: number, code: string) => new ApiError(status, { code, message: "", support_id: "s" });

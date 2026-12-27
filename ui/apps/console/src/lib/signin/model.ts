@@ -27,6 +27,24 @@ export const METHODS = ["password_and_second_step", "passkey_only", "oidc_only"]
 /** The ranges: LR30's 15 minutes to 30 days idle; identity section 6a's 1 to 365 days of a token. */
 export const RANGES = { idle: [15, 43_200], token: [1, LIFETIME_CEILING] } as const;
 
+/** The idle times offered, in minutes: 1, 8 and 12 hours, 1 and 7 days. A session ends after 7 days whatever is set. */
+export const IDLE_CHOICES = [60, 480, 720, 1440, 10_080] as const;
+
+/** The idle times to choose from, in order: those offered and the one set, which an API call may have put between. */
+export function idleChoices(set: string): number[] {
+  const parsed = parse("idle", set);
+  const all = new Set<number>(IDLE_CHOICES);
+  if (parsed.ok) all.add(Number(parsed.value));
+  return [...all].sort((a, b) => a - b);
+}
+
+/** A number of minutes in the largest unit that says it whole. */
+export function idleWord(minutes: number): string {
+  if (minutes % 1440 === 0) return m.days({ count: minutes / 1440 });
+  if (minutes % 60 === 0) return m.hours({ count: minutes / 60 });
+  return m.minutes({ count: minutes });
+}
+
 /** A setting's value as its field shows it. */
 export function textOf(value: unknown): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
@@ -73,6 +91,38 @@ export const settingsQuery = () => ({
     return Object.fromEntries(SETTING_FIELDS.map((f, i) => [f, read[i]])) as Record<SettingField, Setting>;
   },
 });
+
+/** What the server's `:test` can say of a check, each with what to do about it. */
+const OUTCOMES: ReadonlyMap<string, () => string> = new Map(
+  Object.entries({
+    ok: m.checkOk,
+    not_checked: m.outcomeNotChecked,
+    bad_address: m.outcomeBadAddress,
+    unresolved: m.outcomeUnresolved,
+    address_refused: m.outcomeAddressRefused,
+    unreachable: m.outcomeUnreachable,
+    tls_failed: m.outcomeTlsFailed,
+    http_failed: m.outcomeHttpFailed,
+    timeout: m.outcomeTimeout,
+    too_large: m.outcomeTooLarge,
+    error_status: m.outcomeErrorStatus,
+    not_json: m.outcomeNotJson,
+    issuer_mismatch: m.outcomeIssuerMismatch,
+    incomplete: m.outcomeIncomplete,
+    refused: m.outcomeRefused,
+    not_a_key_set: m.outcomeNotAKeySet,
+    no_usable_key: m.outcomeNoUsableKey,
+  }),
+);
+
+/** Outcomes whose advice is about the issuer. The key set's address comes from the provider's configuration instead. */
+const OF_THE_ADDRESS: ReadonlySet<string> = new Set(["bad_address", "unresolved", "too_large", "error_status"]);
+
+/** A check's outcome in words; one the console does not know is shown as the server wrote it. */
+export function outcomeWord({ check, outcome }: Pick<ProviderCheck, "check" | "outcome">): string {
+  if (check === "key_set" && OF_THE_ADDRESS.has(outcome)) return m.outcomeKeysAddress();
+  return OUTCOMES.get(outcome)?.() ?? m.outcomeOther({ word: outcome });
+}
 
 /** Every identity provider of the organization, by name. */
 export const providersQuery = () => ({

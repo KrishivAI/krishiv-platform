@@ -291,9 +291,12 @@ where
 }
 
 fn caller_of(caught: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
-    caught
-        .map(|Extension(c)| c)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    caught.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 fn not_found() -> HttpError {
@@ -859,4 +862,18 @@ async fn values(
         .map(|(key, value)| (key.to_owned(), value))
         .collect();
     Ok(ApiJson(WorkspaceFlags { flags }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_without_a_caller_is_told_to_sign_in() {
+        let refused = caller_of(None).err().map(|HttpError(e)| e);
+        assert_eq!(
+            refused.as_ref().map(|e| (e.code(), e.message())),
+            Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
+    }
 }

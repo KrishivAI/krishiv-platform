@@ -7,7 +7,7 @@
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
-import { PAGE_PREFIX } from "./objects.ts";
+import { PAGE_PREFIX } from "./address.ts";
 
 type Schemas = components["schemas"];
 export type Connection = Schemas["Connection"];
@@ -153,7 +153,7 @@ export function connectionBody(form: ConnectionForm): Schemas["CreateConnection"
       database: form.database.trim(),
       user: form.user.trim(),
     },
-    secret_ref: form.secret.trim(),
+    secret_refs: { password: form.secret.trim() },
   };
 }
 
@@ -169,3 +169,6 @@ export const schemaNames = (text: string): string[] => [
 
 /** A catalog name the console can send: the server has the full rule, `__` is the console's and the catalog's own. */
 export const catalogNameOk = (name: string): boolean => name.trim() !== "" && !name.trim().startsWith(PAGE_PREFIX);
+
+/** The name is in use already. */
+export const nameTaken = (e: unknown): boolean => e instanceof ApiError && e.status === 409 && e.code === "conflict";

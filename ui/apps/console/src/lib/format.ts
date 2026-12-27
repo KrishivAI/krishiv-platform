@@ -15,15 +15,16 @@ export function durationText(ms: number, locale?: string): string {
   return m.minutes({ minutes: Math.floor(whole / 60), seconds: whole % 60 });
 }
 
-const UNITS = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB"];
+/** The units of an amount of data, each 1,024 of the one before. */
+export const BYTE_UNITS = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
 /** `312 MiB`: the bytes a statement read. */
 export function dataBytes(n: number, locale?: string): string {
   let v = n;
   let u = 0;
-  while (v >= 1024 && u < UNITS.length - 1) {
+  while (v >= 1024 && u < BYTE_UNITS.length - 1) {
     v /= 1024;
     u++;
   }
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: u === 0 ? 0 : 1 }).format(v)} ${UNITS[u]}`;
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: u === 0 ? 0 : 1 }).format(v)} ${BYTE_UNITS[u]}`;
 }

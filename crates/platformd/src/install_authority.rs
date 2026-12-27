@@ -44,7 +44,7 @@ use krishiv_platform_store::records::audit::{
     AuditRecord, Object as AuditObject, Outcome as RecordOutcome, RecordTable,
 };
 use krishiv_platform_telemetry::metrics::Metrics;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, Notify, watch};
 use uuid::Uuid;
 
 use crate::serve::{ServeError, log, step};
@@ -62,9 +62,15 @@ pub struct InstallAuthority {
     /// The same certificates once held, for a look that never waits on [`Self::certificates`]'s lock (the system
     /// health's `signing_key` part). It is set once and never taken back, as `certificates` is.
     held: OnceLock<ProgramCertificates>,
+    /// The install's id, set at the first read of the install's identity.
+    install_id: Arc<OnceLock<Uuid>>,
     metrics: Arc<Metrics>,
     /// Told by the housekeeping work that a renewal is asked for.
     asked: Arc<Notify>,
+    /// Counts the renewed issuing certificates this process adopted: the program TLS listener rebuilds on a change.
+    renewed: watch::Sender<u64>,
+    /// Where the root's PEM is written each time the authority is read or made; `None`: nowhere.
+    root_file: Option<PathBuf>,
 }
 
 /// `platformd`'s two program certificates, both under one authority.
@@ -77,15 +83,20 @@ pub struct ProgramCertificates {
 }
 
 impl ProgramCertificates {
-    fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
+    /// Both, issued by `authority`.
+    ///
+    /// # Errors
+    /// [`AuthorityError`] when one cannot be issued.
+    pub fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
         Ok(Self {
             statements: Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?),
             manager: Arc::new(ManagerCertificate::new(authority, now)?),
         })
     }
 
-    /// The authority both are under. While [`Self::adopt`] is half done it is the old one.
-    fn authority(&self) -> Arc<Authority> {
+    /// The authority both are under. While `adopt` is half done it is the old one.
+    #[must_use]
+    pub fn authority(&self) -> Arc<Authority> {
         self.statements.authority()
     }
 
@@ -129,9 +140,25 @@ impl InstallAuthority {
             dir,
             certificates: Mutex::new(None),
             held: OnceLock::new(),
+            install_id: Arc::new(OnceLock::new()),
             metrics,
             asked: Arc::new(Notify::new()),
+            renewed: watch::Sender::new(0),
+            root_file: None,
         }
+    }
+
+    /// Writes the root's PEM to `root_file` each time the authority is read or made (the router trusts the program
+    /// TLS listener with it).
+    #[must_use]
+    pub fn with_root_file(mut self, root_file: Option<PathBuf>) -> Self {
+        self.root_file = root_file;
+        self
+    }
+
+    /// Changes each time this process adopts renewed issuing certificates.
+    pub(crate) fn renewals(&self) -> watch::Receiver<u64> {
+        self.renewed.subscribe()
     }
 
     /// When the held issuing certificates end; `None` while no program certificate is held (before `init`, or
@@ -141,6 +168,12 @@ impl InstallAuthority {
         self.held
             .get()
             .map(|certificates| certificates.authority().issuers_not_after())
+    }
+
+    /// The install's id, empty until the authority has been read once after `init`: the program TLS listener checks
+    /// certificates against it, and has no server certificate before that.
+    pub(crate) fn install_id(&self) -> Arc<OnceLock<Uuid>> {
+        Arc::clone(&self.install_id)
     }
 
     /// The authority's directory.
@@ -170,6 +203,7 @@ impl InstallAuthority {
                 .await?
             }
         };
+        let _ = self.install_id.set(identity.org_id);
         Ok(Some(Kept {
             install: identity.org_id.to_string(),
             setting,
@@ -279,6 +313,19 @@ impl InstallAuthority {
             );
         }
         self.metrics.install_authority_not_after(unix_seconds(end));
+        if let Some(path) = &self.root_file {
+            let (path, pem) = (path.clone(), authority.root_pem().to_owned());
+            tokio::task::spawn_blocking(move || write_root(&path, &pem).map_err(|e| (path, e)))
+                .await
+                .map_err(|e| ServeError::Serve(io::Error::other(e)))?
+                .map_err(|(path, e)| {
+                    ServeError::Serve(io::Error::new(
+                        e.kind(),
+                        format!("the install root file {}: {e}", path.display()),
+                    ))
+                })?;
+            log("install_authority", "root file written");
+        }
         let certificates = ProgramCertificates::new(Arc::new(authority), SystemTime::now())?;
         *cached = Some(certificates.clone());
         // Only the holder of `cached`'s lock sets it, once: a second set cannot happen.
@@ -320,6 +367,38 @@ impl InstallAuthority {
             })
         }
     }
+}
+
+/// Writes `pem` to `path` whole or not at all: a file beside it, mode 0444 and synced, renamed over `path`.
+///
+/// # Errors
+/// The file's create, write, sync or rename.
+pub(crate) fn write_root(path: &Path, pem: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(".tmp");
+    let temp = path.with_file_name(temp_name);
+    // A file left by a stopped write is read-only: it is removed, not opened.
+    match std::fs::remove_file(&temp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o444)
+        .open(&temp)?;
+    file.write_all(pem.as_bytes())?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&temp, path)
 }
 
 /// Runs a file step of the authority off the async threads.

@@ -118,6 +118,18 @@ test("a narrowed window never scrolls sideways, even before the page hears of th
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });
 
+test("the path of a folder and of a file can be copied for a job or a query", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page, LANDING);
+  const copied = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.getByRole("button", { name: "Copy the path of this folder" }).click();
+  await expect(page.getByText("Path copied")).toBeAttached();
+  expect(await copied()).toBe("/Volumes/main/raw/landing");
+  await page.getByRole("button", { name: "More actions: readme.txt" }).click();
+  await page.getByRole("menuitem", { name: "Copy path" }).click();
+  await expect.poll(copied).toBe("/Volumes/main/raw/landing/readme.txt");
+});
+
 test("text dragged over the list is left alone", async ({ page }) => {
   await open(page, LANDING);
   const data = await page.evaluateHandle(() => {
@@ -137,7 +149,8 @@ test("a volume that keeps no versions asks before a delete here too", async ({ p
     ...FILES_PAGE,
     [object]: { json: { ...volume, details: { kind: "managed", versions: false } } },
   });
-  await page.getByRole("button", { name: "Delete readme.txt" }).click();
+  await page.getByRole("button", { name: "More actions: readme.txt" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   await expect(page.getByRole("dialog", { name: "Delete readme.txt?" })).toContainText("keeps no versions");
   expect(stubs.sent.filter((s) => s.method === "DELETE")).toEqual([]);

@@ -218,7 +218,7 @@ pub(crate) async fn create(
         field(
             refused.field,
             &refused.problem,
-            "The trust rule is refused.",
+            "The trust rule is not accepted.",
         )
     })?;
     let org_id = context.signed.org_id;

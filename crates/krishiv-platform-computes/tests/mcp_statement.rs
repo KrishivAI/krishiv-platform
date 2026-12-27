@@ -18,6 +18,7 @@ use krishiv_platform_computes::statement_api::{
     StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target, run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, Sqlstate};
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::ApiError;
@@ -80,6 +81,14 @@ impl StatementEngine for Engine {
             }
             answer.ok_or_else(|| NoAnswer("down".into()))
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(

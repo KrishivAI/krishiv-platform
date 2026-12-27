@@ -419,7 +419,7 @@ impl Operations {
             record_cancel(recorder, tx, scope, &cancelled, left).await?;
         }
         let body = serde_json::to_value(&cancelled).map_err(|_| {
-            ApiError::new(ErrorCode::Internal, "The server failed to answer.")
+            ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
                 .with_cause("an operation's answer does not serialise")
         })?;
         let answer = StoredAnswer::new(StatusCode::OK, body);
@@ -498,7 +498,7 @@ pub fn no_fields(body: &Bytes) -> Result<(), ApiError> {
         .map(|_| ())
         .map_err(|e| {
             ApiError::invalid_fields(
-                "The request has a bad field.",
+                "A field of the request is not accepted; `details` says which.",
                 vec![krishiv_platform_types::FieldProblem {
                     field: "body".to_owned(),
                     problem: format!("takes no fields ({e})"),
@@ -510,7 +510,7 @@ pub fn no_fields(body: &Bytes) -> Result<(), ApiError> {
 fn wait_of(query: &WaitQuery) -> Result<Duration, ApiError> {
     if query.wait_seconds > MAX_WAIT_SECONDS {
         return Err(ApiError::invalid_fields(
-            "The request has a bad field.",
+            "A field of the request is not accepted; `details` says which.",
             vec![krishiv_platform_types::FieldProblem {
                 field: "wait_seconds".to_owned(),
                 problem: format!("is at most {MAX_WAIT_SECONDS}"),
@@ -541,7 +541,7 @@ fn operation_of(text: &str) -> Result<OperationId, ApiError> {
 pub fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts the four entries of [`operation_entries`] on `router`, answered from `operations`. The router needs the

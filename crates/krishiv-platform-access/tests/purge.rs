@@ -53,10 +53,14 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         ("volume_path", format!("{volume}/raw/")),
         ("volume_path", format!("{volume}/raw/2026/")),
         ("tag", format!("{volume}=email")),
+        // A foreign catalog's schema and table, as its purge names them.
+        ("schema", format!("{volume}/Sales%2FEU")),
+        ("table", format!("{volume}/Sales%2FEU/orders")),
         // Not under the volume: another one's, and an id that only begins with the same text.
         ("volume", kept.to_string()),
         ("volume_path", format!("{kept}/{volume}/")),
         ("volume_path", format!("{volume}x/")),
+        ("table", format!("{kept}/Sales%2FEU/orders")),
     ];
     for workspace in [ws, other] {
         let mut tx = db.store.workspace(org, workspace).await?;
@@ -91,7 +95,7 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
     purge_grants(&mut tx, org, ws, volume).await?;
     tx.commit().await?;
 
-    let mut left: Vec<String> = rows[4..].iter().map(|(_, id)| id.clone()).collect();
+    let mut left: Vec<String> = rows[6..].iter().map(|(_, id)| id.clone()).collect();
     left.sort();
     let mut all: Vec<String> = rows.iter().map(|(_, id)| id.clone()).collect();
     all.sort();

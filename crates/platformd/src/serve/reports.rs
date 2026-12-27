@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What the job loops are handed: a member's memory by size, and the log of the diagnoses task's failures.
+//! What the job loops are handed: a member's memory by size, and the log of the diagnoses task's failures, and the
+//! ingest counts as the metrics page takes them.
 
 use std::sync::Arc;
 
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_records::diagnoses::{DiagnosesFailure, MemoryOfSize};
+use krishiv_platform_records::serve::IngestTotals;
+use krishiv_platform_telemetry::metrics::RecordsIngest;
 
 use super::log;
 use crate::log_text::log_error;
@@ -42,5 +45,23 @@ pub(super) fn log_diagnoses_failure(failure: &DiagnosesFailure<'_>) {
             Some(&format!("org {org_id} workspace {workspace_id}")),
             *error,
         ),
+    }
+}
+
+/// The ingest's totals under the names the metrics show.
+pub(super) fn records_totals(t: IngestTotals) -> RecordsIngest {
+    RecordsIngest {
+        taken: t.batches,
+        refused: t.refused,
+        applied: t.applied,
+        duplicate: t.duplicates,
+        stale: t.stale,
+        late: t.late,
+        rejected: t.rejected,
+        partial: t.partial,
+        invalid: t.invalid,
+        unknown_state: t.unknown_state,
+        too_old: t.too_old,
+        clock_ahead: t.clock_ahead,
     }
 }

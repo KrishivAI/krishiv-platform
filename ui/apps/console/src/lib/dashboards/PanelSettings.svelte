@@ -148,7 +148,7 @@
           {#if now === ""}<option value=""></option>{/if}
           {#each listed(names, now) as name (name)}<option value={name}>{name}</option>{/each}
         </select>
-        <Icon name="down" small />
+        <Icon name="cd" small />
       </span>
     {:else}
       <input class="k-input mono" id="{uid}-{key}" value={now} oninput={(event) => set(event.currentTarget.value)} />
@@ -237,11 +237,11 @@
             {/if}
             {#each queries ?? [] as q (q.name)}<option value={q.name}>{q.title || q.name}</option>{/each}
           </select>
-          <Icon name="down" small />
+          <Icon name="cd" small />
         </span>
         {#if queries?.length === 0}<span class="help">{e.queriesNone()}</span>{/if}
       </div>
-      {#if queriesError}<ErrorState error={queriesError} plain />{/if}
+      {#if queriesError}<ErrorState error={queriesError} />{/if}
     {/if}
 
     <div class="k-field" role="group" aria-labelledby="{uid}-form">

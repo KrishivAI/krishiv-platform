@@ -1,0 +1,4 @@
+- Added: a passkey can be renamed on the profile page.
+- Added: the SQL editor offers your last query of the past 24 hours, with its result while it is kept.
+- Fixed: Run pressed before the list of computes has loaded waits for it instead of doing nothing.
+- Fixed: the catalog tree says when it is loading, empty or could not be read; code boxes can be scrolled with the keyboard; a cut-off area name shows in full on hover.

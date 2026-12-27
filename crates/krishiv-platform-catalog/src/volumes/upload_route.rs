@@ -547,7 +547,10 @@ pub(crate) fn refusal(error: UploadError) -> ApiError {
         ),
         // An upload's handle is tied to no Git operation, so no upload asks the Git module.
         UploadError::Commit(e @ CommitError::Git(_)) => classed(
-            ApiError::new(ErrorCode::Internal, "The server failed to answer."),
+            ApiError::new(
+                ErrorCode::Internal,
+                "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+            ),
             e.class(),
         ),
         UploadError::Commit(e @ CommitError::TooLarge { .. }) => classed(
@@ -685,7 +688,11 @@ pub(crate) fn unavailable(cause: Cause) -> ApiError {
 }
 
 pub(crate) fn internal(cause: Cause) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// Runs a handler's body to its end, whatever the client does.

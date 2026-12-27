@@ -33,7 +33,7 @@ describe("signInError", () => {
       "That recovery code did not work. Each code works once: try another one from your list.",
     );
     expect(signInError(err(401), "passkey")).toBe("That passkey was not accepted here. Try again, or use another way.");
-    expect(signInError(err(401), "provider")).toBe(signInError(err(500)));
+    expect(signInError(err(401), "provider")).toBe("That did not work. Try again.");
   });
 
   it("names the wait of a rate limit in whole minutes", () => {
@@ -50,7 +50,9 @@ describe("signInError", () => {
     expect(signInError(err(400), "recovery")).toBe(signInError(err(401), "recovery"));
     expect(signInError(err(400), "passkey")).toBe(signInError(err(401), "passkey"));
     expect(signInError(new PasskeyCancelled())).toBe("The passkey prompt was closed. Try again, or use another way.");
-    expect(signInError(err(503))).toBe("That did not work. Try again.");
+    expect(signInError(err(503))).toBe("This could not be done right now. Try again in a moment.");
+    expect(signInError(err(409))).toBe("That did not work. Try again.");
+    expect(signInError(err(409), "password", undefined, "Sign in instead.")).toBe("Sign in instead.");
     expect(signInError(new TypeError("network"))).toBe("That did not work. Try again.");
   });
 

@@ -2,8 +2,15 @@
   "components": {
     "schemas": {
       "AccessAnswer": {
-        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is.",
+        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is. With a grant asked for\nor renewed, `principal` whenever it is known, and `actor`, `delegated_by` and `acting_app` as sent.",
         "properties": {
+          "acting_app": {
+            "description": "The app the session is for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "actor": {
             "description": "The OAuth client acting for it.",
             "type": [
@@ -14,6 +21,24 @@
           "allowed": {
             "description": "Whether the session may open.",
             "type": "boolean"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionGrant",
+                "description": "The session's grant, when it was asked for or renewed and the session is allowed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "principal": {
             "oneOf": [
@@ -53,7 +78,7 @@
         "x-krishiv-open": true
       },
       "AccessPrincipal": {
-        "description": "The principal of a `program` session.",
+        "description": "The principal of a session.",
         "properties": {
           "groups": {
             "description": "Its groups; none yet.",
@@ -92,7 +117,7 @@
             "type": "string"
           },
           "sha256": {
-            "description": "The certificate's SHA-256 fingerprint.",
+            "description": "The certificate's SHA-256 fingerprint: 64 hexadecimal digits.",
             "type": "string"
           }
         },
@@ -110,7 +135,9 @@
               "unknown_subject",
               "token_not_live",
               "actor_mismatch",
-              "program_not_allowed"
+              "program_not_allowed",
+              "deactivated",
+              "unknown_grant"
             ],
             "type": "string"
           },
@@ -125,6 +152,13 @@
         "additionalProperties": false,
         "description": "One session about to open. `actor`, `jti` and `program` are present exactly when `kind` is `program`.",
         "properties": {
+          "acting_app": {
+            "description": "The app the session is for, recorded with the grant; it decides nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "actor": {
             "description": "The OAuth client acting for the subject.",
             "type": [
@@ -143,8 +177,12 @@
               "null"
             ]
           },
+          "grant": {
+            "description": "Whether the compute asks for a grant of the session.",
+            "type": "boolean"
+          },
           "jti": {
-            "description": "The id of the token the program verified.",
+            "description": "The id of the token the program verified: 1 to 256 characters, no control character.",
             "type": [
               "string",
               "null"
@@ -166,7 +204,7 @@
             ]
           },
           "session_id": {
-            "description": "The session about to open.",
+            "description": "The session about to open: 1 to 256 characters, no control character.",
             "type": "string"
           },
           "subject": {
@@ -265,6 +303,36 @@
         ],
         "type": "object"
       },
+      "CloseRequest": {
+        "additionalProperties": false,
+        "description": "One session's end.",
+        "properties": {
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "grant_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "The grant the compute holds, if any; the session's grant ends whichever it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "description": "The session.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id"
+        ],
+        "type": "object"
+      },
       "ErrorBody": {
         "description": "The error object on the wire. Absent fields are left out.",
         "properties": {
@@ -333,7 +401,7 @@
         "x-krishiv-open": true
       },
       "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.",
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.",
         "oneOf": [
           {
             "description": "For `invalid_request`.",
@@ -344,7 +412,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited` and `conflict`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
@@ -380,6 +448,20 @@
         "required": [
           "field",
           "problem"
+        ],
+        "type": "object"
+      },
+      "GrantSubject": {
+        "additionalProperties": false,
+        "description": "The principal a session runs as.",
+        "properties": {
+          "name": {
+            "description": "The principal's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -653,6 +735,59 @@
               "tool"
             ],
             "type": "object"
+          },
+          {
+            "description": "The pipelines the principal may read, a page at a time.",
+            "properties": {
+              "limit": {
+                "description": "Most items to return.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the previous answer.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_pipelines"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One pipeline.",
+            "properties": {
+              "pipeline": {
+                "description": "The pipeline's id or name.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "get_pipeline"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "pipeline",
+              "tool"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -705,6 +840,80 @@
           "client_id",
           "jti",
           "read"
+        ],
+        "type": "object"
+      },
+      "RenewRequest": {
+        "additionalProperties": false,
+        "description": "One session's renewal. `delegated_by`, `actor` and `acting_app` are as they were at the open.",
+        "properties": {
+          "acting_app": {
+            "description": "The app the session was opened for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "description": "The OAuth client acting for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant to renew."
+          },
+          "session_id": {
+            "description": "The session.",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/GrantSubject",
+            "description": "Who the session runs as."
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id",
+          "grant_id",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "Secret": {
+        "format": "password",
+        "type": "string"
+      },
+      "SessionGrant": {
+        "description": "A grant, as its member gets it.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant's id: 43 characters. It proves the session, so it is never logged."
+          },
+          "lifetime_seconds": {
+            "description": "How long it lives from this answer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "lifetime_seconds"
         ],
         "type": "object"
       },
@@ -868,6 +1077,123 @@
           }
         },
         "summary": "Whether a principal may open a session on the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/session-grants:close": {
+      "post": {
+        "operationId": "close_session_grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The session has no grant; also when it never had one.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "End the grant of a session of the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/session-grants:renew": {
+      "post": {
+        "operationId": "renew_session_grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessAnswer"
+                }
+              }
+            },
+            "description": "Whether the session may stay open, with its grant; when not, why.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renew the grant of a session open on the calling compute.",
         "x-krishiv-callers": {
           "kinds": [
             "compute"

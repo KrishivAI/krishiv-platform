@@ -25,7 +25,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::statement_api::{
     McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
@@ -41,6 +42,7 @@ use krishiv_platform_mcp::internal::{
 };
 use krishiv_platform_mcp::{ActivityRequest, ActivityWritten, McpActivity, StatementRequest};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::onboarding::{PersonStep, turns_done};
 use krishiv_platform_store::records::activity::write_activity;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Client, Object, Outcome, Party, PrincipalKind as AuditKind,
@@ -126,7 +128,7 @@ impl McpActivity for StoreActivity {
             }
             let written = write_activity(&mut tx, org, ws, &rows)
                 .await
-                .map_err(write_failed)?;
+                .map_err(|e| activity_failed(e, &request.rows, Timestamp::now()))?;
             tx.commit().await.map_err(store_failed)?;
             Ok(ActivityWritten { written })
         })
@@ -180,6 +182,37 @@ fn store_failed(e: impl Into<krishiv_platform_store::StoreError>) -> ApiError {
         "The platform's store could not be read.",
     )
     .with_cause(krishiv_platform_api::store_cause(&e.into()))
+}
+
+/// `records_partition_ensure()` makes the days from 8 before today on, so a day that ended this long ago and has no
+/// partition (its retention dropped it) never gets one again.
+const NEVER_MADE_AGAIN: SignedDuration = SignedDuration::from_hours(9 * 24);
+
+/// [`write_failed`] for activity rows: a missing day partition is `422` too when one of `rows` is so old that the day is
+/// never made again. The spool then sends the rows one at a time and sets aside only those the table refuses.
+fn activity_failed(
+    e: krishiv_platform_store::StoreError,
+    rows: &[Value],
+    now: Timestamp,
+) -> ApiError {
+    // PostgreSQL answers a missing partition as a `check_violation` that names no constraint.
+    if let krishiv_platform_store::StoreError::Database(sqlx::Error::Database(db)) = &e
+        && db.code().as_deref() == Some("23514")
+        && db.constraint().is_none()
+        && rows.iter().any(|row| never_gets_a_partition(row, now))
+    {
+        return ApiError::unprocessable("A row is older than the records kept.")
+            .with_cause(krishiv_platform_api::store_cause(&e));
+    }
+    write_failed(e)
+}
+
+/// Whether `row`'s `event_time` is at least [`NEVER_MADE_AGAIN`] before `now`.
+fn never_gets_a_partition(row: &Value, now: Timestamp) -> bool {
+    row.get("event_time")
+        .and_then(Value::as_str)
+        .and_then(|text| text.parse::<Timestamp>().ok())
+        .is_some_and(|time| now.duration_since(time) >= NEVER_MADE_AGAIN)
 }
 
 /// A batch the table will never take (it breaks a constraint or holds a value of the wrong shape) is `422`, which
@@ -566,11 +599,28 @@ impl StatementAudit for StoreAudit {
                     return Ok(());
                 }
             }
+            let first = match first_query_of(kind, &principal_id, state) {
+                Some(person) => turns_done(&mut tx, &principal_id, PersonStep::FirstQuery)
+                    .await
+                    .map_err(store_failed)?
+                    .then_some(person),
+                None => None,
+            };
             write_record(&mut tx, &audit).await.map_err(store_failed)?;
+            if let Some(person) = first {
+                announce(&mut tx, ws, person).await.map_err(store_failed)?;
+            }
             tx.commit().await.map_err(store_failed)?;
             Ok(())
         })
     }
+}
+
+/// The person whose `first_query` setup step a statement's record may turn: a person's finished statement only.
+fn first_query_of(kind: AuditKind, principal_id: &str, state: Option<&str>) -> Option<Uuid> {
+    (matches!(kind, AuditKind::Person) && state == Some("finished"))
+        .then(|| uuid_of::<PersonId>(principal_id))
+        .flatten()
 }
 
 fn tenant_of(record: &StatementRecord) -> Option<(Uuid, Uuid)> {
@@ -578,4 +628,29 @@ fn tenant_of(record: &StatementRecord) -> Option<(Uuid, Uuid)> {
         uuid_of::<OrgId>(&record.org_id)?,
         uuid_of::<WorkspaceId>(&record.workspace_id)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::Timestamp;
+    use serde_json::json;
+
+    use super::never_gets_a_partition;
+
+    #[test]
+    fn only_a_day_nine_days_back_is_never_made_again() -> Result<(), jiff::Error> {
+        let now: Timestamp = "2026-12-26T12:00:00Z".parse()?;
+        for (event_time, never) in [
+            (json!("2026-12-17T12:00:00Z"), true),
+            (json!("2026-12-17T12:00:01Z"), false),
+            (json!("2026-12-26T11:00:00Z"), false),
+            (json!("2027-01-30T00:00:00Z"), false),
+            (json!("yesterday"), false),
+            (json!(null), false),
+        ] {
+            let row = json!({ "event_time": event_time });
+            assert_eq!(never_gets_a_partition(&row, now), never, "{row}");
+        }
+        Ok(())
+    }
 }

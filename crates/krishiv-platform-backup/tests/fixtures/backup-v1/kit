@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "installation_id": "019b4b1e-0000-7000-8000-000000000001",
+  "made_at": "2026-12-22T20:00:00Z",
+  "identity": "AGE-SECRET-KEY-PQ-12F006VHPLM6GEGL3R50WCXDN8JTNJUH5UWVHHQMRE3G40AE0724SQ46F04",
+  "verifying_key": "K2kRFH5wMcAeY54MfV6C9IsvT+L4NiAA67Yv5C3Xu4A=",
+  "authority": {
+    "root.key": "cm9vdA=="
+  },
+  "authority_fingerprint": "aa11",
+  "root_key": null
+}

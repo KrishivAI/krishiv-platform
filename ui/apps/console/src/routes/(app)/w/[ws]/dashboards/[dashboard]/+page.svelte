@@ -23,7 +23,6 @@
   import { meQuery } from "#lib/session.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ShareActions from "#lib/share/ShareActions.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -59,6 +58,8 @@
 
   const client = useQueryClient();
   const history = $derived(page.url.searchParams.has("history"));
+  /** The version whose row is open in the panel. */
+  const opened = $derived(Number(page.url.searchParams.get("version")) || undefined);
   let historyButton = $state<HTMLButtonElement>();
   const historyPanel = () => import("#lib/dashboards/History.svelte");
   /** The dashboard was restored, or somebody else saved it: the panels run again when its version is another. */
@@ -75,17 +76,19 @@
     return () => clearInterval(timer);
   });
 
-  /** The address holds what the page shows: the choices, and whether the History panel is open. */
-  function open(c: Choices, withHistory: boolean) {
+  /** The address holds what the page shows: the choices, whether the History panel is open, and at which version. */
+  function open(c: Choices, withHistory: boolean, number?: number) {
     if (!d) return;
     let search = choiceSearch(c, d);
-    if (withHistory) search += `${search ? "&" : "?"}history=1`;
+    if (withHistory) search += `${search ? "&" : "?"}history=1${number ? `&version=${number}` : ""}`;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: id }) + search, {
       replace: true,
       reset: false,
     });
   }
+
+  const shareActions = () => import("#lib/share/ShareActions.svelte");
 </script>
 
 {#snippet toList()}<a class="k-btn" href={resolve("/(app)/w/[ws]/dashboards", { ws })}>{m.backToList()}</a>{/snippet}
@@ -97,8 +100,9 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if missing}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" actions={toList} />
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="dash" heading={1} actions={toList} />
   {:else if !object.data || !d}
+    <h1 class="sr-only">{m.title()}</h1>
     <ErrorState error={object.error} onRetry={() => object.refetch()} />
   {:else}
     <div class="k-page-head">
@@ -116,7 +120,11 @@
         </p>
       </div>
       <div class="actions">
-        <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
+        <Lazy load={shareActions}>
+          {#snippet children(ShareActions)}
+            <ShareActions {ws} object={`dashboard/${id}`} name={d.title} />
+          {/snippet}
+        </Lazy>
         {#if d.panels.some(hasRows)}
           <button class="k-btn" disabled={run.isFetching} onclick={() => run.refetch()}>
             <Icon name="refresh" small />{m.refresh()}
@@ -148,8 +156,10 @@
               {ws}
               dashboard={id}
               version={object.data?.version ?? 0}
+              {opened}
               mayRestore={object.data !== undefined && may(object.data, "WRITE")}
               {d}
+              onOpen={(number) => open(choices, true, number)}
               onSaved={saved}
               onClose={closeHistory}
             />
@@ -157,7 +167,7 @@
         </Lazy>
       {/key}
     {/if}
-    <Filters {d} {choices} choose={(c) => open(c, history)} />
+    <Filters {d} {choices} choose={(c) => open(c, history, opened)} />
     {#if d.panels.length === 0}
       <Empty title={m.noPanelsTitle()} body={m.noPanelsBody()} icon="dash" />
     {:else if refused}

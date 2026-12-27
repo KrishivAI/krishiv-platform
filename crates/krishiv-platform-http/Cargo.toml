@@ -22,8 +22,12 @@ tokio = { workspace = true, features = ["net", "time"] }
 tracing = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4", "v7"] }
+x509-cert = { workspace = true }
 
 [dev-dependencies]
+p256 = { workspace = true, features = ["alloc", "pem"] }
+# The test leaf is signed with ECDSA over SHA-256, whose algorithm identifier needs `oid`.
+sha2 = { workspace = true, features = ["oid"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 tracing-subscriber = { workspace = true }
 

@@ -27,12 +27,14 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
 use krishiv_platform_computes::settings::{IdleMaxTooShort, IdleRange, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::wake_route::WakeAccess;
 use krishiv_platform_identity::setup::SetupCompute;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
@@ -193,8 +195,11 @@ impl RoleComputes {
 }
 
 fn failure(e: &StoreError) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-        .with_cause(krishiv_platform_api::store_cause(e))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(krishiv_platform_api::store_cause(e))
 }
 
 impl ComputeAccess for RoleComputes {
@@ -298,19 +303,28 @@ impl ComputeAccess for RoleComputes {
     }
 
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
-        Box::pin(async move {
-            let operations = read_operations(&self.store, caller.org_id)
-                .await
-                .map_err(|e| failure(&e))?;
-            Ok(Outside {
-                plan: false,
-                spending_cap: false,
-                quota: false,
-                org_certificate_issued: true,
-                in_operations_workspace: operations,
-            })
-        })
+        Box::pin(async move { outside_of(&self.store, caller.org_id).await })
     }
+}
+
+impl WakeAccess for RoleComputes {
+    fn outside<'a>(&'a self, compute: &'a ComputeKey) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(outside_of(&self.store, compute.org_id))
+    }
+}
+
+/// The start gate's outside causes for the organization `org_id`.
+async fn outside_of(store: &Store, org_id: Uuid) -> Result<Outside, ApiError> {
+    let operations = read_operations(store, org_id)
+        .await
+        .map_err(|e| failure(&e))?;
+    Ok(Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: operations,
+    })
 }
 
 /// The principal's kind and name, on the organization's pool.
@@ -361,4 +375,24 @@ async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError
         .map_err(StoreError::Database)?;
     tx.commit().await?;
     Ok(kind.as_deref() == Some("operations"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_types::log::Cause;
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = failure(&StoreError::Database(sqlx::Error::RowNotFound));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("database: no row where one was expected")
+        );
+    }
 }

@@ -66,7 +66,7 @@ struct Entry {
     done: oneshot::Sender<Result<(), KeyRecordError>>,
 }
 
-/// The recorder `sts` backends are given: one per `platformd`, cloned into each. Its task ends when the last clone is
+/// The recorder `sts` backends are given; clones share its task. Its task ends when the last clone is
 /// dropped, after writing what it had taken.
 #[derive(Debug, Clone)]
 pub struct KeyRecords {

@@ -26,7 +26,7 @@ export default defineConfig({
     env: { PORT: String(port), KRISHIV_OBJECT_STORE_PUBLIC_URL: "http://store.test:9000" },
   },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: "timing.spec.ts" },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: ["timing.spec.ts", "**/tests/parts/**"] },
     // U5 timing checks: one worker, after the rest, so other tests do not share the CPU with the page measured.
     {
       name: "timing",

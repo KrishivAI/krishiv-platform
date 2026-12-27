@@ -88,6 +88,7 @@ impl World {
                 egress: EgressEnforcement::Allowlist,
                 ingress: true,
                 separates_customer_code: true,
+                separation_limit: None,
                 limits_enforced: true,
                 max_lifetime: None,
             },
@@ -116,6 +117,7 @@ impl World {
                 network: WorkspaceNetwork::Open,
                 package_hosts: BTreeSet::new(),
                 image: None,
+                min_isolation: None,
                 idle_limit: Some(Duration::from_secs(600)),
                 limits: SessionLimits {
                     owner: 10,
@@ -266,6 +268,7 @@ impl Agents for FakeAgents {
     fn connect<'a>(
         &'a self,
         channel: &'a Endpoint,
+        _: SandboxId,
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError> {
         Box::pin(async move {

@@ -1,0 +1,1 @@
+- Added: the Iceberg REST catalog commits to several tables at once, all or nothing (`commitTransaction`, up to 20 tables).

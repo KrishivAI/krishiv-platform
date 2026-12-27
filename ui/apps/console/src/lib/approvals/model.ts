@@ -15,6 +15,10 @@ export type Payload = components["schemas"]["ProposalPayload"];
 export const LISTS = ["waiting", "decided", "expired"] as const;
 export type List = (typeof LISTS)[number];
 
+/** The list the address asks for (`?list=`); what waits, when it names none this console knows. */
+export const listFrom = (query: Pick<URLSearchParams, "get">): List =>
+  LISTS.find((l) => l === query.get("list")) ?? "waiting";
+
 /** The state at `now`: an open proposal past its time can no longer be approved, whether or not the server's sweep
  * has marked it yet. */
 export const stateAt = (p: Pick<Proposal, "state" | "expires_at">, now: number): string =>

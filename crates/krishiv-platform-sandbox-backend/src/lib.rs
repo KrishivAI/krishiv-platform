@@ -11,6 +11,7 @@
 //! A backend never writes Postgres: it returns [`Observed`] and the sandbox manager writes the state.
 
 mod caps;
+mod check;
 mod choice;
 mod hosts;
 mod spec;
@@ -24,6 +25,7 @@ use krishiv_platform_types::SandboxId;
 use serde_json::{Map, Value};
 
 pub use caps::{EgressEnforcement, ImageKind, Isolation, SandboxCaps};
+pub use check::{Check, CheckState};
 pub use choice::{Candidate, InstallKind, Missing, Need, NoBackend, Policy, Rejected, choose};
 pub use hosts::HostListProblem;
 pub use krishiv_platform_compute_backend::InstallId;
@@ -144,6 +146,13 @@ pub enum SandboxError {
     #[error("the backend is unavailable: {reason}")]
     Unavailable {
         /// Why.
+        reason: String,
+    },
+    /// A sandbox would not reach the ports of this machine that it needs. Somebody has to change the machine (its
+    /// firewall, most often) first.
+    #[error("a sandbox does not reach this machine: {reason}")]
+    HostUnreachable {
+        /// What is closed and what opens it, for the owner of the machine to read.
         reason: String,
     },
 }

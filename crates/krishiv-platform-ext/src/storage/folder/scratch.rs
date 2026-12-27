@@ -63,6 +63,12 @@ impl ScratchFolders {
         Self { root: root.into() }
     }
 
+    /// Where `key` is on this machine, for a reader in another process. It says nothing about what is there.
+    #[must_use]
+    pub fn path_of(&self, key: &Prefix) -> PathBuf {
+        self.root.join(key.as_str())
+    }
+
     /// Makes the scratch folder `folder` (0700; the folders above it too, where missing) with its empty file
     /// [`SCRATCH_FILE`] (0600).
     ///

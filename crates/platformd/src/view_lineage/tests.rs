@@ -9,6 +9,7 @@ use krishiv_platform_computes::statement_api::{
     CancelAnswer, Column, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress,
     ResultTypes, StatementEngine, Submission, Submitted, Target,
 };
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use serde_json::json;
@@ -45,6 +46,14 @@ impl StatementEngine for Engine {
             self.sent.lock().expect("no panic under it").push(s.clone());
             Ok(self.answer.clone())
         })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(

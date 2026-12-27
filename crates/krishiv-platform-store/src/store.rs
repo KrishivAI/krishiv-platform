@@ -389,6 +389,50 @@ impl Store {
         Ok(true)
     }
 
+    /// Writes `record`, an install record that says in its `details` how its object is now, unless the newest record
+    /// of its action and object says the same. Returns whether it was written. Two callers at once (two processes of
+    /// one install) write one: the check and the insert are under one advisory lock per action, held to the commit.
+    ///
+    /// # Errors
+    /// The record has no object id, its checks refused it, or the database refused the lock, the read, the insert or
+    /// the commit (nothing is kept).
+    pub async fn record_install_state(
+        &self,
+        record: &crate::records::audit::AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let Some((kind, id)) = record.object.and_then(|o| Some((o.kind, o.id?))) else {
+            return Err(StoreError::Refused(
+                "a record of a state names the object it is of".to_owned(),
+            ));
+        };
+        let (keys, values): (Vec<&str>, Vec<&str>) = record.details.iter().copied().unzip();
+        let mut tx = self.app.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('install_state.' || $1, 0))")
+            .bind(record.action)
+            .execute(&mut *tx)
+            .await?;
+        // Read as the cross-organization role, as in `record_install_renewal`.
+        let same: Option<bool> = sqlx::query_scalar(
+            "SELECT coalesce(details, '{}') = (SELECT coalesce(jsonb_object_agg(k, v), '{}') \
+                               FROM unnest($4::text[], $5::text[]) AS d (k, v)) \
+             FROM install_audit_records WHERE action = $1 AND object_kind = $2 AND object_id = $3 \
+             ORDER BY at DESC, id DESC LIMIT 1",
+        )
+        .bind(record.action)
+        .bind(kind)
+        .bind(id)
+        .bind(keys)
+        .bind(values)
+        .fetch_optional(&self.cross_org)
+        .await?;
+        if same == Some(true) {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        crate::records::audit::write_install(tx, record).await?;
+        Ok(true)
+    }
+
     /// The `details.root_sha256` of the newest `install_audit_records` row with action `action` (the install
     /// authority's fingerprint, `computes.md` section 6.8), read as the cross-organization role. `None` when there is
     /// no such row (or retention dropped it), `Some(None)` when the newest has no fingerprint.
@@ -455,6 +499,13 @@ impl Store {
         Ok(CrossOrgTx {
             tx: self.cross_org.begin().await?,
         })
+    }
+
+    /// One connection of the application role outside the pool, checked as the pool's are, for a lock of a session.
+    pub(crate) async fn app_connection(&self) -> Result<PgConnection, StoreError> {
+        let mut conn = PgConnection::connect_with(&self.app.connect_options()).await?;
+        check_identity(&mut conn, Role::App).await?;
+        Ok(conn)
     }
 
     /// The cross-organization pool, for the queue's `LISTEN` connection only.

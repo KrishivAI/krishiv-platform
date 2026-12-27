@@ -4,6 +4,8 @@
 //! whose text is the error object with `krishiv_error_class` and `support_id` (unknown tools, unknown or
 //! foreign sessions and failed sign-ins are JSON-RPC errors).
 
+use std::time::Duration;
+
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, SupportId};
 use serde_json::Value;
 
@@ -127,6 +129,27 @@ pub fn records_backlog() -> ApiError {
          Try again shortly.",
     )
     .with_class(RECORDS_BACKLOG, None)
+}
+
+/// `KRISHIV_AGENT_LIMIT_EXCEEDED` for `tool_calls_per_minute`: the principal has made `limit` calls in the last minute,
+/// and the next one counts after `wait`.
+#[must_use]
+pub fn too_many_calls(limit: u64, wait: Duration) -> ApiError {
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    let mut facts = serde_json::Map::new();
+    facts.insert("limit".to_owned(), "tool_calls_per_minute".into());
+    facts.insert("value".to_owned(), limit.into());
+    facts.insert("retry_after_seconds".to_owned(), seconds.into());
+    ApiError::new(
+        ErrorCode::RateLimited,
+        format!(
+            "You have made {limit} tool calls in this workspace in the last minute, which is the limit. This call did \
+             not run. A workspace admin can raise the limit."
+        ),
+    )
+    .with_facts(facts)
+    .with_class("KRISHIV_AGENT_LIMIT_EXCEEDED", None)
+    .with_hint(format!("Call again in {seconds} seconds."))
 }
 
 /// [`TOOL_DISABLED`]: names the tool and the setting's value.

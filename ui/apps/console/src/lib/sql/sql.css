@@ -131,6 +131,32 @@
 .sqlx-failed {
   margin: 16px;
 }
+.sqlx-last {
+  display: grid;
+  gap: 8px;
+  margin: 0 16px 16px;
+  padding: 0 28px;
+  max-width: 72ch;
+  min-width: 0;
+}
+.sqlx-last h3,
+.sqlx-last p {
+  margin: 0;
+  font-size: 13px;
+}
+.sqlx-last p {
+  color: var(--text-2);
+}
+.sqlx-last .sqlx-last-s,
+.sqlx-last .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sqlx-last code {
+  overflow-wrap: anywhere;
+}
 .sqlx-ok,
 .sqlx-note,
 .sqlx-progress p {

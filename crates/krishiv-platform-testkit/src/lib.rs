@@ -12,6 +12,7 @@ mod clock;
 
 pub use clock::ManualClock;
 
+use jiff::Timestamp;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, Executor, PgConnection};
 use uuid::Uuid;
@@ -194,6 +195,37 @@ impl TestDb {
         Ok(PgConnection::connect_with(&self.admin).await?)
     }
 
+    /// Holds the install as a restore at `at` leaves it, without the changes a restore makes to the rows.
+    ///
+    /// # Errors
+    /// The database refused the row: the install is held already.
+    pub async fn hold(&self, at: Timestamp) -> Result<(), TestkitError> {
+        let mut admin = self.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO restore_epoch (restored_at, restored_to, kind) \
+             VALUES ($1::text::timestamptz, $1::text::timestamptz, 'restored')",
+        )
+        .bind(at.to_string())
+        .execute(&mut admin)
+        .await?;
+        Ok(admin.close().await?)
+    }
+
+    /// Ends the hold at `at`, which is not before its start.
+    ///
+    /// # Errors
+    /// The database refused the time.
+    pub async fn release(&self, at: Timestamp) -> Result<(), TestkitError> {
+        let mut admin = self.connect_admin().await?;
+        sqlx::query(
+            "UPDATE restore_epoch SET released_at = $1::text::timestamptz WHERE released_at IS NULL",
+        )
+        .bind(at.to_string())
+        .execute(&mut admin)
+        .await?;
+        Ok(admin.close().await?)
+    }
+
     /// Fixes the minute denials are counted in (`records_denial_minute()`) to the database clock's current one, in
     /// this database only, and answers it in seconds since the epoch. Every denial counted afterwards lands in that minute however long the
     /// calls take, so a case never splits over two minutes on a slow runner. The replacement keeps the function's
@@ -342,8 +374,12 @@ pub(crate) async fn reap_ended(
 
 async fn bootstrap(conn: &mut PgConnection) -> Result<(), TestkitError> {
     conn.execute(BOOTSTRAP_SQL).await?;
-    for role in Role::ALL {
-        let alter = format!("ALTER ROLE {} PASSWORD '{TEST_PASSWORD}'", role.name());
+    for role in Role::ALL.into_iter().chain([Role::Backup]) {
+        // The backup role is made without a login.
+        let alter = format!(
+            "ALTER ROLE {} LOGIN PASSWORD '{TEST_PASSWORD}'",
+            role.name()
+        );
         conn.execute(sqlx::AssertSqlSafe(alter)).await?;
     }
     Ok(())

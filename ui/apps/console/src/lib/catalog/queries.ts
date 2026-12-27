@@ -6,7 +6,6 @@
 import { api, body } from "#lib/api/client.ts";
 import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { HAS_GRANTS } from "./objects.ts";
 
 export type CatalogSummary = components["schemas"]["CatalogItem"];
 export type SchemaSummary = components["schemas"]["SchemaItem"];
@@ -59,6 +58,20 @@ export const objectQuery = (ws: string, id: string) => ({
   queryKey: keys.object(ws, id),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/objects/{id}", { params: { path: { ws, id } } })),
 });
+
+/** Kinds whose grants (and so the owner's name) `GET /grants` answers for; it refuses the others. */
+const HAS_GRANTS: readonly string[] = [
+  "catalog",
+  "schema",
+  "table",
+  "view",
+  "metric_view",
+  "materialized_view",
+  "streaming_table",
+  "function",
+  "volume",
+  "secret",
+];
 
 /** The grants of an object, for its owner's name; off until the object is known, and for a kind without grants. */
 export const ownerQuery = (ws: string, of: { kind: string; id: string } | undefined) => {

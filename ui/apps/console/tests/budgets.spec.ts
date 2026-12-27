@@ -5,14 +5,28 @@
 // no access, and one status that fails alone.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { BUDGET_STATUS, BUDGETS, NOW, stubApi, TEAMS, type Overrides } from "./stubs";
+import {
+  BUDGET_STATUS,
+  BUDGETS,
+  CAPABILITIES,
+  CAPABILITIES_BUDGETS,
+  NOW,
+  stubApi,
+  TEAMS,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PAGE = "/w/acme/usage/budgets";
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/budgets";
+const RIGHTS = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities";
+const ADMIN = { json: CAPABILITIES_BUDGETS };
+const MEMBER = { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, budget: [] } } };
 const TEAM = { ...BUDGETS.items[2] };
 
+/** The page as an admin of the workspace, unless `overrides` has other rights. */
 async function open(page: Page, overrides: Overrides = {}) {
+  overrides[RIGHTS] ??= ADMIN;
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
   await page.goto(PAGE);
@@ -21,7 +35,8 @@ async function open(page: Page, overrides: Overrides = {}) {
 }
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
-const card = (page: Page, name: string) => page.getByRole("article", { name });
+const row = (page: Page, name: string) => page.getByRole("rowgroup", { name });
+const alertsOf = (page: Page, name: string) => page.getByRole("list", { name: `Alerts of ${name}` });
 
 async function newBudget(page: Page) {
   await page.getByRole("button", { name: "New budget" }).click();
@@ -33,48 +48,97 @@ async function newBudget(page: Page) {
 test("each budget says what it counts and how its month stands", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Budgets");
-  await expect(page.getByRole("list", { name: "Budgets", exact: true }).getByRole("article")).toHaveCount(4);
+  await expect(page.getByText("Budgets alert; they do not stop work.")).toBeVisible();
+  await expect(page.getByRole("columnheader")).toHaveText(["Name", "Used this month", "Forecast", "State", "Actions"]);
+  await expect(page.locator(".bu-grid tbody")).toHaveCount(4);
 
-  const all = card(page, "Whole workspace");
+  const all = row(page, "Whole workspace");
   await expect(all).toContainText("The whole workspace");
   await expect(all).toContainText("Under");
-  await expect(all).toContainText("November 2026");
   await expect(all).toContainText("5,880 of 12,000 core hours");
   await expect(all).toContainText("49%");
-  await expect(all).toContainText("Forecast for the end of the month: 6,310 core hours.");
-  await expect(all).toContainText("No alerts in this month or the last.");
+  await expect(all).toContainText("6,310 core hours");
+  await expect(all.getByRole("button", { name: "Alerts:" })).toHaveCount(0);
 
-  const team = card(page, "Team data-eng");
+  const team = row(page, "Team data-eng");
   await expect(team.locator(".k-badge")).toHaveText("Over");
   await expect(team).toContainText("107%");
   await expect(team.getByRole("progressbar", { name: "Used of Team data-eng" })).toHaveAttribute("value", "100");
 
-  const tag = card(page, "Nightly project");
+  const tag = row(page, "Nightly project");
   await expect(tag).toContainText("Tag project = nightly");
-  await expect(tag.locator(".k-badge")).toHaveText(["On its way over", "Tag not declared"]);
-  await expect(tag).toContainText("It reaches its amount on Nov 30, 2026.");
+  await expect(tag.locator(".k-badge")).toHaveText(["Tag not declared", "On its way over"]);
+  await expect(tag).toContainText("Reaches the amount on Nov 30, 2026");
 });
 
 test("a size with no rate leaves the use unknown, with no figure and no bar", async ({ page }) => {
   await open(page);
-  const etl = card(page, "etl-m in money");
+  const etl = row(page, "etl-m in money");
   await expect(etl.locator(".k-badge")).toHaveText("Not known");
   await expect(etl).toContainText("Amount for a month: 500,000 (cost)");
   await expect(etl).toContainText("The use cannot be worked out: no rate for the sizes M.");
   await expect(etl.getByRole("progressbar")).toHaveCount(0);
 });
 
-test("three alerts show, newest first, and the rest on request", async ({ page }) => {
+test("a row says how many alerts it has, and opens them by keyboard, newest first", async ({ page }) => {
   await open(page);
-  const alerts = card(page, "Nightly project").getByRole("listitem");
-  await expect(alerts).toHaveText([
-    /^On its way past the amount\s*Nov 27, 2026$/,
-    /^Passed 80% of the amount\s*Nov 25, 2026$/,
-    /^An unusual day: Nov 17, 2026\s*Nov 18, 2026$/,
+  const button = page.getByRole("button", { name: "Alerts: 4, of Nightly project" });
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
+  await button.focus();
+  await page.keyboard.press("Enter");
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  await expect(alertsOf(page, "Nightly project").getByRole("listitem")).toHaveText([
+    /^Nov 27, 2026\s*On its way past the amount$/,
+    /^Nov 25, 2026\s*Passed 80% of the amount$/,
+    /^Nov 18, 2026\s*An unusual day: Nov 17, 2026$/,
+    /^Nov 17, 2026\s*Passed 50% of the amount$/,
   ]);
-  await page.getByRole("button", { name: "Show all alerts" }).click();
-  await expect(alerts).toHaveCount(4);
-  await expect(page.getByRole("button", { name: "Show all alerts" })).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
+});
+
+test("a press on a row opens its alerts, and one on its buttons does not", async ({ page }) => {
+  await open(page);
+  const tag = row(page, "Nightly project");
+  await tag.getByText("Tag project = nightly").click();
+  await expect(alertsOf(page, "Nightly project")).toBeVisible();
+  await tag.getByText("Tag project = nightly").click();
+  await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
+  await tag.getByRole("button", { name: "Delete Nightly project" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
+});
+
+test("a member reads the budgets and their alerts, with nothing to change them", async ({ page }) => {
+  await open(page, { [RIGHTS]: MEMBER });
+  await expect(page.getByRole("columnheader")).toHaveText(["Name", "Used this month", "Forecast", "State"]);
+  await page.getByRole("button", { name: "Alerts: 4, of Nightly project" }).click();
+  await expect(alertsOf(page, "Nightly project")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(New budget|Edit|Delete)/ })).toHaveCount(0);
+  await fitsEverywhere(page, page.getByRole("region", { name: "Budgets" }));
+});
+
+test("what a month is and where alerts show is said on a press", async ({ page }) => {
+  await open(page);
+  const help = page.getByText("A month is a calendar month in UTC.");
+  await expect(help).toBeHidden();
+  await page.locator('summary[aria-label="About budgets"]').click();
+  await expect(help).toBeVisible();
+  await fitsEverywhere(page, page.locator(".k-page"));
+});
+
+test("a status of another month names it", async ({ page }) => {
+  const now = BUDGET_STATUS.find((s) => s.budget_id === TEAM.id);
+  await open(page, { [`GET ${API}/${TEAM.id}/status`]: { json: { ...now, month: "2026-10" } } });
+  await expect(row(page, "Team data-eng")).toContainText("October 2026");
+  await expect(row(page, "Whole workspace")).not.toContainText("November 2026");
+});
+
+test("the table fits every width, with its alerts open", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Alerts: 4, of Nightly project" }).click();
+  await fitsEverywhere(page, page.getByRole("region", { name: "Budgets" }));
 });
 
 test("a new budget is checked, then sent once with an Idempotency-Key", async ({ page }) => {
@@ -172,9 +236,9 @@ test("a change names its version; one made meanwhile is said, and its values are
 
   overrides[`GET ${API}`] = { status: 400, json: ERROR("invalid_request") };
   await form.getByRole("button", { name: "Load the current values" }).click();
-  await expect(form.getByRole("alert")).toContainText("The current values could not be read:");
+  await expect(form.getByRole("alert")).toContainText("The current values could not be read.");
   await expect(form.getByLabel("Amount for a month")).toHaveValue("2500");
-  await expect(card(page, "Whole workspace")).toBeVisible();
+  await expect(row(page, "Whole workspace")).toBeVisible();
   overrides[`GET ${API}`] = {
     json: { items: BUDGETS.items.map((b) => (b.id === TEAM.id ? { ...b, amount: 2200, version: 4 } : b)) },
   };
@@ -197,7 +261,7 @@ test("a change names its version; one made meanwhile is said, and its values are
   });
 });
 
-test("Delete asks first, and the card goes", async ({ page }) => {
+test("Delete asks first, and the row goes", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, overrides);
   await page.getByRole("button", { name: "Delete Team data-eng" }).click();
@@ -208,7 +272,7 @@ test("Delete asks first, and the card goes", async ({ page }) => {
   overrides[`GET ${API}`] = { json: { items: BUDGETS.items.filter((b) => b.id !== TEAM.id) } };
   await page.getByRole("button", { name: "Delete Team data-eng" }).click();
   await ask.getByRole("button", { name: "Delete" }).click();
-  await expect(card(page, "Team data-eng")).toHaveCount(0);
+  await expect(row(page, "Team data-eng")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New budget" })).toBeFocused();
   const sent = sentTo(stubs, "DELETE", `${API}/${TEAM.id}`);
   expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
@@ -226,7 +290,8 @@ test("an alert of last month says its month", async ({ page }) => {
   await open(page, {
     [`GET ${API}/${TEAM.id}/status`]: { json: { ...now, alerts: [at("2026-11", 50), at("2026-10", 100)] } },
   });
-  const alerts = card(page, "Team data-eng").getByRole("listitem");
+  await page.getByRole("button", { name: "Alerts: 2, of Team data-eng" }).click();
+  const alerts = alertsOf(page, "Team data-eng").getByRole("listitem");
   await expect(alerts.nth(0).locator("span")).toHaveText("Passed 50% of the amount");
   await expect(alerts.nth(1).locator("span")).toHaveText("Passed 100% of the amount (October 2026)");
 });
@@ -237,6 +302,11 @@ test("no budgets yet is said", async ({ page }) => {
   await expect(page.getByRole("button", { name: "New budget" })).toBeVisible();
 });
 
+test("a member with no budgets is told who makes them", async ({ page }) => {
+  await open(page, { [RIGHTS]: MEMBER, [`GET ${API}`]: { json: { items: [] } } });
+  await expect(page.getByText("An admin of this workspace makes budgets.")).toBeVisible();
+});
+
 test("a person the budgets are hidden from is told so, with no New budget", async ({ page }) => {
   await open(page, { [`GET ${API}`]: { status: 404, json: ERROR("not_found") } });
   await expect(page.getByText("Budgets are not available to you")).toBeVisible();
@@ -245,6 +315,6 @@ test("a person the budgets are hidden from is told so, with no New budget", asyn
 
 test("a status that fails leaves the other budgets alone", async ({ page }) => {
   await open(page, { [`GET ${API}/bud_all/status`]: { status: 500, json: ERROR("internal") } });
-  await expect(card(page, "Whole workspace").getByRole("button", { name: "Try again" })).toBeVisible();
-  await expect(card(page, "Team data-eng").locator(".k-badge")).toHaveText("Over");
+  await expect(row(page, "Whole workspace").getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(row(page, "Team data-eng").locator(".k-badge")).toHaveText("Over");
 });

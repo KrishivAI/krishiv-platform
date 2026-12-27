@@ -67,6 +67,10 @@ impl Work for AuthorityRenewal {
         SignedDuration::from_hours(1)
     }
 
+    fn runs_while_held(&self) -> bool {
+        true
+    }
+
     fn run<'a>(
         &'a self,
         _tx: &'a mut CrossOrgTx,
@@ -92,7 +96,9 @@ fn reason(e: &ServeError) -> &'static str {
             AuthorityError::OtherRoot { .. } => "mismatch",
             AuthorityError::Expired { .. } => "expired",
             AuthorityError::NotYetValid { .. } => "not_yet_valid",
-            AuthorityError::Build(_) => "build",
+            AuthorityError::Build(_)
+            | AuthorityError::ListenerName { .. }
+            | AuthorityError::NotIssuable { .. } => "build",
         },
         ServeError::AuthorityMismatch { .. } => "mismatch",
         ServeError::AuthorityClock { .. } => "clock",
@@ -307,6 +313,7 @@ impl InstallAuthority {
             return Ok(None);
         }
         certificates.adopt(authority, now)?;
+        self.renewed.send_modify(|n| *n = n.wrapping_add(1));
         log("install_authority", "the renewed certificates are in use");
         Ok(Some(held.issuing_not_after()))
     }

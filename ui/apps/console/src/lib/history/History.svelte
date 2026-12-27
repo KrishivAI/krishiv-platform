@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The History panel of an editable object: its kept versions, newest first, with who saved each and when; what the
-     chosen one changed, or how it differs from the current one; and Restore, which saves it as a new version. The
-     object's page gives the calls (`calls`), the words for a change's path (`nameOf`) and what to read again. -->
+<!-- The History panel of an editable object: its kept versions, newest first, a row each with who saved it and when.
+     A press opens a row: what that version changed, or how it differs from the current one, and Restore, which saves it
+     as a new version. The object's page gives the calls (`calls`), the words for a change's path (`nameOf`) and what to
+     read again, and keeps which version is open. -->
 <script lang="ts">
   import "./history.css";
+  import { tick } from "svelte";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/history.ts";
@@ -19,9 +21,11 @@
     id,
     objectKey,
     version,
+    opened,
     mayRestore,
     calls,
     nameOf,
+    onOpen,
     onSaved,
     onClose,
   }: {
@@ -31,11 +35,14 @@
     objectKey: readonly unknown[];
     /** The object's `version` as the page has it: what Restore is sent with. */
     version: number;
+    /** The number of the version whose row is open. */
+    opened: number | undefined;
     /** Whether the person may change the object; without it the panel only shows. */
     mayRestore: boolean;
     calls: HistoryCalls;
     /** A change's path in words. */
     nameOf: (path: string) => string;
+    onOpen: (number: number | undefined) => void;
     /** Reads the object again: it was restored, or somebody else saved it. */
     onSaved: () => Promise<unknown>;
     onClose: () => void;
@@ -51,8 +58,7 @@
   }));
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const newest = $derived(shown[0]?.number ?? 0);
-  let picked = $state<number>();
-  const chosen = $derived(shown.find((v) => v.number === picked) ?? shown[0]);
+  const chosen = $derived(shown.find((v) => v.number === opened));
   let against = $state<Against>("before");
   const pair = $derived(chosen ? pairOf(chosen.number, newest, chosen.number === newest ? "before" : against) : null);
   // A save within a minute of one's last replaces that version and keeps its number, so the object's version is part
@@ -66,7 +72,7 @@
 
   let restoring = $state(false);
   let error = $state<unknown>();
-  let detail = $state<HTMLElement>();
+  let said = $state<HTMLElement>();
   let restored = $state<string>();
   const stale = $derived(error instanceof ApiError && error.status === 412);
 
@@ -84,12 +90,12 @@
   };
   const kindText = (c: Change) => KINDS[c.kind]?.() ?? c.kind;
 
-  function pick(v: KeptVersion): void {
-    picked = v.number;
+  async function press(v: KeptVersion, row: HTMLElement): Promise<void> {
     error = restored = undefined;
-    // Beside the list on a wide panel, below it on a narrow one: what was picked is brought into view.
-    const top = detail?.getBoundingClientRect().top ?? 0;
-    if (top < 0 || top > window.innerHeight - 160) detail?.scrollIntoView({ block: "start" });
+    onOpen(v.number === opened ? undefined : v.number);
+    // The row that was open above it closes, which can move the pressed one out of view.
+    await tick();
+    row.scrollIntoView({ block: "nearest" });
   }
 
   async function restore(v: KeptVersion): Promise<void> {
@@ -99,9 +105,10 @@
       await calls.restore(v.number, version);
       await onSaved();
       restored = when(v.saved_at);
-      picked = undefined;
-      // The button that was pressed is gone: the newest version has nothing to restore.
-      detail?.focus();
+      onOpen(undefined);
+      // The button that was pressed goes with its row.
+      await tick();
+      said?.focus();
     } catch (e) {
       error = e;
       if (e instanceof ApiError && e.status === 412) {
@@ -121,114 +128,118 @@
       <Icon name="x" small />
     </button>
   </div>
-  <div class="sr-only" role="status">{restored ? m.restored({ time: restored }) : ""}</div>
+  <div bind:this={said} role="status" tabindex="-1">
+    {#if restored}
+      <div class="k-callout k-callout--ok hi-said">
+        <Icon name="check" />
+        <p>{m.restored({ time: restored })}</p>
+      </div>
+    {/if}
+  </div>
   {#if list.isPending}
     <div class="k-panel-body"><Loading lines={3} /></div>
   {:else if !list.data}
     <div class="k-panel-body">
       <ErrorState read title={m.failed()} error={list.error} onRetry={() => list.refetch()} />
     </div>
-  {:else if !chosen}
+  {:else if shown.length === 0}
     <p class="k-panel-body hi-quiet">{m.none()}</p>
   {:else}
-    <div class="hi-cols">
-      <div class="hi-list">
-        <ul aria-label={m.listLabel()}>
-          {#each shown as v (v.number)}
-            <li>
-              <button type="button" aria-pressed={v.number === chosen.number} onclick={() => pick(v)}>
-                <span class="hi-when">
-                  {when(v.saved_at)}
-                  {#if v.number === newest}<span class="k-badge k-badge--nodot">{m.current()}</span>{/if}
-                </span>
-                <span class="hi-who">{m.by({ who: who(v) })}</span>
-                {#if v.note}<span class="hi-note">{v.note}</span>{/if}
-              </button>
-            </li>
-          {/each}
-        </ul>
-        {#if list.isFetchNextPageError}
-          <ErrorState title={m.failed()} error={list.error} onRetry={() => list.fetchNextPage()} />
-        {:else if list.hasNextPage}
+    <ul class="hi-list" aria-label={m.listLabel()}>
+      {#each shown as v (v.number)}
+        {@const open = v.number === opened}
+        <li>
           <button
             type="button"
-            class="k-btn k-btn--sm"
-            disabled={list.isFetchingNextPage}
-            onclick={() => list.fetchNextPage()}
+            class="hi-row"
+            aria-expanded={open}
+            aria-controls={open ? `${id}-open` : undefined}
+            onclick={(e) => press(v, e.currentTarget)}
           >
-            {m.more()}
+            <Icon name="cr" small />
+            <span class="hi-when">
+              {when(v.saved_at)}
+              {#if v.number === newest}<span class="k-badge k-badge--nodot">{m.current()}</span>{/if}
+            </span>
+            <span class="hi-who">{m.by({ who: who(v) })}</span>
+            {#if v.note}<span class="hi-note">{v.note}</span>{/if}
           </button>
-        {/if}
-      </div>
-      <div
-        bind:this={detail}
-        class="hi-detail"
-        role="group"
-        tabindex="-1"
-        aria-label={m.detailLabel({ time: when(chosen.saved_at) })}
+          {#if open}{@render changes(v)}{/if}
+        </li>
+      {/each}
+    </ul>
+    {#if list.isFetchNextPageError}
+      <ErrorState title={m.failed()} error={list.error} onRetry={() => list.fetchNextPage()} />
+    {:else if list.hasNextPage}
+      <button
+        type="button"
+        class="k-btn k-btn--sm hi-more"
+        disabled={list.isFetchingNextPage}
+        onclick={() => list.fetchNextPage()}
       >
-        {#if restored}
-          <div class="k-callout k-callout--ok">
-            <Icon name="check" />
-            <p>{m.restored({ time: restored })}</p>
-          </div>
-        {:else if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />
-            <div><strong>{m.staleTitle()}</strong><br />{m.staleBody()}</div>
-          </div>
-        {:else if error !== undefined}
-          <ErrorState title={m.restoreFailed()} {error} />
-        {/if}
-        {#if chosen.number !== newest}
-          <div class="hi-bar">
-            <div class="k-seg" role="group" aria-label={m.against()}>
-              <button type="button" aria-pressed={against === "before"} onclick={() => (against = "before")}>
-                {m.againstBefore()}
-              </button>
-              <button type="button" aria-pressed={against === "newest"} onclick={() => (against = "newest")}>
-                {m.againstNewest()}
-              </button>
-            </div>
-            {#if mayRestore}
-              <button type="button" class="k-btn k-btn--sm" disabled={restoring} onclick={() => restore(chosen)}>
-                {restoring ? m.restoring() : m.restore()}
-              </button>
-              <p class="hi-quiet">{m.restoreHint()}</p>
-            {/if}
-          </div>
-        {:else if pair}
-          <p class="hi-quiet">{m.lastSave()}</p>
-        {/if}
-        {#if !pair}
-          <p class="hi-quiet">{m.first()}</p>
-        {:else if diff.isError}
-          <ErrorState title={m.diffFailed()} error={diff.error} onRetry={() => diff.refetch()} />
-        {:else if !diff.data}
-          <Loading lines={3} />
-        {:else if diff.data.changes.length === 0}
-          <p class="hi-quiet">{m.same()}</p>
-        {:else}
-          <ul class="hi-changes">
-            {#each diff.data.changes as c (c.path)}
-              {@const lines = c.kind === "moved" ? [] : linesOf(c)}
-              <li>
-                <h3>{nameOf(c.path)} <span class="k-badge k-badge--nodot">{kindText(c)}</span></h3>
-                {#if lines.length > 0}
-                  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-                  <pre
-                    class="k-diff"
-                    tabindex="0"
-                    role="region"
-                    aria-label={m.diffLabel({
-                      name: nameOf(c.path),
-                    })}>{#each lines as l, i (i)}<span class={l.kind}>{l.text}</span>{/each}</pre>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
-    </div>
+        {m.more()}
+      </button>
+    {/if}
   {/if}
 </section>
+
+{#snippet changes(v: KeptVersion)}
+  <div id="{id}-open" class="hi-detail" role="group" aria-label={m.detailLabel({ time: when(v.saved_at) })}>
+    {#if stale}
+      <div class="k-callout k-callout--warn" role="alert">
+        <Icon name="warn" />
+        <div><strong>{m.staleTitle()}</strong><br />{m.staleBody()}</div>
+      </div>
+    {:else if error !== undefined}
+      <ErrorState title={m.restoreFailed()} {error} />
+    {/if}
+    {#if v.number !== newest}
+      <div class="hi-bar">
+        <div class="k-seg" role="group" aria-label={m.against()}>
+          <button type="button" aria-pressed={against === "before"} onclick={() => (against = "before")}>
+            {m.againstBefore()}
+          </button>
+          <button type="button" aria-pressed={against === "newest"} onclick={() => (against = "newest")}>
+            {m.againstNewest()}
+          </button>
+        </div>
+        {#if mayRestore}
+          <button type="button" class="k-btn k-btn--sm" disabled={restoring} onclick={() => restore(v)}>
+            {restoring ? m.restoring() : m.restore()}
+          </button>
+          <p class="hi-quiet">{m.restoreHint()}</p>
+        {/if}
+      </div>
+    {:else if pair}
+      <p class="hi-quiet">{m.lastSave()}</p>
+    {/if}
+    {#if !pair}
+      <p class="hi-quiet">{m.first()}</p>
+    {:else if diff.isError}
+      <ErrorState title={m.diffFailed()} error={diff.error} onRetry={() => diff.refetch()} />
+    {:else if !diff.data}
+      <Loading lines={3} />
+    {:else if diff.data.changes.length === 0}
+      <p class="hi-quiet">{m.same()}</p>
+    {:else}
+      <ul class="hi-changes">
+        {#each diff.data.changes as c (c.path)}
+          {@const lines = c.kind === "moved" ? [] : linesOf(c)}
+          <li>
+            <h3>{nameOf(c.path)} <span class="k-badge k-badge--nodot">{kindText(c)}</span></h3>
+            {#if lines.length > 0}
+              <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+              <pre
+                class="k-diff"
+                tabindex="0"
+                role="region"
+                aria-label={m.diffLabel({
+                  name: nameOf(c.path),
+                })}>{#each lines as l, i (i)}<span class={l.kind}>{l.text}</span>{/each}</pre>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+{/snippet}

@@ -12,10 +12,10 @@ const LIST = "/api/v1/org/system/backups";
 /** The page is the console's not-found page until the server and the host have what it needs (BKP-1). */
 const pageTest = BACKUPS_SERVED ? test : test.skip;
 
-async function open(page: Page, overrides: Overrides = {}) {
+async function open(page: Page, overrides: Overrides = {}, search = "") {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
-  await page.goto("/org/system/backups");
+  await page.goto(`/org/system/backups${search}`);
   await stubs.settled();
   return stubs;
 }
@@ -35,10 +35,11 @@ const NOT_SET_UP = refusal(
 const sent = (stubs: Stubs, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const form = (page: Page) => page.getByRole("form", { name: "Backup schedule" });
-const field = (page: Page, name: string) => form(page).getByLabel(name);
+const field = (page: Page, name: string) => form(page).getByLabel(name, { exact: true });
 const save = (page: Page) => page.getByRole("button", { name: "Save changes" });
 const saved = (page: Page) => page.getByRole("status").filter({ hasText: "Saved." });
 const now = (page: Page) => page.getByRole("button", { name: "Back up now" });
+const openRestore = (page: Page) => page.getByRole("link", { name: "Restore", exact: true }).click();
 const row = (page: Page, id: string) => page.getByRole("row").filter({ hasText: id });
 
 test("while the release has no backups, System health does not lead to the page, which is not found", async ({
@@ -48,7 +49,7 @@ test("while the release has no backups, System health does not lead to the page,
   const stubs = await stubApi(page);
   await page.goto("/org/system");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("System health");
-  await expect(page.getByRole("region", { name: "Parts of this install" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Checks to look at" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Backups" })).toHaveCount(0);
   await page.goto("/org/system/backups");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
@@ -68,16 +69,16 @@ pageTest("System health leads to the page, which leads back", async ({ page }) =
 pageTest("a schedule is saved with the version read, and the result takes the focus", async ({ page }) => {
   const stubs = await open(page);
   await expect(form(page)).toContainText("Next backup:");
-  await expect(form(page)).toContainText("not against losing this machine");
-  await expect(save(page)).toBeDisabled();
+  await expect(form(page)).toContainText("Lost if this machine is lost.");
+  await expect(save(page)).toHaveCount(0);
   await field(page, "When, as a cron expression").fill(" 30 1 * * 1 ");
   await field(page, "Time zone").selectOption("Asia/Tokyo");
   await field(page, "Backups to keep").fill("14");
   await field(page, "Where backups are kept").selectOption("offsite");
-  await expect(form(page)).not.toContainText("not against losing this machine");
+  await expect(form(page)).not.toContainText("Lost if this machine is lost.");
   await save(page).click();
   await expect(saved(page)).toBeFocused();
-  await expect(save(page)).toBeDisabled();
+  await expect(save(page)).toHaveCount(0);
   await expect(field(page, "Backups to keep")).toHaveValue("14");
   const [put, ...more] = sent(stubs, "PUT", SCHEDULE);
   expect(more).toEqual([]);
@@ -102,6 +103,8 @@ pageTest("what cannot be a schedule is refused at its field, and nothing is sent
   await expect(field(page, "When, as a cron expression")).toBeFocused();
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(field(page, "Backups to keep")).toHaveValue("7");
+  await expect(field(page, "When, as a cron expression")).toBeFocused();
+  await expect(save(page)).toHaveCount(0);
   expect(sent(stubs, "PUT", SCHEDULE)).toEqual([]);
 });
 
@@ -151,12 +154,15 @@ pageTest("turning the schedule on where backups were never set up says what to r
   });
   await expect(page.getByText("No backup has been made yet.")).toBeVisible();
   await expect(page.getByText("krishiv-host backup init KIT_FILE")).toBeVisible();
-  await expect(page.getByText("krishiv-host restore BACKUP_ID --kit KIT_FILE", { exact: true })).toBeVisible();
   await field(page, "Make backups on a schedule").check();
   await save(page).click();
   const alert = form(page).getByRole("alert");
   await expect(alert).toContainText("Backups are not set up on this install.");
   await expect(alert.locator("code")).toHaveText("krishiv-host backup init");
+  await expect(field(page, "Make backups on a schedule")).toBeChecked();
+  await openRestore(page);
+  await expect(page.getByText("krishiv-host restore BACKUP_ID --kit KIT_FILE", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Backups", exact: true }).last().click();
   await expect(field(page, "Make backups on a schedule")).toBeChecked();
 });
 
@@ -186,7 +192,9 @@ pageTest("older backups are read a page at a time", async ({ page }) => {
       { json: { items: BACKUPS.slice(1) } },
     ],
   });
+  await openRestore(page);
   await expect(page.getByText("krishiv-host restore BACKUP_ID --kit KIT_FILE", { exact: true })).toBeVisible();
+  await page.goBack();
   await page.getByRole("button", { name: "Show more backups" }).click();
   await expect(row(page, BACKUPS[2]!.id)).toBeVisible();
   await expect(page.getByRole("button", { name: "Show more backups" })).toHaveCount(0);
@@ -210,6 +218,7 @@ pageTest("Back up now asks once, and the list follows the backup until it ends",
   await expect(mine).toContainText("Running");
   await page.clock.fastForward(5_100);
   await expect(mine).toContainText("Complete");
+  await openRestore(page);
   await expect(page.getByText(`krishiv-host restore ${BACKUP_ASKED.id} --kit KIT_FILE`, { exact: true })).toBeVisible();
   expect(sent(stubs, "POST", LIST)).toHaveLength(1);
 });
@@ -254,7 +263,10 @@ pageTest("the restore command names the newest complete backup, and is copied, n
       value: { writeText: (t: string) => (copied.push(t), Promise.resolve()) },
     });
   });
-  await open(page);
+  await open(page, {}, "?tab=restore");
+  await expect(page.getByText("Everything written since the backup is lost.")).toBeVisible();
+  await expect(page.getByText("Without the kit nobody can open a backup.")).toBeVisible();
+  await expect(now(page)).toHaveCount(0);
   const command = `krishiv-host restore ${BACKUPS[1]!.id} --kit KIT_FILE`;
   await expect(page.getByText(command, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Copy the command that tries a restore" }).click();

@@ -12,6 +12,7 @@ pub mod internal;
 mod mask;
 pub mod proposals;
 pub mod protocol;
+mod rate;
 mod redact;
 /// The secret matcher, shared with the project deployments (which refuse a secret-looking parameter).
 pub use krishiv_platform_types::secret_match as secret;

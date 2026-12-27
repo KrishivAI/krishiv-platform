@@ -485,6 +485,96 @@ async fn on_a_securable_without_a_row_nothing_is_written() -> TestResult {
     Ok(())
 }
 
+/// A foreign schema or table has no row: its grants are written while the catalog's row is there, and none after.
+#[tokio::test]
+async fn a_grant_on_a_foreign_path_stands_on_its_catalogs_row() -> TestResult {
+    let w = world().await?;
+    let catalog = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'f', 'f', 'foreign', $4, $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(Uuid::new_v4())
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let paths = [
+        (Kind::Schema, format!("{catalog}/Sales%2FEU")),
+        (Kind::Table, format!("{catalog}/Sales%2FEU/orders")),
+    ];
+    for (kind, id) in &paths {
+        assert!(
+            write(&w, &call(&w, *kind, id, &adds(read), &[]))
+                .await?
+                .changed,
+            "{id}"
+        );
+    }
+
+    // A path its kind cannot have, and a path under a managed catalog.
+    let mut making = tx(&w).await?;
+    let managed = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'm', 'm', 'managed', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(managed)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    for (kind, id) in [
+        (Kind::Schema, format!("{catalog}/s/t")),
+        (Kind::Table, format!("{catalog}/s")),
+        (Kind::View, format!("{catalog}/s/t")),
+        (Kind::Schema, format!("{managed}/s")),
+        (Kind::Table, format!("{managed}/s/t")),
+        // No canonical path, so nothing to lock.
+        (Kind::Schema, format!("{catalog}/")),
+        (Kind::Table, format!("{catalog}/a/b/c")),
+        (
+            Kind::Schema,
+            format!("{}/s", catalog.to_string().to_uppercase()),
+        ),
+    ] {
+        let mut wrong = tx(&w).await?;
+        let refused = grant_write(&mut wrong, &call(&w, kind, &id, &adds(read), &[])).await;
+        assert!(
+            matches!(&refused, Err(WriteError::Gone { .. })),
+            "{id}: {refused:?}"
+        );
+        wrong.commit().await?;
+    }
+
+    let mut dropping = tx(&w).await?;
+    sqlx::query("DELETE FROM catalogs WHERE id = $1")
+        .bind(catalog)
+        .execute(&mut *dropping)
+        .await?;
+    dropping.commit().await?;
+    for (kind, id) in &paths {
+        let mut late = tx(&w).await?;
+        let refused = grant_write(&mut late, &call(&w, *kind, id, &adds(read), &[])).await;
+        assert!(
+            matches!(&refused, Err(WriteError::Gone { .. })),
+            "{id}: {refused:?}"
+        );
+        late.commit().await?;
+    }
+    Ok(())
+}
+
 /// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash; it
 /// waits for a remove too, so a purge passes over the row while its `grant_versions` row is being written.
 #[tokio::test]

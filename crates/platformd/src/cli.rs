@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platformd` words (`serve`, `migrate`, `init`, `probe`, `status`, `setup`, `upgrade-check`), run over the
-//! [`Extensions`](crate::ext::Extensions) an edition's binary links ([`run`]).
+//! The `platformd` words (`serve`, `migrate`, `backup-worker`, `backup`, `restore`, `init`, `probe`, `status`,
+//! `setup`, `upgrade-check`, `purge`), run over the [`Extensions`](crate::ext::Extensions) an edition's binary links
+//! ([`run`]).
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -49,35 +50,254 @@ pub async fn run(ext: Extensions) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some(word @ ("backup-worker" | "backup")) => backup(word, rest).await,
+        Some("restore") => restore(rest).await,
         Some("init") => init_main(name, rest.to_vec()).await,
         Some("probe") => probe(rest).await,
         Some("status") => status(rest).await,
         Some("setup") => setup(rest).await,
         Some("upgrade-check") => upgrade_check(rest).await,
+        Some("purge") => purge(rest).await,
+        Some("doctor") => doctor(rest).await,
         Some(other) => {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "platformd: unknown command `{other}` (serve, migrate, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, --version)"
+                "platformd: unknown command `{other}` (serve, migrate, backup-worker, backup now | init | kit | role-sql, restore, init or admin init, probe --ready, status --json, setup --open | --print, upgrade-check, purge held | release, doctor [--json], --version)"
             );
             ExitCode::from(2)
         }
     }
 }
 
-async fn serve(ext: &Extensions) -> Result<(), crate::serve::ServeError> {
-    // The log: JSON lines of the closed field list on standard error. A second subscriber cannot be set; the
-    // process logs through the first then.
+/// `backup-worker` and the `backup` commands.
+async fn backup(word: &str, rest: &[String]) -> ExitCode {
+    let var = |name: &str| std::env::var(name).ok();
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let ended = match (word, rest.as_slice()) {
+        ("backup-worker", []) => backup_worker(var).await,
+        ("backup", ["now", "--upgrade"]) => crate::backup::worker::before_upgrade(var)
+            .await
+            .map(|id| println!("the backup {id} is complete")),
+        ("backup", ["role-sql"]) => print(krishiv_platform_store::roles::BOOTSTRAP_SQL.as_bytes()),
+        ("backup", ["init"]) => backup_init(var, false).await,
+        ("backup", ["init", "--replace"]) => backup_init(var, true).await,
+        ("backup", ["kit"]) => backup_kit(var).await,
+        _ => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd {word}: usage: platformd backup-worker | platformd backup now --upgrade | init [--replace] | kit | role-sql"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd {word}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `backup init`: the worker's key file is the first line, the kit is the rest. Secret, so nothing else is printed.
+async fn backup_init(
+    var: impl Fn(&str) -> Option<String>,
+    replace: bool,
+) -> Result<(), crate::serve::ServeError> {
+    let keys = crate::backup::init::init(var, replace).await?;
+    print(&keys.worker)?;
+    print(b"\n")?;
+    print(&keys.kit)
+}
+
+/// `backup kit`: the old kit on standard input, the new one on standard output.
+async fn backup_kit(var: impl Fn(&str) -> Option<String>) -> Result<(), crate::serve::ServeError> {
+    // Read to its end before anything is locked or connected. A kit holds a private key, so its text is wiped.
+    let old = kit_text("the old kit").await?;
+    print(&crate::backup::init::kit(var, &old).await?)
+}
+
+/// The `restore` commands, which `krishiv-host restore` runs. The kit is on standard input.
+async fn restore(rest: &[String]) -> ExitCode {
+    use crate::backup::files;
+    use crate::backup::restore::{self as work, Restorer, Wanted};
+    let var = |name: &str| std::env::var(name).ok();
+    let id = |text: &str| {
+        work::uuid_of::<krishiv_platform_types::BackupId>(text)
+            .ok_or_else(|| crate::serve::ServeError::Config(format!("`{text}` is no backup's id")))
+    };
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let ended = match rest.as_slice() {
+        ["prepare", database, backup, options @ ..]
+            if options
+                .iter()
+                .all(|option| matches!(*option, "--dry-run" | "--keep-tokens")) =>
+        {
+            let wanted = Wanted {
+                backup: (*backup).to_owned(),
+                database: (*database).to_owned(),
+                dry_run: options.contains(&"--dry-run"),
+                keep_tokens: options.contains(&"--keep-tokens"),
+            };
+            async {
+                let kit = read_kit().await?;
+                let report = Restorer::from_vars(var)?.prepare(&wanted, kit).await?;
+                print(report.to_string().as_bytes())
+            }
+            .await
+        }
+        ["authority", backup] => {
+            async {
+                let backup = id(backup)?;
+                work::put_authority(var, backup, &read_kit().await?)
+            }
+            .await
+        }
+        ["authority", "--undo", backup] => {
+            id(backup).and_then(|backup| work::undo_authority(var, backup))
+        }
+        ["check-files"] => match files::check(var).await {
+            Ok(found) => print(found.to_string().as_bytes()),
+            Err(e) => Err(e),
+        },
+        ["accept", table] => match work::uuid_of::<krishiv_platform_types::TableId>(table) {
+            Some(table) => match files::accept(var, table).await {
+                Ok(waiting) => {
+                    print(format!("Accepted. {} tables still wait.\n", waiting.len()).as_bytes())
+                }
+                Err(e) => Err(e),
+            },
+            None => Err(crate::serve::ServeError::Config(format!(
+                "`{table}` is no table's id"
+            ))),
+        },
+        ["held"] => match work::held(var).await {
+            Ok(held) => print(if held { b"held\n" } else { b"released\n" }),
+            Err(e) => Err(e),
+        },
+        ["release"] => match work::release(var).await {
+            Ok(Some(_)) => {
+                print(b"The hold is released: schedules, expiry and clean-up run again.\n")
+            }
+            Ok(None) => print(b"The installation is not held.\n"),
+            Err(e) => Err(e),
+        },
+        _ => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd restore: usage: platformd restore prepare DATABASE BACKUP [--dry-run] [--keep-tokens] | authority [--undo] BACKUP | check-files | accept TABLE | held | release"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match ended {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd restore: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The kit on standard input. Its text holds private keys and is wiped.
+async fn read_kit() -> Result<krishiv_platform_backup::Kit, crate::serve::ServeError> {
+    let text = kit_text("the kit").await?;
+    krishiv_platform_backup::Kit::parse(&text)
+        .map_err(|e| crate::serve::ServeError::Config(e.to_string()))
+}
+
+/// Standard input to its end, read off the runtime: whoever types or pipes it may take a while. `what` names it in an
+/// error.
+async fn kit_text(
+    what: &'static str,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, crate::serve::ServeError> {
+    tokio::task::spawn_blocking(|| {
+        let mut text = zeroize::Zeroizing::new(Vec::new());
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::io::stdin().lock(), KIT_BYTES),
+            &mut text,
+        )
+        .map(|_| text)
+    })
+    .await
+    .map_err(std::io::Error::other)
+    .and_then(|read| read)
+    .map_err(|e| crate::serve::ServeError::Config(format!("{what}: {e}")))
+}
+
+/// The most a kit may be long: one is some kilobytes.
+const KIT_BYTES: u64 = 1 << 20;
+
+fn print(bytes: &[u8]) -> Result<(), crate::serve::ServeError> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(bytes)
+        .and_then(|()| out.flush())
+        .map_err(|e| crate::serve::ServeError::Config(format!("standard output: {e}")))
+}
+
+/// The log: JSON lines of the closed field list on standard error. A second subscriber cannot be set; the process logs
+/// through the first then.
+fn log_to_stderr(word: &str) {
     if krishiv_platform_telemetry::init(krishiv_platform_telemetry::LevelFilter::INFO).is_err() {
         let _ = writeln!(
             std::io::stderr().lock(),
-            "platformd serve: a log subscriber was already set"
+            "platformd {word}: a log subscriber was already set"
         );
     }
+}
+
+async fn backup_worker(
+    var: impl Fn(&str) -> Option<String>,
+) -> Result<(), crate::serve::ServeError> {
+    log_to_stderr("backup-worker");
+    let stop = signals()?;
+    crate::backup::worker::Worker::from_vars(var)?
+        .run(stop)
+        .await
+}
+
+async fn serve(ext: &Extensions) -> Result<(), crate::serve::ServeError> {
+    log_to_stderr("serve");
     // The signal streams exist before the start's checks: a stop during them is kept, never the default action.
     let shutdown = signals()?;
     let config = ServeConfig::from_vars(|name| std::env::var(name).ok())?;
     let started = start_with(&config, ext).await?;
     started.run(shutdown).await
+}
+
+/// `doctor [--json]`: the report on standard output; the exit code is the worst check's, 2 on a usage error.
+async fn doctor(words: &[String]) -> ExitCode {
+    let json = match words {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd doctor: usage: platformd doctor [--json]"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let store = crate::status::store(|name| std::env::var(name).ok());
+    let report = crate::doctor::run(store, |name| std::env::var(name).ok()).await;
+    let text = if json {
+        match report.to_json() {
+            Ok(line) => line + "\n",
+            Err(e) => {
+                let _ = writeln!(std::io::stderr().lock(), "platformd doctor: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        report.to_text()
+    };
+    // A blocked reader of stdout must not stall a runtime thread.
+    let written =
+        tokio::task::spawn_blocking(move || std::io::stdout().lock().write_all(text.as_bytes()));
+    if !matches!(written.await, Ok(Ok(()))) {
+        return ExitCode::FAILURE;
+    }
+    ExitCode::from(report.exit_code())
 }
 
 /// `init [--recover] [--print-link | --no-link] [--region] [--cell]`: exit 0 once the transaction commits, 1 on a
@@ -197,6 +417,34 @@ async fn upgrade_check(args: &[String]) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             let _ = writeln!(std::io::stderr().lock(), "platformd upgrade-check: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `purge held | release <time>`: what the trash purge's safety stop holds, or its release. Exit 1 when it could not
+/// be read or nothing was released, 2 on a usage error.
+async fn purge(args: &[String]) -> ExitCode {
+    let asked = match crate::purge_release::parse_args(args) {
+        Ok(asked) => asked,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd purge: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let done = match crate::status::store(|name| std::env::var(name).ok()) {
+        Ok(store) => crate::purge_release::run(&store, asked)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    match done {
+        Ok(text) => {
+            let _ = std::io::stdout().lock().write_all(text.as_bytes());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd purge: {e}");
             ExitCode::FAILURE
         }
     }

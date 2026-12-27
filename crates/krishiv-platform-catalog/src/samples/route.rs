@@ -28,8 +28,7 @@
 //!
 //! **Audit:** a click that is taken leaves a `sample.install` record with the operation's id, also when it answers
 //! with the install in flight; the operation's end leaves its own, whoever ends it (the run or the sweep).
-//!
-//! **Not here yet:** the `onboarding.changed` event when it ends.
+//! A successful install's end also writes the installer's `onboarding.changed` event.
 
 use std::sync::Arc;
 
@@ -40,6 +39,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder, record_operation_end};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
+use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
@@ -422,6 +422,12 @@ impl Samples {
         {
             Ok(operation) => {
                 record_operation_end(&mut tx, scope, &operation, &ended, None).await?;
+                // The step is the workspace's; the event is the installer's, and others see it on their next read.
+                if outcome.is_ok() {
+                    announce(&mut tx, workspace_id, caller.principal_id)
+                        .await
+                        .map_err(|e| internal(db_cause(e)))?;
+                }
             }
             // Already ended (a sweep, or an earlier try whose commit was answered with an error).
             Err(e) if e.code() == ErrorCode::NotReady || e.code() == ErrorCode::NotFound => {}
@@ -528,7 +534,11 @@ async fn taken(conn: &mut TenantTx, prior: Option<&Installed>) -> Result<(), Api
 }
 
 fn internal(cause: Cause) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// A store's or the driver's failure, without its text.
@@ -573,4 +583,20 @@ where
             .map_err(HttpError)
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = internal(Cause::new("a cause"));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(error.cause().map(Cause::as_str), Some("a cause"));
+    }
 }

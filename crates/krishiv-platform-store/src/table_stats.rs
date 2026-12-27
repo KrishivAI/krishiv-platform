@@ -9,6 +9,8 @@
 //! hour does not remove the only row of a load.
 //!
 //! A step walks the tables in key order from where the last one ended and ranks one table at a time.
+//!
+//! The rows of `table_scan_stats`, one for each table and day, are kept 90 days ([`ScanStatsRetention`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
@@ -176,6 +178,91 @@ impl Work for StatsRetention {
             hold(tx, "", "").await?;
             *self.after.lock().unwrap_or_else(PoisonError::into_inner) = after;
             Ok(if ended { Step::Done } else { Step::More })
+        })
+    }
+}
+
+/// Removes the `table_scan_stats` rows of the days past [`KEEP_HOURLY`], at most a batch in a step.
+#[derive(Debug, Clone, Copy)]
+pub struct ScanStatsRetention {
+    batch: i64,
+}
+
+impl Default for ScanStatsRetention {
+    fn default() -> Self {
+        Self::with_batch(5_000)
+    }
+}
+
+impl ScanStatsRetention {
+    /// A removal whose step deletes at most `batch` rows (at least one).
+    #[must_use]
+    pub fn with_batch(batch: i64) -> Self {
+        Self {
+            batch: batch.max(1),
+        }
+    }
+}
+
+impl Work for ScanStatsRetention {
+    fn name(&self) -> &'static str {
+        "store.table_scan_stats_aged"
+    }
+
+    fn period(&self) -> SignedDuration {
+        SignedDuration::from_hours(1)
+    }
+
+    fn run<'a>(
+        &'a self,
+        tx: &'a mut CrossOrgTx,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        Box::pin(async move {
+            // The first day that is kept: whole days, so a day's row stays until its last hour is past the age.
+            let limit = before(now, KEEP_HOURLY);
+            let old: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
+                "SELECT org_id, workspace_id, count(*) FROM \
+                 (SELECT org_id, workspace_id FROM table_scan_stats \
+                  WHERE day < (to_timestamp($1::bigint / 1000000.0) AT TIME ZONE 'UTC')::date \
+                  ORDER BY org_id, workspace_id LIMIT $2) AS aged \
+                 GROUP BY org_id, workspace_id ORDER BY org_id, workspace_id",
+            )
+            .bind(limit)
+            .bind(self.batch)
+            .fetch_all(&mut **tx)
+            .await?;
+            let mut found: i64 = 0;
+            for (org, workspace, rows) in old {
+                hold(tx, &org.to_string(), &workspace.to_string()).await?;
+                let deleted = sqlx::query(
+                    "DELETE FROM table_scan_stats WHERE (org_id, workspace_id, table_id, day) IN \
+                     (SELECT org_id, workspace_id, table_id, day FROM table_scan_stats \
+                      WHERE org_id = $1 AND workspace_id = $2 \
+                        AND day < (to_timestamp($3::bigint / 1000000.0) AT TIME ZONE 'UTC')::date \
+                      ORDER BY table_id, day LIMIT $4)",
+                )
+                .bind(org)
+                .bind(workspace)
+                .bind(limit)
+                .bind(rows)
+                .execute(&mut **tx)
+                .await?
+                .rows_affected();
+                // As for the commits' rows: fewer is a refusal, not a step to repeat for ever.
+                if i64::try_from(deleted).ok() != Some(rows) {
+                    return Err(StoreError::Refused(format!(
+                        "scan statistics: {deleted} of {rows} old rows were deleted for workspace {workspace}"
+                    )));
+                }
+                found = found.saturating_add(rows);
+            }
+            hold(tx, "", "").await?;
+            Ok(if found < self.batch {
+                Step::Done
+            } else {
+                Step::More
+            })
         })
     }
 }

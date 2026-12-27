@@ -276,6 +276,7 @@ mod tests {
                 jti: "j".to_owned(),
                 audience: "a".to_owned(),
                 data_tools: crate::token::DataTools::On,
+                calls_per_minute: 60,
             },
             session: "session-id".to_owned(),
             tool: "run_query".to_owned(),
@@ -426,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_by_the_data_tools_setting_is_the_switchs() {
+    fn a_refusal_by_the_data_tools_setting_is_counted_as_switch() {
         let error = crate::errors::tool_disabled("run_query", "off");
         assert_eq!(refusal(&error), Some(ReasonClass::Switch));
     }

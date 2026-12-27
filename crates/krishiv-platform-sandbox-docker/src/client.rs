@@ -139,6 +139,12 @@ impl Engine for BollardEngine {
                 .unwrap_or_default()
                 .iter()
                 .any(|option| option.split(',').any(|part| part == "name=rootless")),
+            pools: info
+                .default_address_pools
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|pool| pool.base)
+                .collect(),
         })
     }
 

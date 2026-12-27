@@ -31,8 +31,8 @@ export type FieldErrors = Partial<
   Record<"name" | "size" | "pin" | "concurrency" | "memoryGib" | "timeLimitMin", string>
 >;
 
-// computes: 1 to 63 lower-case letters, digits and `-` (a DNS label), so a leading digit is allowed.
-const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// computes: a DNS label that begins with a letter: 1 to 63 lower-case letters, digits and inner `-`.
+const NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const VERSION = /^\d+\.\d+(?:\.\d+)?$/;
 const WHOLE = /^[1-9]\d{0,5}$/;
 const DECIMAL = /^\d{1,7}(?:\.\d{1,3})?$/;

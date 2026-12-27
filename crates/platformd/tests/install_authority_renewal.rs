@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The renewal of the install authority's issuing certificates as `serve` runs it (HQ1-2c): who sees the renewed
 //! certificates, the record written from the state, and a failure's metric. The authorities here are made in the
-//! past, so their issuing certificates are near (or past) their end now.
+//! past, so their issuing certificates are near (or past) their end now. Also the install root file a read writes.
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -420,5 +420,37 @@ async fn a_record_that_is_not_written_is_its_own_failure() -> TestResult {
         .await?;
     process.renew(LOCK_WAIT).await?;
     assert_eq!(install.records().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_writes_the_root_file_whole_and_a_failed_write_is_tried_again() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let install = Install::new(Duration::ZERO).await?;
+    let shared = install.base.join("shared");
+    let root = shared.join("root.pem");
+    let (process, _) = install.process();
+    let process = process.with_root_file(Some(root.clone()));
+    // No directory yet: the read fails and nothing is held.
+    assert!(matches!(
+        process.certificates().await,
+        Err(ServeError::Serve(_))
+    ));
+    assert!(process.held_issuers_not_after().is_none());
+
+    std::fs::create_dir(&shared)?;
+    // A read-only file from an earlier start and one left by a stopped write.
+    for stale in [&root, &shared.join(".root.pem.tmp")] {
+        std::fs::write(stale, "stale")?;
+        std::fs::set_permissions(stale, std::fs::Permissions::from_mode(0o444))?;
+    }
+    process.certificates().await?.ok_or("none")?;
+    assert_eq!(std::fs::read_to_string(&root)?, install.made.root_pem());
+    assert_eq!(
+        std::fs::metadata(&root)?.permissions().mode() & 0o777,
+        0o444
+    );
+    assert_eq!(std::fs::read_dir(&shared)?.count(), 1);
     Ok(())
 }

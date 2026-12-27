@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The minimal access decision of `platformd serve` (queue row ID1-6a, 4 and 5): roles only, no grants, no
-//! chain, no cache. ID1-6's `decide` (grants, teams, ownership, `access explain`, the 5-second cache) replaces
+//! chain, no cache. ID1-6's `decide` (grants, ownership, `access explain`, the 5-second cache) replaces
 //! it.
 //!
 //! **What it reads**, in one statement under the caller's organization (and the route's workspace, when the path
 //! names one): the principal's state, its organization admin role (`org_role_bindings`), and in the workspace its
-//! membership (`workspace_members`) and roles (`role_bindings`). Of an agent only `viewer` counts: no row makes it an
-//! operator or an admin.
+//! membership (`workspace_members`: its own, or an active team's it is in) and roles (`role_bindings`: its own, and
+//! those of the active teams it is in). Of an agent only its own `viewer` counts: no row makes it an operator or an
+//! admin, and it has no role through a team.
 //!
 //! **The rule**, in order:
 //! 1. A principal that is not `active` is denied, whatever it holds (section 4 rule 4, its first step).
@@ -23,9 +24,9 @@
 //!    decided as on a workspace route (rule 4), so a member reads its workspace and a workspace admin renames it,
 //!    and a stranger gets `404`. A route asking `manage` on a `team` (`{team}`: its members) or a
 //!    `service_principal` (`{service_principal}`: its tokens) is also allowed to a holder of `MANAGE` on that
-//!    object: an `org_grants` row naming the caller or a team it is in (section 6, the `org_grants` row). An agent
-//!    never holds it (rule 8's use-time half; the grant-time half refuses the row), and an id that does not parse
-//!    names nothing.
+//!    object: an `org_grants` row naming the caller or an active team it is in (section 6, the `org_grants` row). An
+//!    agent never holds it (rule 8's use-time half; the grant-time half refuses the row), and an id that does not
+//!    parse names nothing.
 //! 4. A route that names a workspace (`{ws}`): a workspace that is not one of the organization's live ones is
 //!    `404`. The organization admin has `manage` on its `workspace` and `object` kinds (members, role bindings,
 //!    settings, grants: managing the workspace, section 4 rule 2), `use` on its `audit` kind (who did what there,
@@ -35,8 +36,10 @@
 //!    job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
-//!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's only while
-//!    it is a member of the workspace, an agent's only `viewer`.
+//!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's own only
+//!    while it is itself a member of the workspace, a team's for everyone in the team (who needs no membership of
+//!    their own), an agent's only `viewer` and none of a team's. A team that is a member and holds no role makes
+//!    everyone in it but an agent a member with no role. A deactivated team gives nothing.
 //! 5. Anything else is refused.
 //!
 //! A bearer token's scope and workspace limit are applied by the frame's gate before this check
@@ -82,7 +85,7 @@ struct Facts {
     exists: bool,
     /// It is also live (not deleted).
     live: bool,
-    /// It is a member of that workspace.
+    /// It is a member of that workspace, itself or through an active team.
     member: bool,
     /// Its roles there.
     roles: Vec<WsRole>,
@@ -183,17 +186,19 @@ impl RoleCheck {
                  AND EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
-               EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
-               coalesce((SELECT array_agg(b.role ORDER BY b.role) FROM role_bindings b \
-                         JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
-                         WHERE b.workspace_id = $2 AND b.principal_id = $1 \
-                           AND (p.kind <> 'agent' OR b.role = 'viewer') \
-                           AND (p.kind <> 'person' OR EXISTS (SELECT 1 FROM workspace_members m \
-                             WHERE m.workspace_id = $2 AND m.principal_id = $1))), '{}'), \
+               EXISTS (SELECT 1 FROM workspace_memberships_of($2, $1)), \
+               coalesce((SELECT array_agg(DISTINCT b.role ORDER BY b.role) FROM role_bindings b \
+                         JOIN principals p ON p.org_id = b.org_id AND p.id = $1 \
+                         WHERE b.workspace_id = $2 AND ( \
+                           (b.principal_id = $1 \
+                             AND (p.kind <> 'agent' OR b.role = 'viewer') \
+                             AND (p.kind <> 'person' OR EXISTS (SELECT 1 FROM workspace_memberships_of($2, $1) \
+                               WHERE member_id = $1))) \
+                           OR b.principal_id IN (SELECT team_id FROM active_teams_of($1)))), '{}'), \
                coalesce((SELECT kind <> 'agent' FROM principals WHERE id = $1), false) \
                  AND EXISTS (SELECT 1 FROM org_grants WHERE object_type = $3 AND object_id = $4 \
                    AND verb = 'MANAGE' AND kind = '' AND (grantee_id = $1 OR grantee_id IN \
-                     (SELECT team_id FROM team_members WHERE principal_id = $1)))",
+                     (SELECT team_id FROM active_teams_of($1))))",
         )
         .bind(caller.principal_id)
         .bind(workspace)
@@ -429,11 +434,13 @@ pub(crate) fn failure(error: &StoreError) -> ApiError {
         )
     );
     if unreachable {
-        ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
-            .with_hint("Retry later.")
-            .with_cause(krishiv_platform_api::store_cause(error))
+        ApiError::new(
+            ErrorCode::Unavailable,
+            "Krishiv is not available right now. Try again in a minute.",
+        )
+        .with_cause(krishiv_platform_api::store_cause(error))
     } else {
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause(krishiv_platform_api::store_cause(error))
     }
 }
@@ -704,5 +711,22 @@ mod tests {
         assert!(!is_workspace_admin(&facts(false, true, &[])));
         // The organization admin holds no data right in a workspace.
         assert!(!is_workspace_admin(&facts(true, false, &[])));
+    }
+
+    #[test]
+    fn a_database_that_cannot_be_reached_is_unavailable() {
+        for error in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        ] {
+            let error = failure(&StoreError::Database(error));
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "Krishiv is not available right now. Try again in a minute."
+            );
+            assert!(error.cause().is_some());
+        }
     }
 }

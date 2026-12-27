@@ -166,7 +166,8 @@ pub const fn server_admitted(version_num: i32) -> bool {
 ///
 /// Refuses, before any write, a connection that is not the migration owner's, a server older than Postgres 16, a
 /// cluster without the five roles, and a role of the five that is a superuser, bypasses row security, may create
-/// roles or databases, replicates or is a member of another role ([`role_faults`]).
+/// roles or databases, replicates or is a member of another role ([`role_faults`]). A cluster without the backup
+/// role is accepted (backups are then not set up); one whose backup role has other rights than its own is refused.
 ///
 /// # Errors
 /// The role or the schema is refused, the database refused a statement, or a migration failed.

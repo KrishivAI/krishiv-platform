@@ -40,10 +40,10 @@ describe("validate (not default)", () => {
     expect(validate(v, false)).toEqual({});
     expect(v).toMatchObject({ size: "XS", idle: 1800, channel: "stable", backend: "local" });
   });
-  it.each(["", "Reports", "-ab", "a_b", "ab-", `a${"b".repeat(63)}`])("refuses the name %j", (name) => {
+  it.each(["", "Reports", "-ab", "a_b", "ab-", "1abc", "7", `a${"b".repeat(63)}`])("refuses the name %j", (name) => {
     expect(validate(form({ name }), false).name).toBeDefined();
   });
-  it.each(["a", "ab", "a-1", "1abc", `a${"b".repeat(62)}`])("takes the name %j", (name) => {
+  it.each(["a", "ab", "a-1", `a${"b".repeat(62)}`])("takes the name %j", (name) => {
     expect(validate(form({ name }), false)).toEqual({});
   });
   it("keeps default for the workspace's first compute", () => {

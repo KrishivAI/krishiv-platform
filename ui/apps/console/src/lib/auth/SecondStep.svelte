@@ -12,7 +12,9 @@
 <script lang="ts">
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import AuthHead from "./AuthHead.svelte";
   import { signWithPasskey } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
@@ -63,10 +65,7 @@
   }
 </script>
 
-<div>
-  <h1>{m.secondTitle()}</h1>
-  <p class="muted">{m.secondBody()}</p>
-</div>
+<AuthHead title={m.secondTitle()} lead={m.secondBody()} />
 {#if !passkey && !ONE_TIME_CODES_SERVED}
   <p role="alert">{m.passkeyRequired()}</p>
 {/if}
@@ -76,21 +75,20 @@
   </button>
 {/if}
 {#if ONE_TIME_CODES_SERVED}<form class="stack" onsubmit={submitCode}>
-    <div class="k-field">
-      <label for="second-code">{recovery ? m.recoveryLabel() : m.codeLabel()}</label>
-      <input
-        id="second-code"
-        class={["k-input", recovery && "mono"]}
-        bind:this={field}
-        bind:value={code}
-        inputmode={recovery ? "text" : "numeric"}
-        autocomplete={recovery ? "off" : "one-time-code"}
-        autocapitalize={recovery ? "none" : undefined}
-        spellcheck={recovery ? false : undefined}
-        placeholder={recovery ? m.recoveryExample() : undefined}
-        required
-      />
-    </div>
+    <Field label={recovery ? m.recoveryLabel() : m.codeLabel()} id="second-code">
+      {#snippet control(at)}<input
+          {...at}
+          class={["k-input", recovery && "mono"]}
+          bind:this={field}
+          bind:value={code}
+          inputmode={recovery ? "text" : "numeric"}
+          autocomplete={recovery ? "off" : "one-time-code"}
+          autocapitalize={recovery ? "none" : undefined}
+          spellcheck={recovery ? false : undefined}
+          placeholder={recovery ? m.recoveryExample() : undefined}
+          required
+        />{/snippet}
+    </Field>
     <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
       {recovery ? m.useAppCode() : m.useRecovery()}
     </button>

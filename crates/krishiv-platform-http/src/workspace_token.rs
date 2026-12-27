@@ -46,6 +46,13 @@ pub fn workspace_audience(workspace: WorkspaceId) -> String {
     format!("krishiv:ws:{workspace}")
 }
 
+/// The name `compute` of `workspace` has at its engine (`krishiv.compute.id`): `<workspace>/<compute>`. The engine
+/// writes it in every query event, and one that checks statement tokens takes [`compute_audience`]'s text from it.
+#[must_use]
+pub fn compute_name(workspace: WorkspaceId, compute: ComputeId) -> String {
+    format!("{workspace}/{compute}")
+}
+
 /// The audience of the AI gateway in a workspace: `krishiv:ws:<workspace id>:gateway`. It starts with
 /// [`workspace_audience`]'s text, so both are compared whole.
 #[must_use]
@@ -58,7 +65,7 @@ pub fn gateway_audience(workspace: WorkspaceId) -> String {
 /// compute of the workspace.
 #[must_use]
 pub fn compute_audience(workspace: WorkspaceId, compute: ComputeId) -> String {
-    format!("krishiv:cmp:{workspace}/{compute}")
+    format!("krishiv:cmp:{}", compute_name(workspace, compute))
 }
 
 /// Whether `audience` is the statement audience of `compute` of `workspace`: compared whole, never by prefix.

@@ -43,6 +43,8 @@ pub struct AdminMember {
     pub address: Option<String>,
     /// The backend's own reference to it.
     pub backend_ref: Option<Value>,
+    /// The program certificates it takes, as its row records them; the one who connects reads the word.
+    pub admin_trust: Option<String>,
 }
 
 /// The install's certificates: a member's admin service reached as its program, and the root its listeners' chains
@@ -115,7 +117,7 @@ pub(super) async fn ready(
         .await
         .map_err(internal)?;
     let rows = sqlx::query!(
-        "SELECT id, address, backend_ref, engine_version, accepts_new FROM compute_members \
+        "SELECT id, address, backend_ref, admin_trust, engine_version, accepts_new FROM compute_members \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state IN ('running', 'draining') \
          ORDER BY accepts_new DESC, id DESC",
         caller.org_id,
@@ -147,6 +149,7 @@ pub(super) async fn ready(
                 id: m.id,
                 address: m.address,
                 backend_ref: m.backend_ref,
+                admin_trust: m.admin_trust,
             })
             .collect(),
     })

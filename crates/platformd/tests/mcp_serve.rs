@@ -20,6 +20,7 @@ use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
+use krishiv_platform_identity::authority::{Authority, Issued, ListenerNames};
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_outbound::Egress;
@@ -29,18 +30,23 @@ use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
+use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
 use platformd::settings_file::JobSettings;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
+const PROGRAMS_NAME: &str = "platformd-programs";
 /// The address the client registers, and the one it listens on this time (the port may differ).
 const REGISTERED: &str = "http://127.0.0.1/callback";
 const REDIRECT: &str = "http://127.0.0.1:50123/callback";
@@ -83,6 +89,8 @@ struct World {
     db: TestDb,
     base: PathBuf,
     public: SocketAddr,
+    /// The program-internal TLS listener.
+    programs_tls: SocketAddr,
     stop: oneshot::Sender<()>,
     running: JoinHandle<Result<(), ServeError>>,
     org: Uuid,
@@ -110,8 +118,16 @@ fn config(
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: Some(ProgramsTlsConfig {
+            addr: any,
+            names: ListenerNames::parse(PROGRAMS_NAME)?,
+            root_file: Some(base.join("root.pem")),
+        }),
+        router: None,
+        sandboxes: None,
         authority_dir: Some(base.join("authority")),
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
         computes: Some(Computes::Local(LocalComputes {
@@ -120,6 +136,7 @@ fn config(
                 version: "0.3.1".into(),
                 member_id: false,
                 catalogs: false,
+                access_check: false,
                 statements: false,
             },
             local: LocalConfig {
@@ -158,6 +175,7 @@ impl World {
 
         let started = start(&config(&db, &base, engine, ports)?).await?;
         let public = started.public_addr()?;
+        let programs_tls = started.programs_tls_addr()?.ok_or("no programs listener")?;
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(started.run(async move {
             let _ = stopped.await;
@@ -203,6 +221,7 @@ impl World {
             db,
             base,
             public,
+            programs_tls,
             stop,
             running,
             org,
@@ -486,6 +505,119 @@ async fn http(
     })
 }
 
+/// The status of one request over the program listener, trusting `root` and presenting `client` when given; the
+/// body of a `POST` is an empty JSON object.
+async fn programs_status(
+    addr: SocketAddr,
+    root: &str,
+    client: Option<&Issued>,
+    method: &str,
+    path: &str,
+) -> Result<u16, Box<dyn Error>> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(root.as_bytes()) {
+        roots.add(cert?)?;
+    }
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_root_certificates(roots);
+    let mut config = match client {
+        Some(issued) => {
+            let chain = CertificateDer::pem_slice_iter(issued.chain_pem.as_bytes())
+                .collect::<Result<Vec<_>, _>>()?;
+            let key = PrivateKeyDer::from_pem_slice(issued.key_pem.as_bytes())?;
+            builder.with_client_auth_cert(chain, key)?
+        }
+        None => builder.with_no_client_auth(),
+    };
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let stream = TcpStream::connect(addr).await?;
+    let mut stream = TlsConnector::from(std::sync::Arc::new(config))
+        .connect(ServerName::try_from(PROGRAMS_NAME)?, stream)
+        .await?;
+    let (entity, body) = if method == "POST" {
+        (
+            "content-type: application/json\r\ncontent-length: 2\r\n",
+            "{}",
+        )
+    } else {
+        ("", "")
+    };
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {PROGRAMS_NAME}\r\nconnection: close\r\n{entity}\r\n{body}"
+    );
+    stream.write_all(request.as_bytes()).await?;
+    let mut head = Vec::new();
+    let mut buf = [0_u8; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut buf)).await??;
+        if n == 0 {
+            break;
+        }
+        head.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8_lossy(&head);
+    Ok(head.split(' ').nth(1).ok_or("no status")?.parse()?)
+}
+
+/// The program listener answers no public or operations route, and the public listener no program route.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_program_listener_and_the_public_listener_share_no_route() -> TestResult {
+    let w = World::new("/nonexistent/krishiv", 21_530..=21_539).await?;
+    // The authority is read after the listener is bound; the root file says when.
+    let root_file = w.base.join("root.pem");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !tokio::fs::try_exists(&root_file).await? {
+        assert!(Instant::now() < deadline, "no root file");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let root = tokio::fs::read_to_string(&root_file).await?;
+    let authority = Authority::open(
+        &w.base.join("authority"),
+        &w.org.to_string(),
+        std::time::SystemTime::now(),
+    )?;
+    let program = authority.issue_program("platform-mcp", std::time::SystemTime::now())?;
+
+    for path in [
+        "/readyz",
+        "/livez",
+        "/metrics",
+        "/api/v1/auth/setup",
+        "/.well-known/oauth-protected-resource",
+        "/",
+    ] {
+        for client in [None, Some(&program)] {
+            let status = programs_status(w.programs_tls, &root, client, "GET", path).await?;
+            assert_eq!(
+                status,
+                404,
+                "{path}, with a certificate: {}",
+                client.is_some()
+            );
+        }
+    }
+    // The activity route is on the program socket only. The statement route shows that a served one is not a 404.
+    for (path, served) in [
+        ("/internal/v1/mcp/statements", true),
+        ("/internal/v1/mcp/activity", false),
+    ] {
+        let status = programs_status(w.programs_tls, &root, Some(&program), "POST", path).await?;
+        assert_eq!(status != 404, served, "{path}: {status}");
+    }
+    for path in [
+        "/internal/v1/mcp/statements",
+        "/internal/v1/mcp/reads",
+        "/internal/v1/mcp/activity",
+    ] {
+        let json = [("content-type", "application/json")];
+        let answer = http(w.public, "POST", path, &json, "{}").await?;
+        assert_eq!(answer.status, 404, "{path}: {}", answer.body);
+    }
+    w.stop().await
+}
+
 /// No engine is needed: the binary named here does not exist, so the default compute never runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_out() -> TestResult {
@@ -630,6 +762,56 @@ async fn an_agent_signs_in_with_its_own_credential_and_uses_the_tools_until_it_i
     assert_eq!(answer.status, 200, "{}", answer.body);
     let text = answer.tool_text()?;
     assert!(text.contains("KRISHIV_MCP_NO_COMPUTE"), "{text}");
+
+    // A read through a context tool leaves a row of the agent's activity, and no audit record.
+    let audited = "SELECT count(*) FROM audit_records WHERE principal_kind = 'agent'";
+    let before: i64 = sqlx::query_scalar(audited).fetch_one(&mut admin).await?;
+    let search = json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+        "params": {"name": "search_terms", "arguments": {"query": "orders"}}});
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), search.clone())
+        .await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(
+        answer.json()?["result"]["isError"] != true,
+        "{}",
+        answer.body
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT tool FROM agent_activity WHERE org_id = $1 AND workspace_id = $2 \
+                 AND tool = 'search_terms'",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .fetch_all(&mut admin)
+            .await?;
+            if !rows.is_empty() {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    let after: i64 = sqlx::query_scalar(audited).fetch_one(&mut admin).await?;
+    assert_eq!(after, before);
+
+    // Two calls are made: with a limit of 2 a minute, set now, the next one is refused.
+    sqlx::query(
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, tool_calls_per_minute, set_by) \
+         SELECT org_id, $1, id, 2, id FROM agents WHERE org_id = $2 \
+         ON CONFLICT (org_id, workspace_id, agent_id) DO UPDATE SET tool_calls_per_minute = 2",
+    )
+    .bind(w.ws)
+    .bind(w.org)
+    .execute(&mut admin)
+    .await?;
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), search)
+        .await?;
+    let text = answer.tool_text()?;
+    assert!(text.contains("KRISHIV_AGENT_LIMIT_EXCEEDED"), "{text}");
 
     // Suspended, its token ends at once and its credential buys no other.
     let answer = w.console(&format!("{uri}:suspend"), &json!({})).await?;

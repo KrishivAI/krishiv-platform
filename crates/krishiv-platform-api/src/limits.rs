@@ -449,7 +449,7 @@ where
             let Some(Extension(caller)) = caller else {
                 return Err(HttpError(ApiError::new(
                     ErrorCode::Unauthenticated,
-                    "Sign in first.",
+                    "Sign in to continue.",
                 )));
             };
             let Some(limits) = limits else {

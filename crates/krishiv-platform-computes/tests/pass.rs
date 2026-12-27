@@ -33,7 +33,7 @@ use krishiv_platform_computes::statements::{self, NotRun, Waiting};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
+use krishiv_platform_types::{AdminTrust, ComputeId, OperationId, PlatformId};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, Notify};
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -282,6 +282,8 @@ struct FixedSpecs {
     groups_writes: AtomicI64,
     statement: AtomicBool,
     statement_specs: AtomicI64,
+    /// What [`Specs::admin_trust`] answers: 0 for none, 1 for `Both`, else `Manager`.
+    admin_trust: AtomicI64,
 }
 
 impl FixedSpecs {
@@ -305,6 +307,7 @@ impl FixedSpecs {
             groups_writes: AtomicI64::new(0),
             statement: AtomicBool::new(false),
             statement_specs: AtomicI64::new(0),
+            admin_trust: AtomicI64::new(0),
         }
     }
 
@@ -364,6 +367,14 @@ impl Specs for FixedSpecs {
             ActAsPath::Statement
         } else {
             ActAsPath::MemberToken
+        }
+    }
+
+    fn admin_trust(&self) -> Option<AdminTrust> {
+        match self.admin_trust.load(Ordering::SeqCst) {
+            0 => None,
+            1 => Some(AdminTrust::Both),
+            _ => Some(AdminTrust::Manager),
         }
     }
 
@@ -2398,6 +2409,91 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
         (iv[0].0, iv[0].1.as_deref(), iv[1].0, iv[1].4.as_deref()),
         (false, Some("stopped"), true, Some("person")),
         "the old interval closed by the resize's stop, the new one a person's start"
+    );
+    Ok(())
+}
+
+/// Each member's recorded `admin_trust`, oldest first.
+async fn admin_trusts(db: &TestDb, key: ComputeKey) -> Result<Vec<Option<String>>, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let words = sqlx::query_scalar(
+        "SELECT admin_trust FROM compute_members WHERE compute_id = $1 ORDER BY created_at, id",
+    )
+    .bind(key.compute_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(words)
+}
+
+/// Runs `passes` passes 15 seconds apart, and has every object that was asked for run.
+async fn settle<C: Fn() -> Timestamp + Send + Sync>(
+    exec: &Executor<'_, Fake, FixedSpecs, C>,
+    db: &TestDb,
+    fake: &Fake,
+    clock: &Clock,
+    key: ComputeKey,
+    passes: usize,
+) -> TestResult {
+    for _ in 0..passes {
+        clock.advance(15);
+        exec.run().await?;
+        for m in members(db, key).await? {
+            if m.1 == "starting" || m.1 == "pending" {
+                fake.set(m.0, ObservedState::Running).await;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_records_the_trust_of_its_start_and_with_the_router_off_is_not_replaced()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "trust-off", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let specs = FixedSpecs::busy();
+    specs.admin_trust.store(1, Ordering::SeqCst);
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    settle(&exec, &db, &fake, &clock, key, 4).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    assert_eq!(admin_trusts(&db, key).await?, [Some("both".to_owned())]);
+
+    // A later platformd that wants more leaves the member, and its record, alone.
+    specs.admin_trust.store(2, Ordering::SeqCst);
+    settle(&exec, &db, &fake, &clock, key, 8).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    assert_eq!(admin_trusts(&db, key).await?, [Some("both".to_owned())]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn with_the_router_on_a_member_without_a_trust_is_replaced_beside_once() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "trust-on", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let policy = Policy {
+        router_on: true,
+        ..Policy::default()
+    };
+    let specs = FixedSpecs::busy();
+    let exec = executor_with(&db, &fake, &clock, policy, &specs);
+    settle(&exec, &db, &fake, &clock, key, 8).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    assert_eq!(admin_trusts(&db, key).await?, [None]);
+
+    specs.admin_trust.store(1, Ordering::SeqCst);
+    settle(&exec, &db, &fake, &clock, key, 20).await?;
+    let rows = members(&db, key).await?;
+    let states: Vec<_> = rows.iter().map(|m| (m.1.as_str(), m.3.as_str())).collect();
+    assert_eq!(states, [("stopped", "start"), ("running", "upgrade")]);
+    assert_eq!(
+        admin_trusts(&db, key).await?,
+        [None, Some("both".to_owned())],
+        "the member started beside records the trust it was started for"
     );
     Ok(())
 }

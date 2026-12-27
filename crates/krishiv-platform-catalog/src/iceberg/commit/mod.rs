@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The commit path (CT-T4). Part 1 is the in-memory half of steps 1 to 6: the admission gate of step 2 ([`admission`]), the metadata it reads ([`metadata`]), the requirements of step 3 ([`requirements`]) and the location
-//! check of step 5 ([`check`], path by path [`location`]) with the reader of manifest lists and manifests it needs ([`manifest`], over [`avro`]), the updates of step 4 ([`updates`]) and the veto hooks of step 6
+//! check of step 5 ([`mod@check`], path by path [`location`]) with the reader of manifest lists and manifests it needs ([`manifest`], over [`avro`]), the updates of step 4 ([`updates`]) and the veto hooks of step 6
 //! ([`hooks`]). Steps 7 and 8 (the swap transaction, `commit_log`, `refused_commits`) are [`swap`]; [`route`] is `updateTable`, all steps in order, with step 6a (the metadata write) over a port the storage backend fills.
 
 pub mod admission;
@@ -16,6 +16,7 @@ pub mod requirements;
 pub mod route;
 pub mod stats;
 pub mod swap;
+pub mod transaction;
 pub mod updates;
 
 #[cfg(test)]

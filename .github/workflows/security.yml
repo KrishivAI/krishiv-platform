@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   advisories:
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
@@ -52,7 +52,7 @@ jobs:
 
   osv:
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -66,7 +66,7 @@ jobs:
 
   history:
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -82,7 +82,7 @@ jobs:
   history-terms:
     # It holds the secret PRIVATE_TERMS; only schedule and dispatch start it, never a PR. A missing list warns.
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -111,7 +111,7 @@ jobs:
 
   zizmor:
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
