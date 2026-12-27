@@ -17,9 +17,14 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, VersionField,
 };
+use krishiv_platform_types::ApiError;
+use krishiv_platform_types::log::Cause;
 
-use crate::api::{CreatePipeline, PatchPipeline, Pipeline, PipelineVersion};
-use crate::checks::{signed_in, workspace_of};
+use crate::api::{
+    CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelinePlan,
+    PipelineVersion,
+};
+use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::pipelines::{ListQuery, PageQuery, Pipelines};
 use crate::record::By;
 
@@ -43,6 +48,10 @@ pub(crate) static LIST: RouteEntry = RouteEntry::new(
     QueryParam::optional(
         "owner",
         "Only pipelines of this owner: a `usr_…` or `sp_…` id, or `me`.",
+    ),
+    QueryParam::optional(
+        "q",
+        "Only pipelines with this text in their name, in any case: 1 to 320 characters.",
     ),
     QueryParam::optional(
         "deleted",
@@ -171,11 +180,102 @@ pub(crate) static VERSION: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The version.", schema::<PipelineVersion>)],
 });
 
+pub(crate) static VALIDATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:validate",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.validate"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "validate_pipeline",
+    summary: "Check the newest version against the engine, without changing a table",
+    request: None,
+    answers: &[
+        Answer::json(
+            200,
+            "What a deploy of the version would do.",
+            schema::<PipelinePlan>,
+        ),
+        Answer::empty(
+            422,
+            "The files make no graph, or one this release does not run. With the class \
+             `KRISHIV_PIPELINE_GRAPH_INVALID`, `details.problems` lists what is wrong: each has a `message` and, where \
+             known, `class`, `file`, `line` and `column` (both from 1) and `dataset`.",
+        ),
+    ],
+});
+
+pub(crate) static DEPLOY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:deploy",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.deploy"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "deploy_pipeline",
+    summary: "Deploy the newest version of a pipeline",
+    request: Some(schema::<DeployPipeline>),
+    answers: &[Answer::json(
+        200,
+        "The deployed version.",
+        schema::<PipelineVersion>,
+    )],
+});
+
+pub(crate) static RESUME_DEPLOY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.deploy"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "resume_pipeline_deploy",
+    summary: "Finish a deploy that the engine has and that stopped after it",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The deployed version.",
+        schema::<PipelineVersion>,
+    )],
+});
+
+pub(crate) static PLAN: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/plan",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_pipeline_plan",
+    summary: "Compare the newest version with the deployed one, without asking the engine",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "What changed since the deployed version.",
+        schema::<PipelineChanges>,
+    )],
+});
+
 /// The routes of this crate.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
-        &LIST, &CREATE, &GET, &PATCH, &DELETE, &UNDELETE, &VERSIONS, &VERSION,
+        &LIST,
+        &CREATE,
+        &GET,
+        &PATCH,
+        &DELETE,
+        &UNDELETE,
+        &VERSIONS,
+        &VERSION,
+        &VALIDATE,
+        &DEPLOY,
+        &RESUME_DEPLOY,
+        &PLAN,
     ]
 }
 
@@ -202,6 +302,12 @@ where
         pipelines.clone(),
     );
     let (delete, undelete, versions, version) = (
+        pipelines.clone(),
+        pipelines.clone(),
+        pipelines.clone(),
+        pipelines.clone(),
+    );
+    let (validate, deploy, resume, plan) = (
         pipelines.clone(),
         pipelines.clone(),
         pipelines.clone(),
@@ -321,5 +427,69 @@ where
                     .map(|version| ApiJson(version).into_response())
                     .map_err(HttpError)
             },
+        )?
+        .mount(
+            &VALIDATE,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                to_the_end(validate.validate(by, ws, pipeline, reservation)).await
+            },
+        )?
+        .mount(
+            &DEPLOY,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                let ask: DeployPipeline = object_body(&body, "a deploy").map_err(HttpError)?;
+                to_the_end(deploy.deploy(by, ws, pipeline, ask, reservation)).await
+            },
+        )?
+        .mount(
+            &RESUME_DEPLOY,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                to_the_end(resume.resume_deploy(by, ws, pipeline, reservation)).await
+            },
+        )?
+        .mount(
+            &PLAN,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                plan.changes(&caller, ws, &pipeline)
+                    .await
+                    .map(|changes| ApiJson(changes).into_response())
+                    .map_err(HttpError)
+            },
         )
+}
+
+/// Runs `work` to its end even when the client goes away: a deploy cut off between two of its steps would wait for the
+/// sweep.
+async fn to_the_end<F>(work: F) -> Result<Response, HttpError>
+where
+    F: Future<Output = Result<Response, ApiError>> + Send + 'static,
+{
+    match tokio::spawn(work).await {
+        Ok(answer) => answer.map_err(HttpError),
+        // A panic's message can hold a value: only its kind is kept.
+        Err(e) => Err(HttpError(internal(Cause::new(if e.is_panic() {
+            "the task of the request panicked"
+        } else {
+            "the task of the request was stopped"
+        })))),
+    }
 }

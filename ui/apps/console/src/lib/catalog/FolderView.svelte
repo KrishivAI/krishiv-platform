@@ -12,6 +12,7 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import ReadError from "./ReadError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
@@ -80,7 +81,7 @@
 {#if own.isPending || foreign}
   <Loading />
 {:else if own.isError}
-  <ErrorState read error={own.error} title={m.objectNotFound()} onRetry={() => own.refetch()} />
+  <ReadError {ws} error={own.error} onRetry={() => own.refetch()} />
 {:else}
   <div aria-busy={owner.isLoading}>
     <Facts

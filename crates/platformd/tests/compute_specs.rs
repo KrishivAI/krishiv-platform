@@ -476,6 +476,8 @@ async fn a_member_is_configured_with_the_trust_its_row_records() -> TestResult {
             ComputeId::from_uuid(key.compute_id)
         );
         expected.push((COMPUTE_ID_KEY.to_owned(), name));
+        // A compute with the SQL profile starts its sessions with the result cache on (`computes.md` section 8.1).
+        expected.push((RESULT_CACHE_KEY.to_owned(), "true".to_owned()));
         expected.sort();
         assert_eq!(spec.engine_config, expected, "{recorded:?}");
     }

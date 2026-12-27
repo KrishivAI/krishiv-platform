@@ -40,7 +40,6 @@
   import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import Dropdown from "#lib/frame/Dropdown.svelte";
   import StoppedRun from "#lib/computes/StoppedRun.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
@@ -51,9 +50,6 @@
     canRun,
     costText,
     dataBytes,
-    DOWNLOAD_FORMATS,
-    downloadHref,
-    downloadName,
     durationText,
     editorPosition,
     elapsedMs,
@@ -951,23 +947,9 @@
                 </p>
                 {#if downloadId}
                   {@const id = downloadId}
-                  <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
-                    {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
-                    {#snippet items(close)}
-                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                      {#each DOWNLOAD_FORMATS as f (f)}
-                        <a
-                          role="menuitem"
-                          href={downloadHref(workspaceId.data, id, f)}
-                          download={downloadName(file, f)}
-                          onclick={close}
-                        >
-                          {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
-                        </a>
-                      {/each}
-                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                    {/snippet}
-                  </Dropdown>
+                  {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
+                    <Downloads workspace={workspaceId.data} statement={id} {file} />
+                  {:catch}{/await}
                 {/if}
               </div>
               <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
@@ -981,12 +963,9 @@
                     {#if busy}
                       {m.truncatedRunning()}
                     {:else if downloadId}
-                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                      <a href={downloadHref(workspaceId.data, downloadId, "csv")} download={downloadName(file, "csv")}>
-                        {m.downloadAll()}
-                      </a>
-                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                      {m.downloadAllRefused()}
+                      {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
+                        <Downloads all workspace={workspaceId.data} statement={downloadId} {file} />
+                      {:catch}{/await}
                     {/if}
                   </p>
                 {/if}

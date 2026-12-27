@@ -497,7 +497,8 @@ test("a missing notebook says so", async ({ page }) => {
       route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", class: "not_found", message: "no" } } }),
   );
   await page.goto(`/w/acme/notebooks/${FILE}`);
-  await expect(page.getByRole("heading", { name: "Notebook not found" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Notebook not found" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to the start page" })).toHaveAttribute("href", "/");
 });
 
 /** The panel and the old version are not addresses of their own, so U6's axe pass cannot reach them: checked here. */

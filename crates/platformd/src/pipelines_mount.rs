@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in.
+//! What the pipeline routes ask of the installation: the folder a workspace's own pipelines keep their state in, and
+//! the loop that sweeps their deploys.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
@@ -14,7 +16,43 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::log_text::log_error;
 use crate::managed::StorageRoot;
+use crate::serve::log;
+
+/// How long the sweep waits between two looks.
+const SWEEP_EVERY: Duration = Duration::from_mins(1);
+
+/// How long a deploy may stand still before the sweep takes it up. One that runs holds its lock, whatever its age.
+const DEPLOY_IDLE: Duration = Duration::from_mins(2);
+
+/// Sweeps the pipelines' deploys until `stop`.
+pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output = ()> + Send) {
+    tokio::pin!(stop);
+    let work = async {
+        loop {
+            match pipelines.sweep(DEPLOY_IDLE).await {
+                Ok(swept) => {
+                    if swept.finished > 0 || swept.diverged > 0 {
+                        log(
+                            "pipeline_deploys_swept",
+                            &format!("finished {}, diverged {}", swept.finished, swept.diverged),
+                        );
+                    }
+                    for (pipeline, why) in &swept.skipped {
+                        log("pipeline_deploy_not_settled", &format!("{pipeline}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_deploy_sweep_failed", None, &e),
+            }
+            tokio::time::sleep(SWEEP_EVERY).await;
+        }
+    };
+    tokio::select! {
+        () = &mut stop => {}
+        () = work => {}
+    }
+}
 
 /// The pipeline routes' state over this process's modules.
 pub(crate) fn pipelines(store: &Store, root: Option<&StorageRoot>) -> Pipelines {

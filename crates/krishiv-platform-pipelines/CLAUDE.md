@@ -2,7 +2,8 @@
 
 Layer 3 module crate: pipelines as records of a workspace, their files, versions, storage folders and rights. No edge
 to another layer-3 crate: where a pipeline may keep its state comes through the trait in `seams.rs`, given when
-`platformd` is composed. The tables are the store's migration `pipelines_core`.
+`platformd` is composed. The tables are the store's migrations `pipelines_core` and
+`pipelines_deploy`.
 
 The crate never runs Python and never reads the engine's state. It checks the project file (`spark-pipeline.yml`) for
 its form only; what the SQL and Python files mean is the engine's to say when the pipeline is deployed.
@@ -15,12 +16,23 @@ its form only; what the SQL and Python files mean is the engine's to say when th
   the workspace, the organization's storage folders.
 - `src/project.rs`: the rules on files and on the project file.
 - `src/storage.rs`: a storage address in one written form, and which folders overlap.
-- `src/seams.rs`: what the crate asks of other modules.
+- `src/plan.rs`: the check of a version (dry run), what the platform refuses of it, and the decisions it needs.
+- `src/deploy.rs`: the five steps of a deploy and `:resume-deploy`.
+- `src/settle.rs`: what became of an open deploy, from the engine's live version.
+- `src/sweeper.rs`: ends the deploys whose process is gone.
+- `src/seams.rs`: what the crate asks of other modules: storage, the engine, sources and tables.
 - `src/checks.rs`: small checks of requests, and errors.
 - `src/record.rs`: who did what, for the audit trail.
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
+- `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
 
 ## Rules
 - A version never changes after it is saved. A file is kept once per workspace, by the SHA-256 of its bytes.
 - A deleted pipeline keeps its files and its storage folder, so that a restore finds the same state.
 - A change and its audit record are one transaction. A refusal is recorded too.
+- One deploy of a pipeline at a time, under the session lock. The holder asks the lock before each step that must not
+  run twice: a lost connection is a lost lock.
+- A deploy supersedes the open one, which opens again where the new one ends before the engine has it.
+- A deletion takes the deploy lock too, so it is refused while a deploy runs.
+- The engine is asked to deploy only after step 2 is written, and never by the sweeper or by a resume.
+- A deploy whose outcome cannot be proved is `diverged`: a person decides, the platform does not guess.

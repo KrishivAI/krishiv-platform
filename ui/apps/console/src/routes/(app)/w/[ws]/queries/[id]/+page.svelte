@@ -108,12 +108,13 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" heading={1}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.backToList()}</a>
       {/snippet}
     </Empty>
   {:else if record.isError}
+    <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read error={record.error} onRetry={() => record.refetch()} />
   {:else if q}
     {@const view = stateView(q.state as QueryState)}

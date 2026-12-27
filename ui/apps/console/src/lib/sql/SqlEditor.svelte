@@ -73,7 +73,12 @@
   });
 
   const theme = EditorView.theme({
-    "&": { color: "var(--syn-base)", backgroundColor: "var(--bg-subtle)", height: "100%", fontSize: "13.5px" },
+    "&": {
+      color: "var(--syn-base)",
+      backgroundColor: "var(--bg-subtle)",
+      height: "100%",
+      fontSize: "var(--editor-size)",
+    },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "22px", overflow: "auto" },
     ".cm-content": { caretColor: "var(--text)", padding: "10px 0" },
     ".cm-line": { padding: "0 14px" },

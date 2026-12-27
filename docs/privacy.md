@@ -18,6 +18,8 @@ addresses that the install, an admin or a user of the platform gave it.
 | Identity provider | An admin adds an OpenID Connect provider ([Single sign-on](reference/identity/index.md#single-sign-on)). The platform asks it for its keys and exchanges sign-in codes. |
 | Token issuer | An admin adds a [trust rule](reference/identity/tokens.md#exchanging-a-workloads-token) to a service principal. When a workload exchanges a token of that issuer, the platform asks the issuer for its keys. A Kubernetes rule with pasted keys sends nothing. |
 | Kubernetes API | `KRISHIV_COMPUTES_KUBERNETES_NAMESPACE`. The API server of the cluster the platform runs in. |
+| The platform's own programs | The programs of one install call each other, on other machines if the install puts them there: a router and the collector beside a compute call `platformd` over TLS, and the sandbox manager calls its agents. |
+| A customer's PostgreSQL server | *(design)* A PostgreSQL server that someone registers. This version has no way to register one, so it connects to none. |
 | Webhooks | *(design)* An address that someone adds for events. This version refuses to add one, so it sends none. |
 | Hosts a sandbox may reach | *(design)* The host names an admin allows for sandboxes. This version starts no sandboxes. |
 
