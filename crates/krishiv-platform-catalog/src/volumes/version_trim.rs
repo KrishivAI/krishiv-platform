@@ -4,8 +4,8 @@
 //! versions past the volume's retention, and then the deleted files that have no version left.
 //!
 //! - A version in `.versions/` is removed when it is not among the file's newest `versions_keep`, by recorded time,
-//!   or was replaced more than `versions_keep_days` ago: when the next version of the file was recorded (a version
-//!   with none after it counts from its own record).
+//!   or was replaced more than `versions_keep_days` ago: when the next version of the file was recorded, pending or not.
+//!   A rename or move replaces nothing. A version with no such row after it counts from its own record.
 //! - A live file's head is never removed. A deleted file's head stays 30 days from the delete.
 //! - The object goes first, then the row, so a pass that stops between them is done again by the next. A row whose
 //!   version the bucket may still list is not removed here: it gives up its `.versions/` key and stays decided, so
@@ -39,7 +39,7 @@ pub const PERIOD: SignedDuration = SignedDuration::from_hours(24);
 const REMOVABLE: &str = concat!(
     "SELECT r.id, r.versions_key, r.store_version_id IS NOT NULL, r.file_id, r.version_seq \
      FROM (SELECT n.id, n.file_id, n.version_seq, n.versions_key, n.store_version_id, n.state, n.created_at, f.deleted_at, \
-                  coalesce(min(n.created_at) FILTER (WHERE n.state <> 'pending') \
+                  coalesce(min(n.created_at) FILTER (WHERE n.kind <> 'rename') \
                                OVER (PARTITION BY n.file_id ORDER BY n.created_at, n.id \
                                      ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING), \
                            n.created_at) AS replaced_at, \

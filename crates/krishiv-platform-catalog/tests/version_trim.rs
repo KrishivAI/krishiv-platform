@@ -124,6 +124,28 @@ impl Vol {
         Ok(())
     }
 
+    /// A row of `file` recorded `days` ago with no object in `.versions/`: a rename, or a save still pending.
+    async fn row(&self, file: Uuid, seq: i64, kind: &str, state: &str, days: i32) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, \
+                                        store_key, source_key, created_at) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, $5 <> 'rename', $6, 'w/v/1/k', \
+                     CASE WHEN $5 = 'rename' THEN 'w/v/1/j' END, now() - make_interval(days => $7))",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(file)
+        .bind(seq)
+        .bind(kind)
+        .bind(state)
+        .bind(days)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The version numbers of `file` that still have their `.versions/` key.
     async fn held(&self, file: Uuid) -> Result<Vec<i64>, Box<dyn std::error::Error>> {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
@@ -208,6 +230,35 @@ async fn a_version_ages_from_when_it_was_replaced() -> TestResult {
 
     assert_eq!(vol.trim(&folder).await?.versions, 1);
     assert_eq!(vol.held(file).await?, [2, 3]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rename_does_not_replace_a_version() -> TestResult {
+    let vol = volume().await?;
+    let folder = Folder::new();
+    vol.keep(30, 30).await?;
+    let file = vol.file("f", 3, None).await?;
+    vol.version(&folder, file, 1, 90, None).await?;
+    vol.row(file, 2, "rename", "copied", 60).await?;
+    vol.version(&folder, file, 3, 0, None).await?;
+
+    assert_eq!(vol.trim(&folder).await?.versions, 0);
+    assert_eq!(vol.held(file).await?, [1, 3]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_save_replaces_a_version_from_its_record() -> TestResult {
+    let vol = volume().await?;
+    let folder = Folder::new();
+    vol.keep(30, 30).await?;
+    let file = vol.file("f", 2, None).await?;
+    vol.version(&folder, file, 1, 90, None).await?;
+    vol.row(file, 2, "outside", "pending", 0).await?;
+
+    assert_eq!(vol.trim(&folder).await?.versions, 0);
+    assert_eq!(vol.held(file).await?, [1]);
     Ok(())
 }
 

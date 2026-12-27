@@ -331,7 +331,7 @@ it cannot be brought back.
 A file or version whose content the volume no longer holds cannot come back, and the list says so.
 
 Once a day, old versions are removed: a version goes when it is not among the newest 30 of its file, or was replaced
-more than 30 days ago. The present version of a file is never removed. The last version of a deleted file is kept for 30 days.
+more than 30 days ago. Renaming or moving a file does not count as replacing it. The present version of a file is never removed. The last version of a deleted file is kept for 30 days.
 
 On an object store that keeps versions, files written to the store directly are recorded as versions too.
 
