@@ -5,6 +5,7 @@
 // file, and its empty and failed states.
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { arrowsOf } from "./arrows";
 import { BUDGET_STATUS, BUDGETS, CAPABILITIES, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -37,8 +38,7 @@ test("the last 30 days by person, with the totals and whose queries they are", a
 test("a period and a grouping are read again and kept in the address", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
-  // Without the arrow a list to choose from looks like a text field.
-  await expect(page.getByLabel("Group by")).toHaveCSS("background-image", /gradient/);
+  expect(await arrowsOf(page.getByLabel("Group by"))).toBe(1);
   await page.getByLabel("Group by").selectOption("job");
   await expect(page).toHaveURL(/\/usage\?by=job$/);
   await expect(page.getByRole("region", { name: "Usage by Job" })).toContainText("Not from a job");
