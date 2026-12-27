@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The page gates of the jobs and run pages: see `page-gates.ts`.
+import { COMPARE_PAGE } from "./stubs";
+import { pageGates } from "./page-gates";
+
+pageGates([
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
+  {
+    path: "/w/acme/jobs/daily_device_stats",
+    ready: "daily_device_stats",
+    longReady: "daily_device_stats",
+    controls: 25,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/runs/run_212",
+    ready: "Run run_212",
+    longReady: /run_212/,
+    controls: 25,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    longReady: /./,
+    controls: 27,
+    overrides: COMPARE_PAGE,
+  },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 29 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 21 },
+  {
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    longReady: /daily_device_stats/,
+    controls: 46,
+  },
+]);

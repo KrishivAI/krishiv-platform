@@ -198,6 +198,9 @@ macro_rules! objects {
     };
 }
 
+// Declared here: it uses the macro above.
+pub mod agent;
+
 /// The live objects with one of the ids `$1`.
 const OBJECTS_BY_IDS: &str = objects!("AND o.id = ANY($1)");
 

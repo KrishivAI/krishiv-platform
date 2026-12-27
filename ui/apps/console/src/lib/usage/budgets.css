@@ -82,12 +82,6 @@
     justify-content: flex-end;
   }
 }
-/* On a tablet the two buttons stand on top of each other, which leaves the forecast room for whole lines. */
-@media (min-width: 1024px) {
-  .bu-acts {
-    flex-wrap: nowrap;
-  }
-}
 @media (max-width: 767px) {
   .bu-grid td {
     padding-block: 2px;
