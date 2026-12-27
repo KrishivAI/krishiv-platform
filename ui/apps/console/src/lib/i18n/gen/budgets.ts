@@ -71,9 +71,7 @@ export const loadFailed = (values: { reason: string | number }): string => msg("
 export const fieldProblem = (values: { field: string | number; problem: string | number }): string => msg("budgets", "fieldProblem", "{field}: {problem}", values);
 export const mayNot = (): string => msg("budgets", "mayNot", "Only an admin of this workspace can do this.");
 export const edit = (): string => msg("budgets", "edit", "Edit");
-export const editNamed = (values: { name: string | number }): string => msg("budgets", "editNamed", "Edit {name}", values);
 export const remove = (): string => msg("budgets", "remove", "Delete");
-export const deleteNamed = (values: { name: string | number }): string => msg("budgets", "deleteNamed", "Delete {name}", values);
 export const deleteTitle = (values: { name: string | number }): string => msg("budgets", "deleteTitle", "Delete the budget {name}?", values);
 export const deleteBody = (): string => msg("budgets", "deleteBody", "Its alerts go with it. What was used stays on the Usage page.");
 export const deleteFailed = (): string => msg("budgets", "deleteFailed", "The budget was not deleted");

@@ -2,7 +2,7 @@
   "title": "Set up with your agent",
   "intro": "An agent that runs commands on your machine (Claude Code, Codex, Cursor and others) can walk you through the rest. Paste this line into it:",
   "noAgent": "No agent? Every step below also works here in the console.",
-  "secretsRule": "Passwords, keys, tokens and connection strings are typed only in this browser. Never give one to the agent.",
+  "secretsRule": "Never give a password, key, token or connection string to the agent.",
   "progress": "{done} of {total} steps done",
   "stepDone": "Done {time}",
   "stepDoneNoTime": "Done",

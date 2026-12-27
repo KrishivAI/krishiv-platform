@@ -9,12 +9,14 @@
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { shareKeys } from "./keys.ts";
   import { kindOf } from "./levels.ts";
@@ -23,9 +25,10 @@
   import { kindName, levelWord, pageOf, SHARED_KINDS } from "./words.ts";
 
   let { direction }: { direction: "with_me" | "by_me" } = $props();
-  const id = $props.id();
   const ws = $derived(page.params.ws ?? "");
   const mine = $derived(direction === "by_me");
+  /** The day a share was made: with the time as well, a phone row takes a third line. */
+  const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const title = $derived(mine ? m.byMe() : m.withMe());
   const kind = $derived(SHARED_KINDS.find((k) => k === page.url.searchParams.get("kind")) ?? "");
 
@@ -68,15 +71,15 @@
 <svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
 <div class="k-page">
   <SharedHead {ws} open={direction} help={mine ? m.byMeHelp() : m.withMeHelp()} />
-  <div class="row kinds">
-    <label for="{id}-k">{m.listKind()}</label>
-    <span class="k-select-wrap">
-      <select id="{id}-k" class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
+  <FilterRow label={m.filtersLabel()} set={kind ? 1 : 0}>
+    <label class="k-filter">
+      <span>{m.listKind()}</span>
+      <select class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
         <option value="">{m.listAll()}</option>
         {#each SHARED_KINDS as k (k)}<option value={k}>{kindName(k)}</option>{/each}
-      </select><Icon name="cd" small />
-    </span>
-  </div>
+      </select>
+    </label>
+  </FilterRow>
   {#if list.isPending}
     <Loading lines={4} />
   {:else if list.isError && !list.isFetchNextPageError}
@@ -86,7 +89,7 @@
       <!-- A long name makes the list scroll sideways on a small screen: the keyboard scrolls it too. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={title}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th scope="col">{m.listName()}</th>
@@ -105,7 +108,7 @@
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built by addressOf -->
                   {#if href}<a {href}>{s.name}</a>{:else}{s.name}{/if}
                 </td>
-                <td data-label={m.listKind()}>{kindName(kindOf(s.object))}</td>
+                <td>{kindName(kindOf(s.object))}</td>
                 <td class="wraps" data-label={mine ? m.listTo() : m.listFrom()}>
                   <span>
                     {nameOf(mine ? s.who : s.by)}
@@ -114,14 +117,14 @@
                     {/if}
                   </span>
                 </td>
-                <td class="wraps" data-label={m.level()}>
+                <td class="state wraps">
                   <span>
                     {#if partial && s.level !== "manage"}{m.levelSoFar({ level: access })}{:else}{access}{/if}
                     {#if s.creates.length > 0}{m.creates({ kinds: s.creates.map(kindName).join(", ") })}{/if}
                     {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
                   </span>
                 </td>
-                <td data-label={m.listAt()}><time datetime={s.at}>{endText(s.at)}</time></td>
+                <td data-label={m.listAt()}><time datetime={s.at}>{day.format(new Date(s.at))}</time></td>
               </tr>
             {/each}
           </tbody>
@@ -149,9 +152,6 @@
 </div>
 
 <style>
-  .kinds {
-    margin-block-end: var(--space-4);
-  }
   /* A person's name and an access with its end date take a second line before the list has to scroll. */
   .wraps {
     white-space: normal;

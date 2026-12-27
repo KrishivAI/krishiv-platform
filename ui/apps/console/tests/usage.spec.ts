@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Usage page: what it asks for, whose queries it says it counts, the grouping (teams and cost tags too), the hours
-// and cost with what is missing from them, and its empty and failed states.
+// and cost with what is missing from them, the month against its budgets, what grew most in a week, the search and the
+// file, and its empty and failed states.
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
-import { NOW, stubApi, USAGE } from "./stubs";
+import { arrowsOf } from "./arrows";
+import { BUDGET_STATUS, BUDGETS, CAPABILITIES, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage";
+const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const RIGHTS = `GET ${API}/me/capabilities`;
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(NOW);
@@ -33,6 +38,7 @@ test("the last 30 days by person, with the totals and whose queries they are", a
 test("a period and a grouping are read again and kept in the address", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
+  expect(await arrowsOf(page.getByLabel("Group by"))).toBe(1);
   await page.getByLabel("Group by").selectOption("job");
   await expect(page).toHaveURL(/\/usage\?by=job$/);
   await expect(page.getByRole("region", { name: "Usage by Job" })).toContainText("Not from a job");
@@ -90,11 +96,13 @@ test("compute hours, core hours and cost, with the time no query used last", asy
     "Compute hours",
     "Core hours",
     "Cost",
+    "Share of the highest",
   ]);
   const idle = table.locator("tbody tr").last();
   await expect(idle).toContainText("Free compute time");
   await expect(idle).toContainText("Computes ran with no query on them");
-  await expect(idle.getByRole("cell").last()).toHaveText("229,000");
+  await expect(idle.getByRole("cell", { name: "229,000", exact: true })).toBeVisible();
+  await expect(idle.getByRole("progressbar"), "free time has no share").toHaveCount(0);
   await expect(page.locator(".us-notes li")).toHaveText([
     "Cost is at today's rates, in the smallest unit of your operator's currency.",
     "The last hours of this period can still change.",
@@ -107,7 +115,7 @@ test("a size with no rate leaves a dash, never a zero, and is named", async ({ p
   await stubApi(page, { [READ]: { json: { ...USAGE, groups, cost_missing_sizes: ["L", "XL"], is_final: true } } });
   await page.goto("/w/acme/usage");
   const row = page.getByRole("row", { name: /nightly-stats/ });
-  await expect(row.getByRole("cell").last()).toHaveText("—");
+  await expect(row.getByRole("cell", { name: "—", exact: true })).toHaveCount(1);
   await expect(page.getByText("Some cost is missing, because these sizes have no rate: L and XL.")).toBeVisible();
   await expect(page.getByText("The last hours of this period can still change.")).toHaveCount(0);
 });
@@ -120,7 +128,7 @@ test("a compute that is not metered says so in place of its hours and cost", asy
   await page.goto("/w/acme/usage?by=compute");
   const row = page.getByRole("row", { name: /on-prem/ });
   await expect(row.getByText("Not metered", { exact: true })).toBeVisible();
-  await expect(row.getByRole("cell").last()).toHaveText("—");
+  await expect(row.getByRole("cell", { name: "—", exact: true })).toHaveCount(2);
   await expect(page.getByText("Not metered, so in no hours and no cost here: on-prem.")).toBeVisible();
 });
 
@@ -132,7 +140,7 @@ test("an answer with no hours says why, and has no columns for them", async ({ p
   await expect(
     page.getByText("Compute hours and cost are kept for 35 days, so a period that starts earlier shows none."),
   ).toBeVisible();
-  await expect(page.getByRole("columnheader")).toHaveCount(5);
+  await expect(page.getByRole("columnheader")).toHaveCount(6);
 });
 
 test("teams and cost tags are groups, and a tag stays in the address", async ({ page }) => {
@@ -155,7 +163,8 @@ test("a period too old for teams is not asked for, and another group brings the 
   await page.goto("/w/acme/usage?period=last&by=team");
   await expect(page.getByRole("heading", { name: "This period is too old to group by Team" })).toBeVisible();
   await stubs.settled();
-  expect(stubs.sent.filter((s) => s.path.endsWith("/usage"))).toHaveLength(0);
+  const byTeam = (s: { request: { url: () => string } }) => s.request.url().includes("group_by=team");
+  expect(stubs.sent.filter(byTeam)).toHaveLength(0);
   await page.getByLabel("Group by").selectOption("person");
   await expect(page.getByRole("region", { name: "Usage by Person" })).toBeVisible();
 });
@@ -255,7 +264,7 @@ test("grouped by day, one read serves the chart and the table", async ({ page })
   await expect(page.getByRole("region", { name: "Usage by Day" }).locator("tbody tr")).toHaveCount(30);
   await expect(page.getByRole("region", { name: "Core hours per day" }).locator("path.bar")).toHaveCount(30);
   await stubs.settled();
-  expect(stubs.sent.filter((s) => s.path.endsWith("/usage"))).toHaveLength(1);
+  expect(stubs.sent.filter((s) => s.request.url().includes("group_by=day"))).toHaveLength(1);
 });
 
 test("on a phone a row is the name and the chosen figure", async ({ page }) => {
@@ -268,10 +277,152 @@ test("on a phone a row is the name and the chosen figure", async ({ page }) => {
   expect((await row.boundingBox())?.height).toBeLessThanOrEqual(80);
 });
 
-test("usage fits every width, light and dark, with its help open", async ({ page }) => {
+test("this month is shown against the workspace's budget, with the budgets that need a look", async ({ page }) => {
+  await stubApi(page);
+  // The month is this one, whatever period the page shows.
+  await page.goto("/w/acme/usage?period=last");
+  await expect(page.locator(".us-month dd")).toHaveText([/^5,880\b/, /^6,310\b/, /^12,000\b/]);
+  const warnings = page.locator(".us-warn li");
+  await expect(warnings).toHaveText([
+    /^Team data-eng has passed its budget: 2,140\b.* of 2,000\b/,
+    /^Nightly project will pass its budget on about .*30.*: 932\b.* of 900\b/,
+  ]);
+  await expect(page.locator(".us-warn").getByRole("link", { name: "Open budgets" })).toHaveAttribute(
+    "href",
+    "/w/acme/usage/budgets",
+  );
+});
+
+test("a workspace with no budget has a line that leads to one, and no warning", async ({ page }) => {
+  await stubApi(page, { [`GET ${API}/budgets`]: { json: { items: [] } } });
+  await page.goto("/w/acme/usage");
+  const line = page.getByText("This workspace has no budget for the month.");
+  await expect(line.getByRole("link", { name: "Open budgets" })).toHaveAttribute("href", "/w/acme/usage/budgets");
+  await expect(page.locator(".us-month, .us-warn")).toHaveCount(0);
+});
+
+test("a month whose cost is not whole is not shown as a figure", async ({ page }) => {
+  const whole = BUDGETS.items.filter((b) => b.id === "bud_all");
+  const status = { ...BUDGET_STATUS.find((b) => b.budget_id === "bud_all"), state: "incomplete" };
+  await stubApi(page, {
+    [`GET ${API}/budgets`]: { json: { items: whole } },
+    [`GET ${API}/budgets/bud_all/status`]: { json: status },
+  });
+  await page.goto("/w/acme/usage");
+  await expect(page.locator(".us-month dd")).toHaveText(["Not known", "Not known", /^12,000\b/]);
+});
+
+test("one budget whose month cannot be read says so, and the others still show", async ({ page }) => {
+  const other = BUDGETS.items.find((b) => b.id !== "bud_all")!;
+  const stubs = await stubApi(page, {
+    [`GET ${API}/budgets/${other.id}/status`]: {
+      status: 400,
+      json: { error: { code: "invalid_argument", message: "No status now." } },
+    },
+  });
+  await page.goto("/w/acme/usage");
+  await stubs.idle();
+  await expect(page.getByRole("alert")).toContainText("No status now.");
+  await expect(page.locator(".us-month dd")).toHaveText([/\d/, /\d/, /^12,000\b/]);
+});
+
+test("budgets that cannot be read say so, and the usage below still shows", async ({ page }) => {
+  await stubApi(page, {
+    [`GET ${API}/budgets`]: { status: 400, json: { error: { code: "invalid_argument", message: "No budgets now." } } },
+  });
+  await page.goto("/w/acme/usage");
+  await expect(page.getByRole("alert")).toContainText("No budgets now.");
+  await expect(page.getByRole("region", { name: "Usage by Person" }).locator("tbody tr")).toHaveCount(4);
+});
+
+/** The last seven whole days as `USAGE`; in the seven before them nightly-stats cost 300,000 less. */
+const weekly = (q: URLSearchParams) => {
+  if (q.get("group_by") === "day") return USAGE_DAYS;
+  if (q.get("from") !== "2026-11-14T00:00:00.000Z") return USAGE;
+  const groups = USAGE.groups.map((g) => (g.person === "sp_nightly" ? { ...g, cost: g.cost - 300_000 } : g));
+  return { ...USAGE, groups, totals: { ...USAGE.totals, cost: USAGE.totals.cost - 300_000 } };
+};
+
+test("what grew most in a week is named, with a way to it", async ({ page }) => {
+  const stubs = await stubApi(page, { [READ]: { json: weekly } });
+  await page.goto("/w/acme/usage");
+  const driver = page.locator(".us-driver");
+  await expect(driver).toContainText(
+    "nightly-stats cost 300,000 more in the last 7 full days than in the 7 days before.",
+  );
+  await expect(driver.getByRole("link", { name: "Open nightly-stats" })).toHaveAttribute(
+    "href",
+    "/w/acme/access/sp_nightly",
+  );
+  const asked = stubs.sent.map((s) => new URL(s.request.url()).searchParams);
+  const week = (from: string) => asked.find((q) => q.get("from") === from)?.get("to");
+  expect(week("2026-11-21T00:00:00.000Z")).toBe("2026-11-28T00:00:00.000Z");
+  expect(week("2026-11-14T00:00:00.000Z")).toBe("2026-11-21T00:00:00.000Z");
+});
+
+test("two weeks alike name nothing", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme/usage");
+  await stubs.idle();
+  await expect(page.locator(".us-driver")).toHaveCount(0);
+});
+
+test("a person's name leads to their access, for someone who may open Access", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
+  const table = page.getByRole("region", { name: "Usage by Person" });
+  await expect(table.getByRole("link", { name: "Asha Rao" })).toHaveAttribute("href", "/w/acme/access/usr_asha");
+  await expect(table.getByRole("link")).toHaveCount(3);
+});
+
+test("without the Access page a person's name is no link", async ({ page }) => {
+  const pages = CAPABILITIES.pages.filter((p) => p !== "access");
+  const stubs = await stubApi(page, { [RIGHTS]: { json: { ...CAPABILITIES, pages } } });
+  await page.goto("/w/acme/usage");
+  const table = page.getByRole("region", { name: "Usage by Person" });
+  await expect(table).toContainText("Asha Rao");
+  await stubs.idle();
+  await expect(table.getByRole("link")).toHaveCount(0);
+});
+
+test("each row's share is of the highest row, in the chosen figure", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage?measure=cost");
+  const table = page.getByRole("region", { name: "Usage by Person" });
+  await expect(table.getByRole("progressbar")).toHaveCount(3);
+  await expect(table.getByRole("progressbar", { name: "nightly-stats: 100% of the highest Cost" })).toBeVisible();
+  await expect(table.getByRole("progressbar", { name: "Asha Rao: 39% of the highest Cost" })).toBeVisible();
+});
+
+test("the search narrows the rows, and the file has every row in plain numbers", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage");
+  const rows = page.getByRole("region", { name: "Usage by Person" }).locator("tbody tr");
+  const box = page.getByRole("searchbox", { name: "Search by name" });
+  await box.fill("asha");
+  await expect(rows).toHaveCount(1);
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download", exact: true }).click();
+  const file = await saved;
+  expect(file.suggestedFilename()).toBe("usage-acme-person-2026-10-29-2026-11-28.csv");
+  const lines = (await readFile(await file.path(), "utf8")).split("\r\n");
+  // The heading, the four rows and the end of the last line.
+  expect(lines).toHaveLength(6);
+  expect(lines[0]).toMatch(/^\uFEFFPerson,/);
+  expect(lines).toContain("Asha Rao,usr_asha,15000,301320,908000,1319413953331,83.7,1339.2,167400");
+  await box.fill("nobody at all");
+  await expect(rows.filter({ hasText: "Asha Rao" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
+  await box.fill("");
+  await expect(rows).toHaveCount(4);
+});
+
+test("usage fits every width, light and dark, with its help open", async ({ page }) => {
+  await stubApi(page, { [READ]: { json: weekly } });
+  await page.goto("/w/acme/usage");
   await expect(page.locator("path.bar")).toHaveCount(30);
+  await expect(page.locator(".us-driver")).toBeVisible();
+  await expect(page.locator(".us-warn li")).toHaveCount(2);
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await page.getByLabel("About these figures").click();
   await expect(page.getByText("A query counts when it ends.")).toBeVisible();

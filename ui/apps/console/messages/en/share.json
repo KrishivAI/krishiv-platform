@@ -69,6 +69,7 @@
   "byMeHelp": "Everything in this workspace that you shared with other people, teams, service principals or agents. To change or end a share, open the object and choose Share.",
   "listFiles": "Files",
   "listPlaces": "Shared lists",
+  "filtersLabel": "Filter the shared list",
   "listKind": "Kind",
   "listAll": "All kinds",
   "listName": "Name",

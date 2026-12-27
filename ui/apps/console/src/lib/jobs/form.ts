@@ -18,7 +18,7 @@ export const MAX_RETRIES = 10;
 /** A retry's first wait when none is given (the server's `default_backoff`). */
 export const DEFAULT_BACKOFF = 30;
 const MAX_NAME_CHARS = 128;
-export const TASK_KINDS = ["sql", "python", "condition"] as const;
+export const TASK_KINDS = ["sql", "python", "condition", "run_job"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 export const OVERLAPS = ["skip", "queue", "replace"] as const;
 export type Overlap = (typeof OVERLAPS)[number];
@@ -34,6 +34,8 @@ export type TaskValues = {
   file: string;
   /** A condition task's expression. */
   expression: string;
+  /** A run_job task's job, by id or name. */
+  job: string;
   /** The branch the task is on, which the form does not show: it follows the keys of `after`. */
   when?: Record<string, boolean>;
   after: string[];
@@ -41,7 +43,7 @@ export type TaskValues = {
   backoff: string;
   timeoutMin: string;
   /** What the saved task says that the form does not show: sent back as it came. */
-  saved?: Pick<TaskDefinition, "run_if" | "capture_result">;
+  saved?: Pick<TaskDefinition, "run_if" | "parameters" | "capture_result">;
 };
 export type TriggerValues = { expression: string; timeZone: string; overlap: Overlap };
 export type ParameterValues = { name: string; value: string };
@@ -64,6 +66,7 @@ export function emptyTask(key = ""): TaskValues {
     statements: [""],
     file: "",
     expression: "",
+    job: "",
     after: [],
     retries: "0",
     backoff: "",
@@ -96,10 +99,11 @@ function seconds(text: string): number | undefined {
 }
 
 /** The fields only the task's own type has. */
-function ownFields(t: TaskValues): Pick<TaskDefinition, "statements" | "file" | "expression"> {
+function ownFields(t: TaskValues): Pick<TaskDefinition, "statements" | "file" | "expression" | "job" | "parameters"> {
   if (t.kind === "sql") return { statements: t.statements.map((s) => s.trim()).filter((s) => s !== "") };
   if (t.kind === "python") return { file: t.file.trim() };
-  return { expression: t.expression.trim() };
+  if (t.kind === "condition") return { expression: t.expression.trim() };
+  return { job: t.job.trim(), ...(t.saved?.parameters ? { parameters: t.saved.parameters } : {}) };
 }
 
 /** The task's `when`, of the tasks it still follows. */
@@ -183,6 +187,7 @@ export function check(v: JobFormValues): Problems {
     if (t.kind === "sql" && t.statements.every((s) => s.trim() === "")) p[`${at}/statements`] = em.problemStatements();
     if (t.kind === "python" && t.file.trim() === "") p[`${at}/file`] = em.problemFile();
     if (t.kind === "condition" && t.expression.trim() === "") p[`${at}/expression`] = em.problemExpression();
+    if (t.kind === "run_job" && t.job.trim() === "") p[`${at}/job`] = em.problemJob();
   });
   v.tasks.forEach((t, i) => {
     t.after.forEach((up, j) => {
@@ -243,7 +248,7 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
     for (const f of ["key", "kind", "retries", "retry_backoff_seconds", "timeout_seconds"]) own.add(`${at}/${f}`);
     lists.push(`${at}/after`);
     if (t.kind === "sql") lists.push(`${at}/statements`);
-    else own.add(`${at}/${t.kind === "python" ? "file" : "expression"}`);
+    else own.add(`${at}/${t.kind === "python" ? "file" : t.kind === "condition" ? "expression" : "job"}`);
   });
   v.triggers.forEach((_, i) => {
     for (const f of ["expression", "time_zone"]) own.add(`/definition/triggers/${i}/${f}`);

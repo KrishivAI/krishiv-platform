@@ -19,6 +19,49 @@
   width: auto;
   max-width: 100%;
 }
+/* This month: three figures that wrap on a phone. */
+.us-month {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px var(--space-6);
+  margin: 0 0 var(--space-4);
+}
+.us-month dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.us-month dd {
+  margin: 0;
+  min-width: 8ch;
+  color: var(--text);
+  font-size: 20px;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.us-warn,
+.us-driver {
+  margin-bottom: var(--space-3);
+}
+.us-warn ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.us-driver p {
+  margin: 0;
+}
+.us-warn li,
+.us-driver p {
+  overflow-wrap: anywhere;
+}
+.us-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.us-share .k-bar {
+  width: 96px;
+}
 .us-line {
   margin: var(--space-2) 0 var(--space-3);
   color: var(--muted);
@@ -56,6 +99,10 @@
   display: flex;
   flex-direction: column;
   height: 220px;
+}
+/* The chart's place while its code or its days load, so the table does not jump. */
+.us-days:not(:has(.us-day)) {
+  min-height: 292px;
 }
 .us-day-table {
   max-height: 260px;

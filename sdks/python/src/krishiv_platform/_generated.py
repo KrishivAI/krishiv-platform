@@ -205,6 +205,7 @@ class Attempt(TypedDict):
     """One attempt in `GET /runs/{run}/tasks`."""
 
     attempt: Required[int]
+    child_run_id: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
     id: Required[str]
@@ -4334,7 +4335,7 @@ Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
 
 ConnectionId: TypeAlias = str
 
-ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean"], str]
+ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean", "servers"], str]
 
 ContextDocument: TypeAlias = dict[str, Any]
 

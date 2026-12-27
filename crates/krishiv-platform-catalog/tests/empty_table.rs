@@ -73,11 +73,21 @@ struct Memory {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     /// Every write fails.
     broken: bool,
+    /// Every write is made, and its answer is lost.
+    unanswered: bool,
+    /// The recheck before the swap fails with a store error once a file was written.
+    swap_fails: bool,
 }
 
 impl Recheck for Memory {
     fn flags<'a>(&'a self, _: &'a mut PgConnection, _: &'a [Uuid]) -> TxFuture<'a, AdmissionFlags> {
-        Box::pin(async move { Ok(AdmissionFlags::default()) })
+        Box::pin(async move {
+            let written = self.files.lock().map_or(true, |files| !files.is_empty());
+            if self.swap_fails && written {
+                return Err(sqlx::Error::Protocol("the connection was lost".to_owned()));
+            }
+            Ok(AdmissionFlags::default())
+        })
     }
     fn tracking_lease<'a>(&'a self, _: &'a mut PgConnection, _: i64) -> TxFuture<'a, bool> {
         Box::pin(async move { Ok(true) })
@@ -107,6 +117,9 @@ impl TableFiles for Memory {
                 .lock()
                 .map_err(|e| WriteError::NotWritten(e.to_string()))?;
             files.insert(path.to_owned(), bytes);
+            if self.unanswered {
+                return Err(WriteError::MayExist("the answer was lost".to_owned()));
+            }
             Ok(())
         })
     }
@@ -188,6 +201,16 @@ impl Ws {
             catalog: catalog.id,
             owner,
         })
+    }
+
+    /// The files the refused commits name.
+    async fn refused(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let files = sqlx::query_scalar("SELECT metadata_location FROM refused_commits ORDER BY 1")
+            .fetch_all(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok(files)
     }
 
     async fn make(
@@ -437,6 +460,64 @@ async fn a_failed_first_commit_frees_the_name() -> TestResult {
         .make(&Memory::default(), "orders", columns(), asked)
         .await?;
     assert!(made.made);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_first_commit_that_records_its_file_frees_the_name() -> TestResult {
+    let w = Ws::new().await?;
+    let unanswered = Memory {
+        unanswered: true,
+        ..Memory::default()
+    };
+    let asked = Some(member(7, "orders"));
+    let failed = w
+        .make(&unanswered, "orders", columns(), asked.clone())
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+    let left: Vec<String> = unanswered
+        .files
+        .lock()
+        .map_err(|e| e.to_string())?
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(w.refused().await?, left);
+    assert_eq!(w.tables().await?, vec![]);
+    let made = w
+        .make(&Memory::default(), "orders", columns(), asked)
+        .await?;
+    assert!(made.made);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_first_commit_that_leaves_an_unrecorded_file_keeps_the_name() -> TestResult {
+    let w = Ws::new().await?;
+    let failing = Memory {
+        swap_fails: true,
+        ..Memory::default()
+    };
+    let asked = Some(member(7, "orders"));
+    let failed = w.make(&failing, "orders", columns(), asked.clone()).await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(failing.files.lock().map_err(|e| e.to_string())?.len(), 1);
+    // Nothing names the file, so the stage stays for housekeeping to find it.
+    assert_eq!(w.refused().await?, Vec::<String>::new());
+    let before = w.tables().await?;
+    let states: Vec<&str> = before
+        .iter()
+        .map(|(_, _, state, _)| state.as_str())
+        .collect();
+    assert_eq!(states, ["staged"]);
+    // The repeated step neither takes the stage for its table nor makes a second one.
+    let again = w.make(&Memory::default(), "orders", columns(), asked).await;
+    assert!(
+        matches!(&again, Err(IcebergError::TableExists(n)) if n == "sales.orders"),
+        "{again:?}"
+    );
+    assert_eq!(w.tables().await?, before);
     Ok(())
 }
 

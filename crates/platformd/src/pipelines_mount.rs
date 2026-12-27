@@ -89,3 +89,43 @@ impl Storage for ManagedFolders {
         Box::pin(async { Ok(false) })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ORG: Uuid = Uuid::from_u128(1);
+    const WORKSPACE: Uuid = Uuid::from_u128(2);
+
+    fn managed(root: Option<&str>) -> Result<Option<String>, ApiError> {
+        Ok(ManagedFolders(root.map(str::to_owned))
+            .managed(ORG, WORKSPACE)?
+            .map(|folder| folder.as_str().to_owned()))
+    }
+
+    #[test]
+    fn a_workspace_keeps_its_pipelines_under_its_own_folder() -> Result<(), String> {
+        for root in ["s3://lake/prod/", "file:///var/lib/krishiv/lake/"] {
+            let root = StorageRoot::parse(root)?;
+            assert_eq!(
+                managed(Some(root.url())).map_err(|e| e.message().to_owned())?,
+                Some(format!("{}o/{ORG}/w/{WORKSPACE}/_pipelines", root.url()))
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_installation_without_managed_storage_has_no_folder() {
+        assert!(matches!(managed(None), Ok(None)));
+    }
+
+    #[test]
+    fn a_root_that_is_no_folder_is_our_error_and_is_not_repeated() -> Result<(), &'static str> {
+        let refused = managed(Some("gs://secret-lake/"))
+            .err()
+            .ok_or("a root of an unknown kind")?;
+        assert_eq!(refused.message(), "Something went wrong on our side.");
+        Ok(())
+    }
+}

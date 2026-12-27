@@ -386,7 +386,8 @@ test("a theme the server refuses goes back, and says why", async ({ page }) => {
 
 test("Sign out ends one other session", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Sign out Safari on iPhone at 192.0.2.44" }).click();
+  await page.getByRole("button", { name: "More actions: Safari on iPhone at 192.0.2.44" }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Safari on iPhone at 192.0.2.44 signed out.");
   expect(sent(stubs, "DELETE", "/api/v1/me/sessions/ses_01jde6x3rgf8xsrbaebxn7q34c")).toHaveLength(1);
 });

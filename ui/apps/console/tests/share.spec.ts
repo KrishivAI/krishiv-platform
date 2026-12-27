@@ -401,6 +401,20 @@ test("Shared by me filters by kind and names who has it", async ({ page }) => {
   expect(asked(stubs)).toEqual(["?direction=by_me", "?direction=by_me&kind=volume"]);
 });
 
+test("on a phone a share is two lines, and the kind filter opens with one button", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await list(page, "by", { json: { items: [given("g1", TABLE, "main.sales.order", "READ", ASHA)] } }, "?kind=table");
+  const row = page.getByRole("region", { name: "Shared by me" }).locator("tbody tr");
+  await expect(row).toContainText("data-eng");
+  expect((await row.boundingBox())?.height).toBeLessThan(90);
+  const kind = page.getByRole("combobox", { name: "Kind" });
+  await expect(kind).toBeHidden();
+  await page.getByRole("button", { name: "Filters (1)" }).click();
+  await expect(kind).toHaveValue("table");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
 test("a list in parts says so of an access without a level; a share that ends leaves the list", async ({ page }) => {
   const soon = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
   await list(page, "with", {

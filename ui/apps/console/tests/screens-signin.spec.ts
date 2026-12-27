@@ -9,7 +9,7 @@ pagePictures([
   {
     name: "home",
     path: "/",
-    ready: "Krishiv Console",
+    ready: "No workspace yet",
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
   { name: "login", path: "/login", ready: "Sign in" },

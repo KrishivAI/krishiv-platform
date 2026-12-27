@@ -11,9 +11,11 @@
   import { ApiError } from "#lib/api/client.ts";
   import { branchesQuery } from "#lib/catalog/branches.ts";
   import { catalogsQuery } from "#lib/catalog/queries.ts";
+  import { addressOf, kindName } from "#lib/catalog/connectors.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as n from "#lib/i18n/gen/connectors.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -128,7 +130,8 @@
         <thead>
           <tr>
             <th scope="col">{m.listName()}</th>
-            <th scope="col">{x.fieldHost()}</th>
+            <th scope="col">{n.columnKind()}</th>
+            <th scope="col">{n.columnAddress()}</th>
             <th scope="col">{x.fieldDatabase()}</th>
             <th scope="col">{m.listCreated()}</th>
           </tr>
@@ -141,8 +144,9 @@
                   {c.name}
                 </a>
               </td>
-              <td data-label={x.fieldHost()}>{c.options.host}</td>
-              <td data-label={x.fieldDatabase()}>{c.options.database}</td>
+              <td data-label={n.columnKind()}>{kindName(c.kind)}</td>
+              <td data-label={n.columnAddress()}>{addressOf(c)}</td>
+              <td data-label={x.fieldDatabase()}>{c.options.database ?? "–"}</td>
               <td data-label={m.listCreated()}>{when.format(new Date(c.created_at))}</td>
             </tr>
           {/each}

@@ -1,17 +1,19 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- `/`: opens the workspace used last, else the first one the person may see; one that is still being created is
-     waited for here, since none of its pages work yet. Signed out, the 401 goes to /login. -->
+     waited for here, since none of its pages work yet. Signed out, the 401 goes to /login. What the person sees
+     meanwhile is in the card of the pages before sign-in: there is no workspace, so no frame, yet. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { ApiError, api, body } from "#lib/api/client.ts";
+  import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import { productName } from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/opening.ts";
   import { lastWorkspace } from "#lib/prefs.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -53,34 +55,25 @@
 </script>
 
 <svelte:head><title>{productName()}</title></svelte:head>
-<main class="k-page" id="main">
-  <h1 class="sr-only">{productName()}</h1>
+<AuthCard>
   {#if creating}
-    <Empty
-      title={m.creatingTitle({ name: creating.name })}
-      body={admin ? `${m.creatingBody()} ${m.creatingStuck()}` : m.creatingBody()}
-      icon="folder"
-    >
-      {#snippet actions()}
-        {#if admin}
-          <button class="k-btn" type="button" disabled={again.isPending} onclick={() => again.mutate(creating.id)}>
-            {m.createAgain()}
-          </button>
-        {/if}
-        <p role="status">{said}</p>
-      {/snippet}
-    </Empty>
-  {:else if workspaces.isError}
-    <ErrorState error={workspaces.error} onRetry={() => workspaces.refetch()} />
-  {:else if waiting && me.isPending}
-    <Loading stage={m.openingWorkspace()} />
-  {:else if waiting}
-    <Empty title={m.noWorkspaceTitle()} body={admin ? m.noWorkspaceAdminBody() : m.noWorkspaceBody()} icon="folder">
-      {#snippet actions()}
-        {#if admin}<a class="k-btn k-btn--primary" href={resolve("/(app)/org/workspaces")}>{m.openWorkspaces()}</a>{/if}
-      {/snippet}
-    </Empty>
+    <AuthHead title={m.creatingTitle({ name: creating.name })} lead={m.creatingBody()} />
+    {#if admin}
+      <p class="muted">{m.creatingStuck()}</p>
+      <button class="k-btn" type="button" disabled={again.isPending} onclick={() => again.mutate(creating.id)}>
+        {m.createAgain()}
+      </button>
+      <p role="status">{said}</p>
+    {/if}
+  {:else if waiting && !me.isPending}
+    <AuthHead title={m.noWorkspaceTitle()} lead={admin ? m.noWorkspaceAdminBody() : m.noWorkspaceBody()} />
+    {#if admin}<a class="k-btn k-btn--primary" href={resolve("/(app)/org/workspaces")}>{m.openWorkspaces()}</a>{/if}
   {:else}
-    <Loading stage={m.openingWorkspace()} />
+    <h1 class="sr-only">{productName()}</h1>
+    {#if workspaces.isError}
+      <ErrorState error={workspaces.error} onRetry={() => workspaces.refetch()} />
+    {:else}
+      <Loading stage={m.openingWorkspace()} />
+    {/if}
   {/if}
-</main>
+</AuthCard>

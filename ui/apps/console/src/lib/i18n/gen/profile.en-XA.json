@@ -71,7 +71,7 @@
   "colLastSeen": "[Lášt áçtîvé ···]",
   "thisBrowser": "[Thîš bröwšér ···]",
   "signOut": "[Šîgñ öüt ··]",
-  "signOutName": "[Šîgñ öüt {client} át {address} ··········]",
+  "sessionName": "[{client} át {address} ·······]",
   "signedOut": "[{client} át {address} šîgñéd öüt. ············]",
   "signOutFailed": "[{client} wáš ñöt šîgñéd öüt. {reason} ·············]",
   "signOutEverywhere": "[Šîgñ öüt évérýwhéré ······]",
