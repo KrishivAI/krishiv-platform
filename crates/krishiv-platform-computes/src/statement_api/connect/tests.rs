@@ -11,9 +11,10 @@ use uuid::Uuid;
 
 use crate::statement_api::PAGE_WAIT;
 
+use super::page::{Filling, Stop};
 use super::{
-    CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageLimits, PageRead,
-    Progress, ResultTypes, RowError, StatementEngine, Stop, Submission, Target, cached, lock,
+    CLIENT_IDLE, ConnectEngine, Instant, Kept, Mutex, NoAnswer, PageLimits, PageRead, Progress,
+    ResultTypes, RowError, StatementEngine, Submission, Target, cached, lock,
 };
 
 const KEEP: Duration = Duration::from_millis(50);

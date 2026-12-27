@@ -15,7 +15,7 @@ pub struct PageLimits {
     /// A row over this is never sent (`KRISHIV_STATEMENT_ROW_TOO_LARGE`).
     pub row_bytes: u64,
     /// How long one read waits for a running statement's rows before it answers with those it has; an engine may
-    /// wait less ([`PAGE_WAIT`](super::PAGE_WAIT)).
+    /// wait less ([`PAGE_WAIT`](crate::statement_api::PAGE_WAIT)).
     pub wait: Duration,
 }
 

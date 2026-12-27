@@ -494,5 +494,3 @@ impl StatementEngine for ConnectEngine {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-use page::{Filling, Stop};
