@@ -458,7 +458,7 @@
                 <td class="wide" data-label={several ? m.colWorkspaces() : m.role()}>
                   {#if p.workspaces.length > 0}
                     <ul class="p-roles">
-                      {#each workspaceRoles(p, several) as w (w)}<li>{w}</li>{/each}
+                      {#each workspaceRoles(p, several) as w (w.id)}<li>{w.text}</li>{/each}
                     </ul>
                   {/if}
                 </td>

@@ -65,11 +65,15 @@ export function teamsText(p: Person): string {
 }
 
 /** The workspaces column, one `workspace: role` per direct membership, by
- * workspace name; the role alone where workspaces are not `named`. */
-export function workspaceRoles(p: Person, named = true): string[] {
+ * workspace name; the role alone where workspaces are not `named`. The id is the workspace's: two can have the
+ * same text. */
+export function workspaceRoles(p: Person, named = true): { id: string; text: string }[] {
   return [...p.workspaces]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => (named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role)));
+    .map((w) => ({
+      id: w.id,
+      text: named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role),
+    }));
 }
 
 /** Suspend's new owner, for its refusals: their name, a workspace's name by id (the id when unknown), and whether

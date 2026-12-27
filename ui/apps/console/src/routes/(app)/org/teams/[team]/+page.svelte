@@ -432,7 +432,7 @@
           <p class="muted">{several ? m.noWorkspaces() : m.noRole()}</p>
         {:else}
           <ul class="p-roles" aria-label={several ? m.workspaces() : m.role()}>
-            {#each workspaceRoles(t, several) as w (w)}<li>{w}</li>{/each}
+            {#each workspaceRoles(t, several) as w (w.id)}<li>{w.text}</li>{/each}
           </ul>
         {/if}
       </div>

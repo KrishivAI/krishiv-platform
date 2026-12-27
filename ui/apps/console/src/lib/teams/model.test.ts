@@ -62,7 +62,20 @@ describe("workspaceRoles", () => {
       { id: "ws_2", name: "prod", role: "operator" },
       { id: "ws_1", name: "dev", role: "admin" },
     ]);
-    expect(workspaceRoles(t)).toEqual(["dev: Admin", "prod: Operator"]);
+    expect(workspaceRoles(t)).toEqual([
+      { id: "ws_1", text: "dev: Admin" },
+      { id: "ws_2", text: "prod: Operator" },
+    ]);
+  });
+  it("without names is the roles alone, two alike told apart by the workspace's id", () => {
+    const t = team("data-eng", [
+      { id: "ws_2", name: "prod", role: "admin" },
+      { id: "ws_1", name: "dev", role: "admin" },
+    ]);
+    expect(workspaceRoles(t, false)).toEqual([
+      { id: "ws_1", text: "Admin" },
+      { id: "ws_2", text: "Admin" },
+    ]);
   });
   it("is empty for a team in no workspace", () => {
     expect(workspaceRoles(team("x"))).toEqual([]);

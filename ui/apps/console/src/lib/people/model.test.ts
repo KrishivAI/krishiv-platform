@@ -154,9 +154,20 @@ describe("the row's teams, workspaces and last sign-in", () => {
 
   it("names the teams and the workspaces with the role, by name", () => {
     expect(teamsText(p)).toBe("analytics, data-eng");
-    expect(workspaceRoles(p)).toEqual(["acme-prod: Operator", "samples: Viewer"]);
+    expect(workspaceRoles(p)).toEqual([
+      { id: "ws_a", text: "acme-prod: Operator" },
+      { id: "ws_b", text: "samples: Viewer" },
+    ]);
     expect(teamsText(person("A", "a@x.io", "active"))).toBe("");
     expect(workspaceRoles(person("A", "a@x.io", "active"))).toEqual([]);
+  });
+
+  it("without names gives the roles alone, two alike told apart by the workspace's id", () => {
+    const same = { ...p, workspaces: p.workspaces.map((w) => ({ ...w, role: "viewer" as const })) };
+    expect(workspaceRoles(same, false)).toEqual([
+      { id: "ws_a", text: "Viewer" },
+      { id: "ws_b", text: "Viewer" },
+    ]);
   });
 
   it("says Never, Today, Yesterday or the date", () => {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The frame: the menu, the workspace / opens, and a workspace that cannot be opened.
-import { expect, test, type Page } from "@playwright/test";
-import { ME, nextPoll, type Overrides, runningClock, stubApi, WORKSPACE, WORKSPACES } from "./stubs";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { ME, nextPoll, type Overrides, PEOPLE, runningClock, stubApi, TEAMS, WORKSPACE, WORKSPACES } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
@@ -137,6 +137,34 @@ test.describe("one workspace or several", () => {
     await expect(page).toHaveTitle("Catalog · Krishiv Console");
     await expect(page.getByRole("banner").getByText("acme")).toHaveCount(0);
     await expect(page.locator("#k-nav").getByText("acme")).toHaveCount(0);
+  });
+
+  test("the same role in two workspaces is listed twice while the list of workspaces is unread", async ({ page }) => {
+    const workspaces = WORKSPACES.items.map(({ id, name }) => ({ id, name, role: "admin" }));
+    const [person] = PEOPLE.items;
+    const [team] = TEAMS.items;
+    if (!person || !team) throw new Error("the stubs hold a person and a team");
+    await stubApi(page, {
+      "GET /api/v1/org/people": { json: { items: [{ ...person, workspaces }] } },
+      "GET /api/v1/org/teams": { json: { items: [{ ...team, workspaces }] } },
+      [`GET /api/v1/org/teams/${team.id}`]: { json: { ...team, workspaces } },
+    });
+    for (const path of ["/org/people", "/org/teams", `/org/teams/${team.id}`]) {
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      const hold = async (route: Route) => {
+        await held;
+        await route.fallback();
+      };
+      await page.route(/\/api\/v1\/org\/workspaces(\?|$)/, hold);
+      await page.goto(path);
+      const main = page.getByRole("main");
+      await expect(main.getByRole("listitem").getByText("Admin", { exact: true })).toHaveCount(2);
+      release();
+      await expect(main.getByText("acme: Admin", { exact: true })).toBeVisible();
+      await expect(main.getByText("beta: Admin", { exact: true })).toBeVisible();
+      await page.unroute(/\/api\/v1\/org\/workspaces(\?|$)/);
+    }
   });
 
   test("with two, Admin has Workspaces and the names are shown", async ({ page }) => {
