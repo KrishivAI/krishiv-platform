@@ -222,7 +222,7 @@ draft's notes as "Known issues in third-party images" (`.github/scripts/third-pa
 
 Released Linux binaries use no glibc symbol newer than **2.36**, so they run on a host with glibc 2.36 or newer
 (Debian 12, Ubuntu 24.04, RHEL 10 and later). The
-build container is `rust:1.99.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
+build container is `rust:1.100.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
 binary names a `GLIBC_` symbol version above the floor. Raising the floor is a reviewed change to this line, the
 image and the two calls.
 

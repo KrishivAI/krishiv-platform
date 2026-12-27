@@ -305,6 +305,27 @@ test("a password change checks the new one twice, says a wrong current one, then
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me/sessions").length).toBeGreaterThan(sessionReads);
 });
 
+test("a password change where the organization signs in without passwords says so, and keeps what was typed", async ({
+  page,
+}) => {
+  await open(page);
+  await answerWith(page, "POST", "/api/v1/me/credentials/password:change", {
+    status: 403,
+    json: ERROR("password_sign_in_off"),
+  });
+  await page.getByRole("button", { name: "Change password" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your password" });
+  const next = dialog.getByLabel("New password", { exact: true });
+  await dialog.getByLabel("Current password").fill("the old password");
+  await next.fill("a long new password");
+  await dialog.getByLabel("New password again").fill("a long new password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByText("Your organization signs in without passwords.")).toBeVisible();
+  await expect(next).toHaveAttribute("aria-invalid", "true");
+  await expect(next).toBeFocused();
+  await expect(next).toHaveValue("a long new password");
+});
+
 test("a password refused after Cancel is not said when the dialog opens again", async ({ page }) => {
   await open(page);
   let answer = () => {};
