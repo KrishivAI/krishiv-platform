@@ -2,8 +2,8 @@
 
 Layer 3 module crate: pipelines as records of a workspace, their files, versions, storage folders and rights. No edge
 to another layer-3 crate: where a pipeline may keep its state comes through the trait in `seams.rs`, given when
-`platformd` is composed. The tables are the store's migrations `pipelines_core` and
-`pipelines_deploy`.
+`platformd` is composed. The tables are the store's migrations `pipelines_core`,
+`pipelines_deploy` and `pipelines_runs`.
 
 The crate never runs Python and never reads the engine's state. It checks the project file (`spark-pipeline.yml`) for
 its form only; what the SQL and Python files mean is the engine's to say when the pipeline is deployed.
@@ -20,6 +20,10 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/deploy.rs`: the five steps of a deploy and `:resume-deploy`.
 - `src/settle.rs`: what became of an open deploy, from the engine's live version.
 - `src/sweeper.rs`: ends the deploys whose process is gone.
+- `src/runs.rs`: ask for a run, stop it, and read what the runs did. A run is a job run of the pipeline's hidden job.
+- `src/advance.rs`: carries a run out, one step for each time the job run's task asks.
+- `src/run_state.rs`: what a run is asked to compute, and what the engine's words about it mean.
+- `src/left.rs`: ends the runs whose job run is over and that nothing carries on.
 - `src/seams.rs`: what the crate asks of other modules: storage, the engine, sources and tables.
 - `src/rewrite/`: the definition of a pipeline's copy, from the registered graph. `mod.rs`: the commands and what each
   dataset reads; `plan.rs`: one flow's plan; `text.rs`: SQL text and the trait of its parser; `names.rs`: what a name
@@ -29,6 +33,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/record.rs`: who did what, for the audit trail.
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
 - `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
+- `tests/runs.rs`: runs over a real Postgres, with a scripted engine, job queue and lineage.
 
 ## Rules
 - A version never changes after it is saved. A file is kept once per workspace, by the SHA-256 of its bytes.
