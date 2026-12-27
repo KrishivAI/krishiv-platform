@@ -1,5 +1,5 @@
 ---
-description: "The tools of the Krishiv platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, list_pipelines, get_pipeline, get_table_context, list_verified_queries, search_terms, propose_change, server_status), tool classes, run_query's caps and the tools planned next."
+description: "The tools of the Krishiv Data Platform MCP: vocabulary 0.2 (run_query, query_history, list_computes, get_compute, list_pipelines, get_pipeline, get_table_context, list_verified_queries, search_terms, propose_change, server_status), tool classes, run_query's caps and the tools planned next."
 ---
 
 # Tools

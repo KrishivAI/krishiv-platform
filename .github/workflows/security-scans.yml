@@ -152,6 +152,7 @@ jobs:
         env:
           REQUIRE: ${{ inputs.require || false }}
           PASSWORD_FILE: ${{ runner.temp }}/scan-password
+          SESSION_FILE: ${{ runner.temp }}/scan-session.json
           JOB_TOKEN_FILE: ${{ runner.temp }}/job-token
         run: |
           token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
@@ -177,6 +178,23 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.token.outputs.token != ''
+        with:
+          package_json_file: ui/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.token.outputs.token != ''
+        with:
+          node-version-file: ui/.node-version
+      - name: the first query in the SQL editor (a real browser on the install's own console)
+        # After the step above, which installed the sample data; before the restore, which ends this session.
+        if: steps.token.outputs.token != ''
+        env:
+          SESSION_FILE: ${{ runner.temp }}/scan-session.json
+        run: |
+          (cd ui/apps/console && pnpm install --frozen-lockfile)
+          KRISHIV_SCAN_BASE="$BASE" deploy/compose/first-query-check.sh
       - name: a CI client runs, follows and cancels a job
         # deploy/compose/job-check.sh with the service token scan-token.sh made: the run, poll and cancel contract of
         # docs/developers/orchestrators.md. SQL tasks need engine 0.4.0, so with an older one the run must fail. Before
@@ -267,7 +285,7 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password" \
+          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password" "$RUNNER_TEMP/scan-session.json" \
             "$RUNNER_TEMP/job-token" "$RUNNER_TEMP/job-token.workspace"
       - name: registry logout
         if: always()

@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Krishiv Platform API (console stub)",
+    "title": "Krishiv Data Platform API (console stub)",
     "version": "0.0.0",
     "description": "Hand-written stand-in for the generated openapi.json at the repository root, holding only the operations the console calls. Removed when API0-3 commits the generated document; the console then generates its types from that file (TA1.7, TA5.6). Operations whose summary says 'Not yet in <spec>' are asked of their owner; their shapes are the console's proposal."
   },
@@ -29585,6 +29585,10 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "capture_result": {
+            "type": "boolean",
+            "description": "A SQL task only: keep the columns and first rows of the last statement's result."
           },
           "expression": {
             "type": ["string", "null"],

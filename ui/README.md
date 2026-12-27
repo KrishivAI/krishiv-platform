@@ -29,10 +29,10 @@ Rules the checks hold (U5-U6):
   pieces); the en-XA run fails on text that is not from the catalog. TA5.9 (c): Paraglide was not taken because
   its SDK fetches a plugin from a CDN at build time.
 - **Imports:** `#lib/*` (Node subpath imports; SvelteKit 3 deprecates `$lib`), with the file's extension.
-- **Pages:** a new route gets a U5 class in `budgets.json` and an entry in `tests/u6.spec.ts` and
-  `tests/screens.spec.ts`.
+- **Pages:** a new route gets a U5 class in `budgets.json` and an entry in its area's `tests/u6-<area>.spec.ts` and
+  `tests/screens-<area>.spec.ts` (a new area adds its own files; no list to edit).
 - **Screen sizes:** every change to a page is checked, light and dark, at the widths 360, 390, 768, 1024, 1280, 1440, 1920
-  and 2560 and on the wide screens 3440x1440, 3840x1600 and 5120x1440. The page gates (`tests/u6.spec.ts`) load every
+  and 2560 and on the wide screens 3440x1440, 3840x1600 and 5120x1440. The page gates (`tests/page-gates.ts`) load every
   page at all of them: nothing scrolls sideways, is off-screen, clipped or overlapping; the page is in the middle of its
   area (left and right within 8 px) or fills it; tabs stay in one row; a line of text has at most about 100 characters.
   Look at the rest yourself: backgrounds and rules run to the edges, icons and labels are centred, toolbars stay in one row

@@ -13,7 +13,7 @@ pub(crate) const AREA: Area = Area {
     operations: &OPERATIONS,
     without_allowed: &[],
     without_failed: &WITHOUT_FAILED,
-    elsewhere: &[],
+    elsewhere: &[&OUTPUT],
 };
 
 #[test]
@@ -22,18 +22,22 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 10] = [
+const OPERATIONS: [&str; 11] = [
     "backfill_job",
     "cancel_backfill",
     "cancel_run",
     "create_job",
     "delete_job",
+    "get_task_output",
     "pause_job",
     "repair_run",
     "resume_job",
     "run_job",
     "update_job",
 ];
+
+/// No call here: no attempt runs, so there is no output to read. The jobs crate's log tests hold its records.
+const OUTPUT: [&str; 1] = ["get_task_output"];
 
 /// No failing call here, and why.
 const WITHOUT_FAILED: [&str; 4] = [
