@@ -714,7 +714,7 @@ impl Pipelines {
                 .execute(&mut **tx)
                 .await
                 .map_err(sql_error)?;
-            let recorded = sink.record(&mut **tx, &record).await;
+            let recorded = sink.record(tx, &record).await;
             let undo = match &recorded {
                 Ok(_) => "RELEASE SAVEPOINT lineage",
                 // It will be refused each time, and the run does not depend on it.
