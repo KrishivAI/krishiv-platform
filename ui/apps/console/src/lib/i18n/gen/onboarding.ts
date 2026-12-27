@@ -15,7 +15,7 @@ export const stepDone = (values: { time: string | number }): string => msg("onbo
 export const stepDoneNoTime = (): string => msg("onboarding", "stepDoneNoTime", "Done");
 export const stepNotDone = (): string => msg("onboarding", "stepNotDone", "Not done yet");
 export const installedTitle = (): string => msg("onboarding", "installedTitle", "Install Krishiv");
-export const installedBody = (): string => msg("onboarding", "installedBody", "The install script puts Krishiv Platform on the machine that runs it and starts it.");
+export const installedBody = (): string => msg("onboarding", "installedBody", "The install script puts Krishiv Data Platform on the machine that runs it and starts it.");
 export const organizationTitle = (): string => msg("onboarding", "organizationTitle", "Create the organization");
 export const organizationBody = (): string => msg("onboarding", "organizationBody", "The setup link from the install creates your organization and your sign-in.");
 export const mcpTitle = (): string => msg("onboarding", "mcpTitle", "Connect your agent");

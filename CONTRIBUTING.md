@@ -1,7 +1,7 @@
-# Contributing to Krishiv Platform
+# Contributing to Krishiv Data Platform
 
-This repository holds the Krishiv platform: the server (`platformd`), its modules and the console, around the
-[Krishiv engine](https://github.com/KrishivAI/krishiv-engine). It is early work, so expect change. Please read the
+This repository holds Krishiv Data Platform: the server (`platformd`), its modules and the console, around the
+[Krishiv Data Engine](https://github.com/KrishivAI/krishiv-engine). It is early work, so expect change. Please read the
 [Code of Conduct](CODE_OF_CONDUCT.md) first. **Report security problems as [SECURITY.md](SECURITY.md) describes,
 never in a public issue.**
 

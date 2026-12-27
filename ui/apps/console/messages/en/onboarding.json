@@ -8,7 +8,7 @@
   "stepDoneNoTime": "Done",
   "stepNotDone": "Not done yet",
   "installedTitle": "Install Krishiv",
-  "installedBody": "The install script puts Krishiv Platform on the machine that runs it and starts it.",
+  "installedBody": "The install script puts Krishiv Data Platform on the machine that runs it and starts it.",
   "organizationTitle": "Create the organization",
   "organizationBody": "The setup link from the install creates your organization and your sign-in.",
   "mcpTitle": "Connect your agent",

@@ -5,7 +5,7 @@
 Please do not open a public issue, discussion or pull request for a security problem. Report it privately:
 
 - through GitHub: the repository's **Security** tab, **Report a vulnerability**; or
-- by email to `security@krishiv.ai`, one address for the Krishiv engine and the platform.
+- by email to `security@krishiv.ai`, one address for Krishiv Data Engine and Krishiv Data Platform.
 
 Include the affected version or commit, what an attacker can do, and the steps to reproduce if you have them.
 
@@ -21,5 +21,5 @@ reporters in the advisory unless you ask us not to.
 
 ## Supported versions
 
-Krishiv platform has no release yet. Before 1.0, only the newest release line receives security fixes; this
+The platform has no release yet. Before 1.0, only the newest release line receives security fixes; this
 section lists the lines once there are releases.

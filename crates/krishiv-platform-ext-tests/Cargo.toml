@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-ext-tests"
-description = "Krishiv Platform extension-point suites (test-only, TA3.7): the StorageBackend suite and the storage isolation tests on MinIO"
+description = "Krishiv Data Platform extension-point suites (test-only, TA3.7): the StorageBackend suite and the storage isolation tests on MinIO"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

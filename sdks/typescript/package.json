@@ -1,7 +1,7 @@
 {
   "name": "@krishiv/platform",
   "version": "0.2.0-dev.0",
-  "description": "TypeScript SDK of the Krishiv Platform API",
+  "description": "TypeScript SDK of the Krishiv Data Platform API",
   "license": "Apache-2.0",
   "repository": "github:KrishivAI/krishiv-platform",
   "private": true,

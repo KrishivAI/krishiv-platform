@@ -1,6 +1,6 @@
 [package]
 name = "platformd"
-description = "The Krishiv platform server: composition of the modules only (layer 4)."
+description = "The Krishiv Data Platform server: composition of the modules only (layer 4)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

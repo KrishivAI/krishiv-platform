@@ -200,8 +200,8 @@ impl Surface {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Public => "Krishiv Platform API",
-            Self::Internal => "Krishiv Platform internal API (not published)",
+            Self::Public => "Krishiv Data Platform API",
+            Self::Internal => "Krishiv Data Platform internal API (not published)",
         }
     }
 }
