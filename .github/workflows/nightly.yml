@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The nightly run on main: the whole PR gate with every test, the slow database and compute binaries a pull request
-# leaves out included, and the `ui` gate with its Playwright run (ci.yml calls ui.yml). It is the workflow itself,
+# The nightly run on main: the whole PR gate with every test, the integration tests a pull request
+# leaves out included, the `ui` gate with its Playwright run (ci.yml calls ui.yml), rust-docs and the Kubernetes
+# smoke test and chart install (ci.yml calls kubernetes.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
 # `real-engine` is the one job of its own: tests that need an engine binary, which no pull request runs.
+# `report` opens an issue when a scheduled run fails, or comments on the open one.
 name: nightly
 
 on:
@@ -23,10 +25,11 @@ jobs:
     secrets:
       PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
       SCRUB_TERMS: ${{ secrets.SCRUB_TERMS }}
-    # What ci.yml's jobs ask for. `security-review` (pull-requests) and `private-terms` (statuses) run on pull requests
-    # only, but GitHub checks a called workflow's job permissions at load time, even for jobs that `if:` skips, so
-    # the caller grants them too.
+    # What ci.yml's jobs ask for. `security-review` (pull-requests), `private-terms` (statuses) and `pr-policy-result`
+    # (checks) run on pull requests or in the merge queue only, but GitHub checks a called workflow's job permissions
+    # at load time, even for jobs that `if:` skips, so the caller grants them too.
     permissions:
+      checks: read
       contents: read
       pull-requests: read
       statuses: read
@@ -83,3 +86,28 @@ jobs:
           KRISHIV_PLATFORM_TEST_ENGINE="$RUNNER_TEMP/engine/amd64/krishiv"
           cargo nextest run -p platformd --all-features --locked --no-fail-fast --no-tests=fail
           --run-ignored only -E 'binary(real_engine_authority)'
+
+  report:
+    # The jobs a pull request leaves to the queue and to this run (rust-docs, the ui e2e, kubernetes, the integration
+    # tests) fail here with no pull request to show it: one open issue says so.
+    needs: [ci, real-engine]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: '.github/scripts/report-failure.sh "nightly: failed on main"'

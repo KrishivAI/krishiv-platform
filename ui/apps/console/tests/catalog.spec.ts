@@ -6,6 +6,7 @@
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
+import type { components } from "../src/lib/api/schema.gen";
 import { TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { HEALTH, TABLE_HEALTH, TABLE_HEALTH_API } from "./table-health";
@@ -428,8 +429,8 @@ test.describe("Recently deleted filters", () => {
       // A 4xx: the client does not retry it by itself.
       if (tokens.filter((t) => t === "p2").length === 1) {
         return route.fulfill({
-          status: 410,
-          json: { error: { code: "gone", message: "The page is no longer kept." } },
+          status: 400,
+          json: { error: { code: "invalid_request", message: "The page token has expired.", support_id: "stub-400" } },
         });
       }
       return route.fulfill({ json: { retention_days: 7, items: [older] } });
@@ -439,7 +440,7 @@ test.describe("Recently deleted filters", () => {
     await page.getByRole("button", { name: "Show more" }).click();
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(rows).toHaveCount(1);
-    await page.getByRole("alert").getByRole("button").click();
+    await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
     await expect(rows).toHaveCount(2);
     await expect(page.getByRole("alert")).toHaveCount(0);
     expect(tokens).toEqual([null, "p2", "p2"]);
@@ -949,11 +950,16 @@ test.describe("Catalog explorer and object pages", () => {
     let fail = true;
     await page.route(`**${TABLE_API}/stats?*page_token=s2*`, (route) =>
       fail
-        ? route.fulfill({ status: 410, json: { error: { code: "gone", message: "The page is no longer kept." } } })
+        ? route.fulfill({
+            status: 400,
+            json: {
+              error: { code: "invalid_request", message: "The page token has expired.", support_id: "stub-400" },
+            },
+          })
         : route.fulfill({ json: { items: [stat(11, { operation: "replace", added_records: 88 })] } }),
     );
     await facts.getByRole("button", { name: "Show older statistics" }).click();
-    await expect(facts).toContainText("The page is no longer kept.");
+    await expect(facts).toContainText("The page token has expired.");
     await expect(factOf(page, "Rows")).toHaveText("1,200,000");
     fail = false;
     await facts.getByRole("button", { name: "Try again" }).click();
@@ -2460,7 +2466,20 @@ test.describe("Load data", () => {
     `${i + 1}.50`,
   ]);
   const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
-  const RUN = { kind: "table.load", state: "succeeded", created_at: NOW };
+  const RUN = {
+    kind: "table.load",
+    state: "succeeded",
+    target: { type: "volume", id: "vol_landing" },
+    created_at: NOW,
+  };
+  type ResultPage = components["schemas"]["ResultPage"];
+  /** A page of a result as the server answers it, from each column's name and type. */
+  const resultPage = (columns: [string, string][], rows: string[][], next?: string): ResultPage => ({
+    columns: columns.map(([name, type]) => ({ name, type, nullable: true })),
+    rows,
+    limits: { rows: 1000, bytes: 1 << 20 },
+    ...(next === undefined ? {} : { next_page_token: next }),
+  });
   const VERSIONS = `GET ${W}/volumes/vol_landing/files/incoming%2Forders.csv/versions` as const;
   const version = (v: string) => ({ json: { versions: [{ version: v, size: 9, current: true, modified_at: NOW }] } });
   const SOURCE = { volume: "vol_landing", path: "incoming/orders.csv", version: "v7" };
@@ -2469,11 +2488,11 @@ test.describe("Load data", () => {
     [VERSIONS]: version("v7"),
     [`GET ${W}/operations/op_read`]: { json: { ...RUN, id: "op_read" } },
     [`GET ${W}/table-loads/op_read/preview`]: {
-      json: {
-        // A CSV file is read as text: every other type is the page's proposal.
-        columns: ["order_id", "placed_on", "amount"].map((name) => ({ name, type: "string" })),
-        rows: ROWS,
-      },
+      // A CSV file is read as text: every other type is the page's proposal.
+      json: resultPage(
+        ["order_id", "placed_on", "amount"].map((name) => [name, "string"]),
+        ROWS,
+      ),
     },
     [`GET ${W}/operations/op_read_2`]: { json: { ...RUN, id: "op_read_2" } },
     [`GET ${W}/operations/op_write`]: { json: { ...RUN, id: "op_write" } },
@@ -2490,7 +2509,7 @@ test.describe("Load data", () => {
         runs.push(route.request());
         const preview = (route.request().postDataJSON() as { mode: string }).mode === "preview";
         const id = !preview ? "op_write" : runs.length === 1 ? "op_read" : "op_read_2";
-        return route.fulfill({ status: 202, json: { ...RUN, state: "queued", id } });
+        return route.fulfill({ status: 202, json: { ...RUN, state: "pending", id } });
       },
     );
     await page.route(
@@ -2598,7 +2617,7 @@ test.describe("Load data", () => {
   test("reading again with other options shows the new columns, not the first read's", async ({ page }) => {
     const { runs } = await openPage(page, {
       [`GET ${W}/table-loads/op_read_2/preview`]: {
-        json: { columns: [{ name: "only", type: "string" }], rows: [["  "], ["12"], ["13"]] },
+        json: resultPage([["only", "string"]], [["  "], ["12"], ["13"]]),
       },
     });
     await readFile(page);
@@ -2629,24 +2648,47 @@ test.describe("Load data", () => {
 
   test("a result page that fails is asked for once, and Retry asks for it again", async ({ page }) => {
     await openPage(page);
-    const columns = [{ name: "n", type: "string" }];
-    let gone = true;
+    let down = true;
     const tokens = await resultPages(page, (token) => {
-      if (token === null) return { json: { columns, rows: [["1"]], next_page_token: "p2" } };
-      if (gone) return { status: 410, json: { error: { code: "gone", message: "The result is no longer kept." } } };
-      return { json: { columns, rows: [["2"]] } };
+      if (token === null) return { json: resultPage([["n", "string"]], [["1"]], "p2") };
+      if (down)
+        return { status: 503, json: { error: { code: "unavailable", message: "Try later.", support_id: "stub-503" } } };
+      return { json: resultPage([["n", "string"]], [["2"]]) };
     });
     await readFile(page);
-    const failed = page.getByRole("alert").filter({ hasText: "The result is no longer kept." });
+    const failed = page.getByRole("alert").filter({ hasText: "Try later." });
     await expect(failed).toBeVisible();
     // Long enough for a loop of requests to show.
     await page.waitForTimeout(500);
     expect(tokens).toEqual([null, "p2"]);
-    gone = false;
-    await failed.getByRole("button").click();
+    down = false;
+    await failed.getByRole("button", { name: "Try again" }).click();
     await change(page);
     await expect(typeOf(page, "n")).toHaveValue("bigint");
     expect(tokens).toEqual([null, "p2", "p2"]);
+  });
+
+  test("a preview the server no longer keeps: Retry reads the file again", async ({ page }) => {
+    const { runs } = await openPage(page);
+    const tokens = await resultPages(page, () => ({
+      status: 410,
+      json: {
+        error: {
+          code: "not_found",
+          class: "KRISHIV_STATEMENT_EXPIRED",
+          message: "This query's result is no longer kept. Run it again.",
+          support_id: "stub-410",
+        },
+      },
+    }));
+    await readFile(page);
+    const failed = page.getByRole("alert").filter({ hasText: "This query's result is no longer kept." });
+    await expect(failed).toBeVisible();
+    expect(tokens).toEqual([null]);
+    expect(runs).toHaveLength(1);
+    await failed.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => runs.length).toBe(2);
+    expect(runs[1]?.postDataJSON()).toMatchObject({ mode: "preview" });
   });
 
   test("another file chosen while the first one's reading starts is read itself, and the first is dropped", async ({
@@ -2778,7 +2820,7 @@ test.describe("Load data", () => {
     await openPage(page);
     const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);
     const tokens = await resultPages(page, () => ({
-      json: { columns: [{ name: "n", type: "string" }], rows, next_page_token: "p2" },
+      json: resultPage([["n", "string"]], rows, "p2"),
     }));
     await readFile(page);
     await change(page);
@@ -2839,16 +2881,50 @@ test.describe("Load data", () => {
     expect(runs).toHaveLength(2);
   });
 
-  const failedWrite = (error: { class: string; message: string }): Overrides => ({
+  type ErrorBody = components["schemas"]["ErrorBody"]["error"];
+  const failedWrite = (error: Omit<ErrorBody, "support_id">): Overrides => ({
     [`GET ${W}/operations/op_write`]: {
-      json: { ...RUN, id: "op_write", state: "failed", error: { code: "failed", ...error } },
+      json: { ...RUN, id: "op_write", state: "failed", error: { ...error, support_id: "stub-load" } },
     },
+  });
+
+  test("a row over the page limit is said under the preview", async ({ page }) => {
+    await openPage(page);
+    await resultPages(page, (token) => ({
+      json:
+        token === null
+          ? { ...resultPage([["n", "string"]], [["1"]], "p2"), oversized_row: true }
+          : resultPage([["n", "string"]], [["2"]]),
+    }));
+    await readFile(page);
+    await expect(page.getByText("Showing 2 of the 2 rows read.")).toBeVisible();
+    await expect(page.getByText("At least one of the rows read is larger than 16 MiB.")).toBeVisible();
+  });
+
+  test("a load that ended in a state the page does not know: not asked again, and not offered again", async ({
+    page,
+  }) => {
+    const { stubs, runs } = await openPage(page, {
+      [`GET ${W}/operations/op_write`]: { json: { ...RUN, id: "op_write", state: "expired", finished_at: NOW } },
+    });
+    await toLoad(page, EMPTY);
+    await create(page).click();
+    await expect(page.getByText("It is not known whether the rows reached main.raw.orders.")).toBeVisible();
+    await expect(create(page)).toHaveCount(0);
+    // Longer than the pause between two reads of an operation.
+    await page.waitForTimeout(1_500);
+    expect(stubs.sent.filter((s) => s.path.endsWith("/operations/op_write"))).toHaveLength(1);
+    expect(runs).toHaveLength(2);
   });
 
   test("a failed write shows the server's sentence and stays on the page; a retry is a new load", async ({ page }) => {
     const { runs } = await openPage(
       page,
-      failedWrite({ class: "CAST_INVALID_INPUT", message: "The value 'soon' cannot be cast to DATE." }),
+      failedWrite({
+        code: "invalid_request",
+        class: "CAST_INVALID_INPUT",
+        message: "The value 'soon' cannot be cast to DATE.",
+      }),
     );
     await toLoad(page, "Make the column text");
     await expect(page.getByRole("cell", { name: "string", exact: true })).toBeVisible();
@@ -2874,7 +2950,7 @@ test.describe("Load data", () => {
         if (sent.length === 2)
           return route.fulfill({
             status: 429,
-            json: { error: { code: "rate_limited", message: "Too many requests." } },
+            json: { error: { code: "rate_limited", message: "Too many requests.", support_id: "stub-429" } },
           });
         return route.fulfill({ status: 202, json: { ...RUN, id: "op_write" } });
       },
@@ -2911,7 +2987,11 @@ test.describe("Load data", () => {
       await toLoad(page, EMPTY);
       await page.route(
         (u) => u.pathname === path,
-        (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Try later." } } }),
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: { error: { code: "unavailable", message: "Try later.", support_id: "stub-503" } },
+          }),
       );
       await create(page).click();
       await expect(page.getByText("It is not known whether the rows reached main.raw.orders.")).toBeVisible();
@@ -2928,7 +3008,14 @@ test.describe("Load data", () => {
       (route) =>
         route.fulfill({
           status: 409,
-          json: { error: { code: "conflict", class: "KRISHIV_CONFLICT", message: "The table exists." } },
+          json: {
+            error: {
+              code: "conflict",
+              class: "KRISHIV_CONFLICT",
+              message: "The table exists.",
+              support_id: "stub-409",
+            },
+          },
         }),
     );
     await create(page).click();
@@ -2939,7 +3026,7 @@ test.describe("Load data", () => {
 
   test("a file changed since the preview is not loaded: it is read again and its columns checked", async ({ page }) => {
     const { runs } = await openPage(page, {
-      ...failedWrite({ class: "KRISHIV_FILE_CHANGED", message: "The file changed." }),
+      ...failedWrite({ code: "conflict", class: "KRISHIV_FILE_CHANGED", message: "The file changed." }),
       [`GET ${W}/table-loads/op_read_2/preview`]: API[`GET ${W}/table-loads/op_read/preview`],
     });
     await toLoad(page, EMPTY);
@@ -2961,7 +3048,7 @@ test.describe("Load data", () => {
   test("an outcome nobody knows sends the person to the table, not to a second load", async ({ page }) => {
     const { runs } = await openPage(
       page,
-      failedWrite({ class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }),
+      failedWrite({ code: "unavailable", class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }),
     );
     await toLoad(page, EMPTY);
     await page.getByLabel("Add the rows to an existing table", { exact: false }).check();
@@ -2994,7 +3081,10 @@ test.describe("Load data", () => {
   });
 
   test("the table and mode stay as sent while a load runs, so its end is said about them", async ({ page }) => {
-    await openPage(page, failedWrite({ class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }));
+    await openPage(
+      page,
+      failedWrite({ code: "unavailable", class: "KRISHIV_LOAD_OUTCOME_UNKNOWN", message: "The outcome is unknown." }),
+    );
     await toLoad(page, EMPTY);
     let over = false;
     await page.route(
@@ -3013,13 +3103,13 @@ test.describe("Load data", () => {
   test("a column of a type a load cannot write is shown, named as left out, and not sent", async ({ page }) => {
     const { runs } = await openPage(page, {
       [`GET ${W}/table-loads/op_read/preview`]: {
-        json: {
-          columns: [
-            { name: "id", type: "bigint" },
-            { name: "photo", type: "binary" },
+        json: resultPage(
+          [
+            ["id", "bigint"],
+            ["photo", "binary"],
           ],
-          rows: [["1", "AAE="]],
-        },
+          [["1", "AAE="]],
+        ),
       },
     });
     await readFile(page);

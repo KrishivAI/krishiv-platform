@@ -28,7 +28,7 @@ use krishiv_platform_identity::token_exchange::JWT_TYPE;
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::{OutboundError, Response};
 use krishiv_platform_testkit::ManualClock;
-use krishiv_platform_types::{OrgId, PersonId, PlatformId as _};
+use krishiv_platform_types::{JobId, OrgId, PersonId, PlatformId as _};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -272,6 +272,75 @@ async fn ravi(acme: &Acme, asha: &str) -> Result<(String, String), Box<dyn Error
 async fn read(acme: &Acme, token: &str, table: Uuid) -> Result<StatusCode, Box<dyn Error>> {
     let path = format!("/objects/{table}");
     Ok(acme.call(token, Method::GET, &path, None).await?.0)
+}
+
+/// A grant on one job, made through the grants routes, opens that job and no other, and only for its verb.
+#[tokio::test]
+async fn a_grant_on_a_job_opens_that_job() -> Step {
+    let acme = Acme::new().await?;
+    let asha = acme.install.admin.clone();
+    let ravi = acme.person("Ravi").await?;
+    let token = acme.token(ravi).await?;
+    let mut ids = Vec::new();
+    for name in ["shared", "private"] {
+        let body = json!({"name": name, "definition": {
+            "tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]
+        }});
+        let (status, made) = acme.call(&asha, Method::POST, "/jobs", Some(&body)).await?;
+        assert_eq!(status, 201, "{made}");
+        ids.push(made["id"].as_str().ok_or("a job without an id")?.to_owned());
+    }
+    let (status, page) = acme.call(&token, Method::GET, "/jobs", None).await?;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"], json!([]), "{page}");
+
+    let wire = PersonId::from_uuid(ravi).to_string();
+    grant(&acme, &asha, &format!("job/{}", ids[0]), "READ", &wire).await?;
+    let (_, page) = acme
+        .call(&token, Method::GET, "/jobs?shared=with_me", None)
+        .await?;
+    let items = page["items"].as_array().ok_or("no items")?;
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["name"], "shared", "{page}");
+    let (status, _) = acme
+        .call(&token, Method::GET, "/jobs/private", None)
+        .await?;
+    assert_eq!(status, 404);
+    let (status, _) = acme
+        .call(&token, Method::POST, "/jobs/shared:run", None)
+        .await?;
+    assert_eq!(status, 403);
+    grant(&acme, &asha, &format!("job/{}", ids[0]), "RUN", &wire).await?;
+    let (status, run) = acme
+        .call(&token, Method::POST, "/jobs/shared:run", None)
+        .await?;
+    assert_eq!(status, 202, "{run}");
+
+    // Deleting the job deletes its grants.
+    let id = ids[0].parse::<JobId>()?.as_uuid().to_string();
+    assert!(grants_on(&acme, &id).await? > 0);
+    let (status, gone) = acme
+        .call(&asha, Method::DELETE, "/jobs/shared?cancel_runs=true", None)
+        .await?;
+    assert!(status.is_success(), "{gone}");
+    assert_eq!(grants_on(&acme, &id).await?, 0);
+    acme.stop().await
+}
+
+/// How many grant rows name `object`.
+async fn grants_on(acme: &Acme, object: &str) -> Result<i64, Box<dyn Error>> {
+    let (org, ws) = (acme.install.org, acme.install.workspace);
+    let mut tx = acme.install.db.store.workspace(org, ws).await?;
+    let count = sqlx::query_scalar(
+        "SELECT count(*) FROM grants WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(object)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(count)
 }
 
 #[tokio::test]
