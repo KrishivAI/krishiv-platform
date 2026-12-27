@@ -202,7 +202,8 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
-/// What starts a run of a pipeline besides a person.
+/// What starts a run of a pipeline besides a person, as a request sets it and the platform stores it. An answer shows
+/// it as [`CurrentPipelineTrigger`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PipelineTrigger {
@@ -230,6 +231,40 @@ impl PipelineTrigger {
     }
 }
 
+/// What starts a run of a pipeline besides a person, in an answer. It has the fields of [`PipelineTrigger`], but a type
+/// of its own: a request takes only the kinds that this release knows, and a later release may answer with another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CurrentPipelineTrigger {
+    /// Runs at the times of a cron expression.
+    Cron {
+        /// Five fields, or six with the seconds first.
+        expression: String,
+        /// The IANA time zone that the expression is read in, such as `Europe/Berlin`.
+        time_zone: String,
+    },
+    /// Runs often enough for the tables to be at most this old.
+    TargetLag {
+        /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
+        seconds: i64,
+    },
+}
+
+impl From<PipelineTrigger> for CurrentPipelineTrigger {
+    fn from(trigger: PipelineTrigger) -> Self {
+        match trigger {
+            PipelineTrigger::Cron {
+                expression,
+                time_zone,
+            } => Self::Cron {
+                expression,
+                time_zone,
+            },
+            PipelineTrigger::TargetLag { seconds } => Self::TargetLag { seconds },
+        }
+    }
+}
+
 /// Replaces the triggers of a pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -249,7 +284,7 @@ pub struct PipelineTriggers {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct PipelineTriggerState {
     /// The trigger.
-    pub trigger: PipelineTrigger,
+    pub trigger: CurrentPipelineTrigger,
     /// When a cron trigger starts a run next. A paused pipeline starts none then.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]

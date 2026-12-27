@@ -5473,6 +5473,8 @@ export interface components {
              * @description The attempt in the pass.
              */
             attempt: number;
+            /** @description The run that a `run_job` task started. */
+            child_run_id?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The error class of a failed attempt. */
@@ -7378,6 +7380,24 @@ export interface components {
              *     volume.
              */
             prefix?: string;
+        };
+        /**
+         * @description What starts a run of a pipeline besides a person, in an answer. It has the fields of [`PipelineTrigger`], but a type
+         *     of its own: a request takes only the kinds that this release knows, and a later release may answer with another.
+         */
+        CurrentPipelineTrigger: {
+            /** @description Five fields, or six with the seconds first. */
+            expression: string;
+            kind: "cron" | string;
+            /** @description The IANA time zone that the expression is read in, such as `Europe/Berlin`. */
+            time_zone: string;
+        } | {
+            kind: "target_lag" | string;
+            /**
+             * Format: int64
+             * @description The most that the tables may be behind, in seconds: from 60 to 2,678,400.
+             */
+            seconds: number;
         };
         /** @description A dashboard definition. */
         Dashboard: {
@@ -9944,15 +9964,20 @@ export interface components {
              */
             wait_reason?: string;
         };
-        /** @description What starts a run of a pipeline besides a person. */
+        /**
+         * @description What starts a run of a pipeline besides a person, as a request sets it and the platform stores it. An answer shows
+         *     it as [`CurrentPipelineTrigger`].
+         */
         PipelineTrigger: {
             /** @description Five fields, or six with the seconds first. */
             expression: string;
-            kind: "cron" | string;
+            /** @enum {string} */
+            kind: "cron";
             /** @description The IANA time zone that the expression is read in, such as `Europe/Berlin`. */
             time_zone: string;
         } | {
-            kind: "target_lag" | string;
+            /** @enum {string} */
+            kind: "target_lag";
             /**
              * Format: int64
              * @description The most that the tables may be behind, in seconds: from 60 to 2,678,400.
@@ -9968,7 +9993,7 @@ export interface components {
             /** @description When a cron trigger starts a run next. A paused pipeline starts none then. */
             next_run_at?: string;
             /** @description The trigger. */
-            trigger: components["schemas"]["PipelineTrigger"];
+            trigger: components["schemas"]["CurrentPipelineTrigger"];
         };
         /** @description The triggers of a pipeline. */
         PipelineTriggers: {
@@ -10634,7 +10659,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "pipeline" | "pipeline version" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "MCP client" | "proposal" | "context item" | "connection" | "storage credential" | "external location" | "oidc provider" | "grant" | "job" | "job trigger" | "run" | "pipeline" | "pipeline version" | "pipeline run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "webhook" | "statement" | "compute" | "budget" | "saved query" | "dashboard" | "alert" | "backup" | "sandbox" | "project deployment" | "notebook session" | "kernel" | "project plan" | "branch" | "trust rule" | "tag" | "tag assignment" | "compute policy" | "backfill" | "tag policy") | string;
         };
         /**
          * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with

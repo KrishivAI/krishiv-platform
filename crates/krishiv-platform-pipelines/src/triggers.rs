@@ -529,7 +529,7 @@ async fn triggers_of(tx: &mut TenantTx, pipeline: Uuid) -> Result<PipelineTrigge
             PipelineTrigger::Cron { .. } => None,
         };
         triggers.push(PipelineTriggerState {
-            trigger,
+            trigger: trigger.into(),
             next_run_at: next.map(time_text).transpose()?,
             attainable,
             last_error: row.try_get("last_error").map_err(sql_error)?,

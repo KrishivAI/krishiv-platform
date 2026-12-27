@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::IdempotentRequest;
-use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, request_schema, schema};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, VersionField,
@@ -339,7 +339,7 @@ pub(crate) static SET_TRIGGERS: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "set_pipeline_triggers",
     summary: "Replace what starts runs of a pipeline. Its runs use the rights of the pipeline's owner",
-    request: Some(schema::<SetPipelineTriggers>),
+    request: Some(request_schema::<SetPipelineTriggers>),
     answers: &[Answer::json(
         200,
         "Its triggers from now on.",

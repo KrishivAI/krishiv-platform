@@ -205,6 +205,7 @@ class Attempt(TypedDict):
     """One attempt in `GET /runs/{run}/tasks`."""
 
     attempt: Required[int]
+    child_run_id: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
     id: Required[str]
@@ -2822,7 +2823,7 @@ class PipelineTriggerState(TypedDict):
     attainable: NotRequired[bool]
     last_error: NotRequired[str]
     next_run_at: NotRequired[str]
-    trigger: Required["PipelineTrigger"]
+    trigger: Required["CurrentPipelineTrigger"]
 
 
 class PipelineTriggers(TypedDict):
@@ -3194,7 +3195,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -4236,6 +4237,8 @@ CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recove
 
 CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
 
+CurrentPipelineTrigger: TypeAlias = dict[str, Any]
+
 DatasetClass: TypeAlias = Union[Literal["unchanged", "options_changed", "format_changed", "added", "removed", "definition_changed", "key_changed"], str]
 
 DatasetKind: TypeAlias = Union[Literal["materialized_view", "streaming_table", "sink", "temporary_view"], str]
@@ -4590,6 +4593,7 @@ __all__ = [
     "CredentialsAnswer",
     "CredentialsMode",
     "CredentialsRequest",
+    "CurrentPipelineTrigger",
     "Dashboard",
     "DashboardObject",
     "DashboardRun",
