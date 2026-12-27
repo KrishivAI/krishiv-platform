@@ -10,7 +10,7 @@ use std::borrow::Cow;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
-use krishiv_platform_sandbox_backend::{Check as BackendCheck, CheckState, InstallId};
+use krishiv_platform_sandbox_backend::{Check as BackendCheck, CheckState, InstallId, InstallKind};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::doctor::{CheckStatus, Finding};
 
@@ -18,8 +18,9 @@ use super::{CHECK_TIMEOUT, Found, Line};
 use crate::sandbox_loop::SandboxSettings;
 use crate::serve::ServeConfig;
 
-/// How long the Docker checks may take together: they start containers, one after another.
-const SANDBOX_TIMEOUT: Duration = Duration::from_secs(120);
+/// The bound on a Docker Engine that hangs. The backend bounds each of its steps; together they can take about two
+/// minutes, and cutting them short leaves containers behind for `serve` to remove.
+const SANDBOX_TIMEOUT: Duration = Duration::from_secs(300);
 
 const SAME_ENVIRONMENT: &str =
     "run it with the environment `platformd serve` has; `serve` names the variable";
@@ -48,7 +49,8 @@ pub(super) async fn lines(
         return Vec::new();
     };
     let mut lines = Vec::new();
-    if !listeners_read {
+    // An install one person uses closes no port, as `serve` has it.
+    if !listeners_read && docker.install == InstallKind::MultiPerson {
         docker.wall_ports.clone_from(&docker.extra_ports);
         lines.push(line(
             "sandbox-closed-ports",
@@ -83,7 +85,12 @@ pub(super) async fn lines(
     )
     .await;
     match checked {
-        Ok(checks) => lines.extend(checks.into_iter().map(found)),
+        Ok(checks) => lines.extend(
+            checks
+                .into_iter()
+                .filter(|check| applies(check.name, docker.install))
+                .map(found),
+        ),
         Err(_) => lines.push(line(
             "sandbox",
             Finding::failure(
@@ -100,6 +107,12 @@ fn line(name: &'static str, finding: Finding) -> Line {
         name,
         finding: finding.into(),
     }
+}
+
+/// Whether the backend's check says something about an install of this kind. With no closed port, which is how an
+/// install one person uses is, the backend can only warn that none is set.
+fn applies(check: &str, install: InstallKind) -> bool {
+    check != "sandbox.docker.wall" || install == InstallKind::MultiPerson
 }
 
 /// The backend's reasons can quote Docker or name this machine's addresses, so they are [`redacted`]. Its fixes are
@@ -122,11 +135,12 @@ fn found(check: BackendCheck) -> Line {
 /// `text` with every word that is a path, a URL, an address, a range of addresses or a pinned image replaced.
 fn redacted(text: &str) -> String {
     let hidden = |word: &str| {
-        let word = word.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '/'));
+        // Brackets stay: they are part of an IPv6 address with a port.
+        let word = word.trim_matches(|c: char| !(c.is_ascii_alphanumeric() || "/[]".contains(c)));
         word.contains('/')
             || word.contains("@sha256:")
-            || word.parse::<IpAddr>().is_ok()
             || word.parse::<SocketAddr>().is_ok()
+            || word.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
     };
     text.split_whitespace()
         .map(|word| if hidden(word) { "[hidden]" } else { word })
@@ -136,16 +150,23 @@ fn redacted(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::redacted;
+    use super::{InstallKind, applies, redacted};
+
+    #[test]
+    fn an_install_of_one_person_has_no_closed_ports_to_check() {
+        assert!(!applies("sandbox.docker.wall", InstallKind::SinglePerson));
+        assert!(applies("sandbox.docker.wall", InstallKind::MultiPerson));
+        assert!(applies("sandbox.docker.engine", InstallKind::SinglePerson));
+    }
 
     #[test]
     fn paths_addresses_and_images_are_hidden_and_the_words_and_ports_stay() {
         assert_eq!(
             redacted(
-                "failed: (/run/user/docker.sock), 10.1.2.3: 172.17.0.0/16 [fd00::1]:8080 fd00::1 \
+                "failed: (/run/user/docker.sock), 10.1.2.3: 172.17.0.0/16 [fd00::1]:8080, [fd00::2] fd00::1 \
                  registry.example@sha256:00 port 8080, 9000."
             ),
-            "failed: [hidden] [hidden] [hidden] [hidden] [hidden] [hidden] port 8080, 9000."
+            "failed: [hidden] [hidden] [hidden] [hidden] [hidden] [hidden] [hidden] port 8080, 9000."
         );
     }
 }
