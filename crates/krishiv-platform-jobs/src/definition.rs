@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
+use krishiv_platform_loads::definition::IngestDefinition;
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -88,6 +89,9 @@ pub struct TaskDefinition {
     /// A `condition` task's expression ([`crate::condition`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression: Option<String>,
+    /// An `ingest` task's connection, target and streams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ingest: Option<IngestDefinition>,
     /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
     /// condition was the given value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -270,6 +274,20 @@ impl JobDefinition {
                     "`python` tasks are not run yet",
                 ));
             }
+            if task.kind == TaskKind::Ingest {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/kind"),
+                    "`ingest` tasks are not run yet",
+                ));
+            }
+            if let Some(ingest) = &task.ingest {
+                problems.extend(
+                    ingest
+                        .check()
+                        .into_iter()
+                        .map(|p| Problem::at(format!("/tasks/{i}/ingest{}", p.pointer), p.message)),
+                );
+            }
             if task.after.is_empty() && task.run_if != RunIf::default() {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/run_if"),
@@ -280,17 +298,27 @@ impl JobDefinition {
                 TaskKind::Sql => "statements",
                 TaskKind::Python => "file",
                 TaskKind::Condition => "expression",
+                TaskKind::Ingest => "ingest",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
                 ("file", task.file.is_some()),
                 ("expression", task.expression.is_some()),
+                ("ingest", task.ingest.is_some()),
             ] {
                 if given != (field == needed) {
                     let verb = if given { "has no" } else { "needs" };
                     problems.push(Problem::at(
                         format!("/tasks/{i}/{field}"),
-                        format!("a {} task {verb} `{field}`", task.kind.as_str()),
+                        format!(
+                            "{} {} task {verb} `{field}`",
+                            if task.kind == TaskKind::Ingest {
+                                "an"
+                            } else {
+                                "a"
+                            },
+                            task.kind.as_str()
+                        ),
                     ));
                 }
             }
@@ -544,6 +572,7 @@ mod tests {
             statements: vec![String::from("SELECT 1")],
             file: None,
             expression: None,
+            ingest: None,
             when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,
@@ -551,6 +580,38 @@ mod tests {
             retry_backoff_seconds: 30,
             timeout_seconds: None,
         }
+    }
+
+    fn problem_pointers(def: JobDefinition) -> Vec<String> {
+        def.check().into_iter().map(|p| p.pointer).collect()
+    }
+
+    #[test]
+    fn an_ingest_task_is_checked_and_not_run_yet() {
+        let mut task = sql("load", &[]);
+        task.kind = TaskKind::Ingest;
+        task.statements.clear();
+        task.ingest = serde_json::from_value(serde_json::json!({
+            "source": {"connection": "warehouse"},
+            "into": "main",
+            "streams": [{"table": "public.orders", "mode": "full"}],
+        }))
+        .ok();
+        assert_eq!(
+            problem_pointers(job(vec![task])),
+            ["/tasks/0/kind", "/tasks/0/ingest/into"]
+        );
+    }
+
+    #[test]
+    fn only_an_ingest_task_has_ingest() {
+        let mut task = sql("load", &[]);
+        task.kind = TaskKind::Ingest;
+        task.statements.clear();
+        assert_eq!(
+            problem_pointers(job(vec![task])),
+            ["/tasks/0/kind", "/tasks/0/ingest"]
+        );
     }
 
     fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {

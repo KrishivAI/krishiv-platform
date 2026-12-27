@@ -1,6 +1,6 @@
 [package]
 name = "krishiv-platform-loads"
-description = "The ingest task: its definition and the choice of a stream's next load (layer 3)."
+description = "The ingest task: its definition and the choice of a stream's next load (layer 2)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -16,7 +16,7 @@ use crate::overlap::Overlap;
 pub const MAX_STREAMS: usize = 1_000;
 
 /// What an `ingest` task loads, and where to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IngestDefinition {
     /// Where the rows come from.
