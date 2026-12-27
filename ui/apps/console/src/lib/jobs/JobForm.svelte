@@ -230,7 +230,7 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "")) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "ingest" && task.saved?.ingest)) as k (k)}
                       <option value={k}>
                         {k === "sql"
                           ? em.kindSql()

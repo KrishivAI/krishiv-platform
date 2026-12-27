@@ -354,6 +354,11 @@ test("an ingest task is shown as kept, in the form and in the job's tasks, and f
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { runs: [] } },
   });
   await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  // After a switch away, the saved type is still offered.
+  const kind = page.locator('select[id$="-t0-kind"]');
+  await kind.selectOption("sql");
+  await kind.selectOption("ingest");
+  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
 
   await page.goto("/w/acme/jobs/job_load_shop");
