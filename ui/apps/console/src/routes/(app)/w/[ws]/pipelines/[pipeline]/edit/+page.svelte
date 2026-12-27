@@ -1,0 +1,85 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- The pipeline editor, `/w/{ws}/pipelines/{id}/edit`. `?from=N` starts from the files of version N, unsaved. -->
+<script lang="ts">
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createQuery } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/pipelines-edit.ts";
+  import * as p from "#lib/i18n/gen/pipelines.ts";
+  import Editor from "#lib/pipelines/Editor.svelte";
+  import { pipelineQuery, versionQuery } from "#lib/pipelines/queries.ts";
+  import { meQuery } from "#lib/session.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+
+  const ws = $derived(page.params.ws ?? "");
+  const id = $derived(page.params.pipeline ?? "");
+  const from = $derived.by(() => {
+    const n = Number(page.url.searchParams.get("from"));
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  });
+
+  const me = createQuery(() => meQuery());
+  const pipeline = createQuery(() => pipelineQuery(ws, id));
+  const current = createQuery(() => ({
+    ...versionQuery(ws, id, pipeline.data?.current_version ?? 0),
+    enabled: pipeline.data !== undefined,
+  }));
+  const earlier = createQuery(() => ({ ...versionQuery(ws, id, from ?? 0), enabled: from !== undefined }));
+
+  const failed = $derived(
+    [pipeline, current, ...(from === undefined ? [] : [earlier])].find((q) => q.isError && !q.data),
+  );
+  const missing = $derived(failed?.error instanceof ApiError && failed.error.status === 404);
+  const ready = $derived(current.data !== undefined && (from === undefined || earlier.data !== undefined));
+
+  // What the editor starts with, once: it keeps its own text after that, and a save moves the pipeline on under it.
+  let start = $state.raw<{
+    id: string;
+    pipeline: NonNullable<typeof pipeline.data>;
+    version: NonNullable<typeof current.data>;
+  }>();
+  $effect(() => {
+    if (start?.id === id || !ready || !pipeline.data || !current.data) return;
+    start = { id, pipeline: pipeline.data, version: current.data };
+  });
+</script>
+
+<svelte:head><title>{pipeline.data?.name ?? m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+{#if start?.id === id && start.version.files}
+  <div class="k-page k-page--full">
+    {#key id}
+      <Editor
+        {ws}
+        pipeline={start.pipeline}
+        files={start.version.files}
+        from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
+        me={me.data?.id}
+      />
+    {/key}
+  </div>
+{:else}
+  <div class="k-page">
+    {#if missing}
+      <Empty title={p.notFoundTitle()} body={p.notFoundBody()} icon="pipe">
+        {#snippet actions()}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/pipelines", { ws })}>{p.backToList()}</a>
+        {/snippet}
+      </Empty>
+    {:else if failed}
+      <ErrorState error={failed.error} onRetry={() => void failed.refetch()} title={m.title()} />
+    {:else if start?.id === id}
+      <Empty title={m.noFilesTitle()} body={m.noFilesBody()} icon="pipe">
+        {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: id })}>
+            {m.backToPipeline()}
+          </a>{/snippet}
+      </Empty>
+    {:else}
+      <Loading lines={8} />
+    {/if}
+  </div>
+{/if}

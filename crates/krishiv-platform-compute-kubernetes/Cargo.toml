@@ -1,6 +1,6 @@
 [package]
 name = "krishiv-platform-compute-kubernetes"
-description = "The kubernetes compute backend: a member is one KrishivCompute object, reconciled by the operator."
+description = "The kubernetes compute backend: a member is one KrishivCluster object, run by the engine's operator."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
