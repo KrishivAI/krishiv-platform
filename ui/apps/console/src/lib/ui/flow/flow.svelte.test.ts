@@ -58,7 +58,10 @@ it("graph: the table says the second line of a card too", () => {
     nodeHead: "Table",
   });
   const heads = within(screen.getByRole("table", { hidden: true })).getAllByRole("rowheader", { hidden: true });
-  expect(heads.map((h) => h.textContent?.trim().replace(/\s+/g, " "))).toEqual(["orders Not in this pipeline", "daily"]);
+  expect(heads.map((h) => h.textContent?.trim().replace(/\s+/g, " "))).toEqual([
+    "orders Not in this pipeline",
+    "daily",
+  ]);
 });
 
 it("graph: a card without a link is a button that selects", async () => {
