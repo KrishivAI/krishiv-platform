@@ -9,6 +9,10 @@
 )]
 mod common;
 #[path = "common/deployed.rs"]
+#[expect(
+    dead_code,
+    reason = "tests/runs.rs uses the helpers this file does not"
+)]
 mod deployed;
 
 use std::collections::BTreeMap;

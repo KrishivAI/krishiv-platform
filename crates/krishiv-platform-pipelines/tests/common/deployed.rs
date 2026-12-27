@@ -336,6 +336,8 @@ pub(crate) struct Case {
     pub(crate) db: TestDb,
     pub(crate) place: Workspace,
     pub(crate) fake: Fake,
+    /// Who made the pipeline, and so owns it.
+    pub(crate) maker: Caller,
     pub(crate) owner: Router,
     pub(crate) id: String,
 }
@@ -348,7 +350,8 @@ impl Case {
     pub(crate) async fn with(fake: Fake) -> Fallible<Self> {
         let db = TestDb::new().await?;
         let place = Workspace::make(&db, "w").await?;
-        let owner = fake.app(&db, place.person(), &[])?;
+        let maker = place.person();
+        let owner = fake.app(&db, maker, &[])?;
         let made = send(
             &owner,
             "POST",
@@ -362,6 +365,7 @@ impl Case {
             db,
             place,
             fake,
+            maker,
             owner,
             id,
         })
