@@ -1,6 +1,6 @@
 # krishiv-platform (Python)
 
-The Python SDK of the Krishiv Platform API. **In development; not yet released.**
+The Python SDK of the Krishiv Data Platform API. **In development; not yet released.**
 
 ```python
 from krishiv_platform import Client

@@ -3,11 +3,13 @@
 //! Connections: how a workspace reaches a database outside it. A connection holds the address and the read limits;
 //! its passwords are secrets of the catalog, and the row holds only their ids.
 //!
-//! [`routes`] are the HTTP routes of the connections, [`check`] says what each kind of connection takes,
+//! [`routes`] are the HTTP routes of the connections, [`binding`] says which of a connection's secrets a compute may
+//! receive, [`check`] says what each kind of connection takes,
 //! [`connectors`] shows that to clients, and [`store`] has the rows. Who may do what is not decided here:
 //! [`ConnectionRights`] answers it, read in the same transaction as the rows, so a grant that is taken away meanwhile
 //! does not count.
 
+pub mod binding;
 pub mod check;
 pub mod connectors;
 pub mod routes;
