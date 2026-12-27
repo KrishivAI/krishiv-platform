@@ -8,7 +8,7 @@ import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
 /** A palette command. */
-export type Command = { id: string; label: string; run: () => void };
+export type Command = { id: string; label: string; /** Said beside the label. */ kind?: string; run: () => void };
 
 /** Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). */
 export type Area =

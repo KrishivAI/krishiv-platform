@@ -801,6 +801,59 @@
               "tool"
             ],
             "type": "object"
+          },
+          {
+            "description": "The pipelines the principal may read, a page at a time.",
+            "properties": {
+              "limit": {
+                "description": "Most items to return.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the previous answer.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_pipelines"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One pipeline.",
+            "properties": {
+              "pipeline": {
+                "description": "The pipeline's id or name.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "get_pipeline"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "pipeline",
+              "tool"
+            ],
+            "type": "object"
           }
         ]
       },
