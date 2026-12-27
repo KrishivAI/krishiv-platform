@@ -1005,3 +1005,53 @@ async fn holds_answers_the_workspace_rule_without_a_decision() -> TestResult {
     assert_eq!(after, before);
     Ok(())
 }
+
+/// The questions the pipelines routes ask about a pipeline of someone else: only the workspace's admin role holds
+/// them by role. The owner of a pipeline is let through before the question.
+#[tokio::test]
+async fn only_a_workspace_admin_holds_a_verb_on_a_pipeline() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let check = RoleCheck::new(db.store.clone());
+    let mut people = Vec::new();
+    for who in ["admin", "operator", "viewer"] {
+        let id = principal(db, w.org, "active").await?;
+        member(db, w.org, w.ws, id).await?;
+        role(db, w.org, w.ws, id, who).await?;
+        people.push((who, id));
+    }
+    let plain = principal(db, w.org, "active").await?;
+    member(db, w.org, w.ws, plain).await?;
+    people.push(("member", plain));
+    let org_admin = principal(db, w.org, "active").await?;
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, org_admin],
+    )
+    .await?;
+    people.push(("organization admin", org_admin));
+    people.push(("stranger", principal(db, w.org, "active").await?));
+    let gone = principal(db, w.org, "deactivated").await?;
+    role(db, w.org, w.ws, gone, "admin").await?;
+    people.push(("deactivated admin", gone));
+    for (who, principal_id) in people {
+        let caller = Caller {
+            org_id: w.org,
+            principal_id,
+        };
+        for verb in ["read", "write", "manage"] {
+            for (ws, here) in [(w.ws, true), (w.other_ws, false)] {
+                let at = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
+                assert_eq!(
+                    check.holds(&caller, verb, "pipeline", &at).await?,
+                    who == "admin" && here,
+                    "{who} {verb}, in the workspace: {here}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

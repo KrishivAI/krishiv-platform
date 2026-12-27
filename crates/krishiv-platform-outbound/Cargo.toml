@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-outbound"
-description = "Krishiv Platform's one client for an address taken from data: the address rule, the checked resolution, the request (TA1.20, layer 1)"
+description = "Krishiv Data Platform's one client for an address taken from data: the address rule, the checked resolution, the request (TA1.20, layer 1)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

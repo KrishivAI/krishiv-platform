@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform extension points (layer 1). Every extension point is a trait here, with a suite in
+//! Krishiv Data Platform extension points (layer 1). Every extension point is a trait here, with a suite in
 //! `krishiv-platform-ext-tests` that any implementation passes.
 //!
 //! - [`storage`]: the [`StorageBackend`](storage::StorageBackend) trait (key cutting, listing, delete, copy), its
