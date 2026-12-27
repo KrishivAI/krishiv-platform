@@ -27,6 +27,9 @@ use crate::common::{Answer, Fallible, Setup, Workspace, app, pipelines, send};
 /// The class of a source with a row filter or a column mask.
 pub(crate) const FILTERED: &str = "KRISHIV_PIPELINE_SOURCE_FILTERED";
 
+pub(crate) const STOPPED_AFTER_BIND: &str = "UPDATE pipeline_versions SET state = 'pending', deploy_step = 3, \
+     deploy_ended_at = NULL WHERE number = 1";
+
 /// How the engine answers a deploy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Reply {
@@ -61,8 +64,12 @@ pub(crate) struct World {
     pub(crate) hidden: Vec<String>,
     /// Why the files make no graph.
     pub(crate) problems: Vec<GraphProblem>,
-    /// The pipeline whose engine does not answer.
-    pub(crate) unreachable: Option<Uuid>,
+    /// The policy version of every source.
+    pub(crate) policy: i64,
+    /// What another client deploys right after the next dry run.
+    pub(crate) moves_to: Option<Deployed>,
+    /// Pipelines whose engine does not answer.
+    pub(crate) unaskable: BTreeSet<Uuid>,
     /// The connection that every source is read through.
     pub(crate) connection: Option<Uuid>,
 }
@@ -87,6 +94,7 @@ impl Fake {
                 engine_id: Uuid::now_v7(),
                 fingerprint: "g1".to_owned(),
                 members: vec![member("orders", DatasetClass::Added)],
+                policy: 3,
                 ..World::default()
             })),
             gate: None,
@@ -122,9 +130,23 @@ impl Fake {
         app(db, caller, self.setup(holds))
     }
 
+    /// The engine's record of a `version` that was not deployed here.
+    pub(crate) fn foreign(&self, version: u64) -> Deployed {
+        Deployed {
+            engine_pipeline_id: self.world().engine_id,
+            version,
+            fingerprint: "foreign".to_owned(),
+            deploy_id: None,
+        }
+    }
+
     pub(crate) async fn sweep(&self, db: &TestDb) -> Fallible<Swept> {
+        self.sweep_after(db, Duration::ZERO).await
+    }
+
+    pub(crate) async fn sweep_after(&self, db: &TestDb, idle: Duration) -> Fallible<Swept> {
         pipelines(db, &self.setup(&[]))
-            .sweep(Duration::ZERO)
+            .sweep(idle)
             .await
             .map_err(|e| format!("the sweep failed: {}", e.message()).into())
     }
@@ -159,10 +181,10 @@ impl Engine for Fake {
     fn live<'a>(&'a self, subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>> {
         Box::pin(async {
             let world = self.world();
-            if world.unreachable == Some(subject.pipeline_id) {
+            if world.unaskable.contains(&subject.pipeline_id) {
                 return Err(ApiError::new(
-                    ErrorCode::Unavailable,
-                    "The compute is stopped.",
+                    ErrorCode::Internal,
+                    "The engine does not answer.",
                 ));
             }
             Ok(world.live.clone())
@@ -182,16 +204,20 @@ impl Engine for Fake {
                     permit.forget();
                 }
             }
-            let world = self.world();
+            let mut world = self.world();
             if !world.problems.is_empty() {
                 return Err(graph_refused(&world.problems));
             }
-            Ok(DryRun {
+            let run = DryRun {
                 graph: format!("graph-{}", world.fingerprint),
                 fingerprint: world.fingerprint.clone(),
                 compared_with: world.live.as_ref().map(|live| live.version),
                 members: world.members.clone(),
-            })
+            };
+            if let Some(moved) = world.moves_to.take() {
+                world.live = Some(moved);
+            }
+            Ok(run)
         })
     }
 
@@ -224,7 +250,11 @@ impl Engine for Fake {
 
 impl Fake {
     pub(crate) fn sources_of(&self, run: &DryRun) -> Result<Vec<Source>, ApiError> {
-        if let Some(class) = self.world().unreadable {
+        let (unreadable, policy, connection_id) = {
+            let world = self.world();
+            (world.unreadable, world.policy, world.connection)
+        };
+        if let Some(class) = unreadable {
             return Err(refusal(class));
         }
         Ok(run
@@ -236,8 +266,8 @@ impl Fake {
                     table_id: None,
                     name: name.clone(),
                     path: Some(format!("s3://raw/{name}")),
-                    policy_version: 3,
-                    connection_id: self.world().connection,
+                    policy_version: policy,
+                    connection_id,
                 })
             })
             .collect())
@@ -457,6 +487,34 @@ impl Case {
         .await?;
         tx.commit().await?;
         Ok(case)
+    }
+
+    /// Changes rows of the workspace, as something outside the routes would.
+    pub(crate) async fn change(&self, statement: &'static str) -> Fallible {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.place.org, self.place.ws)
+            .await?;
+        let done = sqlx::query(statement).execute(&mut *tx).await?;
+        assert!(done.rows_affected() > 0, "changed nothing: {statement}");
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// One deploy, and then its row as it was when its process ended after step 3.
+    pub(crate) async fn stopped_first_deploy(&self) -> Fallible {
+        self.deployed().await?;
+        self.change(STOPPED_AFTER_BIND).await
+    }
+
+    pub(crate) async fn engine_state(&self) -> Fallible<Vec<String>> {
+        self.place
+            .texts(
+                &self.db,
+                "SELECT coalesce(engine_state, 'none') FROM pipelines",
+            )
+            .await
     }
 
     /// The engine forgets which deploy its version came from, as after a restart.
