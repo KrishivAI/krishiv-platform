@@ -29572,7 +29572,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition"],
+            "enum": ["sql", "python", "condition", "ingest"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -29589,6 +29589,11 @@
           "expression": {
             "type": ["string", "null"],
             "description": "A condition task's expression."
+          },
+          "ingest": {
+            "type": ["object", "null"],
+            "additionalProperties": true,
+            "description": "An ingest task's source, target and streams."
           },
           "when": {
             "type": "object",

@@ -69,7 +69,9 @@
                   ? m.kindPython()
                   : t.kind === "condition"
                     ? m.kindCondition()
-                    : t.kind}
+                    : t.kind === "ingest"
+                      ? m.kindIngest()
+                      : t.kind}
             </td>
             <td data-label={m.colAfter()}>
               {t.after?.length

@@ -10,6 +10,8 @@ export const colName = (): string => msg("jobs-edit", "colName", "Name");
 export const crumb = (): string => msg("jobs-edit", "crumb", "Jobs");
 export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
+export const kindIngest = (): string => msg("jobs-edit", "kindIngest", "Ingest");
+export const formIngestKept = (): string => msg("jobs-edit", "formIngestKept", "This task's source and tables are kept as saved.");
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");
 export const notFoundBody = (): string => msg("jobs-edit", "notFoundBody", "It was deleted, or you cannot read it.");
 export const notFoundTitle = (): string => msg("jobs-edit", "notFoundTitle", "No such job");

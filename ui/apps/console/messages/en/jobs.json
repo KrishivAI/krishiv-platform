@@ -79,6 +79,7 @@
   "kindSql": "SQL",
   "kindPython": "Python",
   "kindCondition": "Condition",
+  "kindIngest": "Ingest",
   "statementsLine": "Statements: {count}",
   "noTriggers": "No schedule: the job runs when someone starts it.",
   "cronLine": "Cron {expression} in {zone}.",
