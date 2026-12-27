@@ -72,7 +72,7 @@
             <td class="state wraps">
               <span>
                 {stateWord(s.state)}
-                {#if !isLive(s)}<span class="muted">{reasonText(s)}</span>{/if}
+                {#if !isLive(s)}<span class="why muted">{reasonText(s)}</span>{/if}
               </span>
             </td>
             <td class="wraps" data-label={mine ? m.listTo() : m.listFrom()}>
@@ -119,6 +119,12 @@
 <style>
   section {
     margin-block-start: var(--space-6);
+  }
+  h2 {
+    margin-block-end: var(--space-3);
+  }
+  .why {
+    display: block;
   }
   .wraps {
     white-space: normal;
