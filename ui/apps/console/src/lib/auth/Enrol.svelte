@@ -42,9 +42,7 @@
   // A page passes `passkey` when the person chose it (only offered where the browser can) or when the install allows
   // nothing else (`passkey_only`, rule 3). On a browser without passkeys the second case cannot go on: say so.
   const passkeyNeeded = (untrack(() => chosen) === "passkey" || !apps) && !canPasskey;
-  let kind: Kind = $state(
-    apps && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey",
-  );
+  let kind: Kind = $state(apps && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey");
   let stage: "choose" | "code" | "codes" = $state("choose");
   let enrolment: Enrolment | undefined = $state();
   let code = $state("");

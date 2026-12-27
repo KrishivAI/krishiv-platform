@@ -150,7 +150,12 @@
 <svelte:head><title>{m.titleNoOrg()} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={mode === "passkey" ? "passkey" : undefined} app={inv?.methods.authenticator_app} onDone={signedIn} onSessionEnded={sessionEnded} />
+    <Enrol
+      kind={mode === "passkey" ? "passkey" : undefined}
+      app={inv?.methods.authenticator_app}
+      onDone={signedIn}
+      onSessionEnded={sessionEnded}
+    />
   {:else if stage?.kind === "second_step"}
     <SecondStep {onStep} />
   {:else if stage?.kind === "unknown"}
