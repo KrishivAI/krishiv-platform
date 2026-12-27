@@ -101,7 +101,6 @@ test("the whole result downloads as CSV or Parquet from the rows path, named aft
   expect(new URL(parquet.url()).search).toBe("?download=parquet");
 });
 
-
 test("the finished run's line and its download menu fit every screen size, light and dark", async ({ page }) => {
   test.setTimeout(90_000);
   await open(page);
@@ -112,7 +111,6 @@ test("the finished run's line and its download menu fit every screen size, light
   await page.getByRole("button", { name: "Download" }).click();
   await fitsEverywhere(page, page.getByRole("menu"));
 });
-
 
 test("a result truncated at the console's hold offers download all", async ({ page }) => {
   const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => [`dev-${from + i}`, "eu-west", `${i}`]);
@@ -142,7 +140,6 @@ test("a result truncated at the console's hold offers download all", async ({ pa
   await expect(page.getByText(/If the download fails, run the statement again/)).toBeVisible();
 });
 
-
 test("no download is offered while a statement runs, once it is cancelled, or without a result", async ({ page }) => {
   let state = statement("running");
   let columns: unknown[] = COLUMNS;
@@ -170,7 +167,6 @@ test("no download is offered while a statement runs, once it is cancelled, or wi
   await expect(page.locator(".sqlx-res").getByText("Succeeded")).toBeVisible();
   await expect(download).toHaveCount(0);
 });
-
 
 test.describe("rows of a statement that still runs", () => {
   const some = (from: number, n: number) => Array.from({ length: n }, (_, i) => [`dev-${from + i}`, "eu-west", `${i}`]);

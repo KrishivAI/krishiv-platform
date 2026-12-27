@@ -56,16 +56,17 @@ test("without the right to create a catalog Home says who can load the sample, w
   await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
 });
 
-test("sample data loaded before is there for a person who could not load it", async ({ page }) => {
+test("sample data loaded before is a done step for a person who could not load it", async ({ page }) => {
   await stubApi(page, {
     ...MAY_NOT_LOAD,
     [`GET ${API}/catalogs`]: { json: LOADED },
     [`GET ${API}/lookup`]: {
       json: { items: [{ id: "tbl_lineitem", kind: "table", full_name: "samples.tpch.lineitem" }] },
     },
+    [`GET ${API}/home`]: STARTING,
   });
   await page.goto("/w/acme");
-  await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Try the sample data Done", exact: true })).toBeVisible();
   await expect(page.getByText("Loading the sample data needs the right")).toHaveCount(0);
 });
 

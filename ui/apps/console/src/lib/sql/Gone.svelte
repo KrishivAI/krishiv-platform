@@ -12,7 +12,8 @@
   import * as m from "#lib/i18n/gen/sql_gone.ts";
   import Empty from "#lib/states/Empty.svelte";
 
-  let { what, actions }: { what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled"; actions?: Snippet } = $props();
+  let { what, actions }: { what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled"; actions?: Snippet } =
+    $props();
 </script>
 
 {#if what === "cancelled"}

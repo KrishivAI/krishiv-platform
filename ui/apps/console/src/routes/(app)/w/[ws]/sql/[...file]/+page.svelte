@@ -85,6 +85,7 @@
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -824,16 +825,18 @@
         </span>
       </div>
       {#if stuck || saveState === "conflict"}
-        {#await loadPart(() => import("#lib/sql/SaveProblem.svelte")) then { default: SaveProblem }}
-          <SaveProblem
-            name={tabName(file)}
-            {stuck}
-            conflict={saveState === "conflict"}
-            onleave={leave}
-            ontheirs={() => void open(ws, file, true).then(() => editor?.focus())}
-            oncopy={() => void save?.saveCopy()}
-          />
-        {/await}
+        <Lazy load={() => import("#lib/sql/SaveProblem.svelte")}>
+          {#snippet children(SaveProblem)}
+            <SaveProblem
+              name={tabName(file)}
+              {stuck}
+              conflict={saveState === "conflict"}
+              onleave={leave}
+              ontheirs={() => void open(ws, file, true).then(() => editor?.focus())}
+              oncopy={() => void save?.saveCopy()}
+            />
+          {/snippet}
+        </Lazy>
       {/if}
 
       <div class="sqlx-split" id="sqlx-file-panel" role="tabpanel" aria-labelledby="sqlx-ftab-{tabs.indexOf(file)}">
@@ -884,16 +887,13 @@
             {@render progress()}
             {@render noRows()}
           {:else if s?.state === "failed"}
-        {@const why = s.error && failureBody(s.error)}
-        {#await loadPart(() => import("#lib/sql/Failed.svelte")) then { default: Failed }}
-          <Failed
-            {why}
-            at={failedAt}
-            {inEditor}
-            ongo={(line, column) => editor?.mark(line, column, true)}
-          />
-        {/await}
-      {:else if s?.state === "cancelled" && held.rows.length === 0}
+            {@const why = s.error && failureBody(s.error)}
+            <Lazy load={() => import("#lib/sql/Failed.svelte")}>
+              {#snippet children(Failed)}
+                <Failed {why} at={failedAt} {inEditor} ongo={(line, column) => editor?.mark(line, column, true)} />
+              {/snippet}
+            </Lazy>
+          {:else if s?.state === "cancelled" && held.rows.length === 0}
             {@render goneState("cancelled")}
           {:else if s && command}
             <p class="sqlx-ok" role="status">
@@ -1016,9 +1016,11 @@
 {/snippet}
 
 {#snippet goneState(what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled", actions?: Snippet)}
-  {#await loadPart(() => import("#lib/sql/Gone.svelte")) then { default: Gone }}
-    <Gone {what} {actions} />
-  {/await}
+  <Lazy load={() => import("#lib/sql/Gone.svelte")}>
+    {#snippet children(Gone)}
+      <Gone {what} {actions} />
+    {/snippet}
+  </Lazy>
 {/snippet}
 
 <!-- What to do, or why, when the rows after the shown ones cannot be read. -->

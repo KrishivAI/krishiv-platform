@@ -24,7 +24,7 @@ export const COLUMNS = [
   { name: "late_readings", type: "bigint" },
 ];
 
-const ROWS = [
+export const ROWS = [
   ["dev-04417", "eu-west", "312"],
   ["dev-07730", null, "201"],
   ["dev-03302", "ap-south", "9223372036854775807"],

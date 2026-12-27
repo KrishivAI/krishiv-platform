@@ -4,7 +4,19 @@
 // with the last 10 runs the console proposes: the task "find jobs failing twice this week" and the states (none yet,
 // none failing, paused).
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES, CAPABILITIES_CREATE_JOB, DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
+import {
+  CAPABILITIES,
+  CAPABILITIES_CREATE_JOB,
+  DAILY,
+  fullRun,
+  job,
+  JOB_RUNS,
+  ME,
+  NOW,
+  RUN_212_TASKS,
+  stubApi,
+  type Overrides,
+} from "./stubs";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "../src/lib/jobs/served";
 import { fitsEverywhere } from "./widths";
 

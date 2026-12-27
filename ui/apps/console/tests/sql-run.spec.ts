@@ -159,4 +159,3 @@ test("a query tag is sent with the run, and a blank one is not", async ({ page }
     { text: "SELECT 1", compute: "default", wait_timeout: 0 },
   ]);
 });
-
