@@ -23,6 +23,7 @@
     percentOf,
     refusal,
     scopeText,
+    spentText,
     standing,
   } from "./budgets.ts";
   import { usageKeys } from "./keys.ts";
@@ -138,7 +139,10 @@
                 <span>{m.percent({ n: nf.format(percent) })}</span>
               </span>
               <span class="bu-quiet">
-                {m.spentOf({ spent: nf.format(s.spent), amount: amountText(b.amount, b.unit, nf) })}
+                {m.spentOf({
+                  spent: s.spent > 0 ? nf.format(s.spent) : spentText(0, b.unit, nf),
+                  amount: amountText(b.amount, b.unit, nf),
+                })}
               </span>
             {/if}
             {#if s.month !== thisMonth()}<span class="bu-quiet">{monthOf(s.month)}</span>{/if}

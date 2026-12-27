@@ -9,6 +9,7 @@
   "personAll": "Everyone I can see",
   "personMe": "Me ({name})",
   "action": "Action",
+  "actionAny": "All actions",
   "actionHelp": "A whole name, or a start that ends in a dot.",
   "outcome": "Outcome",
   "outcomeAny": "Any outcome",

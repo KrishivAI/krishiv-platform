@@ -10,7 +10,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { amountText, budgetsQuery, budgetStatusQuery, standing } from "#lib/usage/budgets.ts";
+  import { amountText, budgetsQuery, budgetStatusQuery, spentText, standing } from "#lib/usage/budgets.ts";
   import { usageKeys } from "#lib/usage/keys.ts";
 
   let { ws }: { ws: string } = $props();
@@ -86,7 +86,7 @@
         <dt>{m.monthSpent()}</dt>
         <dd>
           {#if month}{month.spent != null && month.state === "ok"
-              ? amountText(month.spent, whole.unit, nf)
+              ? spentText(month.spent, whole.unit, nf)
               : m.notKnown()}{:else}<span class="k-skel"></span>{/if}
         </dd>
       </div>

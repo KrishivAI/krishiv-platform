@@ -7,6 +7,7 @@ import {
   jsonText,
   NO_FILTERS,
   objectHistory,
+  objectName,
   paramsOf,
   problemOf,
   searchOf,
@@ -18,6 +19,17 @@ import {
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 const dates = (from: string, to: string) => ({ ...NO_FILTERS, time: "dates" as const, from, to });
+
+describe("the object of a record", () => {
+  const names = new Map([["team_a", "analytics"]]);
+  const about = (object: object | null) => objectName({ object } as AuditEntry, names);
+  it("has the record's own name first, then today's name of a person or team, else none", () => {
+    expect(about({ kind: "principal", id: "team_a", name: "old name" })).toBe("old name");
+    expect(about({ kind: "principal", id: "team_a" })).toBe("analytics");
+    expect(about({ kind: "table", id: "tbl_x" })).toBe("");
+    expect(about(null)).toBe("");
+  });
+});
 
 describe("the address", () => {
   it("holds a search and gives it back", () => {

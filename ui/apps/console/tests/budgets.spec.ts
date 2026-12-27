@@ -76,6 +76,12 @@ test("each budget says what it counts and how its month stands", async ({ page }
   await expect(tag).toContainText("Reaches the amount on Nov 30, 2026");
 });
 
+test("a month that has used less than 1 core hour does not say 0", async ({ page }) => {
+  const now = BUDGET_STATUS.find((s) => s.budget_id === TEAM.id);
+  await open(page, { [`GET ${API}/${TEAM.id}/status`]: { json: { ...now, spent: 0 } } });
+  await expect(row(page, "Team data-eng")).toContainText("Less than 1 core hour of 2,000 core hours");
+});
+
 test("a size with no rate leaves the use unknown, with no figure and no bar", async ({ page }) => {
   await open(page);
   const etl = row(page, "etl-m in money");
@@ -128,8 +134,13 @@ test("what a month is and where alerts show is said on a press", async ({ page }
   await open(page);
   const help = page.getByText("A month is a calendar month in UTC.");
   await expect(help).toBeHidden();
-  await page.locator('summary[aria-label="About budgets"]').click();
+  await page.getByRole("button", { name: "Help: Budgets" }).click();
   await expect(help).toBeVisible();
+  // The help lies over the page, so each is checked by itself.
+  const panel = page.getByRole("dialog", { name: "Help: Budgets" });
+  await fitsEverywhere(page, panel);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
   await fitsEverywhere(page, page.locator(".k-page"));
 });
 

@@ -9,6 +9,7 @@
     jsonText,
     NO_FILTERS,
     objectHistory,
+    objectName,
     outcomeText,
     outcomeTone,
     partyName,
@@ -21,12 +22,15 @@
 
   let {
     entry,
+    names,
     onclose,
     onsearch,
     personHref,
   }: {
     /** The open record: the address names it, so only the address opens and closes the dialog. */
     entry: AuditEntry | undefined;
+    /** Today's names of people and teams, by id. */
+    names: ReadonlyMap<string, string>;
     /** The person closed the dialog. */
     onclose: () => void;
     onsearch: (next: AuditFilters) => void;
@@ -45,7 +49,7 @@
   const facts = $derived.by((): [string, string][] => {
     const e = entry;
     if (!e) return [];
-    const object = e.object ? [e.object.kind, e.object.name, e.object.id].filter(Boolean).join(" · ") : "";
+    const object = e.object ? [e.object.kind, objectName(e, names), e.object.id].filter(Boolean).join(" · ") : "";
     const all: [string, string | null | undefined][] = [
       [m.colTime(), timeText(e.at, locale(), true)],
       [m.colPerson(), e.principal?.name ? `${e.principal.name} · ${e.principal.id}` : whoText(e)],

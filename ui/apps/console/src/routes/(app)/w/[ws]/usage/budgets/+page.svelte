@@ -16,6 +16,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
   import BudgetRow from "#lib/usage/BudgetRow.svelte";
   import BudgetForm from "#lib/usage/BudgetForm.svelte";
   import "#lib/usage/budgets.css";
@@ -45,17 +46,9 @@
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-    <div class="actions">
+  <PageHead title={m.title()} lead={m.intro()} help={m.help()}>
+    {#snippet actions()}
       <a class="k-btn" href={resolve("/(app)/w/[ws]/usage", { ws })}>{m.usage()}</a>
-      <details class="k-help">
-        <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
-        <p>{m.help()}</p>
-      </details>
       {#if canChange && !hidden}
         <button
           type="button"
@@ -67,8 +60,8 @@
           <Icon name="plus" />{m.newBudget()}
         </button>
       {/if}
-    </div>
-  </div>
+    {/snippet}
+  </PageHead>
 
   {#if making}<BudgetForm {ws} onclose={closeForm} />{/if}
 

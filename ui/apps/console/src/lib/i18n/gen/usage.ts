@@ -63,7 +63,6 @@ export const jobHours = (values: { kinds: string | number }): string => msg("usa
 export const jobNoHours = (): string => msg("usage", "jobNoHours", "Compute time is not measured by job yet: all of it is under no job.");
 export const tooOldTitle = (values: { group: string | number }): string => msg("usage", "tooOldTitle", "This period is too old to group by {group}", values);
 export const tooOldBody = (): string => msg("usage", "tooOldBody", "Teams and tags are known for periods that start in the last 35 days. Choose a shorter period or another group.");
-export const helpLabel = (): string => msg("usage", "helpLabel", "About these figures");
 export const help = (): string => msg("usage", "help", "A query counts when it ends. Hours count while a compute runs, also with no query on it. Cost is in the smallest unit of your operator's currency. The last hours can still change. Admins of the workspace see everyone's use; others see their own.");
 export const measure = (): string => msg("usage", "measure", "Figure");
 export const chartTitle = (values: { measure: string | number }): string => msg("usage", "chartTitle", "{measure} per day", values);
@@ -93,7 +92,7 @@ export const driverCore = (values: { name: string | number; rise: string | numbe
 export const driverOpen = (values: { name: string | number }): string => msg("usage", "driverOpen", "Open {name}", values);
 export const searchName = (): string => msg("usage", "searchName", "Search by name");
 export const filterRows = (): string => msg("usage", "filterRows", "Filter the rows");
-export const share = (): string => msg("usage", "share", "Share of the highest");
+export const share = (values: { measure: string | number }): string => msg("usage", "share", "Share of the highest {measure}", values);
 export const shareOf = (values: { name: string | number; percent: string | number; measure: string | number }): string => msg("usage", "shareOf", "{name}: {percent} of the highest {measure}", values);
 export const download = (): string => msg("usage", "download", "Download");
 export const downloadHelp = (): string => msg("usage", "downloadHelp", "Download all rows as a CSV file, also those the search hides");

@@ -178,6 +178,8 @@ function rowOf(g: UsageGroup, by: GroupKey, locale?: string): Row {
       return row(g.day, g.day ? dayText(g.day, locale) : undefined, "");
     default: {
       const kind = g.person_kind === "service" ? m.kindService() : g.person_kind === "agent" ? m.kindAgent() : "";
+      // The engine records some failed statements under an id that is nobody's here: no name, so the id goes below.
+      if (g.person != null && !g.person_name) return row(g.person, m.nonePerson(), "", g.person);
       return row(g.person, g.person_name, m.nonePerson(), kind);
     }
   }
