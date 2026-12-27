@@ -291,8 +291,9 @@ pub fn image_version(image: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-#[expect(clippy::expect_used, reason = "tests")]
 mod tests {
+    #![expect(clippy::expect_used, reason = "tests")]
+
     use super::*;
     use serde_json::{Value, json};
 
