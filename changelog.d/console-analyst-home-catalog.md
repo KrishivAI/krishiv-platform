@@ -5,4 +5,5 @@
   "Needs attention" has a button that opens it.
 - Changed: console, sharing says what the people you add will get before you add them, and the list of keys includes the
   keys of the search box.
-- Added: `GET /api/v1/w/{ws}/me/capabilities` says under `verbs.catalog` whether the caller may create a catalog.
+- Added: `GET /api/v1/w/{ws}/me/capabilities` says under `verbs.catalog` whether the caller may create a catalog, and
+  under `verbs.connection` whether they may create a connection.
