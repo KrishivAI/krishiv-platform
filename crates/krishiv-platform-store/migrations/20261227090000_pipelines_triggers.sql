@@ -25,3 +25,6 @@ CREATE TABLE pipeline_triggers (
 CREATE INDEX pipeline_triggers_pipeline ON pipeline_triggers (org_id, workspace_id, pipeline_id, id);
 CREATE INDEX pipeline_triggers_due ON pipeline_triggers (next_fire_at) WHERE next_fire_at IS NOT NULL;
 SELECT tenancy_apply('pipeline_triggers', 'workspace');
+
+-- Finds the runs that are too old to keep.
+CREATE INDEX updates_ended ON updates (ended_at) WHERE ended_at IS NOT NULL;

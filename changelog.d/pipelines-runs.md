@@ -7,6 +7,8 @@
 - Added: a full refresh of a streaming table can lose rows that its sources no longer have, so `:run` refuses it with
   `KRISHIV_PIPELINE_FULL_REFRESH_MAY_LOSE_DATA` until `confirm_data_loss` names the table too. A full refresh that the
   engine chose by itself is a `full_refresh` event with its reason.
+- Added: runs and their events are kept for 30 days. The last run of a pipeline and its last completed run of every
+  dataset stay longer.
 - Changed: a row filter or a column mask that would newly reach a source of a pipeline's dataset is refused with
   `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS`.
 - Changed: a pipeline with a run under way cannot be deleted.

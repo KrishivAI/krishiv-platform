@@ -873,6 +873,58 @@ async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
 }
 
 #[tokio::test]
+async fn old_runs_and_events_are_removed_and_what_is_still_needed_stays() -> Fallible {
+    let it = Running::new().await?;
+    // The name of a run is its reason: its state, how many days ago it ended, and what else sets it apart.
+    it.sql(
+        "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, state, trigger_kind, requested_by, \
+             request_id, requested_datasets, engine_run_id, reason, queued_at, started_at, ended_at, settled_at) \
+         SELECT p.org_id, p.workspace_id, gen_random_uuid(), p.id, gen_random_uuid(), r.state, 'manual', \
+             gen_random_uuid(), gen_random_uuid(), r.asked::text[], r.engine, r.name, \
+             now() - make_interval(days => r.days), now() - make_interval(days => r.days), \
+             now() - make_interval(days => r.days), \
+             CASE WHEN r.settled THEN now() - make_interval(days => r.days) END \
+         FROM pipelines p, (VALUES \
+             ('whole, older', 'completed', '{}', 'e1', 60, true), \
+             ('whole, newest', 'completed', '{}', 'e2', 50, true), \
+             ('not known to be over', 'failed', '{}', 'e3', 45, false), \
+             ('of one dataset', 'completed', '{orders}', 'e4', 40, true), \
+             ('never started', 'cancelled', '{}', NULL, 35, false), \
+             ('last', 'failed', '{}', 'e5', 31, true)) r (name, state, asked, engine, days, settled)",
+    )
+    .await?;
+    it.sql(
+        "INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source, at) \
+         SELECT org_id, workspace_id, id, 1000, 'test', 'platform', ended_at FROM updates",
+    )
+    .await?;
+    let trimmed = |answer: Result<u64, ApiError>| answer.map_err(|e| e.message().to_owned());
+    let kept = "SELECT coalesce(reason, 'new') FROM updates ORDER BY queued_at";
+
+    assert_eq!(trimmed(it.pipelines.trim_runs().await)?, 3);
+    assert_eq!(
+        it.texts(kept).await?,
+        ["whole, newest", "not known to be over", "last"]
+    );
+    assert_eq!(it.texts("SELECT kind FROM pipeline_events").await?.len(), 3);
+    assert_eq!(trimmed(it.pipelines.trim_runs().await)?, 0);
+    assert_eq!(trimmed(it.pipelines.trim_events().await)?, 3);
+
+    // Once the engine's run is known to be over, and a newer whole run has completed, only what is recent stays.
+    it.sql(
+        "UPDATE updates SET settled_at = ended_at, \
+         ended_at = CASE reason WHEN 'last' THEN now() - interval '29 days' ELSE ended_at END",
+    )
+    .await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(trimmed(it.pipelines.trim_runs().await)?, 2);
+    assert_eq!(it.texts(kept).await?, ["last", "new"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn another_organization_sees_and_moves_no_run() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.queued().await?;

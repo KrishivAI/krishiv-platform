@@ -20,14 +20,33 @@ use crate::{
     runs::time,
 };
 
-/// How many days an event is kept.
+/// How many days a run and its events are kept.
 const KEPT_DAYS: i32 = 30;
 
-/// How many events one statement removes, so that none holds its locks for long.
+/// How many rows one statement removes, so that none holds its locks for long.
 const TRIM_BATCH: i64 = 5_000;
 
-/// How many times one call looks for old events; the next call goes on.
+/// How many times one call looks for old rows; the next call goes on.
 const TRIM_ROUNDS: u32 = 20;
+
+/// The runs `u` that are over for `$1` days and that nothing needs any more. What stays however old it is: a run that
+/// the engine may still be at, the last run of a pipeline, and its last completed run of every dataset, which says how
+/// old the data is.
+macro_rules! old_runs {
+    () => {
+        "FROM updates u WHERE u.ended_at < now() - make_interval(days => $1) \
+         AND (u.engine_run_id IS NULL OR u.settled_at IS NOT NULL) \
+         AND EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
+             AND n.pipeline_id = u.pipeline_id AND (n.ended_at, n.id) > (u.ended_at, u.id)) \
+         AND (u.state <> 'completed' OR u.requested_datasets <> '{}' OR u.full_refresh <> '{}' \
+             OR u.started_at IS NULL \
+             OR EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
+                 AND n.pipeline_id = u.pipeline_id AND n.state = 'completed' AND n.requested_datasets = '{}' \
+                 AND n.full_refresh = '{}' AND n.ended_at IS NOT NULL \
+                 AND (n.started_at, n.id) > (u.started_at, u.id))) \
+         ORDER BY u.ended_at LIMIT $2"
+    };
+}
 
 /// The place of an event in the list: its time, its run and its number in the run.
 fn place(key: &[Value]) -> Option<(i64, Uuid, i64)> {
@@ -123,42 +142,67 @@ impl Pipelines {
         })
     }
 
-    /// Removes the events that are older than 30 days, in batches, and answers how many it removed. One call removes a
-    /// limited number, so that a long backlog does not hold up the caller's other work.
-    ///
-    /// The workspaces are found over every organization; the rows of each are removed in its own transaction, as row
-    /// security lets a statement without a workspace remove nothing.
+    /// Removes the events that are too old, and gives how many.
     ///
     /// # Errors
     /// The database refused.
     pub async fn trim_events(&self) -> Result<u64, ApiError> {
+        self.trim(
+            "SELECT DISTINCT org_id, workspace_id FROM (SELECT org_id, workspace_id FROM pipeline_events \
+             WHERE at < now() - make_interval(days => $1) ORDER BY at LIMIT $2) old",
+            "DELETE FROM pipeline_events WHERE (org_id, workspace_id, update_id, seq) IN \
+             (SELECT org_id, workspace_id, update_id, seq FROM pipeline_events \
+             WHERE at < now() - make_interval(days => $1) ORDER BY at LIMIT $2 FOR UPDATE SKIP LOCKED)",
+        )
+        .await
+    }
+
+    /// Removes the runs that are too old, with their datasets and events, and gives how many.
+    ///
+    /// # Errors
+    /// The database refused.
+    pub async fn trim_runs(&self) -> Result<u64, ApiError> {
+        self.trim(
+            concat!(
+                "SELECT DISTINCT org_id, workspace_id FROM (SELECT u.org_id, u.workspace_id ",
+                old_runs!(),
+                ") old"
+            ),
+            concat!(
+                "DELETE FROM updates WHERE (org_id, workspace_id, id) IN (SELECT u.org_id, u.workspace_id, u.id ",
+                old_runs!(),
+                " FOR UPDATE OF u SKIP LOCKED)"
+            ),
+        )
+        .await
+    }
+
+    /// Runs `delete` in each workspace that `find` gives, until nothing is left. Both take the days that a row is kept
+    /// and how many rows to look at.
+    ///
+    /// The workspaces are found over every organization; the rows of each are removed in its own transaction, as row
+    /// security lets a statement without a workspace remove nothing.
+    async fn trim(&self, find: &'static str, delete: &'static str) -> Result<u64, ApiError> {
         let mut removed = 0;
         for _ in 0..TRIM_ROUNDS {
             let mut tx = self.store.cross_organization().await.map_err(store_error)?;
-            let found: Vec<(Uuid, Uuid)> = sqlx::query_as(
-                "SELECT DISTINCT org_id, workspace_id FROM (SELECT org_id, workspace_id FROM pipeline_events \
-                 WHERE at < now() - make_interval(days => $1) ORDER BY at LIMIT $2) old",
-            )
-            .bind(KEPT_DAYS)
-            .bind(TRIM_BATCH)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(sql_error)?;
+            let found: Vec<(Uuid, Uuid)> = sqlx::query_as(find)
+                .bind(KEPT_DAYS)
+                .bind(TRIM_BATCH)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(sql_error)?;
             tx.rollback().await.map_err(store_error)?;
             let mut round = 0;
             for (org, ws) in found {
                 let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
-                round += sqlx::query(
-                    "DELETE FROM pipeline_events WHERE (org_id, workspace_id, update_id, seq) IN \
-                     (SELECT org_id, workspace_id, update_id, seq FROM pipeline_events \
-                     WHERE at < now() - make_interval(days => $1) ORDER BY at LIMIT $2 FOR UPDATE SKIP LOCKED)",
-                )
-                .bind(KEPT_DAYS)
-                .bind(TRIM_BATCH)
-                .execute(&mut *tx)
-                .await
-                .map_err(sql_error)?
-                .rows_affected();
+                round += sqlx::query(delete)
+                    .bind(KEPT_DAYS)
+                    .bind(TRIM_BATCH)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(sql_error)?
+                    .rows_affected();
                 tx.commit().await.map_err(store_error)?;
             }
             // Nothing left, or another process holds what is.

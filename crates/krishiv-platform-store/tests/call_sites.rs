@@ -290,8 +290,8 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
         ".cross_organization()",
     ),
-    // The trim of the events of pipeline runs finds the workspaces with events over 30 days old, in every organization:
-    // two ids a row, no content; the events are removed in each workspace's own transaction.
+    // The trim of pipeline runs and their events finds the workspaces with any over 30 days old, in every organization:
+    // two ids a row, no content; they are removed in each workspace's own transaction.
     (
         "crates/krishiv-platform-pipelines/src/events.rs",
         ".cross_organization()",
