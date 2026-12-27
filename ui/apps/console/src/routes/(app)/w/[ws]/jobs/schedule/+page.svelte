@@ -25,6 +25,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   /** Pages of 1,000 runs read without being asked: a week of one job that runs every minute, and 1,900 more runs. */
@@ -145,13 +146,16 @@
   {:else if narrow.current}
     <div class="jb-pick-day">
       <label for="jb-day">{sm.day()}</label>
-      <select id="jb-day" class="k-select" bind:value={shownDay}>
-        {#each days as day, i (day.start)}
-          <option value={i}>
-            {i === 0 ? sm.dayToday({ day: dayText.format(day.start) }) : dayText.format(day.start)}: {dayCount(day)}
-          </option>
-        {/each}
-      </select>
+      <span class="k-select-wrap">
+        <select id="jb-day" class="k-select" bind:value={shownDay}>
+          {#each days as day, i (day.start)}
+            <option value={i}>
+              {i === 0 ? sm.dayToday({ day: dayText.format(day.start) }) : dayText.format(day.start)}: {dayCount(day)}
+            </option>
+          {/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </div>
     {@const day = days[shownDay]}
     {#if day}

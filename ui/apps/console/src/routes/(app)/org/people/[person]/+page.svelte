@@ -486,10 +486,13 @@
           <p>{m.suspendBodyMove({ name: p.name })}</p>
           <div class="k-field">
             <label for="{id}-owner">{m.newOwner()}</label>
-            <select id="{id}-owner" class="k-select" bind:value={reassignTo} aria-describedby="{id}-owner-h">
-              <option value="">{m.keepOwner({ name: p.name })}</option>
-              {#each owners as o (o.id)}<option value={o.id}>{o.name} ({o.email})</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select id="{id}-owner" class="k-select" bind:value={reassignTo} aria-describedby="{id}-owner-h">
+                <option value="">{m.keepOwner({ name: p.name })}</option>
+                {#each owners as o (o.id)}<option value={o.id}>{o.name} ({o.email})</option>{/each}
+              </select>
+              <Icon name="cd" small />
+            </span>
             <p class="help" id="{id}-owner-h">{m.newOwnerHelp({ count, name: p.name })}</p>
           </div>
         {/if}

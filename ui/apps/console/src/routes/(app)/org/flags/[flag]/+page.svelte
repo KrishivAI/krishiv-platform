@@ -487,10 +487,13 @@
             {#snippet notice()}{@render problem(f)}{/snippet}
             <ui.Field label={m.defaultValue()} help={m.defaultHelp()}>
               {#snippet control(at)}
-                <select class="k-select" {...at} bind:value={chosen}>
-                  <option value={null}>{m.asShipped({ value: shipped })}</option>
-                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-                </select>
+                <span class="k-select-wrap">
+                  <select class="k-select" {...at} bind:value={chosen}>
+                    <option value={null}>{m.asShipped({ value: shipped })}</option>
+                    {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
               {/snippet}
             </ui.Field>
             <ui.Field label={m.description()} help={m.descriptionHelp()} error={descriptionError}>
@@ -512,17 +515,23 @@
             {#if !rule}
               <ui.Field label={m.place()}>
                 {#snippet control(at)}
-                  <select class="k-select" {...at} bind:value={place}>
-                    {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-                  </select>
+                  <span class="k-select-wrap">
+                    <select class="k-select" {...at} bind:value={place}>
+                      {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                    </select>
+                    <Icon name="cd" small />
+                  </span>
                 {/snippet}
               </ui.Field>
             {/if}
             <ui.Field label={m.value()}>
               {#snippet control(at)}
-                <select class="k-select" {...at} bind:value={chosen}>
-                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-                </select>
+                <span class="k-select-wrap">
+                  <select class="k-select" {...at} bind:value={chosen}>
+                    {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
               {/snippet}
             </ui.Field>
             {#key opened}

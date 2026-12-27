@@ -3,6 +3,7 @@
 <!-- New compute, `/w/{ws}/computes/new` (wireframe compute-edit.html): `POST …/computes` with
      an Idempotency-Key (the client adds it), then the compute's page. Without CREATE COMPUTE the page says so. -->
 <script lang="ts">
+  /* eslint-disable svelte/no-navigation-without-resolve -- Cancel leads to the address of a page of this console, as the router gave it */
   import "#lib/computes/computes.css";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -20,6 +21,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { cameFrom } from "#lib/came-from.svelte.ts";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -28,6 +30,7 @@
   const client = useQueryClient();
   const allowed = $derived(caps.data?.create.includes("compute") ?? false);
 
+  const back = cameFrom(() => resolve("/(app)/w/[ws]/computes", { ws }));
   let values = $state<FormValues>(emptyForm());
   let seeded = false;
   $effect(() => {
@@ -70,7 +73,7 @@
       error={create.error}
       onsubmit={() => create.mutateAsync($state.snapshot(values))}
     >
-      {#snippet cancel()}<a class="k-btn" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.cancel()}</a>{/snippet}
+      {#snippet cancel()}<a class="k-btn" href={back.path}>{m.cancel()}</a>{/snippet}
     </ComputeForm>
   {/if}
 </div>

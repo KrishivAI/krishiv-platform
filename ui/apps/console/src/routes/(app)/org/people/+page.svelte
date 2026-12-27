@@ -596,12 +596,15 @@
             <div class="p-join-ws">
               <div class="k-field">
                 <label for="{id}-ws">{m.addWorkspace()}</label>
-                <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
-                  <option value="">{m.addWorkspaceNone()}</option>
-                  {#each wsChoices as w (w.id)}
-                    <option value={w.id}>{several ? w.name : m.addWorkspaceOnly()}</option>
-                  {/each}
-                </select>
+                <span class="k-select-wrap">
+                  <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
+                    <option value="">{m.addWorkspaceNone()}</option>
+                    {#each wsChoices as w (w.id)}
+                      <option value={w.id}>{several ? w.name : m.addWorkspaceOnly()}</option>
+                    {/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
                 {#if myRow.isError}
                   <ErrorState error={myRow.error} />
                 {/if}
@@ -609,11 +612,14 @@
               {#if joinWs !== ""}
                 <div class="k-field">
                   <label for="{id}-role">{m.addRole()}</label>
-                  <select id="{id}-role" class="k-select" bind:value={joinRole}>
-                    {#each ADD_ROLES as r (r)}
-                      <option value={r}>{addRoleWord(r)}</option>
-                    {/each}
-                  </select>
+                  <span class="k-select-wrap">
+                    <select id="{id}-role" class="k-select" bind:value={joinRole}>
+                      {#each ADD_ROLES as r (r)}
+                        <option value={r}>{addRoleWord(r)}</option>
+                      {/each}
+                    </select>
+                    <Icon name="cd" small />
+                  </span>
                 </div>
               {/if}
             </div>
