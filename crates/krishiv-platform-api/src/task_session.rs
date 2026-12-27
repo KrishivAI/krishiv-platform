@@ -9,6 +9,8 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 /// What the engine that opened a session calls it. A session opened again under the same [`TaskSession::session_id`],
@@ -40,6 +42,51 @@ pub struct TaskSession {
     pub tags: BTreeMap<&'static str, String>,
 }
 
+/// How much of a statement's result is kept: whole rows, until either limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capture {
+    /// The most rows.
+    pub max_rows: usize,
+    /// The most bytes of the rows' JSON text.
+    pub max_bytes: u64,
+}
+
+/// One column of a kept result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CapturedColumn {
+    /// The column's name.
+    pub name: String,
+    /// The Spark SQL type name (`bigint`, `decimal(10,2)`).
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+/// What was kept of a statement's result: its columns and first rows, each cell as a statement result page has it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Captured {
+    /// The columns; none for a command.
+    pub columns: Vec<CapturedColumn>,
+    /// The first rows, up to the [`Capture`] limits.
+    pub rows: Vec<Vec<Value>>,
+    /// The rows of the whole result.
+    pub row_count: u64,
+    /// The bytes of the kept rows' JSON text.
+    pub bytes: u64,
+    /// Whether rows were left out.
+    pub truncated: bool,
+}
+
+/// Counts only: the names and the rows are data a log must not hold.
+impl fmt::Debug for Captured {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Captured")
+            .field("row_count", &self.row_count)
+            .field("bytes", &self.bytes)
+            .field("truncated", &self.truncated)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One statement.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TaskStatement<'a> {
@@ -51,6 +98,9 @@ pub struct TaskStatement<'a> {
     pub parameters: &'a BTreeMap<String, String>,
     /// Only the first call for a statement sends it. `true` follows a query that was sent before and never starts one.
     pub follow: bool,
+    /// Keep this much of its result: a statement that succeeds then answers [`EngineAnswer::Captured`] or
+    /// [`EngineAnswer::NotCaptured`] instead of [`EngineAnswer::Done`].
+    pub capture: Option<Capture>,
 }
 
 /// The query id only: the text and the parameters may hold what a log must not.
@@ -86,6 +136,10 @@ pub enum OpenAnswer {
 pub enum EngineAnswer {
     /// The statement succeeded.
     Done,
+    /// The statement succeeded and this was kept of its result ([`TaskStatement::capture`]).
+    Captured(Box<Captured>),
+    /// The statement succeeded, and its result could not be kept ([`TaskStatement::capture`]): why, naming no value.
+    NotCaptured(String),
     /// The statement failed **and certainly wrote nothing**: a retry may follow. An error that leaves a doubt is
     /// [`EngineAnswer::OutcomeUnknown`].
     Failed {
