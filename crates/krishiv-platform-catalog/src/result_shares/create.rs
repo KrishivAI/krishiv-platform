@@ -359,6 +359,8 @@ async fn held_volume(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::expect_used, reason = "tests")]
+
     use super::*;
 
     fn now() -> Timestamp {

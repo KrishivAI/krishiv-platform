@@ -363,7 +363,7 @@ pub struct BucketWork<B> {
     /// The sweep of the staging folders.
     staging: StagingSweep<B>,
     /// The sweep of the shared results.
-    shares: ShareSweep<B>,
+    shares: Box<ShareSweep<B>>,
     /// The sweep of the table loads' files; `None` without a managed storage root.
     loads: Option<Box<LoadSweep<B>>>,
     /// The store whose bucket is still to be made; `None` when the bucket is the administrator's.
@@ -393,7 +393,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             Arc::clone(&backend),
             Uuid::new_v4(),
         );
-        let shares = share_sweep(&backend, store);
+        let shares = Box::new(share_sweep(&backend, store));
         let loads = scratch.map(|s| Box::new(load_sweep(&backend, s, store)));
         let (router, copies) = over(backend, keys, router, store, client)?;
         let work = Self {
@@ -437,7 +437,7 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             () = self.copies.run(shutdown, report) => {}
             () = self.sweep.run(report_sweep) => {}
             () = self.staging.run(report_staging) => {}
-            () = self.shares.run(report_shares) => {}
+            () = Box::pin(self.shares.run(report_shares)) => {}
             () = loading => {}
             () = making => {}
         }
@@ -496,7 +496,7 @@ impl VolumeCopies {
     /// own bucket is made.
     pub async fn run(&mut self, shutdown: impl Future<Output = ()>) {
         match self {
-            Self::Bucket(work) => work.run(shutdown).await,
+            Self::Bucket(work) => Box::pin(work.run(shutdown)).await,
             Self::StsBucket { work, unprobed } => {
                 let cutter = unprobed.take();
                 let probing = async {
@@ -506,7 +506,7 @@ impl VolumeCopies {
                     std::future::pending::<()>().await;
                 };
                 tokio::select! {
-                    () = work.run(shutdown) => {}
+                    () = Box::pin(work.run(shutdown)) => {}
                     () = probing => {}
                 }
             }
@@ -518,7 +518,7 @@ impl VolumeCopies {
                 tokio::select! {
                     () = copies.run(shutdown, report) => {}
                     () = loads.run(report_loads) => {}
-                    () = shares.run(report_shares) => {}
+                    () = Box::pin(shares.run(report_shares)) => {}
                 }
             }
         }

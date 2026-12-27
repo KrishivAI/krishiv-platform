@@ -70,6 +70,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("item", "context_item"),
         ("sch", "schema"),
         ("scr", "storage_credential"),
+        ("share", "result_share"),
         ("vol", "volume"),
         ("xlc", "external_location"),
     ],

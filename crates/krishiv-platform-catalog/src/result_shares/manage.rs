@@ -353,6 +353,8 @@ fn end_of(sent: &str, created_at: i64, now: Timestamp) -> Result<Timestamp, &'st
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests")]
+
     use super::*;
 
     #[test]

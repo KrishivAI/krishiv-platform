@@ -373,6 +373,8 @@ fn after_of(values: &[serde_json::Value]) -> Option<(i64, Uuid)> {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "tests")]
+
     use super::*;
 
     #[test]

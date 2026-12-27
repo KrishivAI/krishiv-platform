@@ -33,6 +33,24 @@ use super::{
 /// The public `GET`s of the area, classified.
 pub(crate) const CLASSES: &[(&str, Class)] = &[
     (
+        "/api/v1/w/{ws}/result-shares",
+        Class::NotInSuite(
+            "catalog's `a_share_is_absent_from_another_workspace`: this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/result-shares/{share}",
+        Class::NotInSuite(
+            "catalog's `a_share_is_absent_from_another_workspace`: this suite does not mount computes yet",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/result-shares/{share}/rows",
+        Class::NotInSuite(
+            "catalog's `a_share_is_absent_from_another_workspace`: this suite does not mount computes yet",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/table-loads/{operation}/preview",
         Class::NotInSuite(
             "computes' `a_previews_rows_are_kept_for_its_person_only`: this suite does not mount computes yet",

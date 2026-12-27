@@ -69,7 +69,8 @@ struct Area {
     /// have. A 400 or 404 for all four is a route of the caller's own: a passkey or a device request that was never
     /// begun, and a token that a console session does not have. The volume file routes are not mounted in this World,
     /// so their 404s are the router's own and prove nothing about access: their refusals, with an own-volume positive
-    /// control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and `audit_records/`.)
+    /// control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and `audit_records/`. Nor are
+    /// the routes of shared results, which need the same store: their refusals are in the catalog's `result_shares`.)
     answers: &'static [(&'static str, [u16; 4])],
     /// The lists that answer these callers (by their place in [`Area::answers`]) with nothing, and the admin with
     /// something.

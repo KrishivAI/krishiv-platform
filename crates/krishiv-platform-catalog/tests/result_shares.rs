@@ -370,7 +370,19 @@ impl Shares {
         path: &str,
         body: Option<Value>,
     ) -> Result<(u16, Option<String>, Value), Box<dyn Error>> {
-        let ws = WorkspaceId::from_uuid(self.v.ws);
+        self.ask_in(self.v.ws, app, method, path, body).await
+    }
+
+    /// [`Shares::ask`] in the workspace `ws`.
+    async fn ask_in(
+        &self,
+        ws: Uuid,
+        app: &Router,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(u16, Option<String>, Value), Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(ws);
         let request = Request::builder()
             .method(method)
             .uri(format!("/api/v1/w/{ws}/result-shares{path}"))
@@ -620,7 +632,7 @@ async fn a_result_over_a_limit_is_never_cut_short() -> TestResult {
     let over = usize::try_from(MAX_BYTES)? / 2 + 1;
     for (key, pages) in [
         ("rows", vec![(3, 1, false), (3, 1, false)]),
-        ("one row", vec![(1, 1, true)]),
+        ("one-row", vec![(1, 1, true)]),
         ("bytes", vec![(1, over, false), (1, over, false)]),
     ] {
         let app = s.app(&Arc::new(Pages::of(&pages)))?;
@@ -988,6 +1000,51 @@ async fn the_sharer_changes_who_reads_and_when_it_ends() -> TestResult {
     assert_eq!(s.row(id).await?.end(), ("ended", Some("nobody_left")));
     assert_eq!(s.status(&ana, "PATCH", &share, people(&[cem])).await?, 410);
     assert_eq!(s.status(&admin, "GET", &rows, None).await?, 404);
+    let kept = records(&s.v).await?;
+    assert_eq!(count(&kept, "result_share.update", "allowed"), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_share_is_absent_from_another_workspace() -> TestResult {
+    let s = Shares::new().await?;
+    let ana = s.app(&Arc::new(Pages::of(&[(1, 10, false)])))?;
+    let (_, share) = s.ready(&ana, "k").await?;
+    let other = Uuid::new_v4();
+    let mut tx = s.v.db.store.organization(s.v.org).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(other.to_string())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
+         VALUES ($1, $2, 'Other', 'other', $3, 'local', 'active')",
+    )
+    .bind(s.v.org)
+    .bind(other)
+    .bind(other.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let rows = format!("{share}/rows");
+    for (method, path) in [
+        ("GET", &share),
+        ("GET", &rows),
+        ("PATCH", &share),
+        ("DELETE", &share),
+    ] {
+        let body = (method == "PATCH").then(|| json!({"people": []}));
+        let (status, _, body) = s.ask_in(other, &ana, method, path, body).await?;
+        assert_eq!(status, 404, "{method} {path}: {body}");
+    }
+    for direction in ["by_me", "with_me"] {
+        let path = format!("?direction={direction}");
+        let (status, _, body) = s.ask_in(other, &ana, "GET", &path, None).await?;
+        assert_eq!(status, 200, "{direction}: {body}");
+        assert!(listed(&body).is_empty(), "{direction}: {body}");
+    }
+    assert_eq!(s.status(&ana, "GET", &rows, None).await?, 200);
     Ok(())
 }
 
