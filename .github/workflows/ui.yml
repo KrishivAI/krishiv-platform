@@ -4,9 +4,9 @@
 # this file or licensing.toml (the npm licence list) changed (`changes` output `ui`; nightly always). Types, lint,
 # format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job
 # `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
-# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue,
-# nightly and a pull request that is ready for review; `e2e-timing` on a schedule or a dispatch only. vps2 only for
-# nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
+# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `e2e`: the merge queue,
+# nightly and a ready pull request into `release/*`, no other pull request; `e2e-timing` on a schedule or a dispatch
+# only. vps2 only for nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
 # own: ci.yml's governs the run that calls this one. On a draft pull request (`full` is false) job `ui` stops after
 # the unit tests: no builds, no built-file checks.
 name: ui
@@ -15,12 +15,16 @@ on:
   workflow_call:
     inputs:
       full:
-        description: run the Playwright e2e shards (a ready pull request, the merge queue, nightly)
+        description: run the builds and the built-file checks (a ready pull request, the merge queue, nightly)
+        type: boolean
+        required: true
+      e2e:
+        description: run the Playwright e2e shards (the merge queue, nightly, a ready pull request into release/*)
         type: boolean
         required: true
     outputs:
       e2e:
-        description: the e2e shards' result (`success`, `skipped`, ...); ci.yml's gates-ready requires success with `full`
+        description: the e2e shards' result (`success`, `skipped`, ...); ci.yml's gates-ready requires success with input `e2e`
         value: ${{ jobs.e2e.result }}
 
 permissions:
@@ -78,7 +82,7 @@ jobs:
     # lets a shard split a spec file (u6.spec.ts alone is a third of the suite); every test opens its own page and
     # stubs, so the order is free.
     needs: ui
-    if: inputs.full
+    if: inputs.e2e
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
