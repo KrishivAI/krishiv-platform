@@ -40,7 +40,7 @@ pageGates([
   { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 23 },
   { path: "/org/audit", ready: "Audit", controls: 30 },
   { path: "/org/system", ready: "System health", controls: 19 },
-  { path: "/org/system/backups", ready: "Backups", controls: 25 },
+  { path: "/org/system/backups", ready: "Backups", controls: 29 },
   // The Admin area for anyone but an organization administrator: no frame, one link home.
   {
     path: "/org",
