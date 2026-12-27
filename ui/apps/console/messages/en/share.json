@@ -10,6 +10,7 @@
   "addMore": "Showing the first 20 matches. Keep typing to narrow the list.",
   "addHas": "already has access",
   "addRequired": "Choose who to share with.",
+  "addGets": "What {names} will get: {what}",
   "addAgent": "An agent cannot be given Can edit or Can manage.",
   "addAgentNone": "This cannot be shared with an agent.",
   "level": "Access",

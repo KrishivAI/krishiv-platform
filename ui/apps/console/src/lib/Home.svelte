@@ -156,6 +156,7 @@
               <th scope="col">{m.homeState()}</th>
               <th scope="col">{m.homeWhy()}</th>
               <th scope="col">{m.homeWhen()}</th>
+              <th scope="col"><span class="sr-only">{m.homeAction()}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -165,6 +166,20 @@
                 <td data-label={m.homeState()}><span class={badgeClass(row.tone)}>{row.word}</span></td>
                 <td data-label={m.homeWhy()} class="wrap">{row.why}</td>
                 <td data-label={m.homeWhen()}>{@render ago(row.at)}</td>
+                <td class="act">
+                  {#if opensTarget(row.target)}
+                    {@const action = row.target.kind === "alert" ? m.homeOpenAlert() : m.homeOpen()}
+                    <!-- eslint-disable svelte/no-navigation-without-resolve -- address() resolves it -->
+                    <a
+                      class="k-btn k-btn--sm"
+                      href={address(row.target)}
+                      aria-label={m.homeOpenNamed({ action, name: row.what })}
+                    >
+                      {action}
+                    </a>
+                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                  {/if}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -251,7 +266,6 @@
           <div class="step">
             {@render stepHead(m.homeData(), dataDone)}
             {#if !dataDone}
-              <p>{m.homeDataBody()}</p>
               <p><a href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>{m.homeDataLink()}</a></p>
             {/if}
           </div>
@@ -306,6 +320,9 @@
   .wrap::before {
     flex: none;
     overflow-wrap: normal;
+  }
+  .act {
+    text-align: end;
   }
   h3 {
     display: flex;

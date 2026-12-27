@@ -17,6 +17,7 @@ export const addPeoplePage = (): string => msg("share", "addPeoplePage", "Add pe
 export const addMore = (): string => msg("share", "addMore", "Showing the first 20 matches. Keep typing to narrow the list.");
 export const addHas = (): string => msg("share", "addHas", "already has access");
 export const addRequired = (): string => msg("share", "addRequired", "Choose who to share with.");
+export const addGets = (values: { names: string | number; what: string | number }): string => msg("share", "addGets", "What {names} will get: {what}", values);
 export const addAgent = (): string => msg("share", "addAgent", "An agent cannot be given Can edit or Can manage.");
 export const addAgentNone = (): string => msg("share", "addAgentNone", "This cannot be shared with an agent.");
 export const level = (): string => msg("share", "level", "Access");

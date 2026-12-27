@@ -42,6 +42,7 @@ test("a first visit offers the sample data, a connection and an agent, and one m
   await expect(main.getByText("Done", { exact: true })).toHaveCount(0);
   await expect(main.locator(".k-btn--primary")).toHaveCount(1);
   await expect(main.getByRole("link", { name: "New query" })).toHaveAttribute("href", "/w/acme/sql");
+  await expect(main.getByRole("link", { name: "Load data" })).toHaveAttribute("href", "/w/acme/catalog/__new-table");
   for (const name of ["Needs attention", "Continue", "Running now"]) {
     await expect(main.getByRole("heading", { name })).toHaveCount(0);
   }
@@ -58,13 +59,19 @@ test("a returning person sees what fires, what failed, what to continue and what
   const main = page.getByRole("main");
   const attention = main.getByRole("region", { name: "Needs attention" }).getByRole("row");
   await expect(attention).toHaveCount(3);
-  await expect(attention.nth(1).getByRole("link", { name: "Alert: late_orders" })).toHaveAttribute("href", LATE_PAGE);
+  await expect(attention.nth(1).getByRole("link", { name: "Alert: late_orders", exact: true })).toHaveAttribute(
+    "href",
+    LATE_PAGE,
+  );
+  await expect(attention.nth(1).getByRole("link", { name: "Open alert: Alert: late_orders" })).toHaveAttribute(
+    "href",
+    LATE_PAGE,
+  );
   await expect(attention.nth(1)).toContainText("the highest value of late is above 100");
   await expect(attention.nth(1)).toContainText("1 hour ago");
-  await expect(attention.nth(2).getByRole("link", { name: "Job run: daily_device_stats" })).toHaveAttribute(
-    "href",
-    "/w/acme/jobs/job_daily_device_stats/runs/run_212",
-  );
+  await expect(
+    attention.nth(2).getByRole("link", { name: "Job run: daily_device_stats", exact: true }),
+  ).toHaveAttribute("href", "/w/acme/jobs/job_daily_device_stats/runs/run_212");
   await expect(attention.nth(2)).toContainText("Failed");
   // The query that still runs is in the panel beside it, not in both.
   const recent = main.getByRole("region", { name: "Continue" }).getByRole("row");
@@ -75,7 +82,7 @@ test("a returning person sees what fires, what failed, what to continue and what
     "href",
     /^\/w\/acme\/queries\/./,
   );
-  await expect(running.getByRole("link", { name: "All queries" })).toHaveAttribute("href", "/w/acme/queries");
+  await expect(running.getByRole("link", { name: "All activity" })).toHaveAttribute("href", "/w/acme/queries");
   // An agent's sign-in is the one step the server knows as done; a connection needs a right this person lacks.
   await expect(main.getByText("Done", { exact: true })).toHaveCount(1);
   await expect(main.getByRole("link", { name: "Connect a database" })).toHaveCount(0);

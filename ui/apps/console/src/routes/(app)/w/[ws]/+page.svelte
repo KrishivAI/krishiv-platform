@@ -15,11 +15,14 @@
   import { consolePath } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 
   const ws = $derived(page.params.ws ?? "");
 
   const me = createQuery(() => meQuery());
   const caps = createQuery(() => capabilitiesQuery(ws));
+  const mayQuery = $derived(caps.data?.create.includes("query") ?? false);
+  const mayLoad = $derived(TABLE_LOADS_SERVED && (caps.data?.create.includes("table") ?? false));
   // The night belongs to the evening until 5. The hour is the person's own zone's.
   const greeting = $derived.by(() => {
     const name = me.data?.name.trim().split(/\s+/)[0];
@@ -52,13 +55,19 @@
 <div class="k-page">
   <div class="k-page-head">
     <h1>{greeting}</h1>
-    {#if caps.data?.create.includes("query")}
+    {#if mayQuery || mayLoad}
       <div class="actions">
-        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath() resolves it -->
-        <a class="k-btn k-btn--primary" href={consolePath(`/w/${encodeURIComponent(ws)}/sql`)}>
-          <Icon name="code" small />
-          {m.homeNewQuery()}
-        </a>
+        <!-- eslint-disable svelte/no-navigation-without-resolve -- consolePath() resolves it -->
+        {#if mayLoad}
+          <a class="k-btn" href={consolePath(`/w/${encodeURIComponent(ws)}/catalog/__new-table`)}>{m.homeLoadData()}</a>
+        {/if}
+        {#if mayQuery}
+          <a class="k-btn k-btn--primary" href={consolePath(`/w/${encodeURIComponent(ws)}/sql`)}>
+            <Icon name="code" small />
+            {m.homeNewQuery()}
+          </a>
+        {/if}
+        <!-- eslint-enable svelte/no-navigation-without-resolve -->
       </div>
     {/if}
   </div>

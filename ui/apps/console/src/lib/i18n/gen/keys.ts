@@ -16,3 +16,9 @@ export const keysClose = (): string => msg("keys", "keysClose", "Close a menu or
 export const keysShow = (): string => msg("keys", "keysShow", "Show this list");
 export const keysTyping = (): string => msg("keys", "keysTyping", "A single key does nothing while you type in a field.");
 export const keysDone = (): string => msg("keys", "keysDone", "Close");
+export const keyCtrlK = (): string => msg("keys", "keyCtrlK", "Ctrl K");
+export const keyCommandK = (): string => msg("keys", "keyCommandK", "Command K");
+export const keyUp = (): string => msg("keys", "keyUp", "Up arrow");
+export const keyDown = (): string => msg("keys", "keyDown", "Down arrow");
+export const keyEnter = (): string => msg("keys", "keyEnter", "Enter");
+export const keyEsc = (): string => msg("keys", "keyEsc", "Esc");

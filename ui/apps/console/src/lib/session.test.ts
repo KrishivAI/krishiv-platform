@@ -39,6 +39,13 @@ it("the capability report gives the menu its pages and the New menu the kinds wi
   });
 });
 
+it("whoever may open the catalog may start to load a table, unless the report names tables itself", () => {
+  const pages = ["home", "catalog"];
+  expect(capabilitiesOf({ verbs: {}, pages, closed: [] }).create).toEqual(["table"]);
+  expect(capabilitiesOf({ verbs: { table: ["CREATE"] }, pages, closed: [] }).create).toEqual(["table"]);
+  expect(capabilitiesOf({ verbs: { table: [] }, pages, closed: [] }).create).toEqual([]);
+});
+
 it("without the SQL page there is no new query, and the monitored computes are passed on", () => {
   expect(capabilitiesOf({ verbs: {}, pages: ["home"], closed: [], monitor: ["etl-m"] })).toEqual({
     menu: ["home"],

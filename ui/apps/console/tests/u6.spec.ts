@@ -85,7 +85,7 @@ const PAGES: {
     ready: "Let a program use a workspace as you?",
     controls: 2,
   },
-  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 19 },
+  { path: "/w/acme", ready: "Good afternoon, Asha", controls: 20 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   ...(ONBOARDING_SERVED
     ? [
@@ -194,7 +194,7 @@ const PAGES: {
   },
   { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 22 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "sales",

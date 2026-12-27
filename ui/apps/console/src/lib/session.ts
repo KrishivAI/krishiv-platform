@@ -25,7 +25,7 @@ export const workspacesQuery = () => ({
 export interface Capabilities {
   /** The menu entries the caller may open, by id. */
   menu: string[];
-  /** The kinds the caller may create; `query` for whoever may open the SQL page. */
+  /** The kinds the caller may create; `query` and `table` for whoever may open the page they start from. */
   create: string[];
   /** The kinds this release can create and the caller may not. A kind in neither list is not in this release. */
   refused: string[];
@@ -33,11 +33,19 @@ export interface Capabilities {
   monitor?: string[];
 }
 
-/** A query is no object of the workspace, so the report names no verb for it: the SQL page is where one is written. */
+/**
+ * What the report names no verb for: a query is no object of the workspace, and a table is created in a schema, where
+ * only that schema's grants decide. Each stands on the page it starts from, unless the report does name it.
+ */
+const BY_PAGE = [
+  ["sql", "query"],
+  ["catalog", "table"],
+] as const;
+
 export const capabilitiesOf = ({ verbs, pages, monitor }: components["schemas"]["Capabilities"]): Capabilities => ({
   menu: pages,
   create: [
-    ...(pages.includes("sql") ? ["query"] : []),
+    ...BY_PAGE.filter(([page, kind]) => pages.includes(page) && !(kind in verbs)).map(([, kind]) => kind),
     ...Object.keys(verbs).filter((kind) => verbs[kind]?.includes("CREATE")),
   ],
   refused: Object.keys(verbs).filter((kind) => !verbs[kind]?.includes("CREATE")),
