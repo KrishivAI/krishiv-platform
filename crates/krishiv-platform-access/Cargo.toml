@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-access"
-description = "Krishiv Platform access module: grants, roles, the decision, access explain (shapes first)"
+description = "Krishiv Data Platform access module: grants, roles, the decision, access explain (shapes first)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
