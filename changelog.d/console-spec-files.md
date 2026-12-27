@@ -1,0 +1,1 @@
+- Internal: the console's page gates, pictures and largest browser specs are one file per page area.

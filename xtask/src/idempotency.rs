@@ -20,7 +20,7 @@ const FILE: &str = "ui/apps/console/src/lib/api/idempotent.gen.ts";
 const HEADER_NAME: &str = "Idempotency-Key";
 /// Where every operation of the API is.
 const PREFIX: &str = "/api/v1/";
-const METHODS: &[&str] = &["delete", "get", "patch", "post", "put"];
+pub(crate) const METHODS: &[&str] = &["delete", "get", "patch", "post", "put"];
 
 /// Writes the list, or with `--check` fails when the committed file differs.
 pub(crate) fn command(root: &Path, args: &[String]) -> Result<(), Vec<String>> {
@@ -90,17 +90,10 @@ fn operations(document: &Value) -> Result<BTreeMap<String, Operation>, String> {
             };
             let name = format!("{} {path}", method.to_uppercase());
             let mut marked = false;
-            for owner in [item, operation] {
-                let parameters = owner.get("parameters").and_then(Value::as_array);
-                for parameter in parameters.into_iter().flatten() {
-                    let parameter =
-                        resolve(document, parameter).map_err(|e| format!("{name}: {e}"))?;
-                    marked |= parameter.get("in").and_then(Value::as_str) == Some("header")
-                        && parameter
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .is_some_and(|n| n.eq_ignore_ascii_case(HEADER_NAME));
-                }
+            for parameter in
+                parameters(document, item, operation).map_err(|e| format!("{name}: {e}"))?
+            {
+                marked |= is_parameter(parameter, "header", HEADER_NAME);
             }
             let secret_body = match operation.get("requestBody") {
                 Some(body) => reaches_password(document, body, &mut BTreeSet::new())
@@ -117,6 +110,29 @@ fn operations(document: &Value) -> Result<BTreeMap<String, Operation>, String> {
         }
     }
     Ok(out)
+}
+
+/// The parameters of `operation`, those of its path `item` first, with every `$ref` followed.
+pub(crate) fn parameters<'a>(
+    document: &'a Value,
+    item: &'a Value,
+    operation: &'a Value,
+) -> Result<Vec<&'a Value>, String> {
+    [item, operation]
+        .into_iter()
+        .filter_map(|owner| owner.get("parameters").and_then(Value::as_array))
+        .flatten()
+        .map(|parameter| resolve(document, parameter))
+        .collect()
+}
+
+/// Whether `parameter` is `name` in `place` (`header`, `query`). Header names have no case.
+pub(crate) fn is_parameter(parameter: &Value, place: &str, name: &str) -> bool {
+    parameter.get("in").and_then(Value::as_str) == Some(place)
+        && parameter
+            .get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n == name || (place == "header" && n.eq_ignore_ascii_case(name)))
 }
 
 /// The value a chain of `$ref`s ends at. A chain longer than any real one is a loop.
