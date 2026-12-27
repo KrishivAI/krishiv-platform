@@ -104,7 +104,9 @@
 
 <svelte:head>
   <title
-    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {inWorkspace(ws)}{f.productName()}</title
+    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {inWorkspace(
+      ws,
+    )}{f.productName()}</title
   >
 </svelte:head>
 {#if branches}
