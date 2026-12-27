@@ -362,3 +362,9 @@
 .sqlx-plan-d12 {
   padding-left: 24ch;
 }
+
+/* "Share results", at the end of the row of result tabs. */
+.sqlx-share {
+  margin-inline-start: auto;
+  margin-block-end: var(--space-1);
+}

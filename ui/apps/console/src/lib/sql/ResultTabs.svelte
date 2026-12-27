@@ -162,10 +162,3 @@
     </ol>
   {/if}
 </div>
-
-<style>
-  .sqlx-share {
-    margin-inline-start: auto;
-    margin-block-end: var(--space-1);
-  }
-</style>

@@ -5,23 +5,11 @@
 // they are shared with, and the switch in the workspace's settings.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
+import { ASHA, COLUMNS, MEERA, ONE, ROWS, share, SHARES, W } from "./result-share-stubs";
 import { NOW, runningClock, stubApi, type Overrides, type Stubs } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
-const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
-const SHARES = `${W}/result-shares`;
-const ONE = `${SHARES}/rsh_1`;
 const SETTING = `${W}/settings/results.sharing_enabled`;
-const COLUMNS = [
-  { name: "device_id", type: "string" },
-  { name: "region", type: "string" },
-  { name: "late_readings", type: "bigint" },
-];
-const ROWS = [
-  ["dev-04417", "eu-west", "312"],
-  ["dev-07730", null, "201"],
-  ["dev-03302", "ap-south", "9223372036854775807"],
-];
 const STATEMENT = {
   id: "st-1",
   state: "succeeded",
@@ -30,21 +18,6 @@ const STATEMENT = {
   row_count: 3,
   elapsed_ms: 1400,
 };
-const ASHA = { kind: "person", id: "m-1", name: "Asha Rao" };
-const MEERA = { kind: "person", id: "usr_meera", name: "Meera Kapoor" };
-const share = (state: string, extra: Record<string, unknown> = {}) => ({
-  id: "rsh_1",
-  title: "Late devices in November",
-  state,
-  shared_by: ASHA,
-  people: [MEERA],
-  columns: COLUMNS,
-  row_count: 3,
-  ran_at: NOW,
-  created_at: NOW,
-  ends_at: "2026-12-05T17:41:00Z",
-  ...extra,
-});
 const calls = (stubs: Stubs, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path).map((s) => s.request);
 

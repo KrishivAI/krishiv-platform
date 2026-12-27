@@ -14,11 +14,9 @@
   import * as m from "#lib/i18n/gen/resultshare.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { reasonText, resultQuery, rowsQuery } from "#lib/share/results.ts";
-  import { heldRows } from "#lib/sql/model.ts";
-  import ResultGrid from "#lib/sql/ResultGrid.svelte";
-  import "#lib/sql/sql.css";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -30,13 +28,14 @@
   const reader = $derived(one.data?.columns !== undefined && one.data.columns !== null);
   const rows = createInfiniteQuery(() => rowsQuery(ws, share, reader && one.data?.state === "ready"));
   const pages = $derived(rows.data?.pages ?? []);
-  const held = $derived(heldRows(pages).rows);
-  const columns = $derived(pages[0]?.columns ?? []);
+  const none = $derived(pages.every((p) => p.rows.length === 0));
   const status = (e: unknown) => (e instanceof ApiError ? e.status : 0);
   // 410 on a page: the share ended while it was being read. What was read is taken off the screen too.
   const over = $derived(one.data?.state === "ended" || status(one.error) === 410 || status(rows.error) === 410);
   const title = $derived(one.data?.title ?? m.pageMissing());
   const total = $derived(one.data?.row_count ?? undefined);
+  // The grid is loaded once there are rows for it, which keeps the page within its budget.
+  const grid = () => import("#lib/share/SharedRows.svelte");
 </script>
 
 <svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
@@ -76,11 +75,15 @@
       <Loading lines={6} />
     {:else if rows.isError && !rows.isFetchNextPageError}
       <ErrorState read error={rows.error} onRetry={() => rows.refetch()} />
-    {:else if held.length === 0}
+    {:else if none}
       <Empty title={m.pageNoRows()} body={m.pageNoRowsBody()} icon="info" />
     {:else}
       <p class="muted">{m.pageAsOf()}</p>
-      <ResultGrid {columns} rows={held} label={m.pageGrid()} rowCount={total ?? -1} />
+      <Lazy load={grid} loading={Loading}>
+        {#snippet children(SharedRows)}
+          <SharedRows {pages} {total} label={m.pageGrid()} />
+        {/snippet}
+      </Lazy>
       <More list={rows} label={m.pageMore()} />
     {/if}
   {/if}
