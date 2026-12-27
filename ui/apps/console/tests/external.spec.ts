@@ -398,6 +398,38 @@ test.describe("register an external Postgres and browse it", () => {
     expect(last?.request.headers()["if-match"]).toContain("2");
   });
 
+  test("the form of another connection starts from that connection", async ({ page }) => {
+    const other = {
+      ...CONNECTION,
+      id: "con_erp",
+      name: "erp_pg",
+      options: { ...CONNECTION.options, host: "erp.example.com" },
+    };
+    const stubs = await open(page, "/w/acme/catalog/__connections/con_crm/edit", {
+      ...ONE,
+      [`GET ${W}/connections/con_erp`]: { json: other },
+      [`PATCH ${W}/connections/con_erp`]: { json: { ...other, version: 2 } },
+    });
+    await field(page, "Host").fill("typed.example.com");
+    // A link inside the app keeps the page's component, as going back and forward between two forms does.
+    await page.evaluate(() => {
+      const link = document.createElement("a");
+      link.href = "/w/acme/catalog/__connections/con_erp/edit";
+      document.body.append(link);
+      link.click();
+      link.remove();
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit erp_pg");
+    await expect(field(page, "Host")).toHaveValue("erp.example.com");
+    await field(page, "Database").fill("erp");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page).toHaveURL(/__connections\/con_erp$/);
+    const patches = stubs.sent.filter((s) => s.method === "PATCH");
+    expect(patches.map((s) => [s.path, s.request.postDataJSON()])).toEqual([
+      [`${W}/connections/con_erp`, { options: { database: "erp" } }],
+    ]);
+  });
+
   test("a secret is replaced by its name, and its value is never asked for", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", {
       ...ONE,
@@ -431,10 +463,10 @@ test.describe("register an external Postgres and browse it", () => {
           json: {
             error: {
               code: "conflict",
-              class: "FOREIGN_CATALOG_IN_USE",
-              message: "A catalog uses this connection.",
+              class: "KRISHIV_FOREIGN_CATALOG_IN_USE",
+              message: "A foreign catalog reads through this connection. Delete the catalog first.",
               support_id: "s1",
-              details: { catalogs: ["crm"], others: 0 },
+              details: { catalogs: ["crm"], others: false },
             },
           },
         },

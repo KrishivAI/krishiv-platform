@@ -185,7 +185,8 @@ describe("a refusal", () => {
   });
 
   it("names the catalogs that hold a connection, and says when there are others", () => {
-    const held = (details: object) => inUse(refused(409, "conflict", { class: "FOREIGN_CATALOG_IN_USE", details }));
+    const held = (details: object) =>
+      inUse(refused(409, "conflict", { class: "KRISHIV_FOREIGN_CATALOG_IN_USE", details }));
     expect(held({ catalogs: ["crm", "erp"], others: false })).toContain("crm, erp");
     expect(held({ catalogs: ["crm"], others: true })).toContain("others you cannot see");
     expect(held({ catalogs: [], others: true })).toContain("cannot see");

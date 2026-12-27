@@ -248,7 +248,7 @@ export function serverProblems(error: unknown, values: Values): Problems {
 
 /** Why a drop was refused, when a catalog still reads through the connection. */
 export function inUse(error: unknown): string | undefined {
-  if (!(error instanceof ApiError) || error.body?.class !== "FOREIGN_CATALOG_IN_USE") return undefined;
+  if (!(error instanceof ApiError) || error.body?.class !== "KRISHIV_FOREIGN_CATALOG_IN_USE") return undefined;
   const d = (error.body.details ?? {}) as { catalogs?: unknown; others?: unknown };
   const names = Array.isArray(d.catalogs) ? d.catalogs.filter((c) => typeof c === "string").join(", ") : "";
   if (names === "") return m.dropInUseHidden();
@@ -262,6 +262,7 @@ export function addressOf(connection: Pick<Connection, "options">): string {
   return o.port && host !== "" ? `${host}:${text(o.port)}` : host;
 }
 
-/** The server shows a connection's secrets only to those who may manage it. */
+/** The server shows a connection's secrets only to those who may manage it. This holds while every kind has a required
+    secret: with none set, a manager would look like anyone else. */
 export const canManage = (connection: Pick<Connection, "secret_refs">): boolean =>
   Object.keys(connection.secret_refs).length > 0;

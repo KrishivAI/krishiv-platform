@@ -41,19 +41,21 @@
   const manifest = createQuery(() => ({ ...manifestQuery(ws, kind), enabled: kind !== "" }));
   const home = $derived(resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id }));
 
-  // The form starts from the connection as first read and keeps what is typed when a refresh comes.
+  // The form starts from the connection as first read and keeps what is typed when a refresh comes. The page stays when
+  // the address moves to another connection, and then starts again from that one.
   let values = $state<Values>();
   let base = $state.raw<Connection>();
+  let conflict = $state.raw<{ both: string[]; taken: string[] }>();
   $effect(() => {
     const read = connection.data;
     const of = manifest.data;
-    if (read && of && !base) {
+    if (read && of && base?.id !== read.id) {
       base = read;
       values = savedValues(of, read);
+      conflict = undefined;
+      save.reset();
     }
   });
-
-  let conflict = $state.raw<{ both: string[]; taken: string[] }>();
 
   const patch = async (of: Manifest, typed: Values, before: Connection) =>
     body(
@@ -73,6 +75,7 @@
         if (!(error instanceof ApiError && error.status === 412)) throw error;
         const fresh = await connectionQuery(ws, before.id).queryFn();
         client.setQueryData(keys.connection(ws, fresh.id), fresh);
+        if (fresh.id !== id) throw error;
         base = fresh;
         const now = savedValues(of, fresh);
         // Only a secret was replaced meanwhile: nothing on this form, so the same change goes again.
@@ -89,6 +92,7 @@
     onSuccess: async (saved: Connection) => {
       client.setQueryData(keys.connection(ws, saved.id), saved);
       void client.invalidateQueries({ queryKey: keys.connections(ws) });
+      if (saved.id !== id) return;
       await goto(resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id }));
     },
   }));
@@ -115,7 +119,7 @@
     <Empty title={m.noManage()} body={m.noManageBody()} icon="lock" />
   {:else if manifest.isError}
     <ErrorState read error={manifest.error} onRetry={() => manifest.refetch()} />
-  {:else if !manifest.data || !values || !base}
+  {:else if !manifest.data || !values || base?.id !== id}
     <Loading lines={5} />
   {:else}
     {@const of = manifest.data}
