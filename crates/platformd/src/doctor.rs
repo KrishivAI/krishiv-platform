@@ -6,6 +6,7 @@
 //! The exit code is the worst status: `0` all ok, `1` a warning, `3` a failure (`2` is a wrong command line, as
 //! for every `platformd` command).
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ use crate::compute_loop::Computes;
 use crate::serve::{AUTHORITY_DIR, RELEASE, ServeError};
 use crate::status::TELEMETRY;
 
+mod sandboxes;
+
 /// How long one check may take.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -29,7 +32,28 @@ pub struct Line {
     /// [`Check::name`].
     pub name: &'static str,
     /// What the check found.
-    pub finding: Finding,
+    pub finding: Found,
+}
+
+/// A [`Finding`] whose texts may be made at run time, as the sandbox backend's are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    /// The status.
+    pub status: CheckStatus,
+    /// What was found: no secret, address or path.
+    pub reason: Cow<'static, str>,
+    /// What to do, `None` for [`CheckStatus::Ok`].
+    pub fix: Option<Cow<'static, str>>,
+}
+
+impl From<Finding> for Found {
+    fn from(finding: Finding) -> Self {
+        Self {
+            status: finding.status,
+            reason: Cow::Borrowed(finding.reason),
+            fix: finding.fix.map(Cow::Borrowed),
+        }
+    }
 }
 
 /// Every check's answer, in the order run.
@@ -37,19 +61,19 @@ pub struct Line {
 pub struct Report(pub Vec<Line>);
 
 #[derive(Serialize)]
-struct JsonReport {
+struct JsonReport<'a> {
     version: &'static str,
     status: &'static str,
-    checks: Vec<JsonCheck>,
+    checks: Vec<JsonCheck<'a>>,
 }
 
 #[derive(Serialize)]
-struct JsonCheck {
+struct JsonCheck<'a> {
     name: &'static str,
     status: &'static str,
-    reason: &'static str,
+    reason: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    fix: Option<&'static str>,
+    fix: Option<&'a str>,
 }
 
 impl Report {
@@ -86,7 +110,7 @@ impl Report {
                 line.name,
                 line.finding.reason
             );
-            if let Some(fix) = line.finding.fix {
+            if let Some(fix) = &line.finding.fix {
                 let _ = writeln!(text, "        fix: {fix}");
             }
         }
@@ -107,8 +131,8 @@ impl Report {
                 .map(|l| JsonCheck {
                     name: l.name,
                     status: l.finding.status.as_str(),
-                    reason: l.finding.reason,
-                    fix: l.finding.fix,
+                    reason: &l.finding.reason,
+                    fix: l.finding.fix.as_deref(),
                 })
                 .collect(),
         })
@@ -124,7 +148,7 @@ pub async fn collect(checks: &[&dyn Check], limit: Duration) -> Report {
             .unwrap_or_else(|_| no_answer());
         lines.push(Line {
             name: check.name(),
-            finding,
+            finding: finding.into(),
         });
     }
     Report(lines)
@@ -291,7 +315,12 @@ pub async fn run(store: Result<Store, ServeError>, var: impl Fn(&str) -> Option<
         None => {}
     }
     checks.push(&Telemetry);
-    collect(&checks, CHECK_TIMEOUT).await
+    let mut report = collect(&checks, CHECK_TIMEOUT).await;
+    let sandboxes = sandboxes::lines(store.as_ref().ok(), &var).await;
+    // Telemetry stays the last line.
+    let last = report.0.len().saturating_sub(1);
+    report.0.splice(last..last, sandboxes);
+    report
 }
 
 const _: () = assert!(matches!(TELEMETRY.as_bytes(), b"off"));
