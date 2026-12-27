@@ -109,7 +109,7 @@ pub(crate) struct Started {
 }
 
 impl Executor<'_> {
-    async fn begin(&self, claim: &Claim) -> Result<TenantTx, StoreError> {
+    pub(crate) async fn begin(&self, claim: &Claim) -> Result<TenantTx, StoreError> {
         let holder = &claim.holder;
         self.store
             .workspace(holder.org_id, holder.workspace_id)
@@ -358,7 +358,7 @@ impl Executor<'_> {
     }
 
     /// Locks the run, then the attempt; `None` when this claim no longer holds it.
-    async fn fence(
+    pub(crate) async fn fence(
         &self,
         tx: &mut TenantTx,
         claim: &Claim,

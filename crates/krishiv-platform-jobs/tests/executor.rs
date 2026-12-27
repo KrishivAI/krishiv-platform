@@ -6,7 +6,10 @@
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::executor::{Ended, Executor, Lease};
+use krishiv_platform_jobs::ingest_loads;
 use krishiv_platform_jobs::outcome::End;
+use krishiv_platform_loads::definition::Mode;
+use krishiv_platform_loads::load::{Load, Position, Range, Settings, SourceKey};
 use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
 use uuid::Uuid;
@@ -272,5 +275,70 @@ async fn a_run_another_transaction_ended_is_left_as_it_is() -> TestResult {
     assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
     assert_eq!(texts(&db, w, RUN).await?, ["timed_out t"]);
     assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_load_row_is_written_once_and_only_by_the_holder() -> TestResult {
+    let (db, _) = run(json!([sql("a")])).await?;
+    let claim = claim_one(&db).await?;
+    let executor = executor(&db);
+    let table = Uuid::from_u128(7);
+    let source = SourceKey {
+        connection: Uuid::from_u128(8),
+        remote: "public.orders".into(),
+    };
+    let full = Load {
+        number: 1,
+        settings: Settings {
+            mode: Mode::Full,
+            cursor: None,
+        },
+        range: Range {
+            from: None,
+            to: None,
+            replace: true,
+        },
+        run: Uuid::from_u128(9),
+        base: None,
+    };
+    let merge = Load {
+        number: 2,
+        settings: Settings {
+            mode: Mode::Merge,
+            cursor: Some("updated_at".into()),
+        },
+        range: Range {
+            from: Some(Position::Number(i128::MIN)),
+            to: Some(Position::Time(1_800_000_000_000_000)),
+            replace: false,
+        },
+        run: Uuid::from_u128(10),
+        base: Some(-4),
+    };
+    let stale = Claim {
+        lease_epoch: claim.lease_epoch + 1,
+        ..claim.clone()
+    };
+    assert!(!ingest_loads::issue(&executor, &stale, table, &source, &full).await?);
+    assert!(ingest_loads::issue(&executor, &claim, table, &source, &merge).await?);
+    assert!(ingest_loads::issue(&executor, &claim, table, &source, &full).await?);
+    let taken = Load {
+        run: Uuid::from_u128(11),
+        ..merge.clone()
+    };
+    assert!(!ingest_loads::issue(&executor, &claim, table, &source, &taken).await?);
+    assert_eq!(
+        ingest_loads::issued(&executor, &claim, table, &source).await?,
+        [full, merge]
+    );
+    let other = SourceKey {
+        remote: "public.lines".into(),
+        ..source
+    };
+    assert_eq!(
+        ingest_loads::issued(&executor, &claim, table, &other).await?,
+        []
+    );
     Ok(())
 }
