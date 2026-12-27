@@ -530,7 +530,10 @@ fn stopped_by_budget(s: &Statement) -> Option<StoppedByBudget> {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_engine_client::SessionMode;
+
     use super::*;
+    use crate::statements::Origin;
 
     // A row read after its engine's message is gone: the whole text, as a person reads it.
     #[test]

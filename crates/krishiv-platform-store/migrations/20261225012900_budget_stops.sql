@@ -53,7 +53,7 @@ ALTER TABLE console_statements
     ADD COLUMN cancel_marked_at timestamptz,
     ADD COLUMN cancel_recorded_at timestamptz,
     ADD COLUMN cancel_copied_at timestamptz,
-    -- NOT VALID, so that the table is not read under this lock; 20261224183100 validates them.
+    -- NOT VALID, so that the table is not read under this lock; 20261225013000 validates them.
     ADD CONSTRAINT console_statements_cancel_reason_check CHECK (cancel_reason IN ('budget')) NOT VALID,
     ADD CONSTRAINT console_statements_cancel_detail_check CHECK (jsonb_typeof(cancel_detail) = 'object') NOT VALID,
     ADD CONSTRAINT console_statements_cancel_mark
@@ -166,7 +166,7 @@ END
 $fn$;
 
 -- A diagnosis may name a budget as its cause. The check is NOT VALID so that no partition is read under this lock;
--- 20261224183100 validates it.
+-- 20261225013000 validates it.
 ALTER TABLE query_diagnoses DROP CONSTRAINT query_diagnoses_cause_check;
 ALTER TABLE query_diagnoses
     ADD CONSTRAINT query_diagnoses_cause_check CHECK (

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_statements SET state = $5, error_class = $6, error = $7, finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)), cancel_reason = CASE WHEN $10::boolean THEN NULL ELSE cancel_reason END, cancel_detail = CASE WHEN $10::boolean THEN NULL ELSE cancel_detail END, cancel_marked_at = CASE WHEN $10::boolean THEN NULL ELSE cancel_marked_at END WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state IN ('pending', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Int8",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "29adf04222432e2266a12d32d890615623316e1005e3d593dd885622f4a2c418"
+}
