@@ -8,7 +8,7 @@ pub mod request;
 pub mod route;
 mod run;
 pub mod runner;
-mod table;
+pub(crate) mod table;
 
 /// The operation kind of a load.
 pub const KIND: &str = "table.load";

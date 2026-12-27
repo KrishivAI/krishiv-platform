@@ -130,6 +130,7 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::ProgramsTls;
+use crate::result_shares::StatementShares;
 use crate::sandbox_loop::SandboxSettings;
 use crate::table_loads::{self, StatementLoads};
 use crate::task_logs::VolumeLogs;
@@ -714,7 +715,13 @@ async fn finish(
     let (router, copies) = match volumes {
         Some(volumes) => {
             log("volumes", &format!("files on {volumes}"));
-            let (router, copies, files) = volumes.mount(router, &store).await?;
+            let (router, copies, files) = volumes
+                .mount(
+                    router,
+                    &store,
+                    Arc::new(StatementShares::new(public_state.statements())),
+                )
+                .await?;
             let router = match files.filter(|_| with_loads) {
                 Some(files) => {
                     let runner = StatementLoads::new(public_state.statements(), store.clone());
