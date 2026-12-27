@@ -53,6 +53,7 @@ export const badText = (): string => msg("newtable", "badText", "Make the column
 export const badStop = (): string => msg("newtable", "badStop", "Stop; I will fix the file");
 export const badCell = (values: { type: string | number }): string => msg("newtable", "badCell", "does not read as {type}", values);
 export const shown = (values: { count: number; total: string | number }): string => msg("newtable", "shown", "Showing {count} of the {total} rows read. Types are checked against all {total}; the whole file is checked when the table is created.", values);
+export const oversizedRow = (): string => msg("newtable", "oversizedRow", "At least one of the rows read is larger than 16 MiB.");
 export const chooseFirst = (): string => msg("newtable", "chooseFirst", "Choose what happens to the values that do not fit first.");
 export const stopped = (): string => msg("newtable", "stopped", "Stopped: fix the file, upload it again, and read it again.");
 export const catalog = (): string => msg("newtable", "catalog", "Catalog");
