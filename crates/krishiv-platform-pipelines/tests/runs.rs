@@ -221,7 +221,7 @@ impl Running {
 
     fn over(case: Case) -> Fallible<Self> {
         let work = Work::default();
-        let owner = app(&case.db, case.place.person(), setup(&case, &work, &[]))?;
+        let owner = app(&case.db, case.maker, setup(&case, &work, &[]))?;
         let pipelines = pipelines(&case.db, &setup(&case, &work, &[]));
         Ok(Self {
             case,
