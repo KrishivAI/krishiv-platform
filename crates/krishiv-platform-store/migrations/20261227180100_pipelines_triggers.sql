@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
 
--- What starts runs of a pipeline besides a person.
+-- What starts the runs of a pipeline besides a person.
 SET lock_timeout = '5s';
 
 CREATE TABLE pipeline_triggers (
