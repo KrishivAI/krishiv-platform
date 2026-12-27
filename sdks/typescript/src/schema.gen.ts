@@ -2987,6 +2987,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/lineage/used-by": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The definitions that use a node, as far as the caller may see them. */
+        get: operations["get_lineage_used_by"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/lookup": {
         parameters: {
             query?: never;
@@ -8485,6 +8502,49 @@ export interface components {
             kind: string;
             /** @description The nodes. */
             nodes: components["schemas"]["LineageGraphNode"][];
+        };
+        /** @description A definition whose uses are not all known. */
+        LineageIncompleteDefinition: {
+            /** @description Its id. */
+            id: string;
+            /** @description `view` or `materialized_view`. */
+            kind: string;
+            /** @description Its full name. */
+            name: string;
+        };
+        /** @description A definition that uses the node. */
+        LineageUse: {
+            /** @description `read` or `write`. */
+            access: string;
+            /** @description When the definition was last analysed. */
+            analysed_at?: string | null;
+            /** @description The id of what uses it. */
+            id: string;
+            /** @description What uses it: `view` or `materialized_view`. */
+            kind: string;
+            /** @description Its full name. */
+            name: string;
+            /** @description The part of the definition that uses it; absent when the definition has no parts. */
+            part?: string | null;
+        };
+        /** @description What uses a node. */
+        LineageUsedByAnswer: {
+            /** @description What the answer does not cover. */
+            coverage: components["schemas"]["LineageUsedByCoverage"];
+            /** @description The uses the caller may see, by kind, name and id. */
+            items: components["schemas"]["LineageUse"][];
+            next_page_token?: components["schemas"]["PageToken"] | null;
+            /** @description Always there: the answer leaves out what the caller may not see, and does not count it. */
+            notice: string;
+        };
+        /** @description What an answer about uses does not cover. */
+        LineageUsedByCoverage: {
+            /** @description Definitions the caller may read that were not analysed, or not completely; the first 100. */
+            incomplete: components["schemas"]["LineageIncompleteDefinition"][];
+            /** @description How many such definitions there are, of those the caller may read. */
+            incomplete_total: number;
+            /** @description The kinds of use that are never recorded. */
+            not_recorded: string[];
         };
         /** @description A kernel of the workspace's list. */
         ListedKernel: components["schemas"]["Kernel"] & {
@@ -22898,6 +22958,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LineageImpactAnswer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_lineage_used_by: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order kind, name, id. */
+                page_token?: string;
+                /** @description The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it. */
+                node?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of uses, and what the answer does not cover. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineageUsedByAnswer"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

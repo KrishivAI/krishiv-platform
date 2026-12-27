@@ -4444,6 +4444,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/lineage/used-by": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The definitions that use a node, as far as the caller may see them. */
+    get: operations["getLineageUsedBy"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10496,6 +10513,39 @@ export interface components {
       notice: string;
       truncated: boolean;
       coverage: components["schemas"]["LineageCoveredSource"][];
+    };
+    /** @description One use of a node by a definition. */
+    LineageUse: {
+      kind: string;
+      id: string;
+      name: string;
+      /** @description The task or panel, where the definition has parts. */
+      part?: string | null;
+      /** @description read or write. */
+      access: string;
+      /** Format: date-time */
+      analysed_at?: string | null;
+    };
+    /** @description A visible definition that was not fully analysed. */
+    LineageIncompleteDefinition: {
+      kind: string;
+      id: string;
+      name: string;
+    };
+    /** @description What the used-by answer does not cover. */
+    LineageUsedByCoverage: {
+      not_recorded: string[];
+      /** @description The first 100. */
+      incomplete: components["schemas"]["LineageIncompleteDefinition"][];
+      incomplete_total: number;
+    };
+    /** @description GET /lineage/used-by answer. */
+    LineageUsedByAnswer: {
+      items: components["schemas"]["LineageUse"][];
+      next_page_token?: string | null;
+      /** @description Always said: there may be uses the reader cannot see. */
+      notice: string;
+      coverage: components["schemas"]["LineageUsedByCoverage"];
     };
   };
   responses: never;
@@ -24365,6 +24415,41 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["LineageImpactAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  getLineageUsedBy: {
+    parameters: {
+      query: {
+        node: string;
+        page_size?: number;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["LineageUsedByAnswer"];
         };
       };
       /** @description The error object (TA4.6). */
