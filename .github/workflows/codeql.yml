@@ -2,10 +2,8 @@
 # Copyright 2026 Krishiv AI
 # CodeQL from go-public (security CI 0.1). Skipped while the repository is private.
 name: codeql
-# Schedule and push to main only (essential PR checks): not a pull request check.
+# Weekly on main only (essential PR checks): not a pull request check, and not on every merge.
 on:
-  push:
-    branches: [main]
   schedule:
     - cron: "17 4 * * 1"
 permissions: {}
