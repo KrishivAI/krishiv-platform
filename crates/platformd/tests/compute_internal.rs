@@ -594,5 +594,29 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
     assert_eq!(status, StatusCode::NO_CONTENT, "{gone}");
     let (status, gone) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+
+    // A statement that only reads may not write one, and the refusal is recorded.
+    let denied = "SELECT count(*) FROM audit_records a WHERE a::text LIKE '%denied%'";
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let before: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    sqlx::query("UPDATE console_statements SET writes = false")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let body = definition(Uuid::new_v4());
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "readonly", Some(body)).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let after: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    assert_eq!(after, before + 1);
+    tx.commit().await?;
+
+    // The member's token is for its own workspace: another one is absent.
+    let other = World {
+        ws: Uuid::new_v4(),
+        ..w
+    };
+    let (status, absent) = metric(&app, &other, other.asha, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
     Ok(())
 }
