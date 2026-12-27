@@ -207,11 +207,13 @@ impl World {
             programs_socket: None,
             compute_internal: None,
             programs_tls: None,
+            router: None,
             sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: Some(StorageRoot::parse(&format!("file://{}", folder.display()))?),
             samples_dir: None,
+            mcp_spool_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
@@ -511,7 +513,8 @@ fn action(entry: &RouteEntry) -> &'static str {
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
     let mut w = World::new().await?;
-    // A token that may only read is refused every change; an audited read is refused to who has no role.
+    // A token that may only read is refused every change but a statement, which it runs in a session that only reads
+    // and may cancel; a statement and an audited read are refused to who has no role.
     let readers = [w.token(TokenScope::Read).await?, w.second_reader().await?];
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
@@ -525,6 +528,7 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
         let (who, refused) = match entry.audit {
             Audit::AuditedRead(_) if entry.path.contains("{ws}") => (&his, 404),
             Audit::AuditedRead(_) => (&his, 403),
+            _ if ["run_statement", "cancel_statement"].contains(&operation) => (&his, 404),
             _ => (&readers[n % readers.len()], 403),
         };
         let (status, body) = w

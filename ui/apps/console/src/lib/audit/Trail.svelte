@@ -17,8 +17,9 @@
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
   import Filters from "./Filters.svelte";
-  import Record from "./Record.svelte";
+  import RecordDetail from "./Record.svelte";
   import {
+    addressOf,
     filtersOf,
     NO_FILTERS,
     outcomeText,
@@ -39,7 +40,8 @@
     read,
     readOne,
     path,
-    keep = "",
+    keep = {},
+    principal,
     people,
     me,
   }: {
@@ -50,17 +52,24 @@
     readOne: ReadRecord;
     /** This page's resolved address, without its query: the query holds the search and the open record. */
     path: string;
-    /** A part of the query that is the page's own and stays through every search and record, such as its tab. */
-    keep?: string;
+    /** Parameters of the page's own that its address keeps, such as the open tab. */
+    keep?: Record<string, string>;
+    /** On one person's page: whose records these are, whatever the address says; the form does not ask for a person. */
+    principal?: string;
     /** Absent: the records name no person, so the search offers none. */
     people?: { id: string; name: string }[] | undefined;
-    me: { id: string; name: string } | undefined;
+    me?: { id: string; name: string } | undefined;
   } = $props();
 
   const params = $derived(shownUrl().searchParams);
-  const filters = $derived(filtersOf(params));
+  const filters = $derived.by(() => {
+    const typed = filtersOf(params);
+    return principal === undefined ? typed : { ...typed, principal };
+  });
+  /** What the address says of a search: a person the page gives is not part of it. */
+  const asked = (f: AuditFilters) => searchOf(principal === undefined ? f : { ...f, principal: "" });
   /** The address's search without the open record: opening or closing a record must read nothing. */
-  const own = $derived(searchOf(filters));
+  const own = $derived(asked(filters));
   let reads = $state(0);
   /** When the search ends, so its pages never shift. It moves in one step with the address, or with Read again: moved
       before the address, it would read the old search once more. */
@@ -91,16 +100,10 @@
   const opened = $derived(wanted ? (listed ?? one.data) : undefined);
 
   const readAgain = () => (reads += 1);
-  /** The page's address with a search, the part it keeps, and an open record. */
-  function address(search: string, record = "") {
-    const query = [search.replace(/^\?/, ""), keep, record && `record=${encodeURIComponent(record)}`];
-    const q = query.filter(Boolean).join("&");
-    return q ? `${path}?${q}` : path;
-  }
-  const recordHref = (id: string) => address(own, id);
+  const recordHref = (id: string) => addressOf(path, own, keep, id);
 
   function go(next: AuditFilters) {
-    const to = searchOf(next);
+    const to = asked(next);
     if (to === own) {
       if (wanted) closeRecord();
       readAgain();
@@ -108,7 +111,7 @@
     }
     // A search from a record takes the record's place, so Back returns to the list it was opened from.
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it
-    void goto(address(to), { reset: false, replace: page.state.recordOpened ?? false });
+    void goto(addressOf(path, to, keep), { reset: false, replace: page.state.recordOpened ?? false });
   }
 
   function openRecord(event: MouseEvent, id: string) {
@@ -121,7 +124,7 @@
   function closeRecord() {
     if (page.state.recordOpened) history.back();
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it
-    else void goto(address(own), { replace: true, shallow: true, reset: false });
+    else void goto(addressOf(path, own, keep), { replace: true, shallow: true, reset: false });
   }
 
   const columns = $derived<TableColumn<AuditEntry>[]>([
@@ -185,7 +188,7 @@
   <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="audit" actions={again} />
 {/snippet}
 
-<Filters {filters} {people} {me} actions={names} onsearch={go} />
+<Filters {filters} fixed={principal !== undefined} {people} {me} actions={names} onsearch={go} />
 
 {#if wanted && !listed && one.isError}
   {#if one.error instanceof ApiError && one.error.status === 404}
@@ -230,4 +233,4 @@
   {/if}
 {/if}
 
-<Record entry={opened} onclose={closeRecord} onsearch={go} />
+<RecordDetail entry={opened} onclose={closeRecord} onsearch={go} />

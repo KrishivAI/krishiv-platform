@@ -30,7 +30,8 @@ test("the settings read as they are, and nothing is to save", async ({ page }) =
   await expect(field(page, QUOTA)).toHaveValue("100");
   // Two of the workspace, three numbers of the cleanup settings.
   await expect(page.getByRole("textbox")).toHaveCount(5);
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
 });
 
 test("an admin changes the default compute and a limit: only those are sent, each on its version", async ({ page }) => {
@@ -54,7 +55,9 @@ test("an admin changes the default compute and a limit: only those are sent, eac
 
 test("a rename goes last, on its version, and the address follows it", async ({ page }) => {
   const stubs = await open(page);
+  await expect(page.getByText("Links to this workspace change.")).toHaveCount(0);
   await field(page, "Workspace name").fill("acme-prod");
+  await expect(page.getByText("Links to this workspace change.")).toBeVisible();
   await field(page, QUOTA).fill("1");
   await save(page);
   await expect(page).toHaveURL(/\/w\/acme-prod\/settings$/);
@@ -75,6 +78,8 @@ test("a value that cannot be read is said at its field, and nothing is sent", as
   expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(field(page, QUOTA)).toHaveValue("100");
+  await expect(field(page, QUOTA)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
 });
 
 test("a setting someone else changed is named with their value, and a second Save replaces it", async ({ page }) => {
@@ -105,7 +110,7 @@ test("a setting someone else set to what is typed here needs no second Save", as
   overrides[`GET ${path}`] = { json: { ...SETTINGS["schema.personal_quota_bytes"], value: 7_000_000_000, version: 5 } };
   await save(page);
   await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
 });
 
 test("what saved stays saved when another change is refused", async ({ page }) => {

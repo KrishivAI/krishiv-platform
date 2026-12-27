@@ -21,7 +21,7 @@ const CONNECTION = {
     "read.max_sessions": 4,
     "read.statement_timeout_seconds": 300,
   },
-  secret_ref: "main.app.crm_pw",
+  secret_refs: { password: "main.app.crm_pw" },
   owner: "usr_asha",
   created_at: NOW,
   version: 1,
@@ -108,7 +108,7 @@ test.describe("register an external Postgres and browse it", () => {
       name: "crm_pg",
       kind: "postgres",
       options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
-      secret_ref: "main.app.crm_pw",
+      secret_refs: { password: "main.app.crm_pw" },
     });
     expect(made?.request.headers()["idempotency-key"]).toBeTruthy();
 
@@ -142,7 +142,7 @@ test.describe("register an external Postgres and browse it", () => {
     test.skip(CONNECTION_TEST_SERVED, "the connection's test is served");
     const stubs = await open(page, "/w/acme/catalog/__connections/con_crm", ONE);
     await expect(page.locator(".k-facts").first()).toHaveText(
-      /Host\s*db\.example\.com\s*Database\s*app\s*Database user\s*reader/,
+      /Host\s*db\.example\.com\s*Port\s*5432\s*Database\s*app\s*Database user\s*reader\s*Password in\s*main\.app\.crm_pw\s*Created/,
     );
     await expect(page.getByText("300 seconds")).toBeVisible();
     await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
@@ -199,11 +199,13 @@ test.describe("register an external Postgres and browse it", () => {
           json: {
             ...CONNECTION,
             options: { host: "db.example.com", port: 5432, database: "app", ...hidden },
-            secret_ref: null,
+            secret_refs: {},
           },
         },
       });
-      await expect(page.locator(".k-facts").first()).toHaveText(/Host\s*db\.example\.com\s*Database\s*app\s*$/);
+      await expect(page.locator(".k-facts").first()).toHaveText(
+        /Host\s*db\.example\.com\s*Port\s*5432\s*Database\s*app\s*Created\s*\S.*$/,
+      );
       await expect(page.getByRole("heading", { name: "Read limits" })).toHaveCount(0);
       await expect(page.getByRole("main")).not.toContainText(/undefined|null|NaN/);
     });
@@ -242,6 +244,22 @@ test.describe("register an external Postgres and browse it", () => {
     await page.getByRole("button", { name: "Register the database" }).click();
     await expect(page.getByRole("alert")).toHaveText("This name is already in use. Choose another name.");
     await expect(field(page, "Catalog name")).toHaveValue("main");
+  });
+
+  test("registering without a usable name or a database says so and sends nothing", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__connect?connection=con_crm", {
+      ...ONE,
+      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
+    });
+    await field(page, "Catalog name").fill("__crm");
+    await field(page, "Database").fill(" ");
+    await page.getByRole("button", { name: "Register the database" }).click();
+    await expect(page.getByText("Enter a catalog name that does not start with two underscores.")).toBeVisible();
+    await expect(page.getByText("Enter the database's name.")).toBeVisible();
+    await expect(field(page, "Catalog name")).toBeFocused();
+    await field(page, "Catalog name").fill("crm");
+    await expect(page.getByText("Enter a catalog name that does not start with two underscores.")).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/catalogs"))).toEqual([]);
   });
 
   test("the catalog's first page lists the connections with where they lead", async ({ page }) => {

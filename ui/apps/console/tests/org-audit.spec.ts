@@ -61,7 +61,7 @@ test("the installation's records are a tab of their own, kept in the address", a
   const installation = () => stubs.sent.filter((s) => s.path === INSTALLATION);
   // Each read is recorded, so the tab that is not open is not read.
   expect(installation()).toHaveLength(0);
-  await page.getByRole("tab", { name: "Installation" }).click();
+  await page.getByRole("link", { name: "Installation", exact: true }).click();
   await expect(page).toHaveURL("/org/audit?trail=installation");
   await expect(rows(page)).toHaveCount(INSTALLATION_AUDIT.length + 1);
   await expect(rows(page).filter({ hasText: "install_authority.create" })).toBeVisible();
@@ -71,21 +71,15 @@ test("the installation's records are a tab of their own, kept in the address", a
   await expect(form(page).getByLabel("Person")).toHaveCount(0);
   await form(page).getByLabel("Outcome").selectOption("failed");
   await form(page).getByRole("button", { name: "Search", exact: true }).click();
-  await expect(page).toHaveURL("/org/audit?outcome=failed&trail=installation");
+  await expect(page).toHaveURL("/org/audit?trail=installation&outcome=failed");
   await expect.poll(() => installation().length).toBe(2);
   const asked = new URL(installation()[1]!.request.url());
   expect(asked.searchParams.get("outcome")).toBe("failed");
   expect(reads()).toHaveLength(1);
 
-  // The other tab starts with no search; the arrow keys move between them.
-  await page.getByRole("tab", { name: "Installation" }).press("ArrowLeft");
+  // The other tab starts with no search.
+  await page.getByRole("link", { name: "Organization", exact: true }).click();
   await expect(page).toHaveURL("/org/audit");
-  await expect(page.getByRole("tab", { name: "Organization" })).toBeFocused();
-  await page.getByRole("tab", { name: "Organization" }).press("End");
-  await expect(page).toHaveURL("/org/audit?trail=installation");
-  await expect(page.getByRole("tab", { name: "Installation" })).toBeFocused();
-  await page.getByRole("tab", { name: "Installation" }).press("Home");
-  await expect(page).toHaveURL("/org/audit");
-  await expect(page.getByRole("tab", { name: "Organization" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Organization", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(rows(page)).toHaveCount(ORG_AUDIT.length + 1);
 });

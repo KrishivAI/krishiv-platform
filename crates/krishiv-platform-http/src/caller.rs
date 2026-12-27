@@ -60,7 +60,7 @@ pub const TOKEN_SCOPE: &str = "KRISHIV_TOKEN_SCOPE";
 /// A bearer token's scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapScope {
-    /// `GET`s only (and, once read-only sessions exist, statements in one).
+    /// `GET`s, and running and cancelling statements in a session that only reads.
     Read,
     /// `read`, and starting job runs (`run` on a `job`).
     Run,

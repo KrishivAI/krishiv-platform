@@ -53,7 +53,11 @@ for those. It is not available in the Admin area.
   `krishiv login`, and [connect an agent](../agents/connect-an-agent.md). The address an agent needs is shown there.
   Connecting a database appears only if you may create a connection.
 
-If you belong to no workspace yet, Home says so. Ask your Krishiv admin to add you to one.
+If you belong to no workspace yet, the console opens on a page that says "No workspace yet". Ask your Krishiv admin to
+add you to one. If you are an admin of the organization, **Open Workspaces** takes you to the page where you create one.
+
+A new workspace usually takes a few minutes. The page says that it is still being created and opens it when it is
+ready. If it takes longer, an admin can choose **Start again**.
 
 ## Your profile
 
@@ -73,8 +77,9 @@ Open **My profile** from the profile menu.
 one, it uses your browser's.
 
 **Where you are signed in.** Each browser and command-line sign-in is listed with its address and when it was last
-active. **Sign out** ends one. **Sign out everywhere** ends all of them, including the browser you are in. Personal
-access tokens keep working; revoke those under **My tokens**.
+active. **This browser** comes first. To end another one, open the menu at the end of its row and choose **Sign out**.
+**Sign out everywhere** asks once, then ends all of them, including the browser you are in. Personal access tokens keep
+working; revoke those under **My tokens**.
 
 ## Personal access tokens
 
@@ -90,7 +95,26 @@ To create one, open **My tokens** and choose **New token**:
 5. Copy the token. It is shown only once.
 
 The list shows what each token can do, when it was last used and when it expires. Sign-ins made with `krishiv login`
-are listed too. **Revoke** stops a token at once and cannot be undone.
+are listed too. To stop a token, open the menu at the end of its row and choose **Revoke**. The console asks first,
+because a revoked token stops working at once and cannot be brought back.
+
+## What is shared with you, and by you
+
+> **Draft.** The menu has no **Files** entry yet, because nothing yet lets you create a volume. Until it has
+> one, these lists open only by their address.
+
+The **Files** page links to two lists for the workspace you are in:
+
+- **Shared with me**: what other people shared with you, or with a team you are in. **From** says who shared it.
+- **Shared by me**: what you shared with people, teams, service principals or agents. **To** says with whom.
+
+Each row shows the access that was given: **Can use**, **Can view**, **Can run**, **Can edit** or **Can manage**. If
+it has an end date, that is shown too, and the row leaves the list when the date passes. Choose a **Kind** to see only
+tables, for example. **Show more** loads the next rows.
+
+To change or end a share, open the object and choose **Share**.
+
+If the list says "There may be more", the server stopped looking before the end. Choose a kind to narrow it.
 
 ## Next
 

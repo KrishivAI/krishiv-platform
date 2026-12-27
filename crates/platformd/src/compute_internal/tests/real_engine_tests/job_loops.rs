@@ -172,14 +172,20 @@ fn over(state: &str) -> bool {
 async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
     let (compute,): (Uuid,) =
-        sqlx::query_as("SELECT compute_id FROM compute_members WHERE id = $1")
+        sqlx::query_as("SELECT compute_id FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND id = $3")
+            .bind(lab.org)
+            .bind(lab.ws)
             .bind(lab.member)
             .fetch_one(&mut *tx)
             .await?;
-    let (job_id,): (Uuid,) = sqlx::query_as("SELECT job_id FROM runs WHERE id = $1")
-        .bind(run)
-        .fetch_one(&mut *tx)
-        .await?;
+    let (job_id,): (Uuid,) = sqlx::query_as(
+        "SELECT job_id FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .bind(lab.org)
+    .bind(lab.ws)
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?;
     tx.rollback().await?;
 
     let member = Member {
@@ -218,8 +224,10 @@ async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
     let rows: Vec<Metered> = sqlx::query_as(
         "SELECT h.job_id, h.task_key, h.principal_id, l.ended_by FROM query_history h \
          JOIN query_live l USING (org_id, workspace_id, compute_id, session_id, query_id) \
-         WHERE h.job_run_id = $1",
+         WHERE h.org_id = $1 AND h.workspace_id = $2 AND h.job_run_id = $3",
     )
+    .bind(lab.org)
+    .bind(lab.ws)
     .bind(RunId::from_uuid(run).to_string())
     .fetch_all(&mut *tx)
     .await?;

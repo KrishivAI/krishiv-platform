@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Job, `/w/{ws}/jobs/{job}`: the header with the
-     last run, the schedule, who it runs as and the version, Run now and Pause or Resume; tabs Runs (`GET …/runs?job=`,
-     read again while a run moves), Tasks, Triggers, Versions and Code (the definition, with Copy and Download from
-     the page's own data). Backfill and the progress of open backfills show once the server has them (`served.ts`).
-     Share comes later. -->
+<!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Backfill, Pause or Resume); the
+     facts (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
+     moves), Tasks and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
+     once the server has them (`served.ts`). -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -13,21 +12,27 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/model.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import { lastRun, nextRun, principalText, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
   import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
   import { loadPart } from "#lib/nav.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
+  import { computeText } from "#lib/jobs/compute-choice.ts";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const name = $derived(page.params.job ?? "");
@@ -56,33 +61,12 @@
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
   let backfilled = $state<number | undefined>();
+  // The dialog's code is loaded at the first press. Each press mounts it anew, so one after a failed load tries again.
+  let backfillPresses = $state(0);
+  let backfillOpen = $state(false);
 
-  const TABS = ["runs", "tasks", "triggers", "versions", "code"] as const;
-  type Tab = (typeof TABS)[number];
-  let tab = $state<Tab>("runs");
-  const tabEls: Partial<Record<Tab, HTMLButtonElement>> = {};
-  const tabName: Record<Tab, () => string> = {
-    runs: m.tabRuns,
-    tasks: m.tabTasks,
-    triggers: m.tabTriggers,
-    versions: m.tabVersions,
-    code: m.tabCode,
-  };
-
-  function onTabKey(e: KeyboardEvent) {
-    const i = TABS.indexOf(tab);
-    const to: Record<string, Tab | undefined> = {
-      ArrowRight: TABS[(i + 1) % TABS.length],
-      ArrowLeft: TABS[(i + TABS.length - 1) % TABS.length],
-      Home: TABS[0],
-      End: TABS[TABS.length - 1],
-    };
-    const next = to[e.key];
-    if (!next) return;
-    e.preventDefault();
-    tab = next;
-    tabEls[next]?.focus();
-  }
+  const tab = $derived(openTab(page.url, ["runs", "tasks", "settings"]));
+  const last = $derived(runList[0] ?? (j ? lastRun(j) : undefined));
 
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -91,6 +75,14 @@
     return () => clearInterval(timer);
   });
   const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
+  const nextText = $derived(next?.kind === "at" ? time(next.at) : next?.kind === "far" ? m.headNextFar() : m.noValue());
+  const facts = (job: Job) => [
+    { label: m.colLast(), value: lastResult },
+    { label: m.colNext(), value: nextText },
+    { label: m.factCompute(), value: computeText(job.definition.compute ?? "auto") },
+    { label: m.factRunsAs(), value: principalText(job.run_as) },
+    { label: m.colVersion(), value: String(job.current_version) },
+  ];
 
   // Run now (an Idempotency-Key, the client adds it) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
@@ -148,12 +140,76 @@
 </script>
 
 <svelte:head><title>{j?.name ?? name} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+{#snippet badge()}
+  {#if j?.paused}<span class="k-badge">{m.paused()}</span>{/if}
+  {#if j && isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
+{/snippet}
+
+{#snippet lastResult()}
+  {#if last}
+    {@const v = runStateView(last.state)}
+    <span class={badgeClass(v.tone)}>{v.word}</span>
+  {:else}{m.noValue()}{/if}
+{/snippet}
+
+{#snippet actions()}
+  {#if j}
+    <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
+      {m.runNow()}
+    </button>
+    <Lazy load={shareActions}>
+      {#snippet children(ShareActions)}
+        <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
+      {/snippet}
+    </Lazy>
+    <MoreMenu name={j.name}>
+      {#snippet items(close)}
+        <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })} onclick={close}>
+          {m.editJob()}
+        </a>
+        {#if BACKFILL_SERVED}
+          <button
+            role="menuitem"
+            onclick={() => {
+              close();
+              backfillPresses++;
+              backfillOpen = true;
+            }}
+          >
+            {m.backfill()}
+          </button>
+        {/if}
+        <button
+          role="menuitem"
+          disabled={act.isPending}
+          onclick={() => {
+            close();
+            act.mutate(j.paused ? "resume" : "pause");
+          }}
+        >
+          {j.paused ? m.resume() : m.pause()}
+        </button>
+      {/snippet}
+    </MoreMenu>
+  {/if}
+{/snippet}
+
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{j?.name ?? name}</span>
-  </nav>
+  <PageHead
+    title={missing ? m.notFoundTitle() : (j?.name ?? name)}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
+    {badge}
+    {actions}
+  />
+  {#if j && backfillPresses > 0}
+    {#key backfillPresses}
+      <Lazy load={backfill}>
+        {#snippet children(Backfill)}
+          <Backfill bind:open={backfillOpen} {ws} job={j} onstarted={(n) => (backfilled = n)} />
+        {/snippet}
+      </Lazy>
+    {/key}
+  {/if}
 
   {#if job.isPending}
     <Loading lines={6} />
@@ -166,47 +222,7 @@
   {:else if job.isError}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
-    {@const last = runList[0] ?? lastRun(j)}
-    <div class="k-page-head">
-      <div>
-        <h1>{j.name}</h1>
-        <p class="sub qy-head-line">
-          {#if j.paused}<span class="k-badge">{m.paused()}</span>{/if}
-          {#if isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
-          {#if last}
-            {@const v = runStateView(last.state)}
-            <span class={badgeClass(v.tone)}>{v.word}</span>
-          {/if}
-          <span>{m.headRunsAs({ who: principalText(j.run_as) })}</span>
-          <span>{m.headVersion({ n: j.current_version })}</span>
-          {#if next?.kind === "at"}<span>{m.headNext({ time: time(next.at) })}</span>
-          {:else if next?.kind === "far"}<span>{m.headNextFar()}</span>{/if}
-        </p>
-      </div>
-      <div class="actions">
-        <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
-          {m.runNow()}
-        </button>
-        {#if j.paused}
-          <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("resume")}>{m.resume()}</button>
-        {:else}
-          <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("pause")}>{m.pause()}</button>
-        {/if}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
-        <Lazy load={shareActions}>
-          {#snippet children(ShareActions)}
-            <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
-          {/snippet}
-        </Lazy>
-        {#if BACKFILL_SERVED}
-          <Lazy load={backfill}>
-            {#snippet children(Backfill)}
-              <Backfill {ws} job={j} onstarted={(n) => (backfilled = n)} />
-            {/snippet}
-          </Lazy>
-        {/if}
-      </div>
-    </div>
+    <Facts items={facts(j)} />
     {#if given}
       {@const defaults = given}
       <Lazy load={runValues}>
@@ -238,24 +254,17 @@
       </Lazy>
     {/if}
 
-    <div class="k-tabs jb-tabs" role="tablist" aria-label={m.tabsLabel()} tabindex="-1" onkeydown={onTabKey}>
-      {#each TABS as t (t)}
-        <button
-          bind:this={tabEls[t]}
-          id="jb-tab-{t}"
-          role="tab"
-          class="k-tab"
-          aria-selected={tab === t}
-          aria-controls="jb-panel-{t}"
-          tabindex={tab === t ? 0 : -1}
-          onclick={() => (tab = t)}
-        >
-          {tabName[t]()}
-        </button>
-      {/each}
-    </div>
+    <Tabs
+      tabs={[
+        { id: "runs", label: m.tabRuns() },
+        { id: "tasks", label: m.tabTasks() },
+        { id: "settings", label: m.tabSettings() },
+      ]}
+      current={tab}
+      label={m.tabsLabel()}
+    />
 
-    <div id="jb-panel-{tab}" role="tabpanel" aria-labelledby="jb-tab-{tab}" class="qy-panel">
+    <div class="qy-panel">
       {#if tab === "runs"}
         {#if runs.isPending}
           <Loading lines={4} />
@@ -277,7 +286,7 @@
           </Lazy>
         {/if}
       {:else}
-        {@const other = tab}
+        {@const other = tab === "tasks" ? "tasks" : "settings"}
         <Lazy load={jobTab} loading={Loading}>
           {#snippet children(JobTab)}
             <JobTab {ws} {name} job={j} tab={other} {now} />

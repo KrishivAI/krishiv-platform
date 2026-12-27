@@ -178,6 +178,7 @@ impl World {
             programs_socket: None,
             compute_internal: None,
             programs_tls: None,
+            router: None,
             sandboxes: None,
             authority_dir: None,
             computes: None,
@@ -190,6 +191,7 @@ impl World {
             jobs: JobSettings::default(),
             storage_root: None,
             samples_dir: None,
+            mcp_spool_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })

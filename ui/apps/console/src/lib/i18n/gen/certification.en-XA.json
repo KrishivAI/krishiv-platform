@@ -1,0 +1,9 @@
+{
+  "certified": "[Çértîfîéd ··]",
+  "certifiedChanged": "[Çértîfîéd, théñ çháñgéd ········]",
+  "deprecated": "[Dépréçátéd ··]",
+  "certifiedBy": "[Çértîfîéd bý {name} öñ {date} ··········]",
+  "deprecatedBy": "[Dépréçátéd bý {name} öñ {date} ··········]",
+  "changedSince": "[Ît çháñgéd áftér thát, öñ {date}. ············]",
+  "useInstead": "[Üšé îñštéád: ···]"
+}

@@ -25,7 +25,6 @@
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
-  import ComputePicker from "#lib/computes/ComputePicker.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -54,6 +53,8 @@
   // A server that does not serve the report (404) names no capabilities: the whole menu shows, each page answering
   // for itself.
   const capsUnknown = $derived(isNotServed(caps.error));
+
+  const computePicker = () => import("#lib/computes/ComputePicker.svelte");
 
   let navOpen = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
@@ -105,6 +106,12 @@
   const readyNew = async () => {
     NewItems ??= (await loadPart(newItems).catch(() => undefined))?.default;
   };
+  // No word when the list of keys does not load: nothing on the page needs it.
+  const showKeys = () =>
+    loadPart(() => import("./key-list.ts")).then(
+      (k) => k.showKeyList(!!newMenu),
+      () => {},
+    );
   let newMenu: ReturnType<typeof Dropdown> | undefined = $state();
 
   const workspaces = createQuery(() => ({ ...workspacesQuery(), enabled: ws !== undefined }));
@@ -187,22 +194,22 @@
       menuButton?.focus();
     }
     if (head) return; // The Admin area: no palette there.
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    const command = e.ctrlKey || e.metaKey;
+    if (command && e.key.toLowerCase() === "k") {
       e.preventDefault();
       paletteOpen = true;
-      return;
     }
+    if (command || e.altKey) return;
     const t = e.target as HTMLElement | null;
-    const typing = t?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
-    if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (t?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return; // Typing.
+    if (e.key === "/") {
       e.preventDefault();
       paletteOpen = true;
-    }
-    if (e.key === "n" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && newMenu) {
-      // Not over an open dialog or menu: the key is theirs.
-      if (document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return;
+    } else if (e.key === "?" || (e.key === "n" && newMenu)) {
+      // Not over an open dialog, help text or menu: the key is theirs.
+      if (document.querySelector(':modal, :popover-open, [role="menu"]')) return;
       e.preventDefault();
-      void newMenu.show();
+      void (e.key === "?" ? showKeys() : newMenu?.show());
     }
   }
 </script>
@@ -242,7 +249,10 @@
       </button>
     {/if}
     <span class="spacer"></span>
-    {#if ws !== undefined}<ComputePicker {ws} />{/if}
+    {#if ws !== undefined}
+      <!-- Loaded after the page, like the computes it lists. Without it the page still works: no word on a failure. -->
+      {#await loadPart(computePicker) then { default: ComputePicker }}<ComputePicker {ws} />{:catch}{/await}
+    {/if}
     {#if kinds.length}
       <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" ready={readyNew} bind:this={newMenu}>
         {#snippet button()}<Icon name="plus" /><span class="t">{m.newMenu()}</span>{/snippet}

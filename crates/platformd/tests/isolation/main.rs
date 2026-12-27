@@ -1084,7 +1084,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 let uri = |ws: &str| {
                     format!(
                         "{}{}",
-                        entry.path.replace("{ws}", ws),
+                        entry.path.replace("{ws}", ws).replace("{kind}", "postgres"),
                         workspace_queries(entry.path, ws)[i]
                     )
                 };
@@ -1130,7 +1130,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         }
     }
     assert_eq!(tested, 24, "the workspace GETs served");
-    assert_eq!(figures, 1, "the workspace GETs of figures served");
+    assert_eq!(figures, 3, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {

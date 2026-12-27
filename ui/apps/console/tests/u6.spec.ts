@@ -115,64 +115,81 @@ const PAGES: {
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 21,
+    controls: 24,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
-  { path: "/w/acme/access", ready: "Access", controls: 33 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 29 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 22 },
-  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 24 : 23 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
+  { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 34 : 33 },
+  {
+    path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
+    ready: "Access",
+    controls: ACCESS_REQUESTS_SERVED ? 28 : 27,
+  },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 22 : 21 },
+  { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 23 },
+  { path: "/w/acme/settings", ready: "Settings", controls: COMPUTE_POLICIES_SERVED ? 28 : 27 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 23 }] : []),
-  { path: "/w/acme/settings/tags", ready: "Tags", controls: 24 },
-  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 21 },
-  { path: "/w/acme/approvals", ready: "Access", controls: 29, overrides: APPROVALS_OVERRIDES },
+  { path: "/w/acme/settings/tags", ready: "Tags", controls: 23 },
+  { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 19 },
+  {
+    path: "/w/acme/approvals",
+    ready: "Access",
+    controls: ACCESS_REQUESTS_SERVED ? 30 : 29,
+    overrides: APPROVALS_OVERRIDES,
+  },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "update_context_item",
     longReady: "update_context_item",
     controls: 18,
   },
-  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 29 },
+  { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 21 },
   // Not found until its routes are served (`compute-policies-unserved.spec.ts`).
   ...(COMPUTE_POLICIES_SERVED
-    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 24 }]
+    ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 22 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 32, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
   { path: "/org", ready: "Overview", controls: 32 },
   { path: "/org/people", ready: "People", controls: 31 },
-  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 25 },
-  { path: "/org/teams", ready: "Teams", controls: 23 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 22 },
+  { path: "/org/teams", ready: "Teams", controls: 24 },
   { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 27 },
   { path: "/org/service-principals", ready: "Service principals", controls: 22 },
   {
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 30,
+    controls: 27,
   },
   { path: "/org/agents", ready: "Agents", controls: 25 },
   {
     path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",
     ready: "sales-helper",
     longReady: "sales-helper",
+    controls: 21,
+  },
+  {
+    // The credentials are on a tab of their own.
+    path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa?tab=credentials",
+    ready: "sales-helper",
+    longReady: "sales-helper",
     controls: 25,
     part: ".k-grid--cards td button",
   },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 29 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 27 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
-  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 19 },
-  { path: "/org/settings", ready: "Settings", controls: 19 },
-  { path: "/org/quotas", ready: "Quotas", controls: 17 },
-  { path: "/org/flags", ready: "Feature flags", controls: 26 },
-  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 26 },
-  { path: "/org/audit", ready: "Audit", controls: 31 },
-  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 18 : 17 },
+  { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 24 },
+  { path: "/org/settings", ready: "Settings", controls: 23 },
+  { path: "/org/quotas", ready: "Quotas", controls: 19 },
+  { path: "/org/flags", ready: "Feature flags", controls: 27 },
+  { path: "/org/flags/new_editor", ready: "new_editor", longReady: "new_editor", controls: 24 },
+  { path: "/org/audit", ready: "Audit", controls: 33 },
+  { path: "/org/system", ready: "System health", controls: BACKUPS_SERVED ? 20 : 19 },
   ...(BACKUPS_SERVED ? [{ path: "/org/system/backups", ready: "Backups", controls: 26 }] : []),
   // The Admin area for anyone but an organization administrator: no frame, one link home. The query only keeps its
   // test titles apart from the Overview's.
@@ -214,7 +231,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "landing",
     longReady: "landing",
-    controls: 32,
+    controls: 33,
     part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
@@ -222,9 +239,9 @@ const PAGES: {
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
-          path: "/w/acme/files/access-requests",
-          ready: "Shared",
-          controls: 27,
+          path: "/w/acme/access?tab=requests",
+          ready: "Access",
+          controls: 24,
           overrides: ACCESS_REQUESTS_PAGE,
         },
       ]
@@ -239,7 +256,7 @@ const PAGES: {
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 27,
+    controls: 28,
     part: ".fp-files input[type=file]",
     overrides: FILES_PAGE,
   },
@@ -312,13 +329,13 @@ const PAGES: {
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
   },
-  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
   {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
-    part: ".o-panel form h2",
+    controls: 36,
+    part: ".a-ends button",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
@@ -351,7 +368,7 @@ const PAGES: {
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
@@ -362,7 +379,7 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 23,
+    controls: 24,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
@@ -371,13 +388,13 @@ const PAGES: {
     controls: 26,
     overrides: COMPARE_PAGE,
   },
-  { path: "/w/acme/jobs/new", ready: "New job", controls: 30 },
-  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 28 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
     longReady: /daily_device_stats/,
-    controls: 48,
+    controls: 45,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 35 },
   { path: "/w/acme/dashboards", ready: "Dashboards", controls: 22, overrides: salesPage() },
@@ -407,7 +424,7 @@ const PAGES: {
     controls: 28,
     overrides: alertPages(),
   },
-  { path: "/w/acme/projects", ready: "Projects", controls: 18 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 19 },
   {
     path: "/w/acme/projects/sales/targets/prod",
     ready: "sales, target prod",
@@ -418,7 +435,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: 19,
+    controls: 20,
   },
   ...(DRIFT_SERVED
     ? [
@@ -489,6 +506,20 @@ async function layoutProblems(page: Page): Promise<string[]> {
     const doc = document.documentElement;
     if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
     const texts: { el: HTMLElement; r: DOMRect }[] = [];
+    // A form's bar of buttons stays at the bottom edge while the form scrolls under it (sticky, with a solid
+    // background): the text it covers is a scroll away, so it is no overlap. Two texts in the same bar still are.
+    const bottomBar = (el: HTMLElement): HTMLElement | null => {
+      for (let e: HTMLElement | null = el; e; e = e.parentElement) {
+        const s = getComputedStyle(e);
+        if (
+          s.position === "sticky" &&
+          s.bottom === "0px" &&
+          !/^rgba\(.*, 0(\.\d+)?\)$|^transparent$/.test(s.backgroundColor)
+        )
+          return e;
+      }
+      return null;
+    };
     for (const el of document.querySelectorAll<HTMLElement>("body *")) {
       if (el.id === "svelte-announcer" || el.closest("#svelte-announcer")) continue;
       const r = el.getBoundingClientRect();
@@ -511,17 +542,25 @@ async function layoutProblems(page: Page): Promise<string[]> {
         out.push(`clipped text: ${el.tagName} "${el.textContent?.slice(0, 40)}"`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) texts.push({ el, r });
     }
+    // A long form's buttons stay at the bottom of the window and the form scrolls under them (FormPage): not a fault.
+    // parts.spec.ts checks that a field with the focus is clear of them.
+    // At the end of the page the bar ends with its form, and lies over nothing.
+    const pinned = (el: Element) => {
+      const bar = el.closest(".k-formpage-actions");
+      const form = bar?.closest("form");
+      return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
+    };
     for (let i = 0; i < texts.length; i++) {
       for (let j = i + 1; j < texts.length; j++) {
         const a = texts[i];
         const b = texts[j];
-        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el) || pinned(a.el) !== pinned(b.el)) continue;
         const overlap =
           a.r.left < b.r.right - 0.5 &&
           b.r.left < a.r.right - 0.5 &&
           a.r.top < b.r.bottom - 0.5 &&
           b.r.top < a.r.bottom - 0.5;
-        if (overlap)
+        if (overlap && bottomBar(a.el) === bottomBar(b.el))
           out.push(
             `overlap: ${a.el.tagName} "${a.el.textContent?.slice(0, 30)}" / ${b.el.tagName} "${b.el.textContent?.slice(0, 30)}"`,
           );
@@ -566,6 +605,28 @@ async function screenProblems(page: Page): Promise<string[]> {
   });
 }
 
+type Violation = Awaited<ReturnType<AxeBuilder["analyze"]>>["violations"][number];
+
+/** Axe's findings as text. axe measures the part of a control that shows, so one half under a form's sticky bar of
+ *  buttons is too small where the page happens to be scrolled: each is measured again in the middle of the screen,
+ *  where nothing covers it, and stays a finding when it is too small there too. */
+async function violations(page: Page, found: Violation[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const v of found) {
+    for (const n of v.nodes) {
+      const target = n.target.join(" ");
+      if (v.id === "target-size") {
+        await page.locator(target).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        const again = await new AxeBuilder({ page }).include(target).withRules(["target-size"]).analyze();
+        await page.evaluate(() => window.scrollTo(0, 0));
+        if (again.violations.length === 0) continue;
+      }
+      out.push(`${v.id}: ${target}`);
+    }
+  }
+  return out;
+}
+
 for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
   for (const theme of THEMES) {
     // Loaded once as a phone and once as a desktop (some pages choose what is open when they load), then resized.
@@ -600,9 +661,7 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
           const axe = await new AxeBuilder({ page })
             .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
             .analyze();
-          expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual(
-            [],
-          );
+          expect(await violations(page, axe.violations)).toEqual([]);
           if (width === 390) {
             const small = await page.evaluate((min) => {
               const out: string[] = [];
@@ -705,12 +764,13 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
-      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      // A date or time field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
       for (let part = 0; part < 8 && i > 0; part++) {
         const inside = await page.evaluate(
           (at) => {
             const el = document.activeElement;
-            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+            const parts = el instanceof HTMLInputElement && ["date", "datetime-local", "time"].includes(el.type);
+            return parts && (el as HTMLElement).dataset.kbIndex === at;
           },
           String(i - 1),
         );

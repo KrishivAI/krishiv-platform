@@ -26,6 +26,7 @@ pub mod folder_purge;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
+mod job_grants;
 mod job_loops;
 mod job_placement;
 mod job_volumes;
@@ -59,6 +60,7 @@ mod sandbox_seams;
 pub mod sandbox_wall;
 mod sandboxes_mount;
 pub mod serve;
+mod session_grants;
 pub mod settings_file;
 pub mod setup;
 mod signer_keys;
@@ -135,6 +137,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_projects::routes::project_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.push(&access_check::ACCESS_CHECK);
+    entries.extend([&session_grants::RENEW_GRANT, &session_grants::CLOSE_GRANT]);
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());
     // Self-hosted only: not in the frame's entries, so only `platformd` serves it.

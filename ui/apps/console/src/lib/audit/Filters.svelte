@@ -4,6 +4,7 @@
      people's records is recorded. A change of the address (a link, Back) fills it again. -->
 <script lang="ts">
   import Icon from "#lib/ui/Icon.svelte";
+  import Field from "#lib/ui/Field.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
   import {
     NO_FILTERS,
@@ -18,12 +19,15 @@
 
   let {
     filters,
+    fixed = false,
     people,
     me,
     actions,
     onsearch,
   }: {
     filters: AuditFilters;
+    /** The person is given by the page: no field for it, and Clear keeps it. */
+    fixed?: boolean;
     /** The people the list offers, without the caller. Absent: the records name no person, so the field shows only
         when the address asks for one. */
     people?: { id: string; name: string }[] | undefined;
@@ -62,15 +66,16 @@
 
   /** Empties the form; it searches only when the records shown are of another search. */
   function clear() {
-    draft = { ...NO_FILTERS };
+    const none = { ...NO_FILTERS, principal: fixed ? filters.principal : "" };
+    draft = { ...none };
     tried = false;
-    if (searchOf(filters)) onsearch({ ...NO_FILTERS });
+    if (searchOf(filters) !== searchOf(none)) onsearch(none);
   }
 </script>
 
 <form class="au-form" role="search" aria-label={m.filtersLabel()} onsubmit={submit}>
   <div class="au-fields">
-    {#if people || filters.principal}
+    {#if !fixed && (people || filters.principal)}
       <div class="k-field">
         <label for="{id}-person">{m.person()}</label>
         <div class="k-select-wrap">
@@ -83,23 +88,22 @@
         </div>
       </div>
     {/if}
-    <div class="k-field">
-      <label for="{id}-action">{m.action()}</label>
-      <input
-        id="{id}-action"
-        class="k-input"
-        list="{id}-actions"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-        aria-describedby="{id}-action-help"
-        bind:value={draft.action}
-      />
-      <datalist id="{id}-actions">
-        {#each actions as a (a)}<option value={a}></option>{/each}
-      </datalist>
-      <span class="help" id="{id}-action-help">{m.actionHelp()}</span>
-    </div>
+    <Field label={m.action()} id="{id}-action" help={m.actionHelp()}>
+      {#snippet control(at)}
+        <input
+          {...at}
+          class="k-input"
+          list="{id}-actions"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          bind:value={draft.action}
+        />
+        <datalist id="{id}-actions">
+          {#each actions as a (a)}<option value={a}></option>{/each}
+        </datalist>
+      {/snippet}
+    </Field>
     <div class="k-field">
       <label for="{id}-outcome">{m.outcome()}</label>
       <div class="k-select-wrap">

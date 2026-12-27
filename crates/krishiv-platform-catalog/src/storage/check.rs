@@ -176,6 +176,7 @@ pub fn location(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_types::{ErrorDetails, SupportId};
 
     #[test]
     fn a_role_is_named_by_its_whole_arn() {
@@ -261,5 +262,66 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    const ROLE: &str = "arn:aws:iam::123456789012:role/lake-reader";
+
+    fn role(arn: &str) -> StorageIdentity {
+        StorageIdentity {
+            role_arn: arn.to_owned(),
+        }
+    }
+
+    fn body(error: ApiError) -> (Option<String>, Vec<String>) {
+        let support =
+            SupportId::from_bytes([0x11; 16]).unwrap_or_else(|_| unreachable!("not zero"));
+        let error = error.into_envelope(support).error;
+        let fields = match error.details {
+            Some(ErrorDetails::Fields(fields)) => fields.into_iter().map(|p| p.field).collect(),
+            _ => Vec::new(),
+        };
+        (error.class, fields)
+    }
+
+    #[test]
+    fn a_credential_names_every_field_that_cannot_be_used() {
+        let checked = credential("Lake", "aws", role(ROLE))
+            .unwrap_or_else(|_| unreachable!("a usable credential"));
+        assert_eq!(checked.name.name, "Lake");
+        assert_eq!(checked.identity.role_arn, ROLE);
+        let Err(error) = credential("", "gcp", role("lake-reader")) else {
+            unreachable!("nothing here can be used")
+        };
+        assert_eq!(body(error).1, ["name", "cloud", "identity.role_arn"]);
+    }
+
+    #[test]
+    fn a_location_is_refused_with_its_fields_and_its_class() {
+        let lake =
+            Location::parse("s3://platform/lake").unwrap_or_else(|_| unreachable!("an s3 address"));
+        let checked = location(Some(&lake), "Raw", "s3://other/raw")
+            .unwrap_or_else(|_| unreachable!("apart from the lake"));
+        assert_eq!(checked.name.name, "Raw");
+        assert_eq!(checked.url.as_str(), "s3://other/raw");
+        let Err(error) = location(Some(&lake), "Raw", "s3://platform") else {
+            unreachable!("it holds the lake")
+        };
+        assert_eq!(
+            body(error),
+            (
+                Some("KRISHIV_MANAGED_LOCATION_NOT_ALLOWED".to_owned()),
+                vec!["url".to_owned()]
+            )
+        );
+        let Err(error) = location(Some(&lake), "", "ftp://other") else {
+            unreachable!("neither can be used")
+        };
+        assert_eq!(body(error).1, ["name", "url"]);
+    }
+
+    #[test]
+    fn without_a_lake_an_address_is_still_on_s3() {
+        assert!(address(None, "s3://platform/lake").is_ok());
+        assert!(address(None, "file:///srv/lake").is_err());
     }
 }
