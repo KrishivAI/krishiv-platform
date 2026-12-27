@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Krishiv Platform API (console stub)",
+    "title": "Krishiv Data Platform API (console stub)",
     "version": "0.0.0",
     "description": "Hand-written stand-in for the generated openapi.json at the repository root, holding only the operations the console calls. Removed when API0-3 commits the generated document; the console then generates its types from that file (TA1.7, TA5.6). Operations whose summary says 'Not yet in <spec>' are asked of their owner; their shapes are the console's proposal."
   },
@@ -29589,7 +29589,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition"],
+            "enum": ["sql", "python", "condition", "run_job"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -29610,6 +29610,17 @@
           "expression": {
             "type": ["string", "null"],
             "description": "A condition task's expression."
+          },
+          "job": {
+            "type": ["string", "null"],
+            "description": "A run_job task's job, by id or name."
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "A run_job task's parameters for the run it starts."
           },
           "when": {
             "type": "object",
@@ -30404,6 +30415,10 @@
           },
           "ended_at": {
             "description": "When it ended.",
+            "type": ["string", "null"]
+          },
+          "child_run_id": {
+            "description": "The run that a `run_job` task started.",
             "type": ["string", "null"]
           },
           "error_class": {

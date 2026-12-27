@@ -12,8 +12,10 @@
 # (`POST /api/v1/auth/setup`, an organization admin), enrols a passkey (scan-passkey.py: the restricted session
 # becomes a full one) and with that console session makes one personal token (`POST /api/v1/me/tokens`, scope
 # `write`). It prints the token's secret and nothing else on stdout; the link,
-# the password and the session never leave this process (curl reads them from stdin or files under mktemp).
+# the password and the session never leave this process (curl reads them from stdin or files under mktemp), but for
+# the files below.
 # With PASSWORD_FILE set, the password is also written there (this user only), for restore-check.sh to sign in with.
+# With SESSION_FILE set, the console session is written there (this user only) as JSON, for first-query-check.sh.
 # With JOB_TOKEN_FILE set, it also makes what a CI client of the job API needs (docs/developers/orchestrators.md):
 # the service principal `job-check`, a member of the setup's workspace with the role `admin`; one SQL job
 # `job-check` (`SELECT 1` on the default compute); and a service token with scope `run`, limited to that workspace,
@@ -103,6 +105,11 @@ status=$(console token.json /api/v1/me/tokens '{"name":"release-scan","scope":"w
   || fail 'POST /api/v1/me/tokens did not answer'
 [ "$status" = 201 ] || fail "$(answered 'POST /api/v1/me/tokens' "$status" token.json)"
 secret=$(jq -er '.secret' "$tmp/token.json") || fail 'POST /api/v1/me/tokens gave no secret'
+if [ -n "${SESSION_FILE:-}" ]; then
+  # Through the environment, as the password above.
+  value="${cookie#krishiv_session=}" origin="$origin" jq -n '{origin: env.origin, cookie: env.value}' >"$SESSION_FILE" \
+    || fail 'cannot write SESSION_FILE'
+fi
 
 # made WANT WHAT FILE PATH BODY [METHOD]: a console call that must answer WANT.
 made() {
