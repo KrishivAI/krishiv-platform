@@ -25,6 +25,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
   import {
