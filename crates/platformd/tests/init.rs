@@ -379,6 +379,56 @@ async fn a_program_secret_is_written_rotated_and_removed() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_unwritable_secret_file_still_shows_the_link_and_writes_the_others() -> TestResult {
+    let db = TestDb::new().await?;
+    let missing = std::env::temp_dir().join(format!("no-dir-{}/secret", Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("secret-{}", Uuid::new_v4()));
+    let first = format!("krishiv-router:default:{}", missing.display());
+    let second = format!("krishiv-collector:default:{}", path.display());
+
+    let ran = init(
+        &db,
+        &[
+            "--print-link",
+            "--program-secret",
+            &first,
+            "--program-secret",
+            &second,
+        ],
+    )
+    .await?;
+    let error = ran.result.err().ok_or("the run succeeded")?.to_string();
+    assert!(error.contains(&missing.display().to_string()), "{error}");
+    assert!(!error.contains(&path.display().to_string()), "{error}");
+    assert!(!secret_of(&ran.stdout).is_empty());
+    assert!(!std::fs::read_to_string(&path)?.is_empty());
+    std::fs::remove_file(&path)?;
+    Ok(())
+}
+
+#[test]
+fn program_secret_flags_that_do_not_go_together_are_refused() {
+    let one = "krishiv-router:default:/tmp/a";
+    let refused: &[&[&str]] = &[
+        &["--program-secret", one, "--now"],
+        &["--rotate"],
+        &["--program-secret", one, "--program-secret", one],
+        &[
+            "--program-secret",
+            one,
+            "--program-secret",
+            "krishiv-collector:default:/tmp/a",
+        ],
+    ];
+    for words in refused {
+        assert!(
+            parse_args(words.iter().map(|w| (*w).to_owned())).is_err(),
+            "{words:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn platformd_has_no_program_secret() -> TestResult {
     let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     for value in ["platformd:default", "krishiv-router:files"] {

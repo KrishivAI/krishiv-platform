@@ -83,15 +83,18 @@ A program of the install that asks `platformd` for a certificate proves who it i
 
 | Program | Roles |
 |---|---|
-| `dataplane` | `default`, `files`, `platform-mcp` |
-| `router` | `default` |
-| `collector` | `default` |
+| `krishiv-dataplane` | `default`, `files`, `platform-mcp` |
+| `krishiv-router` | `default` |
+| `krishiv-collector` | `default` |
+
+For example, `platformd admin init --no-link --program-secret krishiv-router:default:/etc/krishiv/router.secret`.
 
 A second run refuses a pair that already has a secret. Add `--rotate` to write a new one; the old one is still
 accepted for 24 hours. Add `--rotate --now` to stop accepting the old one at once, for example after a leak.
 
-The secrets are stored before the files are written. If writing a file fails, the secret of that pair is already
-stored, so run the command again with `--rotate`.
+The secrets are stored before the files are written. If a file cannot be written, the command still writes the
+others and shows the link, then exits with 1 and names each failed path. Those secrets are already stored, so run
+the command again with `--rotate` for those pairs.
 
 `platformd admin program-secret list` shows each pair that has a secret, and until when (in unix seconds) its earlier
 secrets are accepted. `platformd admin program-secret remove <program>:<role>` drops the current and earlier secrets

@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write as _};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -96,16 +96,27 @@ pub(crate) fn write_file(arg: &SecretArg, secret: &str) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
     }
+    let written = write_new(&temp, secret).and_then(|()| fs::rename(&temp, &arg.path));
+    if written.is_err() {
+        // Best effort: the next run removes it too.
+        let _ = fs::remove_file(&temp);
+        return written;
+    }
+    // The rename lasts through a crash only once the directory is on disk.
+    let parent = arg.path.parent().filter(|p| !p.as_os_str().is_empty());
+    fs::File::open(parent.unwrap_or_else(|| Path::new(".")))?.sync_all()
+}
+
+fn write_new(temp: &Path, secret: &str) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(MODE)
-        .open(&temp)?;
+        .open(temp)?;
     file.write_all(secret.as_bytes())?;
     // The umask may have taken the group's read away.
     file.set_permissions(fs::Permissions::from_mode(MODE))?;
-    file.sync_all()?;
-    fs::rename(&temp, &arg.path)
+    file.sync_all()
 }
 
 /// The words of `admin program-secret` after that word.

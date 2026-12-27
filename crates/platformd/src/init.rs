@@ -206,11 +206,20 @@ pub fn link_url(console: &str, secret: &str) -> String {
 }
 
 /// `init`'s one transaction: the install's identity and, unless `--no-link`, one link, committed. It is the only
-/// cross-organization call of `init`, and the extension suite installs through it too.
+/// cross-organization call of `init`, and the extension suite installs through it too. The last value is why a
+/// secret's file could not be written, after the commit: the caller still has the link to show.
 pub(crate) async fn write(
     store: &Store,
     args: &InitArgs,
-) -> Result<(InstallIdentity, LinkKind, Option<NewLink>), InitError> {
+) -> Result<
+    (
+        InstallIdentity,
+        LinkKind,
+        Option<NewLink>,
+        Option<InitError>,
+    ),
+    InitError,
+> {
     let mut tx = store.cross_organization().await?;
     let identity = init_identity(
         &mut tx,
@@ -249,18 +258,24 @@ pub(crate) async fn write(
     }
     tx.commit().await?;
     // The hashes are stored first: a file is never one platformd does not know.
+    let mut unwritten = Vec::new();
     for (arg, secret) in secrets {
-        program_secret::write_file(arg, &secret).map_err(|e| {
-            InitError::Failed(format!(
-                "writing {}: {e}; the secret is stored, run again with --rotate",
-                arg.path.display()
-            ))
-        })?;
+        if let Err(e) = program_secret::write_file(arg, &secret) {
+            unwritten.push(format!("{}: {e}", arg.path.display()));
+        }
     }
-    Ok((identity, kind, link))
+    let failed = (!unwritten.is_empty()).then(|| {
+        InitError::Failed(format!(
+            "writing {}; these secrets are stored, run again with --rotate",
+            unwritten.join(", ")
+        ))
+    });
+    Ok((identity, kind, link, failed))
 }
 
 /// Runs `init` against `store` (whose cross-organization pool is the one used). `console` is the console's origin.
+///
+/// A secret file that cannot be written fails the run after the link is shown.
 ///
 /// Every line is written only after the transaction committed; a refusal writes nothing, so the caller prints the
 /// error on stderr and stdout stays empty.
@@ -274,7 +289,7 @@ pub async fn run(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> Result<(), InitError> {
-    let (identity, kind, link) = write(store, args).await?;
+    let (identity, kind, link, failed) = write(store, args).await?;
 
     let info: &mut dyn Write = match args.output {
         LinkOutput::Plain => stdout,
@@ -284,7 +299,8 @@ pub async fn run(
     writeln!(info, "region: {}", identity.region)?;
     writeln!(info, "cell: {}", identity.cell)?;
     let Some(link) = link else {
-        return info.flush().map_err(InitError::from);
+        info.flush()?;
+        return failed.map_or(Ok(()), Err);
     };
     let url = link_url(console, &link.secret);
     writeln!(
@@ -301,7 +317,7 @@ pub async fn run(
             stdout.write_all(b"\n")?;
         }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Records `--recover` in the organization's audit log, in the run's own transaction: `organization.recover`, by no
