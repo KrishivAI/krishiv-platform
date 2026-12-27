@@ -6,6 +6,7 @@
      kept in the address (`?tab=`). Lineage (LineageView, its own chunk) and Rename and Drop (ObjectActions, its own
      chunk) are for tables and views, once `LINEAGE_SERVED`. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { ago } from "#lib/ago.ts";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -49,9 +50,12 @@
   const isTable = $derived(o?.kind === "table");
 
   const hasLineage = $derived(LINEAGE_SERVED && HAS_LINEAGE.includes(o?.kind ?? ""));
+  // The page is told of a drop only while this view is on it: a late answer says nothing about the object shown then.
+  let left = false;
+  onDestroy(() => (left = true));
   function gone(answer: DropAnswer, schema: string) {
     dropped = answer;
-    ondropped?.();
+    if (!left) ondropped?.();
     // Whatever was read of the workspace's objects is read again when it is next shown; the open list now.
     void client.invalidateQueries({ queryKey: ["w", ws, "object"], refetchType: "none" });
     void client.invalidateQueries({ queryKey: keys.objects(ws, schema) });

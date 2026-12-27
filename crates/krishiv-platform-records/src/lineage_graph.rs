@@ -238,46 +238,52 @@ impl Stored<'_> {
 }
 
 impl Stored<'_> {
-    /// Takes the name of the dropped node `key` from any edge of it, whichever way the request walks and whether it
-    /// asks for copies. Any id can be taken for a dropped object, so one that no edge names is unknown.
-    async fn name_dropped(&mut self, key: &str) -> Result<(), ApiError> {
+    /// Takes for each dropped node of `keys` the name it was last recorded under, from any edge of it, whichever way
+    /// the request walks and whether it asks for copies: an edge the walk read may carry an older name. Returns the
+    /// keys that an edge names: any id can be taken for a dropped object, so one that none names is unknown.
+    async fn name_dropped(&mut self, keys: &[String]) -> Result<BTreeSet<String>, ApiError> {
         // A view's node is its table key, without a branch.
-        let view = node_ref(key)
-            .filter(|_| branch_of(key).is_none())
-            .map(|node| node.id);
+        let views: Vec<Uuid> = keys
+            .iter()
+            .filter(|key| branch_of(key).is_none())
+            .filter_map(|key| key.strip_prefix("table:")?.parse().ok())
+            .collect();
         let mut tx = self
             .store
             .workspace(self.caller.org_id, self.workspace)
             .await
             .map_err(store_error)?;
-        let name = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT name FROM ( \
-                 SELECT source_name AS name, last_seen_at FROM lineage_edges \
-                 WHERE org_id = $1 AND workspace_id = $2 AND source_node = $3 \
+        let rows = sqlx::query_as::<_, (String, Option<String>)>(
+            "SELECT DISTINCT ON (node) node, name FROM ( \
+                 SELECT source_node AS node, source_name AS name, last_seen_at FROM lineage_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND source_node = ANY($3) \
                  UNION ALL \
-                 SELECT target_name, last_seen_at FROM lineage_edges \
-                 WHERE org_id = $1 AND workspace_id = $2 AND target_node = $3 \
+                 SELECT target_node, target_name, last_seen_at FROM lineage_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND target_node = ANY($3) \
                  UNION ALL \
-                 SELECT concat_ws('.', source_catalog, source_schema, source_object), NULL FROM lineage_view_edges \
-                 WHERE org_id = $1 AND workspace_id = $2 AND source_node = $3 \
+                 SELECT source_node, concat_ws('.', source_catalog, source_schema, source_object), NULL \
+                 FROM lineage_view_edges WHERE org_id = $1 AND workspace_id = $2 AND source_node = ANY($3) \
                  UNION ALL \
-                 SELECT NULL, NULL FROM lineage_view_edges \
-                 WHERE org_id = $1 AND workspace_id = $2 AND view_id = $4 \
+                 SELECT 'table:' || view_id, NULL, NULL FROM lineage_view_edges \
+                 WHERE org_id = $1 AND workspace_id = $2 AND view_id = ANY($4) \
              ) AS named \
-             ORDER BY coalesce(name, '') = '', last_seen_at DESC NULLS LAST LIMIT 1",
+             ORDER BY node, coalesce(name, '') = '', last_seen_at DESC NULLS LAST",
         )
         .bind(self.caller.org_id)
         .bind(self.workspace)
-        .bind(key)
-        .bind(view)
-        .fetch_optional(&mut *tx)
+        .bind(keys)
+        .bind(views)
+        .fetch_all(&mut *tx)
         .await
-        .map_err(database_error)?
-        .ok_or_else(|| ApiError::not_found().with_cause("lineage does not name the dropped node"))?;
-        if let Some(name) = name.filter(|name| !name.is_empty()) {
-            self.names.insert(key.to_owned(), name);
+        .map_err(database_error)?;
+        let mut named = BTreeSet::new();
+        for (node, name) in rows {
+            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                self.names.insert(node.clone(), name);
+            }
+            named.insert(node);
         }
-        Ok(())
+        Ok(named)
     }
 }
 
@@ -478,8 +484,21 @@ impl Lineage {
         let depth = usize::try_from(depth).unwrap_or(usize::MAX);
         let walked = walk(&mut graph, start, directions, depth, Limits::API).await?;
         // An admin is told of a dropped object, but only of one that lineage names.
-        if graph.seen.get(start).is_some_and(|node| node.dropped) {
-            graph.name_dropped(start).await?;
+        let dropped: Vec<String> = walked
+            .nodes
+            .iter()
+            .map(String::as_str)
+            .chain([start])
+            .filter(|key| graph.seen.get(*key).is_some_and(|node| node.dropped))
+            .map(str::to_owned)
+            .collect();
+        if !dropped.is_empty() {
+            let named = graph.name_dropped(&dropped).await?;
+            if dropped.iter().any(|key| key == start) && !named.contains(start) {
+                return Err(
+                    ApiError::not_found().with_cause("lineage does not name the dropped node")
+                );
+            }
         }
         let Stored {
             mut seen, names, ..

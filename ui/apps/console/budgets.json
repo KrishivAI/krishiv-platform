@@ -1,7 +1,7 @@
 {
   "$comment": "U5: JavaScript in gzip bytes a route loads before it is usable; the frame is every page's share. A route's class names its row of U5's table. A breach fails scripts/check-budgets.js unless the PR says why (U6).",
   "frameJs": 92160,
-  "stylesheet": 43008,
+  "stylesheet": 40960,
   "classes": {
     "home-or-list": 41024,
     "query-and-profile": 51200,

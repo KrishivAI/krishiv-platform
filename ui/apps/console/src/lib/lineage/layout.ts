@@ -2,11 +2,11 @@
 // Copyright 2026 Krishiv AI
 // Places a lineage graph: one column per step from the object in the middle, sources to the left, what is made from it to
 // the right. Pure, so the picture is the same for the same answer.
-import { DEPTH, type LineageEdge, type LineageGraph, type LineageNode, nameOf } from "./lineage.ts";
+import { DEPTH, type Direction, type LineageEdge, type LineageGraph, type LineageNode, nameOf } from "./lineage.ts";
 
 export const CARD = { width: 220, height: 84, across: 72, down: 16 } as const;
 
-export type Card = { node: LineageNode; x: number; y: number; rank: number; more: "up" | "down" | undefined };
+export type Card = { node: LineageNode; x: number; y: number; rank: number; more: Direction | undefined };
 export type Line = { key: string; d: string; edge: LineageEdge };
 export type Placed = { cards: Card[]; lines: Line[]; loops: ReadonlySet<string>; width: number; height: number };
 
@@ -49,8 +49,8 @@ function steps(focus: string, next: ReadonlyMap<string, readonly string[]>): Map
   return at;
 }
 
-/** Each node's column: negative before the focus, positive after it. In a circle the nearer side wins. */
-export function ranks(g: LineageGraph): Map<string, number> {
+/** Steps from the focus to each node, downstream (`after`) and upstream (`before`). In a circle a node has both. */
+function reach(g: LineageGraph): { after: Map<string, number>; before: Map<string, number> } {
   const down = new Map<string, string[]>();
   const up = new Map<string, string[]>();
   for (const e of g.edges) {
@@ -58,8 +58,12 @@ export function ranks(g: LineageGraph): Map<string, number> {
     down.set(e.from, [...(down.get(e.from) ?? []), e.to]);
     up.set(e.to, [...(up.get(e.to) ?? []), e.from]);
   }
-  const after = steps(g.focus, down);
-  const before = steps(g.focus, up);
+  return { after: steps(g.focus, down), before: steps(g.focus, up) };
+}
+
+/** Each node's column: negative before the focus, positive after it. In a circle the nearer side wins. */
+export function ranks(g: LineageGraph): Map<string, number> {
+  const { after, before } = reach(g);
   const rank = new Map<string, number>();
   for (const n of g.nodes) {
     const a = after.get(n.id);
@@ -113,6 +117,7 @@ function columns(g: LineageGraph, rank: ReadonlyMap<string, number>): Map<number
 /** The whole picture. `opened` are the nodes whose next step was already read. */
 export function place(g: LineageGraph, opened: ReadonlySet<string> = new Set()): Placed {
   const rank = ranks(g);
+  const from = reach(g);
   const cols = columns(g, rank);
   const all = [...cols.keys()];
   const least = Math.min(0, ...all);
@@ -129,7 +134,7 @@ export function place(g: LineageGraph, opened: ReadonlySet<string> = new Set()):
         rank: r,
         x: (r - least) * (CARD.width + CARD.across),
         y: top + i * step,
-        more: moreOf(g, node, r, opened),
+        more: moreOf(g, node, r, from, opened),
       });
     });
   }
@@ -154,14 +159,32 @@ export function place(g: LineageGraph, opened: ReadonlySet<string> = new Set()):
   };
 }
 
-/** Whether there may be more behind a node: it is where an answer stopped, and its next step was not read yet. */
-function moreOf(g: LineageGraph, n: LineageNode, r: number, opened: ReadonlySet<string>): Card["more"] {
-  if (r === 0 || opened.has(n.id)) return undefined;
-  const side = r > 0 ? "down" : "up";
-  // Steps through hidden objects count on the server and not here, so the last card behind one may have more too.
-  const mine = g.edges.filter((e) => e.from !== e.to && (side === "down" ? e.to : e.from) === n.id);
-  const ends = !g.edges.some((e) => e.from !== e.to && (side === "down" ? e.from : e.to) === n.id);
-  return Math.abs(r) >= DEPTH || (ends && mine.some((e) => e.through_hidden)) ? side : undefined;
+/** Where there may be more behind a node: a side on which an answer stopped there and whose next step was not read yet.
+ * Each side is judged by its own steps from the focus, so in a circle the side the node does not stand on counts too. */
+function moreOf(
+  g: LineageGraph,
+  n: LineageNode,
+  r: number,
+  { after, before }: ReturnType<typeof reach>,
+  opened: ReadonlySet<string>,
+): Card["more"] {
+  if (n.id === g.focus || opened.has(n.id)) return undefined;
+  const stops = (side: "up" | "down"): boolean => {
+    let far = (side === "down" ? after : before).get(n.id);
+    // A node no walk from the focus reaches is judged on the side it stands on.
+    if (far === undefined && !after.has(n.id) && !before.has(n.id) && (side === "down" ? r > 0 : r < 0)) {
+      far = Math.abs(r);
+    }
+    if (far === undefined) return false;
+    // Steps through hidden objects count on the server and not here, so the last card behind one may have more too.
+    const mine = g.edges.filter((e) => e.from !== e.to && (side === "down" ? e.to : e.from) === n.id);
+    const ends = !g.edges.some((e) => e.from !== e.to && (side === "down" ? e.from : e.to) === n.id);
+    return far >= DEPTH || (ends && mine.some((e) => e.through_hidden));
+  };
+  const down = stops("down");
+  const up = stops("up");
+  if (down && up) return "both";
+  return down ? "down" : up ? "up" : undefined;
 }
 
 /** From the right edge of one card to the left edge of the other; back again when the other stands before it. */

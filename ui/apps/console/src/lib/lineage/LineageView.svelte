@@ -53,7 +53,9 @@
   let opened = $state.raw({ on: "", steps: NONE });
   const steps = $derived(opened.on === answer ? opened.steps : NONE);
   let opening = $state<string>();
-  let openFailed = $state.raw<{ error: unknown; card: Card }>();
+  let openFailed = $state.raw<{ on: string; error: unknown; card: Card }>();
+  // A failure belongs to the answer it was asked on, as an opened step does.
+  const failedOpen = $derived(openFailed?.on === answer ? openFailed : undefined);
   let selfEdges = $state(false);
   let picked = $state<string>();
 
@@ -105,13 +107,13 @@
       const next = await client.fetchQuery({ ...graphQuery(ws, card.node.id, copies, card.more, 1), retry: false });
       if (on === answer) opened = { on, steps: new Map([...steps, [card.node.id, next]]) };
     } catch (error) {
-      openFailed = { error, card };
+      openFailed = { on, error, card };
     } finally {
       opening = undefined;
     }
     await tick();
     // The button is gone: the focus goes to its card, or on a phone to the table, unless it was moved meanwhile.
-    if (openFailed || document.activeElement !== document.body) return;
+    if (failedOpen || document.activeElement !== document.body) return;
     const at = document.getElementById(`${uid}-${card.node.id}`);
     (at?.offsetParent ? at : document.getElementById(`${uid}-rows`))?.focus();
   }
@@ -219,7 +221,7 @@
               </button>
               {#if card.more}
                 <button
-                  class={["l-more", card.more]}
+                  class={["l-more", card.more === "both" ? (card.rank > 0 ? "down" : "up") : card.more]}
                   type="button"
                   disabled={opening !== undefined}
                   aria-label={m.moreOf({ name: labelOf(n) })}
@@ -233,10 +235,10 @@
           {/each}
         </div>
       </div>
-      {#if openFailed}
-        {@const again = openFailed.card}
+      {#if failedOpen}
+        {@const again = failedOpen.card}
         <div tabindex="-1" {@attach (node: HTMLElement) => node.focus()}>
-          <ErrorState read error={openFailed.error} onRetry={() => more(again)} />
+          <ErrorState read error={failedOpen.error} onRetry={() => more(again)} />
         </div>
       {/if}
 

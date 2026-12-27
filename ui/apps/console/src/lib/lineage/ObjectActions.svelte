@@ -5,6 +5,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { useQueryClient } from "@tanstack/svelte-query";
+  import { onDestroy } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import { addressOf } from "#lib/catalog/address.ts";
@@ -44,6 +45,10 @@
     else dropping = true;
   }
 
+  // Set once the page of this object was left: a late answer then changes what is cached, not where the user is.
+  let gone = false;
+  onDestroy(() => (gone = true));
+
   async function rename() {
     const to = name.trim();
     if (to === "" || to === o.name) return;
@@ -57,6 +62,8 @@
       const objects = { queryKey: ["w", ws, "object"] };
       await client.invalidateQueries({ ...objects, refetchType: "none" });
       const address = addressOf(ws, ...nameParts(next.full_name));
+      // Whoever went on to another page meanwhile stays there.
+      if (gone) return;
       // The rename is done whatever happens to the page: a navigation that fails loads the new address whole.
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- an object page's address, built by addressOf
       await goto(address, { replaceState: true }).catch(() => location.replace(address));

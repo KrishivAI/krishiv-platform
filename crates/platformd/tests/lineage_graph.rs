@@ -82,22 +82,29 @@ async fn world() -> Result<World, Box<dyn Error>> {
         boss,
     )
     .await?;
-    w.run(
-        &format!(
-            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
-             VALUES ($1, $2, $3, 'main', 'main', 'managed', 'workspace', '{boss}', '{boss}')"
-        ),
-        catalog,
+    let mut tx = w.db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'main', 'main', 'managed', 'workspace', $4, $4)",
     )
+    .bind(org)
+    .bind(ws)
+    .bind(catalog)
+    .bind(boss)
+    .execute(&mut *tx)
     .await?;
-    w.run(
-        &format!(
-            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
-             VALUES ($1, $2, $3, '{catalog}', 'sales', 'sales', '{boss}', '{boss}')"
-        ),
-        schema,
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 'sales', 'sales', $5, $5)",
     )
+    .bind(org)
+    .bind(ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(boss)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     w.grant("USE", "catalog", catalog).await?;
     w.grant("USE", "schema", schema).await?;
     Ok(w)
@@ -105,9 +112,9 @@ async fn world() -> Result<World, Box<dyn Error>> {
 
 impl World {
     /// A statement on the organization `$1`, the workspace `$2` and `id` `$3`.
-    async fn run(&self, sql: &str, id: Uuid) -> TestResult {
+    async fn run(&self, sql: &'static str, id: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
-        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+        sqlx::query(sql)
             .bind(self.org)
             .bind(self.ws)
             .bind(id)
@@ -119,16 +126,22 @@ impl World {
 
     /// `verb` for `reader` on the securable `id` of type `on`.
     async fn grant(&self, verb: &str, on: &str, id: Uuid) -> TestResult {
-        self.run(
-            &format!(
-                "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
-                                     granted_by) \
-                 VALUES ($1, $2, gen_random_uuid(), '{on}', $3::uuid::text, '{verb}', '', '{0}', '{0}')",
-                self.reader
-            ),
-            id,
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                                 granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), $4, $3::uuid::text, $5, '', $6, $6)",
         )
-        .await
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(on)
+        .bind(verb)
+        .bind(self.reader)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// A live object of `boss` in `sales`.
@@ -139,16 +152,23 @@ impl World {
         } else {
             "relation"
         };
-        self.run(
-            &format!(
-                "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
-                                      created_by) \
-                 VALUES ($1, $2, $3, '{0}', '{kind}', '{ns}', '{name}', '{name}', '{1}', '{1}')",
-                self.schema, self.boss
-            ),
-            id,
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $8)",
         )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(self.schema)
+        .bind(kind)
+        .bind(ns)
+        .bind(name)
+        .bind(self.boss)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(id)
     }
 
@@ -163,18 +183,24 @@ impl World {
 
     /// A stored edge between two tables, as the sink leaves it; `original` when a run that is no copy recorded it.
     async fn edge(&self, from: Uuid, to: Uuid, original: bool) -> TestResult {
-        self.run(
-            &format!(
-                "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
-                     source_id, source_name, target_kind, target_id, target_name, first_seen_at, last_seen_at, \
-                     event_count, last_event_id, last_principal_id, has_original) \
-                 VALUES ($1, $2, 'table:{from}', 'table:' || $3::uuid, 'ingest', 'table', '{from}', \
-                     'main.sales.was_{from}', 'table', $3, 'main.sales.was_' || $3::uuid, now(), now(), 1, \
-                     gen_random_uuid(), 'p', {original})"
-            ),
-            to,
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, \
+                 source_id, source_name, target_kind, target_id, target_name, first_seen_at, last_seen_at, \
+                 event_count, last_event_id, last_principal_id, has_original) \
+             VALUES ($1, $2, 'table:' || $3::uuid, 'table:' || $4::uuid, 'ingest', 'table', $3, \
+                 'main.sales.was_' || $3::uuid, 'table', $4, 'main.sales.was_' || $4::uuid, now(), now(), 1, \
+                 gen_random_uuid(), 'p', $5)",
         )
-        .await
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(from)
+        .bind(to)
+        .bind(original)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     fn app(&self, who: Uuid) -> Result<Router, Box<dyn Error>> {
@@ -193,7 +219,17 @@ impl World {
     }
 
     async fn get(&self, who: Uuid, what: &str) -> Result<(u16, Value), Box<dyn Error>> {
-        let ws = WorkspaceId::from_uuid(self.ws);
+        self.get_in(self.ws, who, what).await
+    }
+
+    /// `get` under the workspace id `ws` instead of the caller's own.
+    async fn get_in(
+        &self,
+        ws: Uuid,
+        who: Uuid,
+        what: &str,
+    ) -> Result<(u16, Value), Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(ws);
         let request = Request::get(format!("/api/v1/w/{ws}/lineage/{what}")).body(Body::empty())?;
         let response = self.app(who)?.oneshot(request).await?;
         let status = response.status().as_u16();
@@ -361,6 +397,27 @@ async fn a_dropped_object_is_told_to_workspace_admins_only() -> TestResult {
         .await?;
     assert_eq!(nodes(&body), keys(&[gone]));
     assert_eq!(body["nodes"][0]["name"], format!("main.sales.was_{gone}"));
+    // An edge further on recorded a later name: it is the one told, also when no walk reads that edge.
+    let c = w.table("c", true).await?;
+    w.edge(gone, c, true).await?;
+    w.run(
+        "UPDATE lineage_edges SET source_name = 'main.sales.renamed', last_seen_at = now() + interval '1 hour' \
+         WHERE org_id = $1 AND workspace_id = $2 AND source_id = $3",
+        gone,
+    )
+    .await?;
+    let near = format!("graph?node={}&direction=down&depth=1", key(a));
+    let body = w.ok(w.boss, &near).await?;
+    assert_eq!(nodes(&body), keys(&[a, gone]));
+    let dropped = body["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|node| node["id"] == key(gone).as_str());
+    assert_eq!(
+        dropped.map(|node| node["name"].clone()),
+        Some(json!("main.sales.renamed"))
+    );
     // An id that lineage never named is unknown to an admin too.
     assert_eq!(
         w.get(w.boss, &format!("graph?node={}", key(Uuid::new_v4())))
@@ -386,15 +443,19 @@ async fn a_views_definition_edge_takes_read_and_impact_follows_it_anyway() -> Te
         view,
     )
     .await?;
-    w.run(
-        &format!(
-            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind, \
-                 source_id, source_catalog, source_schema, source_object) \
-             VALUES ($1, $2, $3, 1, 'table:{a}', 'table', '{a}', 'main', 'sales', 'a')"
-        ),
-        view,
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind, \
+             source_id, source_catalog, source_schema, source_object) \
+         VALUES ($1, $2, $3, 1, 'table:' || $4::uuid, 'table', $4::uuid, 'main', 'sales', 'a')",
     )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(view)
+    .bind(a)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let body = w.ok(w.reader, &format!("graph?node={}", key(a))).await?;
     assert_eq!(nodes(&body), keys(&[a]));
@@ -481,6 +542,19 @@ async fn the_lineage_of_another_workspace_or_organization_is_in_no_answer() -> T
                 w.get(who, &format!("graph?node={}", key(other))).await?.0,
                 404
             );
+            // The other workspace's id answers as one that does not exist.
+            for what in [
+                format!("graph?node={}", key(a)),
+                format!("impact?node={}&change=drop", key(a)),
+            ] {
+                let theirs = w.get_in(ws, who, &what).await?;
+                assert_eq!(theirs.0, 404, "{what}");
+                assert_eq!(
+                    told(theirs),
+                    told(w.get_in(Uuid::new_v4(), who, &what).await?),
+                    "{what}"
+                );
+            }
         }
     }
     Ok(())
@@ -571,28 +645,29 @@ async fn a_graph_at_depth_three_meets_its_target_with_100_000_edges() -> TestRes
         .collect();
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    sqlx::query(
         "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
                               created_by) \
-         SELECT $1, $2, id, '{0}', 'table', 'relation', 't' || n, 't' || n, '{1}', '{1}' \
+         SELECT $1, $2, id, $4, 'table', 'relation', 't' || n, 't' || n, $5, $5 \
          FROM unnest($3::uuid[]) WITH ORDINALITY AS t(id, n)",
-        w.schema, w.boss
-    )))
+    )
     .bind(w.org)
     .bind(w.ws)
     .bind(&ids)
+    .bind(w.schema)
+    .bind(w.boss)
     .execute(&mut *tx)
     .await?;
-    sqlx::query(sqlx::AssertSqlSafe(format!(
+    sqlx::query(
         "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
                              granted_by) \
-         SELECT $1, $2, gen_random_uuid(), 'table', id::text, 'READ', '', '{0}', '{0}' \
+         SELECT $1, $2, gen_random_uuid(), 'table', id::text, 'READ', '', $4, $4 \
          FROM unnest($3::uuid[]) AS t(id)",
-        w.reader
-    )))
+    )
     .bind(w.org)
     .bind(w.ws)
     .bind(&readable)
+    .bind(w.reader)
     .execute(&mut *tx)
     .await?;
     sqlx::query(

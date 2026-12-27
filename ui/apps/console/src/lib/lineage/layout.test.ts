@@ -94,6 +94,14 @@ describe("place", () => {
     expect(card(g, "s")?.more).toBeUndefined();
   });
 
+  it("offers more on the side that stopped in a circle, though the card stands on the other", () => {
+    const g = graph([edge("f", "a"), edge("a", "b"), edge("b", "c"), edge("c", "f")]);
+    expect(card(g, "c")?.rank).toBe(-1);
+    expect(card(g, "c")?.more).toBe("down");
+    expect(card(g, "a")?.more).toBe("up");
+    expect(card(g, "b")?.more).toBeUndefined();
+  });
+
   it("offers more behind hidden objects, whose steps are not counted here", () => {
     const g = graph([edge("f", "a", { through_hidden: true }), edge("s", "f", { through_hidden: true })]);
     expect(card(g, "a")?.more).toBe("down");
