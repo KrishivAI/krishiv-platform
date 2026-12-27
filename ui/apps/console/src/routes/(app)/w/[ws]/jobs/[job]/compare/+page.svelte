@@ -29,6 +29,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
@@ -154,6 +155,7 @@
         {#if !value}<option value="" disabled>{cm.choose()}</option>{/if}
         {#each options as run (run)}<option value={run}>{optionText(run)}</option>{/each}
       </select>
+      <Icon name="cd" small />
     </span>
   </div>
 {/snippet}

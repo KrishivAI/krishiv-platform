@@ -373,66 +373,132 @@ entry!(
 );
 entry!(
     /// `POST /api/v1/org/people`.
-    PERSON_ADD, Post, "/api/v1/org/people", Audit::Action("person.add"),
-    doc("add_person", "Adds a `pending` person and makes their invitation, shown once. A console session only: a token is `403 session_required`.",
-        Some(schema::<NewPerson>), &[Answer::json(201, "The person and the invitation.", schema::<AddedPerson>)])
+    PERSON_ADD,
+    Post,
+    "/api/v1/org/people",
+    Audit::Action("person.add"),
+    doc(
+        "add_person",
+        "Adds a `pending` person and makes their invitation, shown once. A console session only: a token is `403 session_required`.",
+        Some(schema::<NewPerson>),
+        &[Answer::json(
+            201,
+            "The person and the invitation.",
+            schema::<AddedPerson>
+        )]
+    )
 );
 entry!(
     /// `GET /api/v1/org/people/{person}`.
-    PERSON, Get, "/api/v1/org/people/{person}", Audit::ReadNotRecorded,
-    doc("get_person", "One person.", None, &[Answer::json(200, "The person.", schema::<Person>)]),
+    PERSON,
+    Get,
+    "/api/v1/org/people/{person}",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_person",
+        "One person.",
+        None,
+        &[Answer::json(200, "The person.", schema::<Person>)]
+    ),
     versioned
 );
 entry!(
     /// `PATCH /api/v1/org/people/{person}`.
-    PERSON_UPDATE, Patch, "/api/v1/org/people/{person}", Audit::Action("person.update"),
-    doc("update_person", "Renames a person.", Some(schema::<PersonPatch>),
-        &[Answer::json(200, "The person.", schema::<Person>)]),
+    PERSON_UPDATE,
+    Patch,
+    "/api/v1/org/people/{person}",
+    Audit::Action("person.update"),
+    doc(
+        "update_person",
+        "Renames a person.",
+        Some(schema::<PersonPatch>),
+        &[Answer::json(200, "The person.", schema::<Person>)]
+    ),
     versioned
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:deactivate`.
-    PERSON_DEACTIVATE, Post, "/api/v1/org/people/{person}:deactivate", Audit::Action("person.deactivate"),
-    doc("deactivate_person",
+    PERSON_DEACTIVATE,
+    Post,
+    "/api/v1/org/people/{person}:deactivate",
+    Audit::Action("person.deactivate"),
+    doc(
+        "deactivate_person",
         "Deactivates a person: sessions, tokens and MCP token ids go; optionally moves what they own. The caller \
          themself is `400 deactivate_self`, the last organization admin `409 last_admin`.",
-        Some(schema::<Deactivate>), &[Answer::json(200, "The person.", schema::<Person>)])
+        Some(schema::<Deactivate>),
+        &[Answer::json(200, "The person.", schema::<Person>)]
+    )
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reactivate`.
-    PERSON_REACTIVATE, Post, "/api/v1/org/people/{person}:reactivate", Audit::Action("person.reactivate"),
-    doc("reactivate_person", "Makes a deactivated person active again; one who never accepted their invitation is `pending` again \
+    PERSON_REACTIVATE,
+    Post,
+    "/api/v1/org/people/{person}:reactivate",
+    Audit::Action("person.reactivate"),
+    doc(
+        "reactivate_person",
+        "Makes a deactivated person active again; one who never accepted their invitation is `pending` again \
          (reinvite them). An organization admin with no credential that `sign_in.methods` accepts is \
-         `409 admins_would_lose_access`.", None,
-        &[Answer::json(200, "The person.", schema::<Person>)])
+         `409 admins_would_lose_access`.",
+        None,
+        &[Answer::json(200, "The person.", schema::<Person>)]
+    )
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reset-credentials`.
-    PERSON_RESET, Post, "/api/v1/org/people/{person}:reset-credentials", Audit::Action("person.reset_credentials"),
-    doc("reset_person_credentials",
+    PERSON_RESET,
+    Post,
+    "/api/v1/org/people/{person}:reset-credentials",
+    Audit::Action("person.reset_credentials"),
+    doc(
+        "reset_person_credentials",
         "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. \
          A console session only: a token is `403 session_required`.",
-        None, &[Answer::json(200, "The reset code.", schema::<OneUseCode>)])
+        None,
+        &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
+    )
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reinvite`.
-    PERSON_REINVITE, Post, "/api/v1/org/people/{person}:reinvite", Audit::Action("person.reinvite"),
-    doc("reinvite_person",
+    PERSON_REINVITE,
+    Post,
+    "/api/v1/org/people/{person}:reinvite",
+    Audit::Action("person.reinvite"),
+    doc(
+        "reinvite_person",
         "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
          `409 person_not_pending`. A console session only: a token is `403 session_required`.",
-        None, &[Answer::json(200, "The invitation.", schema::<OneUseCode>)])
+        None,
+        &[Answer::json(200, "The invitation.", schema::<OneUseCode>)]
+    )
 );
 entry!(
     /// `GET /api/v1/org/people/{person}/owned`.
-    PERSON_OWNED, Get, "/api/v1/org/people/{person}/owned", Audit::ReadNotRecorded,
-    doc("list_person_owned", "What a person owns, for the reassignment of `:deactivate`.", None,
-        &[Answer::json(200, "One page.", page_of::<OwnedObject>)]),
-    lists &["workspace", "kind", "id"]
+    PERSON_OWNED,
+    Get,
+    "/api/v1/org/people/{person}/owned",
+    Audit::ReadNotRecorded,
+    doc(
+        "list_person_owned",
+        "What a person owns, for the reassignment of `:deactivate`.",
+        None,
+        &[Answer::json(200, "One page.", page_of::<OwnedObject>)]
+    ),
+    lists & ["workspace", "kind", "id"]
 );
 entry!(
     /// `POST /api/v1/org/people/{person}/sessions:revoke-all`.
-    PERSON_REVOKE_ALL, Post, "/api/v1/org/people/{person}/sessions:revoke-all", Audit::Action("session.revoke_all"),
-    doc("revoke_person_sessions", "Ends another person's sessions and CLI tokens.", None, DONE)
+    PERSON_REVOKE_ALL,
+    Post,
+    "/api/v1/org/people/{person}/sessions:revoke-all",
+    Audit::Action("session.revoke_all"),
+    doc(
+        "revoke_person_sessions",
+        "Ends another person's sessions and CLI tokens.",
+        None,
+        DONE
+    )
 );
 
 entry!(
@@ -444,25 +510,57 @@ entry!(
 );
 entry!(
     /// `POST /api/v1/org/teams`.
-    TEAM_CREATE, Post, "/api/v1/org/teams", Audit::Action("team.create"),
-    doc("create_team", "Makes a team.", Some(schema::<Named>), &[Answer::json(201, "The team.", schema::<Team>)])
+    TEAM_CREATE,
+    Post,
+    "/api/v1/org/teams",
+    Audit::Action("team.create"),
+    doc(
+        "create_team",
+        "Makes a team.",
+        Some(schema::<Named>),
+        &[Answer::json(201, "The team.", schema::<Team>)]
+    )
 );
 entry!(
     /// `GET /api/v1/org/teams/{team}`.
-    TEAM, Get, "/api/v1/org/teams/{team}", Audit::ReadNotRecorded,
-    doc("get_team", "One team.", None, &[Answer::json(200, "The team.", schema::<Team>)]),
+    TEAM,
+    Get,
+    "/api/v1/org/teams/{team}",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_team",
+        "One team.",
+        None,
+        &[Answer::json(200, "The team.", schema::<Team>)]
+    ),
     versioned
 );
 entry!(
     /// `PATCH /api/v1/org/teams/{team}`.
-    TEAM_UPDATE, Patch, "/api/v1/org/teams/{team}", Audit::Action("team.update"),
-    doc("update_team", "Renames a team.", Some(schema::<Named>), &[Answer::json(200, "The team.", schema::<Team>)]),
+    TEAM_UPDATE,
+    Patch,
+    "/api/v1/org/teams/{team}",
+    Audit::Action("team.update"),
+    doc(
+        "update_team",
+        "Renames a team.",
+        Some(schema::<Named>),
+        &[Answer::json(200, "The team.", schema::<Team>)]
+    ),
     versioned
 );
 entry!(
     /// `DELETE /api/v1/org/teams/{team}`.
-    TEAM_DELETE, Delete, "/api/v1/org/teams/{team}", Audit::Action("team.delete"),
-    doc("delete_team", "Deletes a team; its grants and bindings go with it.", None, DELETED),
+    TEAM_DELETE,
+    Delete,
+    "/api/v1/org/teams/{team}",
+    Audit::Action("team.delete"),
+    doc(
+        "delete_team",
+        "Deletes a team; its grants and bindings go with it.",
+        None,
+        DELETED
+    ),
     versioned
 );
 entry!(
@@ -496,52 +594,106 @@ entry!(
 );
 entry!(
     /// `POST /api/v1/org/service-principals`.
-    SERVICE_PRINCIPAL_CREATE, Post, "/api/v1/org/service-principals", Audit::Action("service_principal.create"),
-    doc("create_service_principal", "Makes a service principal.", Some(schema::<Named>),
-        &[Answer::json(201, "The service principal.", schema::<ServicePrincipal>)])
+    SERVICE_PRINCIPAL_CREATE,
+    Post,
+    "/api/v1/org/service-principals",
+    Audit::Action("service_principal.create"),
+    doc(
+        "create_service_principal",
+        "Makes a service principal.",
+        Some(schema::<Named>),
+        &[Answer::json(
+            201,
+            "The service principal.",
+            schema::<ServicePrincipal>
+        )]
+    )
 );
 entry!(
     /// `GET /api/v1/org/service-principals/{service_principal}`.
-    SERVICE_PRINCIPAL, Get, "/api/v1/org/service-principals/{service_principal}", Audit::ReadNotRecorded,
-    doc("get_service_principal", "One service principal.", None,
-        &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)]),
+    SERVICE_PRINCIPAL,
+    Get,
+    "/api/v1/org/service-principals/{service_principal}",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_service_principal",
+        "One service principal.",
+        None,
+        &[Answer::json(
+            200,
+            "The service principal.",
+            schema::<ServicePrincipal>
+        )]
+    ),
     versioned
 );
 entry!(
     /// `PATCH /api/v1/org/service-principals/{service_principal}`.
-    SERVICE_PRINCIPAL_UPDATE, Patch, "/api/v1/org/service-principals/{service_principal}",
+    SERVICE_PRINCIPAL_UPDATE,
+    Patch,
+    "/api/v1/org/service-principals/{service_principal}",
     Audit::Action("service_principal.update"),
-    doc("update_service_principal", "Renames a service principal.", Some(schema::<Named>),
-        &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)]),
+    doc(
+        "update_service_principal",
+        "Renames a service principal.",
+        Some(schema::<Named>),
+        &[Answer::json(
+            200,
+            "The service principal.",
+            schema::<ServicePrincipal>
+        )]
+    ),
     versioned
 );
 entry!(
     /// `POST /api/v1/org/service-principals/{service_principal}:deactivate` (ux-1's finding SP2).
-    SERVICE_PRINCIPAL_DEACTIVATE, Post, "/api/v1/org/service-principals/{service_principal}:deactivate",
+    SERVICE_PRINCIPAL_DEACTIVATE,
+    Post,
+    "/api/v1/org/service-principals/{service_principal}:deactivate",
     Audit::Action("service_principal.deactivate"),
-    doc("deactivate_service_principal",
+    doc(
+        "deactivate_service_principal",
         "Deactivates a service principal: its tokens and MCP token ids are deleted, and the decision denies it \
          whatever it holds; an already deactivated one is answered as it is, with no record.",
-        None, &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)])
+        None,
+        &[Answer::json(
+            200,
+            "The service principal.",
+            schema::<ServicePrincipal>
+        )]
+    )
 );
 entry!(
     /// `POST /api/v1/org/service-principals/{service_principal}:reactivate` (ux-1's finding SP2).
-    SERVICE_PRINCIPAL_REACTIVATE, Post, "/api/v1/org/service-principals/{service_principal}:reactivate",
+    SERVICE_PRINCIPAL_REACTIVATE,
+    Post,
+    "/api/v1/org/service-principals/{service_principal}:reactivate",
     Audit::Action("service_principal.reactivate"),
-    doc("reactivate_service_principal",
+    doc(
+        "reactivate_service_principal",
         "Makes a deactivated service principal active again; its old tokens stay deleted, so it needs a new \
          one. An active one is answered as it is, with no record.",
-        None, &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)])
+        None,
+        &[Answer::json(
+            200,
+            "The service principal.",
+            schema::<ServicePrincipal>
+        )]
+    )
 );
 entry!(
     /// `DELETE /api/v1/org/service-principals/{service_principal}`.
-    SERVICE_PRINCIPAL_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}",
+    SERVICE_PRINCIPAL_DELETE,
+    Delete,
+    "/api/v1/org/service-principals/{service_principal}",
     Audit::Action("service_principal.delete"),
-    doc("delete_service_principal",
+    doc(
+        "delete_service_principal",
         "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships, \
          or owns objects, is `409 principal_in_use`. A deleted workspace does not count.",
         None,
-        DELETED),
+        DELETED
+    ),
     versioned
 );
 entry!(
@@ -605,53 +757,104 @@ entry!(
 );
 entry!(
     /// `POST /api/v1/org/oidc-providers`.
-    OIDC_PROVIDER_CREATE, Post, "/api/v1/org/oidc-providers", Audit::Action("oidc_provider.create"),
-    doc("create_oidc_provider", "Adds an OIDC provider.", Some(schema::<NewOidcProvider>),
-        &[Answer::json(201, "The provider.", schema::<OidcProvider>)])
+    OIDC_PROVIDER_CREATE,
+    Post,
+    "/api/v1/org/oidc-providers",
+    Audit::Action("oidc_provider.create"),
+    doc(
+        "create_oidc_provider",
+        "Adds an OIDC provider.",
+        Some(schema::<NewOidcProvider>),
+        &[Answer::json(201, "The provider.", schema::<OidcProvider>)]
+    )
 );
 entry!(
     /// `GET /api/v1/org/oidc-providers/{provider}`.
-    OIDC_PROVIDER, Get, "/api/v1/org/oidc-providers/{provider}", Audit::ReadNotRecorded,
-    doc("get_oidc_provider", "One OIDC provider.", None,
-        &[Answer::json(200, "The provider.", schema::<OidcProvider>)]),
+    OIDC_PROVIDER,
+    Get,
+    "/api/v1/org/oidc-providers/{provider}",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_oidc_provider",
+        "One OIDC provider.",
+        None,
+        &[Answer::json(200, "The provider.", schema::<OidcProvider>)]
+    ),
     versioned
 );
 entry!(
     /// `PATCH /api/v1/org/oidc-providers/{provider}`.
-    OIDC_PROVIDER_UPDATE, Patch, "/api/v1/org/oidc-providers/{provider}", Audit::Action("oidc_provider.update"),
-    doc("update_oidc_provider", "Changes an OIDC provider.", Some(schema::<OidcProviderPatch>),
-        &[Answer::json(200, "The provider.", schema::<OidcProvider>)]),
+    OIDC_PROVIDER_UPDATE,
+    Patch,
+    "/api/v1/org/oidc-providers/{provider}",
+    Audit::Action("oidc_provider.update"),
+    doc(
+        "update_oidc_provider",
+        "Changes an OIDC provider.",
+        Some(schema::<OidcProviderPatch>),
+        &[Answer::json(200, "The provider.", schema::<OidcProvider>)]
+    ),
     versioned
 );
 entry!(
     /// `DELETE /api/v1/org/oidc-providers/{provider}`.
-    OIDC_PROVIDER_DELETE, Delete, "/api/v1/org/oidc-providers/{provider}", Audit::Action("oidc_provider.delete"),
-    doc("delete_oidc_provider",
+    OIDC_PROVIDER_DELETE,
+    Delete,
+    "/api/v1/org/oidc-providers/{provider}",
+    Audit::Action("oidc_provider.delete"),
+    doc(
+        "delete_oidc_provider",
         "Deletes an OIDC provider; its subjects stay bound. `409 admins_would_lose_access` under `oidc_only`.",
-        None, DELETED),
+        None,
+        DELETED
+    ),
     versioned
 );
 entry!(
     /// `POST /api/v1/org/oidc-providers/{provider}:test`.
-    OIDC_PROVIDER_TEST, Post, "/api/v1/org/oidc-providers/{provider}:test", Audit::Action("oidc_provider.test"),
-    doc("test_oidc_provider", "Runs the provider's discovery and key-set fetch; changes nothing.", None,
-        &[Answer::json(200, "Each check's outcome.", schema::<ProviderTest>)])
+    OIDC_PROVIDER_TEST,
+    Post,
+    "/api/v1/org/oidc-providers/{provider}:test",
+    Audit::Action("oidc_provider.test"),
+    doc(
+        "test_oidc_provider",
+        "Runs the provider's discovery and key-set fetch; changes nothing.",
+        None,
+        &[Answer::json(
+            200,
+            "Each check's outcome.",
+            schema::<ProviderTest>
+        )]
+    )
 );
 
 entry!(
     /// `GET /api/v1/org/settings/{key}`.
-    SETTING, Get, "/api/v1/org/settings/{key}", Audit::ReadNotRecorded,
-    doc("get_org_setting", "One organization setting; a key not on the list is `404`.", None,
-        &[Answer::json(200, "The setting.", schema::<Setting>)]),
+    SETTING,
+    Get,
+    "/api/v1/org/settings/{key}",
+    Audit::ReadNotRecorded,
+    doc(
+        "get_org_setting",
+        "One organization setting; a key not on the list is `404`.",
+        None,
+        &[Answer::json(200, "The setting.", schema::<Setting>)]
+    ),
     versioned
 );
 entry!(
     /// `PUT /api/v1/org/settings/{key}`. `cost_tags` must never be on its list of keys: that list is checked and
     /// recorded by `PUT /api/v1/org/cost-tags`.
-    SETTING_PUT, Put, "/api/v1/org/settings/{key}", Audit::Action("org_setting.set"),
-    doc("set_org_setting",
+    SETTING_PUT,
+    Put,
+    "/api/v1/org/settings/{key}",
+    Audit::Action("org_setting.set"),
+    doc(
+        "set_org_setting",
         "Sets one organization setting; a `sign_in.methods` that leaves an admin no way in is `409`.",
-        Some(schema::<SettingValue>), &[Answer::json(200, "The setting.", schema::<Setting>)]),
+        Some(schema::<SettingValue>),
+        &[Answer::json(200, "The setting.", schema::<Setting>)]
+    ),
     versioned
 );
 

@@ -89,6 +89,8 @@ pub(crate) struct Started {
     pub(crate) statements: Vec<String>,
     /// A `python` task's file.
     pub(crate) file: Option<String>,
+    /// The last statement's result is kept.
+    pub(crate) capture_result: bool,
     /// The run-as principal is a service principal.
     pub(crate) service: bool,
     /// What runs the attempt outside this copy: the id of a `python` task's sandbox.
@@ -254,8 +256,8 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, timeout) = task.map_or_else(Default::default, |t| {
-            (t.statements, t.file, t.timeout_seconds)
+        let (statements, file, timeout, capture_result) = task.map_or_else(Default::default, |t| {
+            (t.statements, t.file, t.timeout_seconds, t.capture_result)
         });
         Ok(Started {
             deleted,
@@ -264,6 +266,7 @@ impl Executor<'_> {
             parameters: serde_json::from_value(row.try_get("parameters")?).map_err(decode)?,
             statements,
             file,
+            capture_result,
             service: row.try_get("service")?,
             executor_ref: row.try_get("executor_ref")?,
             timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),

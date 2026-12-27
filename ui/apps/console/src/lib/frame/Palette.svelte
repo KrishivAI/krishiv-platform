@@ -9,12 +9,14 @@
   // Types only for the query client, and no router: every file this imports is named in the code each page loads.
   import type { QueryClient } from "@tanstack/svelte-query";
   import { commandsPlaceholder, signOut as signOutLabel } from "#lib/i18n/gen/frame.ts";
+  import { startsFrom } from "#lib/i18n/gen/new.ts";
   import * as m from "#lib/i18n/gen/palette.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
+  import { loadPart } from "#lib/nav.ts";
   import { type Theme, THEMES } from "#lib/theme.ts";
   import type { Command, MenuEntry } from "./menu";
-  import { newEntries, newLabel } from "./new";
+  import { newEntries, newLabel, newPath, originOf, takenBy } from "./new";
   import type { Entry, Found } from "./palette";
   import type { QueryRecord } from "#lib/queries/model.ts";
 
@@ -50,18 +52,47 @@
     open?: boolean;
   } = $props();
 
+  const NEW: Record<string, () => string> = {
+    query: m.paletteNewQuery,
+    notebook: m.paletteNewNotebook,
+    dashboard: m.paletteNewDashboard,
+    file: m.paletteNewFile,
+    catalog: m.paletteNewCatalog,
+    connection: m.paletteNewConnection,
+    job: m.paletteNewJob,
+    pipeline: m.paletteNewPipeline,
+    alert: m.paletteNewAlert,
+    compute: m.paletteNewCompute,
+  };
+  // The page under the palette, as it is when the palette opens.
+  const origin = $derived(open && ws !== undefined ? originOf(client, ws, new URL(location.href)) : {});
+
+  // No word when it does not load: nothing on the page needs it.
+  const showKeys = () =>
+    void loadPart(() => import("./key-list.ts")).then(
+      (k) => k.showKeyList(kinds.length > 0),
+      () => {},
+    );
+
   const commands = $derived<Command[]>([
     ...menu.map((e) => ({ id: `go:${e.id}`, label: m.paletteGo({ page: label(e.id) }), run: () => go(base + e.path) })),
-    ...newEntries(kinds).map((e) => ({
-      id: `new:${e.create}`,
-      label: newLabel(e.create),
-      run: () => go(base + e.path),
-    })),
+    ...newEntries(kinds).map((e) => {
+      const object = takenBy(e, origin);
+      const path = newPath(e, origin);
+      return {
+        id: `new:${e.create}`,
+        // "Load data" is an action already.
+        label: NEW[e.create]?.() ?? newLabel(e.create),
+        ...(object === undefined ? {} : { kind: startsFrom({ object }) }),
+        run: () => go(base + path),
+      };
+    }),
     ...THEMES.map((t) => ({
       id: `theme:${t}`,
       label: m.paletteTheme({ theme: themeLabel(t) }),
       run: () => setTheme(t),
     })),
+    { id: "keys", label: m.paletteKeys(), run: showKeys },
     { id: "sign-out", label: signOutLabel(), run: () => signOut(false) },
   ]);
 
