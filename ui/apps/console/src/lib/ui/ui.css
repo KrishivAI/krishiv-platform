@@ -1655,6 +1655,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-align: right;
 }
 /* The digits are monospace, their header is not. */
+.k-grid th.data,
 .k-grid th.num {
   font-family: inherit;
 }
