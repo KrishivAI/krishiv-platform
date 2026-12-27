@@ -18,7 +18,7 @@
   import { startedText } from "#lib/queries/model.ts";
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import type { TableColumn } from "#lib/ui/table.ts";
@@ -34,6 +34,7 @@
   let creating = $state(false);
   /** The form is loaded the first time it is asked for, and stays. */
   let asked = $state(false);
+  const form = () => import("#lib/dashboards/NewDashboard.svelte");
   // "+ New" opens the form here. The address then loses the parameter, so a reload does not open it again.
   $effect(() => {
     if (!canCreate || page.url.searchParams.get("new") !== "dashboard") return;
@@ -105,10 +106,8 @@
     {#snippet empty()}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="dash" />{/snippet}
   </LazyTable>
   {#if asked}
-    {#await import("#lib/dashboards/NewDashboard.svelte") then { default: NewDashboard }}
-      <NewDashboard {ws} bind:open={creating} />
-    {:catch error}
-      <ErrorState {error} onRetry={() => location.reload()} />
-    {/await}
+    <Lazy load={form}>
+      {#snippet children(NewDashboard)}<NewDashboard {ws} bind:open={creating} />{/snippet}
+    </Lazy>
   {/if}
 </div>

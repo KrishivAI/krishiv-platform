@@ -9,7 +9,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use krishiv_platform_catalog::{
-    FOLD_VERSION, FoldVersionError, Name, NameLevel, check_fold_version,
+    FOLD_VERSION, FoldVersionError, Name, NameLevel, check_fold_version, name_key,
 };
 use krishiv_platform_testkit::TestDb;
 
@@ -123,12 +123,12 @@ async fn the_start_check_refuses_another_or_no_fold_version() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;
     check_fold_version(&mut admin).await?;
-    sqlx::query("UPDATE install_settings SET value = '2' WHERE key = 'catalog.fold_version'")
+    sqlx::query("UPDATE install_settings SET value = '999' WHERE key = 'catalog.fold_version'")
         .execute(&mut admin)
         .await?;
     assert!(matches!(
         check_fold_version(&mut admin).await,
-        Err(FoldVersionError::Differs { ref stored, built }) if stored == "2" && built == FOLD_VERSION
+        Err(FoldVersionError::Differs { ref stored, built }) if stored == "999" && built == FOLD_VERSION
     ));
     sqlx::query("DELETE FROM install_settings WHERE key = 'catalog.fold_version'")
         .execute(&mut admin)
@@ -137,6 +137,54 @@ async fn the_start_check_refuses_another_or_no_fold_version() -> TestResult {
         check_fold_version(&mut admin).await,
         Err(FoldVersionError::Missing)
     ));
+    Ok(())
+}
+
+/// The migration that recomputes the keys of fold version 1.
+const FOLD_VERSION_2: &str = include_str!(
+    "../../krishiv-platform-store/migrations/20261226204500_catalog_fold_version_2.sql"
+);
+
+#[tokio::test]
+async fn the_fold_version_2_migration_recomputes_stored_keys() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let mut admin = db.connect_admin().await?;
+    // The letters that fold version 1 left as they were, so that the name is its own key of that version.
+    let name = "\u{a7dd}\u{a7e2}\u{ab6c}\u{ab6d}\u{1df40}\u{1df48}\u{1df4a}\u{1df4d}\u{1df51}\u{1df68}\
+                \u{1df6a}\u{1df6c}\u{1df6e}\u{1df72}\u{1df74}\u{1df76}\u{1df78}\u{1df7a}\u{1df7c}\u{1df7e}";
+    let id = catalog(&mut admin, &w, name, "managed", None, None, None).await?;
+    sqlx::query("UPDATE catalogs SET name_key = $2 WHERE id = $1")
+        .bind(id)
+        .bind(name)
+        .execute(&mut admin)
+        .await?;
+    sqlx::raw_sql(FOLD_VERSION_2).execute(&mut admin).await?;
+    let key: String = sqlx::query_scalar("SELECT name_key FROM catalogs WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut admin)
+        .await?;
+    assert_eq!(key, name_key(name));
+    assert_ne!(key, name);
+    check_fold_version(&mut admin).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_fold_version_2_migration_stops_at_a_sigma_it_cannot_recompute() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let mut admin = db.connect_admin().await?;
+    // Fold version 1 ended the first word at the sigma before U+0558; version 2 does not.
+    let id = catalog(&mut admin, &w, "sales", "managed", None, None, None).await?;
+    sqlx::query("UPDATE catalogs SET name_key = $2 WHERE id = $1")
+        .bind(id)
+        .bind("\u{3b1}\u{3c2}\u{558}\u{3b2}")
+        .execute(&mut admin)
+        .await?;
+    let refused = sqlx::raw_sql(FOLD_VERSION_2).execute(&mut admin).await;
+    let message = refused.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(message.contains("rename or remove it"), "{message}");
     Ok(())
 }
 
