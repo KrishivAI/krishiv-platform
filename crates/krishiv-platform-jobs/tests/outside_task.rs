@@ -372,7 +372,9 @@ async fn work_that_was_cancelled_elsewhere_cancels_the_task() -> TestResult {
     let (db, w, _) = queued().await?;
     let script = Script::new(vec![Ok(Look::Going), Ok(Look::Cancelled)]);
     follow(&runner(&db, COPY, &script), &claim_one(&db).await?).await?;
-    assert_eq!(texts(&db, w, RUNS).await?, ["cancelled"]);
+    assert_eq!(texts(&db, w, ATTEMPT).await?, ["cancelled"]);
+    // Nobody asked to cancel the job run, so it did not do what it was to do.
+    assert_eq!(texts(&db, w, RUNS).await?, ["failed"]);
     Ok(())
 }
 
@@ -392,7 +394,7 @@ async fn a_cancelled_run_is_over_only_when_its_work_has_stopped() -> TestResult 
         if *locked(&script.since) <= script.stops_after {
             let state = texts(&db, w, RUNS).await?;
             if *locked(&script.since) <= script.stops_after {
-                assert_eq!(state, ["running"]);
+                assert_eq!(state, ["cancelling"]);
             }
         }
         Ok(())
