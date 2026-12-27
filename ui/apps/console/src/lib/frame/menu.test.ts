@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
+import type { QueryClient } from "@tanstack/svelte-query";
 import { describe, expect, it } from "vitest";
 import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { readdirSync } from "node:fs";
@@ -15,7 +16,7 @@ import {
   WORKSPACE_PAGES,
   workspaceBase,
 } from "./menu";
-import { NEW_MENU, newEntries, newPath, takenBy } from "./new";
+import { NEW_MENU, newEntries, newPath, originOf, takenBy } from "./new";
 import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
@@ -88,8 +89,8 @@ describe("entries without a page in this build", () => {
   });
 
   // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Files: no server route makes a volume yet, so the page would be empty.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "files"];
+  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one. Files: no server route makes a volume yet, so the page would be empty.
+  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines", "files"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     for (const e of flatPages(WORKSPACE_MENU)) {
@@ -111,6 +112,24 @@ describe("+ New from an open object", () => {
     const into = "main.`sales & co`";
     expect(takenBy(entry("table"), { into })).toBe(into);
     expect(newPath(entry("table"), { into })).toBe(`/catalog/__new-table?into=${encodeURIComponent(into)}`);
+  });
+  it("starts from the open table, and from its schema when the object is no table", () => {
+    const at = (path: string, kind?: string) =>
+      originOf(
+        { getQueryData: () => (kind ? { items: [{ kind }] } : undefined) } as unknown as QueryClient,
+        "acme",
+        new URL(path, "https://console.test"),
+      );
+    const table = "/w/acme/catalog/main/sales/orders";
+    expect(at(table, "table")).toEqual({ from: "main.sales.orders", into: "main.sales" });
+    expect(at(table, "view")).toEqual({ from: "main.sales.orders", into: "main.sales" });
+    expect(at(table, "volume")).toEqual({ into: "main.sales" });
+    expect(at(table)).toEqual({ into: "main.sales" });
+    expect(at("/w/acme/catalog/main/sales", "schema")).toEqual({ into: "main.sales" });
+    expect(at("/w/acme/catalog/main", "catalog")).toEqual({});
+    expect(at("/w/acme/catalog/__new-table")).toEqual({});
+    expect(at("/w/acme/sql")).toEqual({});
+    expect(newPath(entry("query"), at(table, "table"))).toBe("/sql?from=main.sales.orders");
   });
   it("leaves the address alone when nothing is open, or the page takes nothing", () => {
     expect(newPath(entry("table"), {})).toBe("/catalog/__new-table");

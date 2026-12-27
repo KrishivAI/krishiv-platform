@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The pictures of the jobs and run pages: see `page-pictures.ts`.
+import { COMPARE_PAGE, NOW } from "./stubs";
+import { pagePictures } from "./page-pictures";
+
+pagePictures([
+  { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
+  { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
+  { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
+  { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "orders_daily", at: NOW },
+  { name: "pipeline-settings", path: "/w/acme/pipelines/pl_orders?tab=settings", ready: "orders_daily", at: NOW },
+  {
+    name: "pipeline-edit",
+    path: "/w/acme/pipelines/pl_orders/edit",
+    ready: "orders_daily",
+    at: NOW,
+    part: ".cm-content",
+  },
+  { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
+  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  {
+    name: "job-compare",
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    at: NOW,
+    part: ".jc-pick",
+    overrides: COMPARE_PAGE,
+  },
+  { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
+  { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
+  {
+    name: "job-edit",
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    at: NOW,
+    // The schedule's next five runs are asked for a moment after the form shows.
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+]);

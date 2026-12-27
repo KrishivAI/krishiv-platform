@@ -1,0 +1,1 @@
+- Added: a `kafka` connection kind (bootstrap servers, SASL mechanism, user and password), append only. Its fields are provisional.
