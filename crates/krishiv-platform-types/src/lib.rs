@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
+//! Krishiv Data Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
 //! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
 //! wrapper, what an event takes away ([`Revocation`]), the program certificates a compute member's engine takes

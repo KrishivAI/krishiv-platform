@@ -79,6 +79,7 @@ BEGIN
     RETURN NEW;
 END
 $fn$;
+REVOKE EXECUTE ON FUNCTION console_statements_cancel_mark() FROM PUBLIC;
 CREATE TRIGGER console_statements_cancel_mark BEFORE UPDATE ON console_statements
     FOR EACH ROW WHEN (OLD.state IN ('pending', 'running') AND NEW.state NOT IN ('pending', 'running')
                        AND NEW.cancel_marked_at IS NOT NULL)

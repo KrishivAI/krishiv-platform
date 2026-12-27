@@ -12,10 +12,13 @@
 
 use std::sync::Arc;
 
+use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::statement_api::{ConnectEngine, ConnectSessions, KEEP_EVERY};
 use krishiv_platform_jobs::dispatch::Failure;
+use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::loops::{Loops, Observe, Report};
+use krishiv_platform_jobs::run_job_task::ChildRunRunner;
 use krishiv_platform_jobs::scheduler::AttemptKey;
 use krishiv_platform_jobs::sql_task::{SqlRunner, Timing};
 use krishiv_platform_jobs::task_log::LogStore;
@@ -25,6 +28,7 @@ use krishiv_platform_types::clock::Clock;
 use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
+use crate::job_grants::HeldOnJobs;
 use crate::job_placement::JobPlacement;
 use crate::log_text::log_error;
 use crate::program_engine::{RETRY_AFTER, tls_source};
@@ -98,6 +102,13 @@ pub(crate) fn loops(
         metrics: Arc::clone(metrics),
         logs,
     };
+    let jobs = Jobs::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+        Arc::clone(metrics),
+    )
+    .with_grants(Arc::new(HeldOnJobs(store.clone())));
+    let child_runs = ChildRunRunner::new(jobs, copy, Arc::clone(metrics));
     Loops {
         // Without it, no file trigger of a saved job would ever fire.
         volumes: Arc::new(crate::JobVolumes::new(store.clone())),
@@ -105,7 +116,7 @@ pub(crate) fn loops(
             copy,
             store.clone(),
             Arc::new(JobPlacement::new(computes.clone(), Arc::clone(clock))),
-            vec![Arc::new(runner)],
+            vec![Arc::new(runner), Arc::new(child_runs)],
             observe(),
             Arc::clone(metrics),
         )

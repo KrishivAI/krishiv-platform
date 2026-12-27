@@ -20,7 +20,7 @@
 </script>
 
 {#if names.length > 0}
-  <div class="k-callout k-callout--warn">
+  <div class="k-callout k-callout--warn stops">
     <Icon name="warn" />
     <div>
       <p>{m.stopsHere({ names: list.format(names) })}</p>
@@ -28,3 +28,9 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .stops {
+    margin-bottom: 12px;
+  }
+</style>

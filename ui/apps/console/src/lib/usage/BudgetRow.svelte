@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- One budget as a row group of the table on the Budgets page: what it counts, what it used, its forecast and its
-     state, with Edit and Delete for who may change it. More rows say what it stops while it stops queries, and show
-     its alerts on request. Each budget reads its own status, so a slow or failed one leaves the others alone. -->
+     state, with a menu to edit or delete it for who may change it. More rows say what it stops while it stops queries,
+     and show its alerts on request. Each budget reads its own status, so a slow or failed one leaves the others alone. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -13,6 +13,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import BudgetForm from "./BudgetForm.svelte";
   import {
     alertText,
@@ -56,11 +57,11 @@
   let editing = $state(false);
   let asking = $state(false);
   let open = $state(false);
-  let editButton: HTMLButtonElement | undefined = $state();
+  let acts: HTMLElement | undefined = $state();
 
   /** A press anywhere on the row does what its Alerts button does; that button is the way by keyboard. */
   function press(e: MouseEvent) {
-    if (alerts === 0 || (e.target as Element).closest("button, a, dialog")) return;
+    if (alerts === 0 || (e.target as Element).closest("button, a, dialog, [role=menu]")) return;
     // Text being selected is not a press.
     if (getSelection()?.isCollapsed === false) return;
     open = !open;
@@ -69,7 +70,7 @@
   async function closeForm() {
     editing = false;
     await tick();
-    editButton?.focus();
+    acts?.querySelector("button")?.focus();
   }
 
   const remove = createMutation(() => ({
@@ -83,7 +84,7 @@
     },
     onSettled: async (_data, error) => {
       asking = false;
-      // The dialog gives the focus back to this row's Delete when it closes, so the page takes it after that.
+      // The dialog gives the focus back to this row's menu when it closes, so the page takes it after that.
       await tick();
       if (!error) ondeleted();
       return client.invalidateQueries({ queryKey: usageKeys.budgets(ws) });
@@ -182,30 +183,34 @@
       {/if}
       {#if canChange}
         <td class="bu-end">
-          <div class="bu-acts">
-            <button
-              type="button"
-              class="k-btn k-btn--sm"
-              bind:this={editButton}
-              aria-label={m.editNamed({ name: b.name })}
-              onclick={() => {
-                remove.reset();
-                editing = true;
-              }}
-            >
-              {m.edit()}
-            </button>
-            <button
-              type="button"
-              class="k-btn k-btn--sm"
-              aria-label={m.deleteNamed({ name: b.name })}
-              onclick={() => {
-                remove.reset();
-                asking = true;
-              }}
-            >
-              {m.remove()}
-            </button>
+          <div class="bu-acts" bind:this={acts}>
+            <MoreMenu name={b.name}>
+              {#snippet items(close)}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    remove.reset();
+                    editing = true;
+                  }}
+                >
+                  {m.edit()}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  class="danger"
+                  onclick={() => {
+                    close();
+                    remove.reset();
+                    asking = true;
+                  }}
+                >
+                  {m.remove()}
+                </button>
+              {/snippet}
+            </MoreMenu>
           </div>
           <Confirm
             bind:open={asking}

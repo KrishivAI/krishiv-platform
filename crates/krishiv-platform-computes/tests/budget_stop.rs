@@ -413,6 +413,14 @@ impl<'a> World<'a> {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(old_ended_at) = platform {
+            // The rewrite reaches only the rows of the workspace that is set, as in the ingest.
+            sqlx::query(
+                "SELECT set_config('krishiv.org_id', $1, true), set_config('krishiv.workspace_id', $2, true)",
+            )
+            .bind(self.k.org_id.to_string())
+            .bind(self.k.workspace_id.to_string())
+            .execute(&mut *tx)
+            .await?;
             sqlx::query(
                 "UPDATE query_live q SET ended_at = now(), ended_by = 'engine', seq = 3 FROM console_statements s \
                  WHERE s.id = $1 AND q.query_id = s.operation_id::text AND q.session_id = s.session_id::text",

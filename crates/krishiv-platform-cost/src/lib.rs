@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform cost module: the cost tag keys an organization declares ([`tags`]), a workspace's budgets
+//! Krishiv Data Platform cost module: the cost tag keys an organization declares ([`tags`]), a workspace's budgets
 //! ([`budgets`]), what a budget's day sums say ([`evaluate`]), and the job that asks it for every budget and sends the
 //! events ([`watch`]).
 
