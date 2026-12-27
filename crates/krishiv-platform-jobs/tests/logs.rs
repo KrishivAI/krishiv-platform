@@ -731,6 +731,38 @@ async fn only_the_run_as_principal_reads_the_rows_and_each_read_is_recorded() ->
     Ok(())
 }
 
+/// A repair onto a new job version: whether rows were asked for is read from the version each attempt ran.
+#[tokio::test]
+async fn whether_rows_were_asked_for_is_read_from_the_attempts_own_job_version() -> TestResult {
+    let f = fixture_of(capturing()).await?;
+    f.attempt(1, 1).await?;
+    exec(
+        &f.db,
+        f.w,
+        "INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, source, \
+                                   created_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), job_id, 2, \
+                jsonb_set(definition, '{tasks,0,capture_result}', 'false'), definition_hash, source, created_by \
+         FROM job_versions",
+    )
+    .await?;
+    exec(
+        &f.db,
+        f.w,
+        "UPDATE task_attempts SET job_version_id = (SELECT id FROM job_versions WHERE number = 2) \
+         WHERE repair_pass = 1",
+    )
+    .await?;
+    exec(&f.db, f.w, "UPDATE task_attempts SET state = 'succeeded'").await?;
+    let app = f.app()?;
+    for (query, state) in [("", "not_requested"), ("?pass=0&attempt=1", "unavailable")] {
+        let (status, body) = f.output(&app, f.w.ws, query).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"], state, "{body}");
+    }
+    Ok(())
+}
+
 /// A repair gives the run a new run-as principal; an earlier attempt's rows stay with the one it ran as.
 #[tokio::test]
 async fn rows_are_read_by_who_the_attempt_ran_as_not_who_the_run_is_now() -> TestResult {
