@@ -19,6 +19,7 @@
 //! | `compute.default` | a compute id, or `null` | `null` (console section 2.13) |
 //! | `schema.personal_quota_bytes` | bytes `>= 0`, or `null` for no limit | 100 GB |
 //! | `results.download_max_rows` | rows `>= 1` | 1,000,000 (*mine*) |
+//! | `results.sharing_enabled` | `true` or `false`: people may share a result's rows with others here | `true` |
 //! | `statement.read_threshold_bytes` | bytes `>= 0` | 10 GB (`computes.md`, UI8) |
 //! | `package_hosts` | a list of `{name, port}`, at most 100 | `[]` (`sandboxes.md`) |
 //!
@@ -57,6 +58,7 @@ use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_sandbox_backend::AllowedHost;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::result_shares::{self, EndReason};
 use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
@@ -139,6 +141,7 @@ pub const KEYS: &[(&str, Shape, Initial)] = &[
         Shape::Count,
         Initial::Int(1_000_000),
     ),
+    ("results.sharing_enabled", Shape::Bool, Initial::Bool(true)),
     (
         "statement.read_threshold_bytes",
         Shape::Bytes,
@@ -413,6 +416,14 @@ async fn put_in(
     if_match: &IfMatch,
     recorder: &Recorder,
 ) -> Result<Written, HttpError> {
+    // Turning sharing off ends the shares there are, under the workspace's row, which comes before the setting's
+    // (`krishiv_platform_store::result_shares`). Turning it on again brings none back.
+    let ends_shares = key == result_shares::SHARING_KEY && parse(value)? == Value::Bool(false);
+    if ends_shares {
+        result_shares::hold_workspace(tx, caller.org_id, workspace)
+            .await
+            .map_err(sql_error)?;
+    }
     // A first write of a key that another writer is making locks nothing on the read and then finds the other's
     // row: a conditional `PUT` is `412` then, one without `If-Match` reads again (the row is there now, and
     // `FOR UPDATE` holds it) and writes once more.
@@ -449,6 +460,11 @@ async fn put_in(
             return Err(HttpError(ApiError::stale_version()));
         }
     };
+    if ends_shares {
+        result_shares::end_live(tx, (caller.org_id, workspace), None, EndReason::SwitchedOff)
+            .await
+            .map_err(sql_error)?;
+    }
     outbox::append(
         tx,
         &NewEvent {

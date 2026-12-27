@@ -12,6 +12,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
+use jiff::Timestamp;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, CapScope, HttpError, TOKEN_SCOPE, TokenCap};
 use krishiv_platform_engine_client::SessionMode;
@@ -500,6 +501,45 @@ pub async fn load_page(
     let token = page_token(token)?;
     let row = preview_row(api, owner, id).await?;
     page_of_row(api, owner, row, token).await
+}
+
+/// When the caller's own console statement `id` finished, if it may be shared: it succeeded and its
+/// result is still kept.
+///
+/// # Errors
+/// `404` for any other row, `410` for an expired one, and the result route's answer for one that
+/// did not succeed.
+pub async fn share_source(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+) -> Result<Option<Timestamp>, HttpError> {
+    Ok(shareable(api, owner, id).await?.finished_at)
+}
+
+/// One page of the rows of the caller's own succeeded console statement `id`, at `token` (none:
+/// the first), for the copy a result share keeps.
+///
+/// # Errors
+/// As [`share_source`], and as the statements' result route for the page.
+pub async fn share_page(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    token: Option<String>,
+) -> Result<ResultPage, HttpError> {
+    let token = page_token(token)?;
+    let row = shareable(api, owner, id).await?;
+    page_of_row(api, owner, row, token).await
+}
+
+async fn shareable(api: &StatementApi, owner: &Owner, id: Uuid) -> Result<Statement, HttpError> {
+    let row = console_row(api, owner, id).await?;
+    if row.state == StatementState::Succeeded {
+        Ok(row)
+    } else {
+        Err(not_succeeded(&row))
+    }
 }
 
 async fn page_of_row(

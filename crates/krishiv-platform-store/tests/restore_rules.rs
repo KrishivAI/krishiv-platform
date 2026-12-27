@@ -224,6 +224,17 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
         ),
         ("compute_claims", &[("compute_id", "$id")]),
         (
+            "result_shares",
+            &[
+                ("id", "$id"),
+                ("sharer", "$id"),
+                ("statement_id", "$id"),
+                ("title", "'t'"),
+                ("created_at", old),
+                ("ends_at", later),
+            ],
+        ),
+        (
             "session_grants",
             &[
                 ("member_id", "$id"),
@@ -260,10 +271,11 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
     assert_eq!(
         text(&mut admin, "SELECT concat_ws(' ', r.state, r.ended_at = e.restored_to, a.state, a.error_class, \
              o.state, o.error ->> 'code', s.state, s.error_class, c.desired_state, m.state, \
-             i.stopped_at = e.restored_to, b.state, b.ended_at = e.restored_to) \
+             i.stopped_at = e.restored_to, b.state, b.ended_at = e.restored_to, h.state, h.end_reason, \
+             h.ended_at = e.restored_to) \
              FROM restore_epoch e, runs r, task_attempts a, operations o, console_statements s, computes c, \
-             compute_members m, compute_intervals i, backfills b").await?,
-        "cancelled t cancelled KRISHIV_RESTORED failed conflict failed KRISHIV_RESTORED stopped stopped t stopped t"
+             compute_members m, compute_intervals i, backfills b, result_shares h").await?,
+        "cancelled t cancelled KRISHIV_RESTORED failed conflict failed KRISHIV_RESTORED stopped stopped t stopped t ended restored t"
     );
     assert_eq!(unforced(&mut admin).await?, Vec::<String>::new());
     Ok(())

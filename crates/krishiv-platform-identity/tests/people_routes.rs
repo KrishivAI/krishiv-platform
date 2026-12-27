@@ -1243,6 +1243,39 @@ async fn act(w: &World, write: &str, person: &str, verb: &str) -> Result<Answer,
     .await
 }
 
+/// A shared result of `$3` in the workspace `$2`.
+const SHARE: &str = "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+     VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')";
+const LIVE_SHARES: &str = "SELECT count(*) FROM result_shares \
+     WHERE org_id = $1 AND sharer = $2 AND state IN ('copying', 'ready')";
+const GONE_SHARES: &str = "SELECT count(*) FROM result_shares \
+     WHERE org_id = $1 AND sharer = $2 AND state = 'ended' AND end_reason = 'sharer_gone'";
+
+#[tokio::test]
+async fn a_deactivate_ends_the_persons_shared_results_in_every_workspace_for_good() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let spaces = [w.workspace("sales").await?, w.workspace("ops").await?];
+    let bo = active_bo(&w, &write, spaces[0]).await?;
+    let other = principal(&w, "person", "active", "cy").await?;
+    for ws in spaces {
+        for sharer in [bo, other] {
+            w.exec(Some(ws), SHARE, &[w.org, ws, sharer]).await?;
+        }
+    }
+    let id = PersonId::from_uuid(bo).to_string();
+    for verb in ["deactivate", "reactivate"] {
+        let answer = act(&w, &write, &id, verb).await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        for ws in spaces {
+            assert_eq!(w.count(Some(ws), LIVE_SHARES, bo).await?, 0, "{verb}");
+            assert_eq!(w.count(Some(ws), GONE_SHARES, bo).await?, 1, "{verb}");
+            assert_eq!(w.count(Some(ws), LIVE_SHARES, other).await?, 1, "{verb}");
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_person_who_never_accepted_is_reactivated_as_pending() -> TestResult {
     let w = World::new().await?;

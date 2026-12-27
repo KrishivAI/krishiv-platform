@@ -19,8 +19,12 @@
 //! `workspace_permission_versions` is a workspace table: its policy reads `krishiv.workspace_id`, so the raise sets
 //! that setting to each workspace in turn, appends the event with it cleared (the event is the organization's),
 //! and puts it back as it was.
+//!
+//! Deactivating or removing a person also ends the results they shared, in every workspace, under that workspace's
+//! row, taken before its version row.
 
 use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::result_shares::{self, EndReason};
 use krishiv_platform_store::{StoreError, TenantTx};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -61,7 +65,9 @@ pub(crate) async fn announce(
     actor: Uuid,
     change: Change,
 ) -> Result<(), StoreError> {
-    raise_versions(tx, org_id).await?;
+    // A person who cannot sign in any more shares nothing: their results end with the change.
+    let gone = matches!(change, Change::Deactivated | Change::Removed).then_some(principal);
+    raise(tx, org_id, gone).await?;
     let data = serde_json::json!({ "principal_id": principal.to_string(), "state": change.word() });
     org_event(
         tx,
@@ -80,9 +86,18 @@ pub(crate) async fn announce(
 /// # Errors
 /// The database.
 pub(crate) async fn raise_versions(tx: &mut TenantTx, org_id: Uuid) -> Result<(), StoreError> {
+    raise(tx, org_id, None).await
+}
+
+/// [`raise_versions`], and in each workspace the end of the results `gone` shared there. The workspace's row is held
+/// before its version row, the order of `krishiv_platform_store::result_shares`.
+async fn raise(tx: &mut TenantTx, org_id: Uuid, gone: Option<Uuid>) -> Result<(), StoreError> {
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
+        if gone.is_some() {
+            result_shares::hold_workspace(tx, org_id, workspace).await?;
+        }
         sqlx::query(
             "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
              ON CONFLICT (org_id, workspace_id) \
@@ -92,6 +107,9 @@ pub(crate) async fn raise_versions(tx: &mut TenantTx, org_id: Uuid) -> Result<()
         .bind(workspace)
         .execute(&mut **tx)
         .await?;
+        if gone.is_some() {
+            result_shares::end_live(tx, (org_id, workspace), gone, EndReason::SharerGone).await?;
+        }
     }
     set_workspace(tx, &saved).await?;
     Ok(())

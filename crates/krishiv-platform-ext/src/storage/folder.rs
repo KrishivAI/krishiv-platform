@@ -1148,6 +1148,16 @@ impl StorageBackend for FolderBackend {
         .await
     }
 
+    /// The folder goes too, with anything else in it; a link in it is removed and never followed.
+    async fn remove_share(&self, folder: &Prefix) -> Result<(), StorageError> {
+        super::check_share_folder(folder)?;
+        let (root, at) = (self.root.clone(), folder.to_string());
+        blocking(folder.as_str(), move || {
+            remove_tree(&root, &at).map_err(errno(&at))
+        })
+        .await
+    }
+
     async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
         exact(key)?;
         let root = self.root.clone();
@@ -1289,6 +1299,7 @@ impl StorageBackend for FolderBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::{AccessMode, Caller};
 
     /// `make_folder` makes a workspace's folder and its parents, leaves an existing one, refuses an exact key, and
     /// never goes through a symbolic link or a file below the root.
@@ -1454,6 +1465,60 @@ mod tests {
                 "{refused}"
             );
         }
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    /// A share's pages are written once, read back whole, and removed with their folder; no other share is touched.
+    #[tokio::test]
+    async fn a_share_is_written_once_read_and_removed() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-share-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let request = |share: &str, mode| -> Result<KeyRequest, StorageError> {
+            Ok(KeyRequest {
+                org_id: "a".to_owned(),
+                workspace_id: "b".to_owned(),
+                principal_id: "p".to_owned(),
+                object_id: share.to_owned(),
+                prefix: Prefix::folder(&format!("o/a/w/b/v/v1/shares/{share}"))?,
+                mode,
+                caller: Caller::ResultShare,
+                member_id: None,
+                support_id: "s".to_owned(),
+            })
+        };
+        let page = |share: &str| Prefix::key(&format!("o/a/w/b/v/v1/shares/{share}/page-0.json"));
+        for share in ["s1", "s2"] {
+            let write = request(share, AccessMode::ShareWrite)?;
+            store
+                .put_new(&write, &page(share)?, b"[1]".to_vec())
+                .await?;
+            assert!(matches!(
+                store.put_new(&write, &page(share)?, b"[2]".to_vec()).await,
+                Err(StorageError::AlreadyExists { .. })
+            ));
+        }
+        let read = request("s1", AccessMode::ShareRead)?;
+        assert_eq!(store.read_share(&read, &page("s1")?, 9).await?, b"[1]");
+        assert!(matches!(
+            store.read_share(&read, &page("s2")?, 9).await,
+            Err(StorageError::OutsideKey { .. })
+        ));
+        let shares = Prefix::folder("o/a/w/b/v/v1/shares")?;
+        assert!(matches!(
+            store.remove_share(&shares).await,
+            Err(StorageError::WrongShape { .. })
+        ));
+        for _ in 0..2 {
+            store.remove_share(&read.prefix).await?;
+        }
+        assert!(!dir.join("o/a/w/b/v/v1/shares/s1").exists());
+        assert!(dir.join("o/a/w/b/v/v1/shares/s2/page-0.json").exists());
         std::fs::remove_dir_all(&dir).map_err(io("root"))?;
         Ok(())
     }

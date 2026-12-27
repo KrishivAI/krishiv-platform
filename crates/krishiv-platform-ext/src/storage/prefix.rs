@@ -127,6 +127,10 @@ pub enum Place {
     LoadStaging,
     /// One load attempt's own folder, `o/<org>/w/<workspace>/_staging/loads/<operation>/<attempt>/`.
     LoadAttempt,
+    /// One folder of a workspace volume's `shares/`, `o/<org>/w/<workspace>/v/<volume>/shares/<share>/`: where the
+    /// hidden share volume keeps one result share's pages. The path does not say which volume it is, so a person's
+    /// own volume may have such a folder too, and a client key reaches it as any folder of theirs.
+    ShareFolder,
     /// Anywhere else: tables (`c/<catalog>/t/<id>/`, `users/<principal>/t/<id>/`), folders and files inside a
     /// volume (a user folder named `v/` or `.staging/` deeper in a volume included), paths outside the layout.
     Other,
@@ -234,9 +238,12 @@ impl Prefix {
             }
             // `<volume>/.staging` with no `/` is an object of that name, not the folder.
             let inside = n > len + 1 || self.is_folder();
+            // Read by position, so only in the workspace's own volumes (the first component after `w/<id>` is `v`).
+            let share = parts[4] == "v" && n == len + 2 && self.is_folder();
             return match parts[len] {
                 ".staging" if inside => Place::VolumeReserved(Reserved::Staging),
                 ".versions" if inside => Place::VolumeReserved(Reserved::Versions),
+                "shares" if share => Place::ShareFolder,
                 _ => Place::Other,
             };
         }
@@ -316,6 +323,29 @@ mod tests {
             "_staging/loads/op/1/",
         ] {
             assert_eq!(folder(elsewhere), Place::Other, "{elsewhere}");
+        }
+    }
+
+    #[test]
+    fn a_share_folder_is_one_folder_of_a_workspace_volume() {
+        use super::Place;
+        let folder = |p: &str| Prefix::folder(p).unwrap().place();
+        assert_eq!(folder("o/a/w/b/v/vol/shares/s1/"), Place::ShareFolder);
+        for elsewhere in [
+            "o/a/w/b/v/vol/shares/",
+            "o/a/w/b/v/vol/shares/s1/deeper/",
+            "o/a/w/b/v/vol/shared/s1/",
+            "o/a/w/b/v/vol/x/shares/s1/",
+            "o/a/w/b/c/cat/v/vol/shares/s1/",
+            "o/a/w/b/users/p/v/vol/shares/s1/",
+        ] {
+            assert_eq!(folder(elsewhere), Place::Other, "{elsewhere}");
+        }
+        for key in [
+            "o/a/w/b/v/vol/shares/s1",
+            "o/a/w/b/v/vol/shares/s1/page-0.json",
+        ] {
+            assert_eq!(Prefix::key(key).unwrap().place(), Place::Other, "{key}");
         }
     }
 

@@ -921,6 +921,7 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ("compute.default", Value::Null),
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
         ("results.download_max_rows", json!(1_000_000)),
+        ("results.sharing_enabled", json!(true)),
         ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
     ] {
         let read = f
@@ -937,6 +938,12 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ),
         ("compute.default", Value::Null, StatusCode::OK),
         ("compute.default", json!("default"), StatusCode::BAD_REQUEST),
+        ("results.sharing_enabled", json!(false), StatusCode::OK),
+        (
+            "results.sharing_enabled",
+            json!("yes"),
+            StatusCode::BAD_REQUEST,
+        ),
         ("schema.personal_quota_bytes", Value::Null, StatusCode::OK),
         (
             "schema.personal_quota_bytes",
@@ -969,6 +976,60 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         if status == StatusCode::OK {
             assert_eq!(put.body["value"], value, "{key}");
         }
+    }
+    Ok(())
+}
+
+/// The state and end reason of the workspace's one shared result.
+async fn share(f: &Fixture, ws: Uuid) -> Result<(String, Option<String>), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    Ok(
+        sqlx::query_as("SELECT state, end_reason FROM result_shares")
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn switching_sharing_off_ends_the_workspaces_shared_results_for_good() -> TestResult {
+    let f = fixture().await?;
+    let (sales, ops) = (
+        f.create_active("sales").await?,
+        f.create_active("ops").await?,
+    );
+    for ws in [sales, ops] {
+        let mut tx = f.db.store.workspace(f.org, ws).await?;
+        sqlx::query(
+            "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+             VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')",
+        )
+        .bind(f.org)
+        .bind(ws)
+        .bind(f.admin.principal_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    // On: nothing ends. Off: this workspace's share, not the other's. On again: it stays ended.
+    let copying = ("copying".to_owned(), None);
+    let ended = ("ended".to_owned(), Some("switched_off".to_owned()));
+    for (tag, value, expected) in [
+        ("\"0\"", true, &copying),
+        ("\"1\"", false, &ended),
+        ("\"2\"", true, &ended),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(sales, "results.sharing_enabled"),
+                Some(json!({ "value": value })),
+                Some(tag),
+            )
+            .await?;
+        assert_eq!(put.status, StatusCode::OK, "{}", put.body);
+        assert_eq!(&share(&f, sales).await?, expected, "{tag}");
+        assert_eq!(share(&f, ops).await?, copying, "{tag}");
     }
     Ok(())
 }

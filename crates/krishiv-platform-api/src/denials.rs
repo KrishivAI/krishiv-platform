@@ -38,8 +38,8 @@ use krishiv_platform_types::{
     AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId, DashboardId,
     ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
     OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId, ProjectDeploymentId,
-    ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
-    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    ProposalId, ResultShareId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
+    StatementId, StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -437,6 +437,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
         "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
+        "share" => id::<ResultShareId>(text),
         "statement" => id::<StatementId>(text),
         "tag" => id::<TagId>(text),
         "team" => id::<TeamId>(text),
