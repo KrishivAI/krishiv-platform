@@ -86,7 +86,7 @@
   {#if members.isPending}
     <Loading lines={2} />
   {:else if members.isError}
-    <ErrorState read error={members.error} onRetry={() => members.refetch()} />
+    <ErrorState heading={2} read error={members.error} onRetry={() => members.refetch()} />
   {:else}
     <div class="a-ask">
       <form class="stack" onsubmit={submit} novalidate>

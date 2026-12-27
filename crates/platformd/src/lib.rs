@@ -13,6 +13,7 @@ pub mod agent_sessions;
 pub mod backup;
 mod capability_lists;
 pub mod catalog_objects;
+mod compute_grants;
 pub mod compute_internal;
 pub mod compute_loop;
 pub mod compute_specs;

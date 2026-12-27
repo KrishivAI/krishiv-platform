@@ -71,6 +71,16 @@ describe("summaryOf", () => {
     expect(summaryOf(record({}), undefined, () => undefined).compute).toBe("cmp_1");
   });
 
+  it("names the compute of a record that gives its stored UUID", () => {
+    const names = (id: string) => (id === "cmp_01matecs7reh2tdg3rtgg8pepa" ? "default" : undefined);
+    const stored = record({ compute_id: "01a2b4e6-64f8-7445-a6c0-78d4208b3aca" });
+    expect(summaryOf(stored, undefined, names).compute).toBe("default");
+  });
+
+  it("links no person the record does not name", () => {
+    expect(row({ principal_name: null }).person_id).toBeNull();
+  });
+
   it("is mine for the principal or the actor, never without a caller", () => {
     expect(row({ principal_id: "usr_priya" }).mine).toBe(false);
     expect(row({ principal_id: "sp_bot", actor_id: "usr_asha" }).mine).toBe(true);

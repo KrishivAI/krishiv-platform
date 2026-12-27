@@ -45,7 +45,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Lena Fischer\s*lena\.fischer@example\.com$/,
     /^Suspended\s*$/,
     "data-eng",
-    "acme: Operator",
+    /^acme: Operator\s*samples: Admin, through data-eng$/,
     "Nov 12, 2026",
     "",
   ]);
@@ -61,7 +61,7 @@ test("the list shows each person's state as a word, their teams, workspaces and 
     /^Priya Shah/,
     /^Active\s*Needs a new sign-in$/,
     "analytics, data-eng",
-    "",
+    /^acme: Operator, through data-eng\s*samples: Admin, through data-eng$/,
     "Yesterday",
     "",
   ]);

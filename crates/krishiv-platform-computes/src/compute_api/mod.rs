@@ -72,7 +72,7 @@ use krishiv_platform_api::{
     store_cause,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -141,6 +141,18 @@ pub trait ComputeAccess: Send + Sync {
             }
             Ok(all)
         })
+    }
+
+    /// Removes the grants on a compute that is deleted, in the delete's transaction. The default keeps none, so it
+    /// removes none.
+    fn forget<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _org_id: Uuid,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     /// A principal of the caller's organization with its name (a removed one as identity names it).

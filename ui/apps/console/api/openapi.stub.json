@@ -7815,6 +7815,17 @@
               "type": "string",
               "x-krishiv-open": true
             }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": ["team_members"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -27027,6 +27038,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": ["id", "principal", "name", "added_at"],

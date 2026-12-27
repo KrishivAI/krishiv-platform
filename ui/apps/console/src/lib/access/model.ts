@@ -32,6 +32,8 @@ export type Row = {
   /** Roles held besides `role`: a change of the role replaces them all. */
   also: string[];
   member: boolean;
+  /** The groups that make it a member, when it has no membership of its own: its role is then theirs. */
+  through: string[];
   orgAdmin: boolean;
 };
 
@@ -46,16 +48,20 @@ export function rows(members: readonly Member[], bindings: readonly RoleBinding[
   const bound = new Map(bindings.map((b) => [b.id, b]));
   const seen = new Set(members.map((mb) => mb.id));
   const row = (p: Member | RoleBinding, member: boolean): Row => {
-    const roles: readonly string[] = bound.get(p.id)?.roles ?? [];
+    const own: readonly string[] = bound.get(p.id)?.roles ?? [];
+    // A role of its own counts only with a membership of its own; each group's role goes to its members.
+    const groups = "through" in p ? (p.through ?? []) : [];
+    const roles = groups.length > 0 ? groups.flatMap((g) => bound.get(g.id)?.roles ?? []) : own;
     return {
       id: p.id,
       name: p.name,
       kind: p.principal.kind,
       email: "email" in p ? p.email : undefined,
       role: strongest(roles),
-      also: roles.filter((r) => r !== strongest(roles) && r !== "org_admin"),
+      also: groups.length > 0 ? [] : roles.filter((r) => r !== strongest(roles) && r !== "org_admin"),
       member,
-      orgAdmin: roles.includes("org_admin"),
+      through: groups.map((g) => g.name ?? g.id),
+      orgAdmin: own.includes("org_admin"),
     };
   };
   const byName = (a: Row, b: Row) => a.name.localeCompare(b.name);
@@ -93,9 +99,10 @@ export function listRows(
 /** The most the principal picker answers; it has no further pages. */
 export const PICKER_LIMIT = 20;
 
-/** Those of `all` that are not members yet, in the server's order (exact names first). */
+/** Those of `all` without a membership of their own, in the server's order (exact names first): who is in only
+ * through a group may still be added. */
 export function addable<T extends { id: string }>(all: readonly T[], members: readonly Member[]): T[] {
-  const there = new Set(members.map((mb) => mb.id));
+  const there = new Set(members.filter((mb) => !mb.through?.length).map((mb) => mb.id));
   return all.filter((p) => !there.has(p.id));
 }
 
@@ -122,7 +129,7 @@ export const memberPagesQuery = (ws: string, who: Who, search: string) => ({
             page_size: 100,
             page_token: pageParam,
             ...(search.trim() ? { q: search.trim() } : {}),
-            ...(who === "groups" ? { kind: "team" as const } : {}),
+            ...(who === "groups" ? { kind: "team" as const } : { include: "team_members" as const }),
           },
         },
       }),

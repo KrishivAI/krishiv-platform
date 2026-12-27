@@ -159,6 +159,26 @@ describe("the row's teams, workspaces and last sign-in", () => {
     expect(workspaceRoles(person("A", "a@x.io", "active"))).toEqual([]);
   });
 
+  it("adds the workspaces held through a team, the strongest role once and the teams that give it", () => {
+    const ws = (id: string, name: string, role: string) => ({ id, name, role });
+    const teams = [
+      {
+        id: "team_b",
+        name: "data-eng",
+        workspaces: [ws("ws_a", "acme-prod", "viewer"), ws("ws_c", "lab", "operator")],
+      },
+      { id: "team_a", name: "analytics", workspaces: [ws("ws_b", "samples", "admin"), ws("ws_c", "lab", "operator")] },
+      { id: "team_z", name: "other", workspaces: [ws("ws_z", "hidden", "admin")] },
+    ];
+    expect(workspaceRoles(p, teams)).toEqual([
+      "acme-prod: Operator",
+      "lab: Operator, through analytics, data-eng",
+      "samples: Admin, through analytics",
+    ]);
+    // An equal role of their own stays theirs.
+    expect(workspaceRoles({ ...p, workspaces: [ws("ws_c", "lab", "operator")] }, teams)).toContain("lab: Operator");
+  });
+
   it("says Never, Today, Yesterday or the date", () => {
     const now = new Date(2026, 10, 28, 17, 0);
     const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });

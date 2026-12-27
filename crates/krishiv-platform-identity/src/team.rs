@@ -505,6 +505,7 @@ fn member(row: MemberRow) -> Result<((String, Uuid), Member), StoreError> {
             name,
             email,
             added_at,
+            through: Vec::new(),
         },
     ))
 }

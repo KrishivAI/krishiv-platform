@@ -18,7 +18,7 @@ export function kindWord(kind: string): string {
   return kind;
 }
 
-/** Every member of the workspace: the pickers need the whole list. */
+/** Every member of the workspace, also those in it only through a group: the pickers need the whole list. */
 export const membersQuery = (ws: string) => ({
   queryKey: keys.accessMembers(ws),
   queryFn: async () => {
@@ -27,7 +27,7 @@ export const membersQuery = (ws: string) => ({
     do {
       const page = body(
         await api.GET("/api/v1/w/{ws}/members", {
-          params: { path: { ws }, query: { page_size: 1000, page_token } },
+          params: { path: { ws }, query: { page_size: 1000, page_token, include: "team_members" } },
         }),
       );
       items.push(...page.items);

@@ -131,3 +131,24 @@
   gap: 4px var(--space-2);
   min-width: 0;
 }
+/* On a phone a person's menu sits beside the name, so a card is three lines and not five. */
+@media (max-width: 767px) {
+  .a-members tr {
+    position: relative;
+  }
+  .a-members td {
+    align-items: center;
+  }
+  .a-members td.lead {
+    padding-right: 52px;
+  }
+  .a-members td.a-act {
+    position: absolute;
+    top: 8px;
+    right: 14px;
+    width: auto;
+  }
+  .a-members td.a-act::before {
+    content: none;
+  }
+}

@@ -6,7 +6,19 @@
 // removing; "not found" for anyone who is not a workspace admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { CAPABILITIES, ME, NIGHTLY, NOW, PEOPLE, stubApi, TEAMS, WS_MEMBERS, type Overrides, GRANTS } from "./stubs";
+import {
+  CAPABILITIES,
+  GRANTS,
+  ME,
+  NIGHTLY,
+  NOW,
+  PEOPLE,
+  stubApi,
+  TEAMS,
+  THROUGH_TEAM,
+  WS_MEMBERS,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const OBJECT = "table/main.ops.readings";
@@ -65,6 +77,21 @@ test("People and Groups list who is in the workspace with their role, and an org
   await expect(page).toHaveURL(/\?tab=groups$/);
   await expect(groups(page).getByRole("row")).toHaveCount(3);
   await expect(page.getByRole("combobox", { name: "Role of data-eng" })).toHaveValue("operator");
+});
+
+test("who is in only through a group is listed with the group and its role, and has nothing to change here", async ({
+  page,
+}) => {
+  const json = { items: [...WS_MEMBERS.items, THROUGH_TEAM] };
+  const stubs = await open(page, "", { [`GET ${MEMBERS_API}`]: { json } });
+  const row = members(page).getByRole("row").filter({ hasText: "Priya Shah" });
+  await expect(row.getByRole("cell").nth(2)).toHaveText(/^Operator\s+through data-eng$/);
+  await expect(row.getByRole("combobox")).toHaveCount(0);
+  await expect(row.getByRole("button")).toHaveCount(0);
+  const asked = sentTo(stubs, "GET", MEMBERS_API).map((s) => new URL(s.request.url()).searchParams);
+  expect(asked.some((q) => q.get("include") === "team_members")).toBe(true);
+  await row.getByRole("link", { name: "Priya Shah" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
 });
 
 test("a long list is read a page at a time; a page that fails keeps what is shown", async ({ page }) => {

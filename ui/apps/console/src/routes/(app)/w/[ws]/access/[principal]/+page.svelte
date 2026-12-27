@@ -48,6 +48,8 @@
 
   const member = $derived(members.data?.find((mb) => mb.id === id));
   const row = $derived(member && roles.data ? rows([member], roles.data).find((r) => r.id === id) : undefined);
+  // In the workspace only through a group: there is no membership of its own to remove.
+  const own = $derived(row?.through.length === 0);
   const kind = $derived(member?.principal.kind ?? "");
   // The account is an organization admin's to read; nobody else's page asks for it.
   const account = $derived(allowed && kind === "person" && me.data?.organization_admin === true);
@@ -76,7 +78,10 @@
     const groups = person.data ? byName(person.data.teams).map((t) => t.name) : [];
     const more = groups.length - FACT_GROUPS;
     return [
-      { label: m.factRole(), value: role },
+      {
+        label: m.factRole(),
+        value: row.through.length > 0 ? m.factRoleThrough({ role, groups: row.through.join(", ") }) : role,
+      },
       ...(account && groups.length > 0
         ? [{ label: m.viewGroups(), value: groups.slice(0, FACT_GROUPS).join(", ") + (more > 0 ? ` +${more}` : "") }]
         : []),
@@ -161,19 +166,20 @@
     <Loading lines={5} />
   {:else if !allowed}
     <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
-    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield" heading={2}>
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else if members.isError || roles.isError}
     <PageHead title={m.title()} />
     <ErrorState
+      heading={2}
       read
       error={members.error ?? roles.error}
       onRetry={() => Promise.all([members.refetch(), roles.refetch()])}
     />
   {:else if !member}
     <PageHead title={m.notMemberTitle()} />
-    <Empty title={m.notMemberTitle()} body={m.notMemberBody({ ws })} icon="users">
+    <Empty title={m.notMemberTitle()} body={m.notMemberBody({ ws })} icon="users" heading={2}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/access", { ws })}>{m.title()}</a>
       {/snippet}
@@ -188,27 +194,31 @@
       {/snippet}
       {#snippet actions()}
         <button class="k-btn k-btn--primary" onclick={give}><Icon name="plus" />{m.give()}</button>
-        <MoreMenu name={member.name}>
-          {#snippet items(close)}
-            {#if account}
-              <a role="menuitem" href={resolve("/(app)/org/people/[person]", { person: member.id })} onclick={close}>
-                {m.openAccount()}
-              </a>
-            {/if}
-            <button
-              role="menuitem"
-              class="danger"
-              disabled={leave.isPending}
-              onclick={() => {
-                close();
-                leaving = true;
-                leaveOpen = true;
-              }}
-            >
-              {m.removeFrom({ ws })}
-            </button>
-          {/snippet}
-        </MoreMenu>
+        {#if account || own}
+          <MoreMenu name={member.name}>
+            {#snippet items(close)}
+              {#if account}
+                <a role="menuitem" href={resolve("/(app)/org/people/[person]", { person: member.id })} onclick={close}>
+                  {m.openAccount()}
+                </a>
+              {/if}
+              {#if own}
+                <button
+                  role="menuitem"
+                  class="danger"
+                  disabled={leave.isPending}
+                  onclick={() => {
+                    close();
+                    leaving = true;
+                    leaveOpen = true;
+                  }}
+                >
+                  {m.removeFrom({ ws })}
+                </button>
+              {/if}
+            {/snippet}
+          </MoreMenu>
+        {/if}
       {/snippet}
     </PageHead>
     <Facts items={facts} />
@@ -216,7 +226,11 @@
       <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
     {/if}
     {#if leave.isError}
-      <ErrorState error={leave.error} title={m.removeFailed({ name: member.name, reason: reason(leave.error) })} />
+      <ErrorState
+        heading={2}
+        error={leave.error}
+        title={m.removeFailed({ name: member.name, reason: reason(leave.error) })}
+      />
     {/if}
     <Tabs {tabs} current={tab} label={m.personViews({ name: member.name })} drops={DROPS} />
 
@@ -247,7 +261,7 @@
       {:else if person.isPending}
         <Loading lines={2} />
       {:else if person.isError}
-        <ErrorState read error={person.error} onRetry={() => person.refetch()} />
+        <ErrorState heading={2} read error={person.error} onRetry={() => person.refetch()} />
       {:else if person.data.teams.length === 0}
         <p class="muted">{m.personNoGroups({ name: member.name })}</p>
       {:else}

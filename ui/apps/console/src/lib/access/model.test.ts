@@ -61,6 +61,22 @@ describe("member rows", () => {
     expect(addable(all, [member("u1", "Asha")]).map((p) => p.name)).toEqual(["Zoe", "data"]);
   });
 
+  it("give who is in only through groups the strongest role of those groups, and no role of its own", () => {
+    const team = (id: string, name?: string) => ({ id, kind: "team", ...(name ? { name } : {}) });
+    const ravi = { ...member("u5", "Ravi"), through: [team("t1", "bi"), team("t2")] } as Member;
+    const got = rows(
+      [ravi, member("t1", "bi", "team")],
+      [binding("t1", "bi", ["viewer"]), binding("t2", "data", ["operator"]), binding("u5", "Ravi", ["admin"])],
+    );
+    expect(got.map((r) => [r.name, r.role, r.through, r.also, r.member])).toEqual([
+      ["bi", "viewer", [], [], true],
+      ["Ravi", "operator", ["bi", "t2"], [], true],
+      ["data", "operator", [], [], false],
+    ]);
+    // They may still be given a membership of their own.
+    expect(addable([{ id: "u5" }, { id: "t1" }], [ravi, member("t1", "bi", "team")])).toEqual([{ id: "u5" }]);
+  });
+
   it("name a kind, an unknown one as the server wrote it", () => {
     expect(["person", "team", "service_principal", "agent", "robot"].map(kindWord)).toEqual([
       "Person",

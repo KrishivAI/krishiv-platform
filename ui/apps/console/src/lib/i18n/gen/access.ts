@@ -31,6 +31,7 @@ export const membersLabel = (values: { ws: string | number }): string => msg("ac
 export const colMember = (): string => msg("access", "colMember", "Name");
 export const colKind = (): string => msg("access", "colKind", "Kind");
 export const colRole = (): string => msg("access", "colRole", "Role here");
+export const throughGroups = (values: { groups: string | number }): string => msg("access", "throughGroups", "through {groups}", values);
 export const colActions = (): string => msg("access", "colActions", "Actions");
 export const noPeople = (): string => msg("access", "noPeople", "No people here yet.");
 export const noneMatchTitle = (): string => msg("access", "noneMatchTitle", "Nobody matches");
@@ -147,6 +148,7 @@ export const viewActivity = (): string => msg("access", "viewActivity", "Activit
 export const viewGroups = (): string => msg("access", "viewGroups", "Groups");
 export const personReachTitle = (values: { name: string | number }): string => msg("access", "personReachTitle", "Can {name} reach an object?", values);
 export const factRole = (): string => msg("access", "factRole", "Role here");
+export const factRoleThrough = (values: { role: string | number; groups: string | number }): string => msg("access", "factRoleThrough", "{role}, through {groups}", values);
 export const factEmail = (): string => msg("access", "factEmail", "Email");
 export const factSince = (): string => msg("access", "factSince", "Member since");
 export const factSignIn = (): string => msg("access", "factSignIn", "Last sign-in");

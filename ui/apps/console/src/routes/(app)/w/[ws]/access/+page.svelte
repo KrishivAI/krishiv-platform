@@ -96,7 +96,7 @@
     <Loading lines={5} />
   {:else if !mayOpen}
     <div class="k-page-head"><h1>{frame.notFoundTitle()}</h1></div>
-    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield">
+    <Empty title={frame.notFoundTitle()} body={frame.notFoundBody()} icon="shield" heading={2}>
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
