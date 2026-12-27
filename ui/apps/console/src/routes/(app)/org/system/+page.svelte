@@ -19,7 +19,6 @@
   import * as h from "#lib/i18n/gen/health.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import * as m from "#lib/i18n/gen/system.ts";
-  import { BACKUPS_SERVED } from "#lib/org/served.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -100,7 +99,7 @@
   {#snippet actions()}
     <a class="k-btn" href={resolve("/(app)/org/system/backups")}>{m.backups()}</a>
   {/snippet}
-  <PageHead title={m.title()} help={m.help()} actions={BACKUPS_SERVED ? actions : undefined} />
+  <PageHead title={m.title()} help={m.help()} {actions} />
 
   {#if data}
     <div class="hl-overall" role="status">

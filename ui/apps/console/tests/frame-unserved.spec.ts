@@ -2,7 +2,6 @@
 // Copyright 2026 Krishiv AI
 // The frame when the server does not serve a read, does not answer, or is out of reach.
 import { expect, test } from "@playwright/test";
-import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { refuseNewChunks } from "./chunks";
 import { stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 
@@ -101,7 +100,7 @@ test("organization and /me reads the server does not serve say not available yet
     "/org/flags",
     "/org/audit",
     "/org/system",
-    ...(BACKUPS_SERVED ? ["/org/system/backups"] : []),
+    "/org/system/backups",
     "/me",
   ]) {
     await page.goto(path);

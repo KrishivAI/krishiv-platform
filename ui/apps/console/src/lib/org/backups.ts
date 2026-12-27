@@ -128,9 +128,12 @@ export function refusedField(error: ApiError): ScheduleField | undefined {
   return (named as ScheduleField | undefined) ?? "cron";
 }
 
-export const SET_UP_COMMAND = "krishiv-host backup init KIT_FILE";
+export const SET_UP_COMMAND = "bin/krishiv-host backup init KIT_FILE";
+/** After a restore the install is held until one of these ends the hold. */
+export const RELEASE_COMMAND = "bin/krishiv-host restore release";
+export const UNDO_COMMAND = "bin/krishiv-host restore --undo";
 /** The commands that restore a backup. A dry run restores into a database of its own and changes nothing. */
 export function restoreCommands(id: string | undefined): { attempt: string; run: string } {
-  const run = `krishiv-host restore ${id ?? "BACKUP_ID"} --kit KIT_FILE`;
+  const run = `bin/krishiv-host restore ${id ?? "BACKUP_ID"} --kit KIT_FILE`;
   return { attempt: `${run} --dry-run`, run };
 }

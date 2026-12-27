@@ -112,8 +112,8 @@ describe("the schedule's form", () => {
 describe("the restore commands", () => {
   it("name the backup, or say where its id goes", () => {
     expect(restoreCommands("bkp_1")).toEqual({
-      attempt: "krishiv-host restore bkp_1 --kit KIT_FILE --dry-run",
-      run: "krishiv-host restore bkp_1 --kit KIT_FILE",
+      attempt: "bin/krishiv-host restore bkp_1 --kit KIT_FILE --dry-run",
+      run: "bin/krishiv-host restore bkp_1 --kit KIT_FILE",
     });
     expect(restoreCommands(undefined).run).toContain("BACKUP_ID");
   });
