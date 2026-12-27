@@ -12566,7 +12566,7 @@
             "type": "string"
           },
           "trigger": {
-            "description": "What started it: `manual`. More words may come.",
+            "description": "What started it: `manual`, `cron` or `target_lag`. More words may come.",
             "type": "string"
           },
           "version": {
@@ -12592,6 +12592,114 @@
           "cancel_requested",
           "error_message_withheld",
           "queued_at"
+        ],
+        "type": "object"
+      },
+      "PipelineTrigger": {
+        "description": "What starts a run of a pipeline besides a person.",
+        "oneOf": [
+          {
+            "description": "Runs at the times of a cron expression.",
+            "properties": {
+              "expression": {
+                "description": "Five fields, or six with the seconds first.",
+                "type": "string"
+              },
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "cron"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "time_zone": {
+                "description": "The IANA time zone that the expression is read in, such as `Europe/Berlin`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "expression",
+              "time_zone",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Runs often enough for the tables to be at most this old.",
+            "properties": {
+              "kind": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "target_lag"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "x-krishiv-open": true
+              },
+              "seconds": {
+                "description": "The most that the tables may be behind, in seconds: from 60 to 2,678,400.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "seconds",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PipelineTriggerState": {
+        "description": "A trigger and how it does.",
+        "properties": {
+          "attainable": {
+            "description": "Whether the last runs were short enough for the target lag. Absent before a run of every dataset completed.",
+            "type": "boolean"
+          },
+          "last_error": {
+            "description": "Why it could not start a run the last time that it was due.",
+            "type": "string"
+          },
+          "next_run_at": {
+            "description": "When a cron trigger starts a run next. A paused pipeline starts none then.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/PipelineTrigger",
+            "description": "The trigger."
+          }
+        },
+        "required": [
+          "trigger"
+        ],
+        "type": "object"
+      },
+      "PipelineTriggers": {
+        "description": "The triggers of a pipeline.",
+        "properties": {
+          "triggers": {
+            "description": "Each trigger, in the order that they were set.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineTriggerState"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "triggers"
         ],
         "type": "object"
       },
@@ -15629,6 +15737,23 @@
           "id",
           "name",
           "agent"
+        ],
+        "type": "object"
+      },
+      "SetPipelineTriggers": {
+        "additionalProperties": false,
+        "description": "Replaces the triggers of a pipeline.",
+        "properties": {
+          "triggers": {
+            "description": "Every trigger that the pipeline has from now on: at most 10, and at most one target lag. Empty for none.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineTrigger"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "triggers"
         ],
         "type": "object"
       },
@@ -43014,6 +43139,165 @@
           }
         },
         "summary": "Compare the newest version with the deployed one, without asking the engine",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/triggers": {
+      "get": {
+        "operationId": "get_pipeline_triggers",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineTriggers"
+                }
+              }
+            },
+            "description": "Its triggers.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What starts runs of a pipeline besides a person",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "put": {
+        "operationId": "set_pipeline_triggers",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPipelineTriggers"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineTriggers"
+                }
+              }
+            },
+            "description": "Its triggers from now on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replace what starts runs of a pipeline. Its runs use the rights of the pipeline's owner",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

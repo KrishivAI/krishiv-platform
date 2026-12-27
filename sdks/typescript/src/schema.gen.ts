@@ -3407,6 +3407,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/pipelines/{pipeline}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What starts runs of a pipeline besides a person */
+        get: operations["get_pipeline_triggers"];
+        /** Replace what starts runs of a pipeline. Its runs use the rights of the pipeline's owner */
+        put: operations["set_pipeline_triggers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/pipelines/{pipeline}/updates": {
         parameters: {
             query?: never;
@@ -9911,7 +9929,7 @@ export interface components {
              *     may come.
              */
             state: string;
-            /** @description What started it: `manual`. More words may come. */
+            /** @description What started it: `manual`, `cron` or `target_lag`. More words may come. */
             trigger: string;
             /**
              * Format: int32
@@ -9923,6 +9941,37 @@ export interface components {
              *     come.
              */
             wait_reason?: string;
+        };
+        /** @description What starts a run of a pipeline besides a person. */
+        PipelineTrigger: {
+            /** @description Five fields, or six with the seconds first. */
+            expression: string;
+            kind: "cron" | string;
+            /** @description The IANA time zone that the expression is read in, such as `Europe/Berlin`. */
+            time_zone: string;
+        } | {
+            kind: "target_lag" | string;
+            /**
+             * Format: int64
+             * @description The most that the tables may be behind, in seconds: from 60 to 2,678,400.
+             */
+            seconds: number;
+        };
+        /** @description A trigger and how it does. */
+        PipelineTriggerState: {
+            /** @description Whether the last runs were short enough for the target lag. Absent before a run of every dataset completed. */
+            attainable?: boolean;
+            /** @description Why it could not start a run the last time that it was due. */
+            last_error?: string;
+            /** @description When a cron trigger starts a run next. A paused pipeline starts none then. */
+            next_run_at?: string;
+            /** @description The trigger. */
+            trigger: components["schemas"]["PipelineTrigger"];
+        };
+        /** @description The triggers of a pipeline. */
+        PipelineTriggers: {
+            /** @description Each trigger, in the order that they were set. */
+            triggers: components["schemas"]["PipelineTriggerState"][];
         };
         /** @description One version of a pipeline's files. It never changes once saved. */
         PipelineVersion: {
@@ -11104,6 +11153,11 @@ export interface components {
             kind: string;
             /** @description Its name. */
             name: string;
+        };
+        /** @description Replaces the triggers of a pipeline. */
+        SetPipelineTriggers: {
+            /** @description Every trigger that the pipeline has from now on: at most 10, and at most one target lag. Empty for none. */
+            triggers: components["schemas"]["PipelineTrigger"][];
         };
         /**
          * @description A setting of the organization or of a workspace (`org_settings`, `workspace_settings`). The keys are a closed
@@ -24819,6 +24873,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineChanges"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_pipeline_triggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Its triggers. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineTriggers"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_pipeline_triggers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPipelineTriggers"];
+            };
+        };
+        responses: {
+            /** @description Its triggers from now on. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineTriggers"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

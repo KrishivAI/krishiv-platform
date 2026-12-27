@@ -59,6 +59,23 @@ pub(crate) struct Working {
     pub(crate) lineage: Arc<dyn LineageSink>,
 }
 
+/// What a run is started for.
+pub(crate) struct Start<'a> {
+    /// The kind of its trigger, such as `manual`.
+    pub(crate) trigger: &'static str,
+    pub(crate) asked: Asked,
+    pub(crate) reason: Option<&'a str>,
+}
+
+/// The run that a start queued or joined.
+pub(crate) struct Started {
+    pub(crate) id: Uuid,
+    /// The number of the version that is live.
+    pub(crate) version: i32,
+    /// What the run is for now, with what it was already for.
+    pub(crate) wanted: Asked,
+}
+
 const RUN_SELECT: &str = "SELECT u.id, u.state, u.wait_reason, u.trigger_kind, u.requested_by, u.run_as, \
      u.requested_datasets, u.include_downstream, u.selected_datasets, u.full_refresh, u.reason, \
      u.cancel_requested_at IS NOT NULL AS cancel_requested, u.error_class, u.error_message, v.number, \
@@ -181,14 +198,80 @@ impl Pipelines {
         if full && reason.is_none() {
             return Err(bad_field("reason", "is required with full_refresh"));
         }
+        let started = self
+            .start(
+                tx,
+                &by.caller,
+                ws,
+                &row,
+                Start {
+                    trigger: "manual",
+                    asked: Asked {
+                        datasets: asked.datasets,
+                        include_downstream: asked.include_downstream,
+                        full_refresh: asked.full_refresh,
+                    },
+                    reason,
+                },
+            )
+            .await?;
+        let Started {
+            id,
+            version,
+            wanted,
+        } = started;
+
+        let run_id = PipelineUpdateId::from_uuid(id).to_string();
+        let owner = principal(row.owner, row.owner_kind.as_deref(), None).id;
+        let number = version.to_string();
+        let datasets = wanted.datasets.join(", ");
+        let full_refresh = wanted.full_refresh.join(", ");
+        let mut details = vec![
+            ("run", run_id.as_str()),
+            ("version", number.as_str()),
+            ("owner", owner.as_str()),
+            (
+                "datasets",
+                if datasets.is_empty() {
+                    "all"
+                } else {
+                    &datasets
+                },
+            ),
+        ];
+        if full {
+            details.push(("full_refresh", &full_refresh));
+        }
+        if let Some(reason) = reason {
+            details.push(("reason", reason));
+        }
+        by.pipeline(tx, &RUN, (row.id, &row.name), &[], &details)
+            .await?;
+
+        let sight = self.sight(tx, &by.caller, ws, &row).await?;
+        let body = one(tx, row.id, id, &sight).await?;
+        store(tx, reservation, StatusCode::ACCEPTED, &body).await
+    }
+
+    /// Queues a run of a pipeline, or joins the one that waits, whoever or whatever asks. The caller has checked the
+    /// rights and writes the audit record.
+    pub(crate) async fn start(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        row: &Row,
+        start: Start<'_>,
+    ) -> Result<Started, ApiError> {
         let working = self.working()?;
         let (version, plan) = live_plan(tx, row.id).await?;
-        may_start(&row)?;
-        let mut wanted = Asked {
-            datasets: asked.datasets,
-            include_downstream: asked.include_downstream,
-            full_refresh: asked.full_refresh,
-        };
+        may_start(row)?;
+        let Start {
+            trigger,
+            asked: mut wanted,
+            reason,
+        } = start;
+        let full = !wanted.full_refresh.is_empty();
         select(&plan.run, &wanted)?;
 
         let mut waiting = sqlx::query(
@@ -242,20 +325,21 @@ impl Pipelines {
             .map_err(sql_error)?;
             id
         } else {
-            let subject = subject_of(by.caller.org_id, ws, &row);
-            let job_run = working.queue.enqueue(tx, &by.caller, &subject).await?;
+            let subject = subject_of(caller.org_id, ws, row);
+            let job_run = working.queue.enqueue(tx, caller, &subject).await?;
             let id = Uuid::now_v7();
             sqlx::query(
                 "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
                  requested_datasets, include_downstream, full_refresh, reason, request_id) \
-                 VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7, $8, $9, $10, $11)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
-            .bind(by.caller.org_id)
+            .bind(caller.org_id)
             .bind(ws)
             .bind(id)
             .bind(row.id)
             .bind(job_run)
-            .bind(by.caller.principal_id)
+            .bind(trigger)
+            .bind(caller.principal_id)
             .bind(&wanted.datasets)
             .bind(wanted.include_downstream)
             .bind(&wanted.full_refresh)
@@ -264,40 +348,15 @@ impl Pipelines {
             .execute(&mut **tx)
             .await
             .map_err(sql_error)?;
-            event(tx, (by.caller.org_id, ws, id), "queued", None, &json!({})).await?;
+            event(tx, (caller.org_id, ws, id), "queued", None, &json!({})).await?;
             id
         };
 
-        let run_id = PipelineUpdateId::from_uuid(id).to_string();
-        let owner = principal(row.owner, row.owner_kind.as_deref(), None).id;
-        let number = version.number.to_string();
-        let datasets = wanted.datasets.join(", ");
-        let full_refresh = wanted.full_refresh.join(", ");
-        let mut details = vec![
-            ("run", run_id.as_str()),
-            ("version", number.as_str()),
-            ("owner", owner.as_str()),
-            (
-                "datasets",
-                if datasets.is_empty() {
-                    "all"
-                } else {
-                    &datasets
-                },
-            ),
-        ];
-        if full {
-            details.push(("full_refresh", &full_refresh));
-        }
-        if let Some(reason) = reason {
-            details.push(("reason", reason));
-        }
-        by.pipeline(tx, &RUN, (row.id, &row.name), &[], &details)
-            .await?;
-
-        let sight = self.sight(tx, &by.caller, ws, &row).await?;
-        let body = one(tx, row.id, id, &sight).await?;
-        store(tx, reservation, StatusCode::ACCEPTED, &body).await
+        Ok(Started {
+            id,
+            version: version.number,
+            wanted,
+        })
     }
 
     /// Stops the run under way and the one that waits.

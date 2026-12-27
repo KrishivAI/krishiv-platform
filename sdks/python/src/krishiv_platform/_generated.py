@@ -1337,6 +1337,17 @@ class DashboardVersion(TypedDict):
     saved_at: Required[str]
 
 
+class DatasetRefresh(TypedDict):
+    """What a run did with one dataset."""
+
+    committed_at: NotRequired[str]
+    error_class: NotRequired[str]
+    method: NotRequired[str]
+    name: Required[str]
+    reason: NotRequired[str]
+    state: Required[str]
+
+
 class Deactivate(TypedDict):
     """`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
     `reassign_to`)."""
@@ -1722,6 +1733,21 @@ class GrantWarning(TypedDict):
 
     code: Required["GrantWarningCode"]
     grantee: Required["PrincipalRef"]
+
+
+class GraphDataset(TypedDict):
+    """One dataset of a graph."""
+
+    kind: Required["DatasetKind"]
+    name: Required[str]
+    reads: Required[list["GraphRead"]]
+
+
+class GraphRead(TypedDict):
+    """Something that a dataset reads."""
+
+    dataset: Required[bool]
+    name: Required[str]
 
 
 class GridPos(TypedDict):
@@ -2705,6 +2731,7 @@ class Pipeline(TypedDict):
     name: Required[str]
     owner: Required["PipelinePrincipal"]
     run_as: Required["PipelinePrincipal"]
+    state: NotRequired[str]
     storage: Required[str]
     updated_at: Required[str]
     version: Required[int]
@@ -2719,11 +2746,31 @@ class PipelineChanges(TypedDict):
     version: Required[int]
 
 
+class PipelineEvent(TypedDict):
+    """Something that happened in a run."""
+
+    at: Required[str]
+    dataset: NotRequired[str]
+    detail: Required[dict[str, Any]]
+    kind: Required[str]
+    run: Required[str]
+    seq: Required[int]
+    source: Required[str]
+
+
 class PipelineFile(TypedDict):
     """One file of a pipeline."""
 
     content: Required[str]
     path: Required[str]
+
+
+class PipelineGraph(TypedDict):
+    """The graph of the deployed version."""
+
+    datasets: Required[list["GraphDataset"]]
+    hidden: Required[bool]
+    version: Required[int]
 
 
 class PipelinePlan(TypedDict):
@@ -2741,6 +2788,46 @@ class PipelinePrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: NotRequired[str]
+
+
+class PipelineRun(TypedDict):
+    """A run of a pipeline."""
+
+    all_datasets: Required[bool]
+    cancel_requested: Required[bool]
+    datasets: Required[list[str]]
+    ended_at: NotRequired[str]
+    error_class: NotRequired[str]
+    error_message: NotRequired[str]
+    error_message_withheld: Required[bool]
+    full_refresh: Required[list[str]]
+    id: Required[str]
+    include_downstream: Required[bool]
+    queued_at: Required[str]
+    reason: NotRequired[str]
+    refreshes: NotRequired[list["DatasetRefresh"]]
+    requested_by: Required["PipelinePrincipal"]
+    run_as: NotRequired[str]
+    started_at: NotRequired[str]
+    state: Required[str]
+    trigger: Required[str]
+    version: NotRequired[int]
+    wait_reason: NotRequired[str]
+
+
+class PipelineTriggerState(TypedDict):
+    """A trigger and how it does."""
+
+    attainable: NotRequired[bool]
+    last_error: NotRequired[str]
+    next_run_at: NotRequired[str]
+    trigger: Required["PipelineTrigger"]
+
+
+class PipelineTriggers(TypedDict):
+    """The triggers of a pipeline."""
+
+    triggers: Required[list["PipelineTriggerState"]]
 
 
 class PipelineVersion(TypedDict):
@@ -3228,6 +3315,15 @@ class RunJob(TypedDict):
     parameters: NotRequired[dict[str, str]]
 
 
+class RunPipeline(TypedDict):
+    """Starts a run."""
+
+    datasets: NotRequired[list[str]]
+    full_refresh: NotRequired[list[str]]
+    include_downstream: NotRequired[bool]
+    reason: NotRequired[Union[str, None]]
+
+
 class RunRequest(TypedDict):
     """`POST /statements`'s body. Its `Debug` leaves the text out."""
 
@@ -3394,6 +3490,12 @@ class SessionPrincipal(TypedDict):
     name: Required[str]
 
 
+class SetPipelineTriggers(TypedDict):
+    """Replaces the triggers of a pipeline."""
+
+    triggers: Required[list["PipelineTrigger"]]
+
+
 class Setting(TypedDict):
     """A setting of the organization or of a workspace (`org_settings`, `workspace_settings`). The keys are a closed
     list in code; a key not on it is `404`."""
@@ -3545,6 +3647,13 @@ class StatsItem(TypedDict):
     total_equality_deletes: NotRequired[Union[int, None]]
     total_position_deletes: NotRequired[Union[int, None]]
     total_records: NotRequired[Union[int, None]]
+
+
+class StoppedRuns(TypedDict):
+    """What a stop asked for."""
+
+    cancelled: NotRequired[str]
+    stopping: NotRequired[str]
 
 
 class StorageCredential(TypedDict):
@@ -4229,6 +4338,8 @@ PersonState: TypeAlias = Union[Literal["pending", "active", "deactivated"], str]
 
 PinnedField: TypeAlias = Union[Literal["idle_timeout", "concurrency"], str]
 
+PipelineTrigger: TypeAlias = dict[str, Any]
+
 PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", "agent"], str]
 
 Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
@@ -4483,6 +4594,7 @@ __all__ = [
     "DashboardVersion",
     "DatasetClass",
     "DatasetKind",
+    "DatasetRefresh",
     "Deactivate",
     "Decision",
     "DefinitionProblems",
@@ -4538,6 +4650,8 @@ __all__ = [
     "GrantType",
     "GrantWarning",
     "GrantWarningCode",
+    "GraphDataset",
+    "GraphRead",
     "GridPos",
     "Group",
     "HandleRequest",
@@ -4685,9 +4799,15 @@ __all__ = [
     "PinnedField",
     "Pipeline",
     "PipelineChanges",
+    "PipelineEvent",
     "PipelineFile",
+    "PipelineGraph",
     "PipelinePlan",
     "PipelinePrincipal",
+    "PipelineRun",
+    "PipelineTrigger",
+    "PipelineTriggerState",
+    "PipelineTriggers",
     "PipelineVersion",
     "PlanChange",
     "PlanDrift",
@@ -4747,6 +4867,7 @@ __all__ = [
     "RunDashboard",
     "RunEvent",
     "RunJob",
+    "RunPipeline",
     "RunRequest",
     "Sandbox",
     "SandboxEnd",
@@ -4769,6 +4890,7 @@ __all__ = [
     "Session",
     "SessionId",
     "SessionPrincipal",
+    "SetPipelineTriggers",
     "Setting",
     "SettingValue",
     "Setup",
@@ -4789,6 +4911,7 @@ __all__ = [
     "StatementsCapability",
     "StatementsUnavailable",
     "StatsItem",
+    "StoppedRuns",
     "StorageCredential",
     "StorageCredentialId",
     "StorageIdentity",
@@ -5027,7 +5150,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
+    "get_pipeline_graph": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/graph"),
     "get_pipeline_plan": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/plan"),
+    "get_pipeline_triggers": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/triggers"),
+    "get_pipeline_update": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}"),
     "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
@@ -5112,6 +5238,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_events": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/events"),
+    "list_pipeline_updates": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates"),
     "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
     "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
     "list_project_deployments": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments"),
@@ -5151,6 +5279,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
+    "pause_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:pause"),
     "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
     "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
@@ -5184,12 +5313,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "resume_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:resume"),
+    "resume_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume"),
     "resume_pipeline_deploy": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
+    "run_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
     "search_names": ("GET", "/api/v1/w/{ws}/search"),
@@ -5200,6 +5331,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
+    "set_pipeline_triggers": ("PUT", "/api/v1/w/{ws}/pipelines/{pipeline}/triggers"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_table_maintenance": ("PUT", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "set_workspace_maintenance": ("PUT", "/api/v1/w/{ws}/maintenance"),
@@ -5216,6 +5348,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:upload"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "stop_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:stop"),
     "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),

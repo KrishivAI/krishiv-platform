@@ -46,7 +46,7 @@ use crate::project::{
 use crate::record::By;
 use crate::routes::{CREATE, DELETE, PATCH, UNDELETE};
 use crate::runs::{RUN_ACTIVE, Working};
-use crate::seams::Storage;
+use crate::seams::{Calendar, Storage};
 use crate::storage::StorageUri;
 
 /// The class of a name that another pipeline of the workspace has.
@@ -223,6 +223,8 @@ pub struct Pipelines {
     pub(crate) deploys: Option<Deploys>,
     /// Absent where no engine can run anything: a run is then refused.
     pub(crate) runs: Option<Working>,
+    /// Absent where nothing reads a schedule: one is then refused.
+    pub(crate) calendar: Option<Arc<dyn Calendar>>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -242,6 +244,7 @@ impl Pipelines {
             most_stored: MAX_STORED_BYTES,
             deploys: None,
             runs: None,
+            calendar: None,
         }
     }
 

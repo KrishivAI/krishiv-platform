@@ -15,6 +15,7 @@ pub(crate) const AREA: Area = Area {
     body: |_, operation| match operation {
         "create_pipeline" => Some(json!({"name": "walked"})),
         "deploy_pipeline" | "run_pipeline" => Some(json!({})),
+        "set_pipeline_triggers" => Some(json!({"triggers": []})),
         "update_pipeline" => Some(json!({"description": "new"})),
         _ => None,
     },
@@ -29,6 +30,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_pipeline", [404, 404, 404, 404]),
     ("get_pipeline_graph", [404, 404, 404, 404]),
     ("get_pipeline_plan", [404, 404, 404, 404]),
+    ("get_pipeline_triggers", [404, 404, 404, 404]),
     ("get_pipeline_update", [404, 404, 404, 404]),
     ("get_pipeline_version", [404, 404, 404, 404]),
     ("list_pipeline_events", [404, 404, 404, 404]),
@@ -39,6 +41,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("resume_pipeline", [404, 404, 404, 404]),
     ("resume_pipeline_deploy", [404, 404, 404, 404]),
     ("run_pipeline", [404, 404, 404, 404]),
+    ("set_pipeline_triggers", [404, 404, 404, 404]),
     ("stop_pipeline", [404, 404, 404, 404]),
     ("undelete_pipeline", [404, 404, 404, 404]),
     ("update_pipeline", [404, 404, 404, 404]),

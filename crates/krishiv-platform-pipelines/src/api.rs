@@ -202,6 +202,68 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
+/// What starts a run of a pipeline besides a person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PipelineTrigger {
+    /// Runs at the times of a cron expression.
+    Cron {
+        /// Five fields, or six with the seconds first.
+        expression: String,
+        /// The IANA time zone that the expression is read in, such as `Europe/Berlin`.
+        time_zone: String,
+    },
+    /// Runs often enough for the tables to be at most this old.
+    TargetLag {
+        /// The most that the tables may be behind, in seconds: from 60 to 2,678,400.
+        seconds: i64,
+    },
+}
+
+impl PipelineTrigger {
+    /// The word for it.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Cron { .. } => "cron",
+            Self::TargetLag { .. } => "target_lag",
+        }
+    }
+}
+
+/// Replaces the triggers of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetPipelineTriggers {
+    /// Every trigger that the pipeline has from now on: at most 10, and at most one target lag. Empty for none.
+    pub triggers: Vec<PipelineTrigger>,
+}
+
+/// The triggers of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineTriggers {
+    /// Each trigger, in the order that they were set.
+    pub triggers: Vec<PipelineTriggerState>,
+}
+
+/// A trigger and how it does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineTriggerState {
+    /// The trigger.
+    pub trigger: PipelineTrigger,
+    /// When a cron trigger starts a run next. A paused pipeline starts none then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub next_run_at: Option<String>,
+    /// Whether the last runs were short enough for the target lag. Absent before a run of every dataset completed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub attainable: Option<bool>,
+    /// Why it could not start a run the last time that it was due.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub last_error: Option<String>,
+}
+
 /// Starts a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -233,7 +295,7 @@ pub struct PipelineRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub wait_reason: Option<String>,
-    /// What started it: `manual`. More words may come.
+    /// What started it: `manual`, `cron` or `target_lag`. More words may come.
     pub trigger: String,
     /// Who asked for it.
     pub requested_by: PipelinePrincipal,

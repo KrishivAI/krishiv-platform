@@ -22,7 +22,8 @@ use krishiv_platform_types::log::Cause;
 
 use crate::api::{
     CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelineEvent,
-    PipelineGraph, PipelinePlan, PipelineRun, PipelineVersion, RunPipeline, StoppedRuns,
+    PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers, PipelineVersion, RunPipeline,
+    SetPipelineTriggers, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::pipelines::{ListQuery, PageQuery, Pipelines};
@@ -310,6 +311,42 @@ pub(crate) static RESUME: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The pipeline.", schema::<Pipeline>)],
 });
 
+pub(crate) static TRIGGERS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/triggers",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_pipeline_triggers",
+    summary: "What starts runs of a pipeline besides a person",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "Its triggers.",
+        schema::<PipelineTriggers>,
+    )],
+});
+
+pub(crate) static SET_TRIGGERS: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/triggers",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.update"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "set_pipeline_triggers",
+    summary: "Replace what starts runs of a pipeline. Its runs use the rights of the pipeline's owner",
+    request: Some(schema::<SetPipelineTriggers>),
+    answers: &[Answer::json(
+        200,
+        "Its triggers from now on.",
+        schema::<PipelineTriggers>,
+    )],
+});
+
 pub(crate) static UPDATES: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/pipelines/{pipeline}/updates",
@@ -408,6 +445,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &PLAN,
         &RUN,
         &STOP,
+        &TRIGGERS,
+        &SET_TRIGGERS,
         &PAUSE,
         &RESUME,
         &UPDATES,
@@ -453,6 +492,7 @@ where
     );
     let (events, graph) = (pipelines.clone(), pipelines.clone());
     let (pause, unpause) = (pipelines.clone(), pipelines.clone());
+    let (triggers, set_triggers) = (pipelines.clone(), pipelines.clone());
     let (validate, deploy, resume, plan) = (
         pipelines.clone(),
         pipelines.clone(),
@@ -644,6 +684,34 @@ where
                 let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 stop.stop(by, ws, &pipeline, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &TRIGGERS,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                triggers
+                    .triggers(&caller, ws, &pipeline)
+                    .await
+                    .map(|found| ApiJson(found).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &SET_TRIGGERS,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                set_triggers
+                    .set_triggers(by, ws, &pipeline, &body, reservation)
                     .await
                     .map_err(HttpError)
             },

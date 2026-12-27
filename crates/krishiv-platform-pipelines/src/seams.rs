@@ -461,6 +461,20 @@ pub trait Runs: Send + Sync + 'static {
     ) -> SeamFuture<'a, bool>;
 }
 
+/// Reads cron schedules, with the rules that jobs have.
+pub trait Calendar: Send + Sync + 'static {
+    /// The first time after `after` that `expression` names in `time_zone`; `None` when there is none.
+    ///
+    /// # Errors
+    /// What is wrong with the expression or the zone, for the person who wrote it.
+    fn next(
+        &self,
+        expression: &str,
+        time_zone: &str,
+        after: jiff::Timestamp,
+    ) -> Result<Option<jiff::Timestamp>, String>;
+}
+
 /// The job runs that pipelines run in.
 pub trait Queue: Send + Sync + 'static {
     /// Queues a job run for a run of `subject` in `tx`, and answers with its id. It appears when `tx` commits.

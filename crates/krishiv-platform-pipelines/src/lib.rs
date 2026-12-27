@@ -26,6 +26,7 @@ pub mod seams;
 mod settle;
 pub mod storage;
 mod sweeper;
+mod triggers;
 
 use krishiv_platform_store::owned::OwnedKind;
 
