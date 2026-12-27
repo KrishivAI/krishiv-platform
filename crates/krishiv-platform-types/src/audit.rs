@@ -543,6 +543,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("job.backfill", &["backfill_job"]),
     action("job.create", &["create_job"]),
     action("job.delete", &["delete_job"]),
+    AuditAction {
+        audited_read: true,
+        ..action("job.output.read", &["get_task_output"])
+    },
     action("job.pause", &["pause_job"]),
     action("job.resume", &["resume_job"]),
     action("job.run", &["run_job"]),

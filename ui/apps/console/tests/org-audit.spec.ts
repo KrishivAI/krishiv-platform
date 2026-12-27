@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The organization's Audit page: what differs from a workspace's (`audit.spec.ts` covers the shared trail, and
-// `frame.spec.ts` that anyone but an organization administrator gets "Not found").
+// `frame-admin.spec.ts` that anyone but an organization administrator gets "Not found").
 import { expect, test, type Page } from "@playwright/test";
 import { NOW, stubApi } from "./stubs";
 import { INSTALLATION_AUDIT, ORG_AUDIT } from "./stubs-audit";
