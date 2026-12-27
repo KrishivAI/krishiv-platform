@@ -255,6 +255,14 @@ test("a query that ends above the ones shown waits behind a button and moves no 
   const grid = page.getByRole("region", { name: "List of finished queries", exact: true });
   await expect(grid.getByRole("row")).toHaveCount(5);
   const before = await grid.getByRole("row").allInnerTexts();
+  // From the heading: the ended query leaves the live block above, which moves the whole section up.
+  const below = async () => {
+    const heading = await finished.getByRole("heading", { level: 2 }).boundingBox();
+    const row = await grid.getByRole("row").nth(1).boundingBox();
+    return heading && row ? row.y - heading.y : null;
+  };
+  const y = await below();
+  expect(y).not.toBeNull();
   // Its end puts it first, as the server lists the newest first.
   const wait = QUERIES.find((r) => r.query_id === "q_wait1");
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
@@ -266,6 +274,7 @@ test("a query that ends above the ones shown waits behind a button and moves no 
   const more = finished.getByRole("button", { name: "1 new query" });
   await expect(more).toBeVisible({ timeout: 15_000 });
   expect(await grid.getByRole("row").allInnerTexts()).toEqual(before);
+  expect(await below()).toBe(y);
   await fitsEverywhere(page, more);
   await more.click();
   await expect(more).toHaveCount(0);
@@ -280,6 +289,7 @@ test("a query that starts above the live ones waits too, and the heading counts 
   const count = live.getByRole("heading", { level: 2 }).locator(".k-badge");
   await expect(live.getByRole("listitem")).toHaveCount(1);
   await expect(count).toHaveText("1");
+  const y = (await live.getByRole("listitem").boundingBox())?.y;
   const wait = QUERIES.find((r) => r.query_id === "q_wait1");
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
     const params = new URL(route.request().url()).searchParams;
@@ -291,6 +301,7 @@ test("a query that starts above the live ones waits too, and the heading counts 
   const more = live.getByRole("button", { name: "1 new query" });
   await expect(more).toBeVisible({ timeout: 15_000 });
   await expect(live.getByRole("listitem")).toHaveCount(1);
+  expect((await live.getByRole("listitem").boundingBox())?.y).toBe(y);
   await expect(count).toHaveText("1");
   await more.click();
   await expect(live.getByRole("listitem")).toHaveCount(2);

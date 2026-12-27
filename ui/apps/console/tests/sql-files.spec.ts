@@ -757,8 +757,35 @@ test("opening the menu writes the text, so Schedule in a new tab starts from it"
   await page.keyboard.insertText(" + 1");
   await expect(saved(page)).toHaveText("Not saved yet");
   await page.getByRole("button", { name: "More actions: a.sql" }).click();
-  await expect(page.getByRole("menuitem", { name: "Schedule" })).toBeVisible();
+  const schedule = page.getByRole("menuitem", { name: "Schedule" });
+  await expect(schedule).toBeVisible();
   await expect.poll(() => fs.puts.map((p) => p.text)).toEqual(["SELECT 1 + 1"]);
+  // Its address is there once the text is written.
+  await expect(schedule).toHaveAttribute("href", /\/w\/acme\/jobs\/new\?file=a\.sql$/);
+  const href = await schedule.getAttribute("href");
+  await page.clock.resume();
+  await page.goto(href ?? "");
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
+});
+
+test("Schedule has no address to open while the text is not written, and Enter waits for the write", async ({
+  page,
+}) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  await expect(saved(page)).toHaveText("Saved");
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  const write = fs.hold();
+  await page.keyboard.insertText(" + 1");
+  await page.getByRole("button", { name: "More actions: a.sql" }).click();
+  const schedule = page.getByRole("menuitem", { name: "Schedule" });
+  await expect(schedule).toBeVisible();
+  await expect(schedule).not.toHaveAttribute("href");
+  await schedule.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/sql\/a\.sql$/);
+  write();
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
 });
 
 test("the note on the file is announced: its live region is there before the text", async ({ page }) => {
@@ -780,6 +807,22 @@ test("the note on the file is announced: its live region is there before the tex
   await expect(note).toBeVisible();
   const silent = await page.evaluate(() => (window as unknown as { silent: string[] }).silent);
   expect(silent.filter((t) => t.includes("a.sql"))).toEqual([]);
+});
+
+test("a statement typed while the file is read stays, and is not called a copy of the file", async ({ page }) => {
+  await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  await page.route("**/data/v1/acme/me.files/**", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.fallback();
+  });
+  await page.goto("/w/acme/jobs/new?file=a.sql");
+  await page.getByLabel("Statement 1").fill("SELECT 2");
+  read();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 2");
+  await expect(page.getByText("The statement is a copy of a.sql.")).toHaveCount(0);
 });
 
 test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {

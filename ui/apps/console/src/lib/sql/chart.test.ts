@@ -81,4 +81,11 @@ describe("the chart of a result", () => {
     expect(names(columns)).toEqual(["id", "n", "s"]);
     expect(valuesFor(columns, "id")).toEqual(["n"]);
   });
+
+  it("reads a name that comes twice as its first column, the one drawn", () => {
+    const columns = [col("n", "string"), col("n", "int"), col("v", "int")];
+    expect(valuesFor(columns, "v")).toEqual([]);
+    expect(valuesFor(columns, "n")).toEqual(["v"]);
+    expect(resultChart(result(columns, [["a", 1, 2]]), { x: "", y: "n" })).toMatchObject({ x: "n", y: "v" });
+  });
 });

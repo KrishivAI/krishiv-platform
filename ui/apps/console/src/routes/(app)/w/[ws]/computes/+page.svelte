@@ -6,7 +6,7 @@
      first); New with CREATE COMPUTE. `compute.state` on the workspace stream refreshes it. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
-  import { goto } from "$app/navigation";
+  import { afterNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { untrack } from "svelte";
@@ -34,6 +34,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -61,10 +62,18 @@
   let name = $state(asked.name);
   let stateFilter = $state(asked.state);
   let kindFilter = $state(asked.kind);
+  // A link to this page with other filters (the navigation's own has none) opens the page again without remounting it.
+  afterNavigate(({ to, shallow }) => {
+    if (shallow || !to) return;
+    const next = listFilters(to.url.searchParams);
+    name = next.name;
+    stateFilter = next.state;
+    kindFilter = next.kind;
+  });
   $effect(() => {
     const search = listSearch({ name, state: stateFilter, kind: kindFilter });
     untrack(() => {
-      if (search === page.url.search) return;
+      if (search === shownUrl().search) return;
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
       void goto(`${page.url.pathname}${search}`, { replace: true, shallow: true });
     });

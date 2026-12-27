@@ -18,19 +18,26 @@ export type ResultChart = {
 
 /** The columns that can be a chart's value: the numbers that are not across, each name once. */
 export function valuesFor(columns: readonly Column[], x: string): string[] {
-  return names(columns.filter((c) => isNumeric(c.type) && c.name !== x));
+  return firsts(columns)
+    .filter((c) => isNumeric(c.type) && c.name !== x)
+    .map((c) => c.name);
 }
 
-/** A column's name can repeat in a result; the first one is the one drawn. */
+/** A column's name can repeat in a result; the first one is the one drawn, whatever the type of the others. */
+function firsts(columns: readonly Column[]): Column[] {
+  return columns.filter((c, i) => columns.findIndex((d) => d.name === c.name) === i);
+}
+
 export function names(columns: readonly Column[]): string[] {
-  return [...new Set(columns.map((c) => c.name))];
+  return firsts(columns).map((c) => c.name);
 }
 
 /** The chart of the rows read so far; null when the result has no number to draw against another column. */
 export function resultChart(r: Rows, picked: Picked): ResultChart | null {
   const has = (x: string) => valuesFor(r.columns, x).length > 0;
-  const guess = r.columns.find((c) => !isNumeric(c.type) && has(c.name)) ?? r.columns.find((c) => has(c.name));
-  const across = r.columns.find((c) => c.name === picked.x && has(c.name)) ?? guess;
+  const columns = firsts(r.columns);
+  const guess = columns.find((c) => !isNumeric(c.type) && has(c.name)) ?? columns.find((c) => has(c.name));
+  const across = columns.find((c) => c.name === picked.x && has(c.name)) ?? guess;
   if (!across) return null;
   const x = across.name;
   const values = valuesFor(r.columns, x);

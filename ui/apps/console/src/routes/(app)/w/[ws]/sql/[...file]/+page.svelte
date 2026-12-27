@@ -893,14 +893,27 @@
                 {m.shareQuery()}
               </button>
               {#if file !== ""}
-                <!-- Opened in a new tab, no leave of this page writes the text first: it is written as the menu opens. -->
+                {@const to = `${resolve("/(app)/w/[ws]/jobs/new", { ws })}?file=${encodeURIComponent(file)}`}
+                {@const written = saveState === "saved" || saveState === "unserved"}
+                {@const held = () => {
+                  close();
+                  // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with the file as its query
+                  void goto(to);
+                }}
+                <!-- Opened in a new tab, no leave of this page writes the text first: it is written as the menu opens,
+                     and there is no address to open until it is. Chosen before that, the move waits for the write. -->
+                <!-- eslint-disable svelte/no-navigation-without-resolve -- `to` is resolved above -->
                 <a
                   role="menuitem"
-                  href="{resolve('/(app)/w/[ws]/jobs/new', { ws })}?file={encodeURIComponent(file)}"
+                  tabindex="-1"
+                  href={written ? to : undefined}
+                  onclick={written ? undefined : held}
+                  onkeydown={written ? undefined : (e) => e.key === "Enter" && held()}
                   {@attach () => untrack(() => void save?.flush())}
                 >
                   {m.schedule()}
                 </a>
+                <!-- eslint-enable svelte/no-navigation-without-resolve -->
               {/if}
             {/snippet}
           </MoreMenu>

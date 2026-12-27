@@ -85,6 +85,18 @@ test("the filters narrow the list and say so when nothing matches", async ({ pag
   await expect(page).toHaveURL(/\/computes$/);
 });
 
+test("the navigation's link to Computes clears the filters", async ({ page }) => {
+  await open(page, "/w/acme/computes");
+  const grid = page.getByRole("region", { name: "Computes" });
+  await page.getByLabel("State").selectOption("stopped");
+  await expect(grid.getByRole("link")).toHaveText(["bi"]);
+  await expect(page).toHaveURL(/\?state=stopped$/);
+  await page.getByRole("navigation").getByRole("link", { name: "Computes", exact: true }).click();
+  await expect(grid.getByRole("link")).toHaveCount(3);
+  await expect(page.getByLabel("State")).toHaveValue("");
+  await expect(page).toHaveURL(/\/computes$/);
+});
+
 test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }) => {
   await open(page, "/w/acme/computes", viewer);
   await expect(page.getByRole("link", { name: "etl-m" })).toBeVisible();

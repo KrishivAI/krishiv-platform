@@ -8,8 +8,14 @@
   margin: var(--space-4) 0 var(--space-2);
   font-size: 16px;
 }
-.qy-new:not(:empty) {
+.qy-new {
+  min-height: 28px;
   margin: 0 0 8px;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .qy-new {
+    min-height: var(--ctl-h-touch);
+  }
 }
 .qy-live-list {
   list-style: none;

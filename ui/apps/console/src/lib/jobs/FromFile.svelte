@@ -36,8 +36,10 @@
           .replace(/\.sql$/i, "")
           .slice(0, 128);
       const task = values.tasks[0];
-      if (task?.kind === "sql" && task.statements.length === 1 && task.statements[0] === "") task.statements = [text];
-      note = em.fileFilled({ name: tabName(path) });
+      if (task?.kind === "sql" && task.statements.length === 1 && task.statements[0] === "") {
+        task.statements = [text];
+        note = em.fileFilled({ name: tabName(path) });
+      } else note = "";
     } catch {
       if (!current()) return;
       note = "";

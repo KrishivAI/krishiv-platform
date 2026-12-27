@@ -480,7 +480,10 @@
 
       {#if tab === "queries"}
         <Lazy load={computeQueries} loading={Loading}>
-          {#snippet children(ComputeQueries)}<ComputeQueries {ws} compute={{ id: c.id, name: c.name }} />{/snippet}
+          {#snippet children(ComputeQueries)}{#key c.id}<ComputeQueries
+                {ws}
+                compute={{ id: c.id, name: c.name }}
+              />{/key}{/snippet}
         </Lazy>
       {/if}
 
