@@ -5,7 +5,7 @@
 //!
 //! - the CRD revisions the chart's preflight needs are this crate's [`crd::CRD_REVISION`] and
 //!   [`engine_cluster::CRD_REVISION`], and `platformd`'s Role has the rights on `KrishivCluster` it needs;
-//! - the preflight looks for `KrishivCompute` objects an older `platformd` made, by the labels it gave them;
+//! - the preflight looks for `KrishivCompute` objects an older `platformd` made, by the label only it wrote;
 //! - the operator's Role has no right on Secrets (the kubelet mounts the Secrets a Pod names) and no wildcard,
 //!   quoted or not, names no Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is
 //!   `compute.krishiv.ai`;
@@ -94,12 +94,15 @@ fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String
             crd::GROUP,
             crd::VERSION
         ),
-        format!("index $labels \"{}\"", crd::INSTALL_LABEL),
         format!("hasKey $labels \"{COMPUTE_LABEL}\""),
     ] {
         if !text.contains(&part) {
             return Err(format!("preflight.yaml does not have: {part}"));
         }
+    }
+    // `platformd` wrote its organization's id there, never the chart's `installId`.
+    if text.contains(crd::INSTALL_LABEL) {
+        return Err("preflight.yaml compares the install label".to_owned());
     }
     Ok(())
 }
@@ -333,18 +336,12 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
         .collect();
-    let install = format!(
-        r#"      {}: {{{{ include "krishiv.installId" . | quote }}}}"#,
-        crd::INSTALL_LABEL
-    );
     let member = format!("      - {{key: {MEMBER_LABEL}, operator: Exists}}");
     let connect = format!("        - {{protocol: TCP, port: {CONNECT_PORT}}}");
     let admin = format!("        - {{protocol: TCP, port: {ADMIN_PORT}}}");
     // The whole spec: one added peer, port or rule would open the members further.
     let want = [
         "  podSelector:",
-        "    matchLabels:",
-        &install,
         "    matchExpressions:",
         &member,
         r#"  policyTypes: ["Ingress"]"#,

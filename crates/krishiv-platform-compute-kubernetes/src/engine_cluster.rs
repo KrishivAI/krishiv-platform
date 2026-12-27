@@ -40,6 +40,9 @@ pub const SETTINGS_DIR: &str = "/etc/krishiv/settings";
 const READY: &str = "Ready";
 /// The reason of `Ready` once a suspended cluster has no Pod.
 const SUSPENDED: &str = "Suspended";
+/// The condition that says something is wrong, and its reason when the API server refuses one of the operator's writes.
+const DEGRADED: &str = "Degraded";
+const WRITE_REFUSED: &str = "WriteRefused";
 /// The reasons of `Ready` for a spec the operator refuses: a setting, the image, the version, or the name of a Secret
 /// or ConfigMap. Each is final for this generation while the operator keeps its options.
 const REFUSED: [&str; 4] = [
@@ -219,8 +222,18 @@ fn is_refusal(ready: &Condition) -> bool {
     REFUSED.contains(&ready.reason.as_str())
 }
 
+/// Whether the status reports a write that the API server refused.
+fn write_refused(object: &KrishivCluster) -> bool {
+    object.status.as_ref().is_some_and(|s| {
+        s.conditions
+            .iter()
+            .any(|c| c.type_ == DEGRADED && c.status == "True" && c.reason == WRITE_REFUSED)
+    })
+}
+
 /// Whether the operator says no server runs and none will start: suspended with its Pod gone, or a refused spec that
-/// has no Pod. An older status never says so.
+/// has no Pod. An older status never says so, nor does one that reports a refused write: the refused write can be the
+/// scale-down of the `StatefulSet`, which could still start a server. The operator tries it again.
 #[must_use]
 pub fn stopped(object: &KrishivCluster) -> bool {
     let no_pod = object
@@ -228,6 +241,7 @@ pub fn stopped(object: &KrishivCluster) -> bool {
         .as_ref()
         .is_some_and(|s| s.coordinators.is_empty());
     no_pod
+        && !write_refused(object)
         && current_ready(object).is_some_and(|c| {
             c.status == "False" && (is_refusal(c) || (object.spec.suspend && c.reason == SUSPENDED))
         })
@@ -404,6 +418,23 @@ mod tests {
         );
         let older = json!({"observedGeneration": 1, "coordinators": [], "conditions": ready("False", "Suspended")});
         assert!(!stopped(&object(true, &older)));
+    }
+
+    #[test]
+    fn a_member_whose_scale_down_is_refused_has_not_stopped() {
+        for (suspend, reason) in [(true, "Suspended"), (false, "InvalidSpec")] {
+            let with = |on: &str, why: &str| {
+                let status = json!({"observedGeneration": 2, "coordinators": [], "conditions": [
+                    {"type": "Ready", "status": "False", "reason": reason, "message": "", "lastTransitionTime": T1},
+                    {"type": "Degraded", "status": on, "reason": why, "message": "", "lastTransitionTime": T1},
+                ]});
+                object(suspend, &status)
+            };
+            let refused = with("True", "WriteRefused");
+            assert!(!stopped(&refused), "{reason}");
+            assert_eq!(life(&refused), Life::Starting, "{reason}");
+            assert!(stopped(&with("False", "AsExpected")), "{reason}");
+        }
     }
 
     #[test]

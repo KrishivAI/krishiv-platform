@@ -188,7 +188,9 @@ reason="$(k -n "$computes" get krishivcompute m-foreign \
 step "an upgrade is refused while an older platformd's KrishivCompute is left, and only then"
 upgrade() { helm --kube-context "$context" upgrade krishiv charts/krishiv -n "$ns" --reuse-values --dry-run=server; }
 upgrade >/dev/null || fail "an object made by hand stops the upgrade"
-k -n "$computes" label krishivcompute m-foreign krishiv.ai/compute=cmp_foreign
+# As an older platformd labelled it: the install label holds its organization's id, not the chart's installId.
+k -n "$computes" label --overwrite krishivcompute m-foreign krishiv.ai/compute=cmp_foreign \
+  krishiv.ai/install=0197f3a0-0000-7000-8000-000000000001
 if upgrade >/dev/null 2>"$tmp/upgrade.err"; then fail "the upgrade was not refused"; fi
 grep -q 'cannot stop: m-foreign' "$tmp/upgrade.err" \
   || { cat "$tmp/upgrade.err" >&2; fail "the upgrade failed for another reason"; }

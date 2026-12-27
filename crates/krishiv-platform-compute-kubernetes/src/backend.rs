@@ -9,7 +9,9 @@
 //! - **State**: `observe` reads `status` through [`life`]. One member is one run: the operator starts a server that
 //!   ended again, without its sessions, so the first end it reports ends the member.
 //! - **Stop**: `spec.drainGraceSeconds`, then `spec.suspend`, also for an ended member, whose server may run again.
-//!   `stop` answers `Ok` only once no server runs and none will start.
+//!   `stop` answers `Ok` only once no server runs and none will start. A Pod keeps the termination grace it was made
+//!   with, so a shorter grace does not end a running server sooner: `platformd` has no right on Pods, on purpose.
+//!   `stop` then answers `Unavailable` until the Pod's own grace is over, and the reconcile pass asks again.
 //! - **Files**: the operator mounts the ConfigMap and the Secrets as directories; the stand-ins for file paths in the
 //!   engine settings become paths in them.
 //! - **Not yet**: a Python environment, `run_as`, the compute-internal URL, a collector of the member's logs, and the
@@ -88,7 +90,7 @@ pub struct KubernetesConfig {
     /// The ephemeral storage of a size not in the map.
     pub default_ephemeral_storage_bytes: u64,
     /// The drain grace an object is made with and a graceful stop keeps: no shorter than the reconcile pass's.
-    /// [`ComputeBackend::stop`] writes its own.
+    /// [`ComputeBackend::stop`] writes its own, which only a Pod made later takes.
     pub drain_grace_seconds: u32,
     /// The Kueue local queue, when Kueue is present.
     pub queue_name: Option<String>,
@@ -219,6 +221,7 @@ fn engine_conf(spec: &MemberSpec) -> Result<String, BackendError> {
             .replace(MEMBER_TOKEN_PATH, &token);
         kept.push((key.clone(), value));
     }
+    // The start value: this file is read-only for the member, and `platformd` replaces no document on Kubernetes.
     if spec.resource_groups.is_some() {
         kept.push((
             settings::GROUPS_FILE_SETTING.to_owned(),

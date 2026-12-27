@@ -108,9 +108,8 @@ The commands below run in the root of the checkout, on the cluster of your curre
    `engine-operator.yaml`:
 
    ```yaml
-   # The members' network policy finds their Pods by these labels.
+   # The members' network policy finds their Pods by the first label, Kueue by the second.
    copiedLabels:
-     - krishiv.ai/install
      - krishiv.ai/member
      - kueue.x-k8s.io/queue-name
    # The sign-in settings that platformd gives a member. The operator refuses all others.
@@ -125,7 +124,8 @@ The commands below run in the root of the checkout, on the cluster of your curre
    ```
 
    With these settings, whoever may write a `KrishivCluster` in the compute namespace decides who signs in to it. The
-   operator may also delete any Pod there. So give nobody else rights on that namespace, and run nothing else in it.
+   operator may also delete any Pod there. So give nobody else rights on that namespace, and run
+   nothing else in it, not even the computes of a second Krishiv install.
 
 6. **Install the charts**, the resource definitions first. The definition of `KrishivCluster` and the operator for it
    come from the engine's repository; `ENGINE` is the path of its checkout and `ENGINE_TAG` the tag of the operator's
@@ -212,8 +212,8 @@ reason `ImageNotAllowed` (its image matches no `operator.imagePrefixes`) or `Eng
   kubectl -n krishiv-computes get krishivcomputes -l krishiv.ai/compute
   ```
 
-  The `krishiv` chart refuses the upgrade while this install has such an object. Objects that you made yourself,
-  without the label `krishiv.ai/compute`, may stay.
+  The `krishiv` chart refuses the upgrade while the compute namespace has such an object. Objects that you made
+  yourself, without the label `krishiv.ai/compute`, may stay.
 
   Such an install has no engine's operator yet. Write `engine-operator.yaml` (step 5), and after the two charts of
   definitions, before `krishiv`, install the operator with the command of step 6. Without the operator, or without
