@@ -97,10 +97,7 @@
   <PageHead title={m.explorerTitle()}>
     {#snippet actions()}
       {#if canLoad}
-        <a
-          class="k-btn k-btn--primary"
-          href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__new-table" })}
-        >
+        <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__new-table" })}>
           {m.newTableTitle()}
         </a>
       {/if}
