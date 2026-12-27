@@ -430,7 +430,7 @@ impl Dispatch<'_> {
         let ready = lock_attempts(&mut tx, holder, &runs, now).await?;
         let mut running: i64 =
             sqlx::query_scalar(
-                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running'",
+                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running' AND task_kind <> 'run_job'",
             )
             .bind(holder.org_id)
             .bind(holder.workspace_id)
@@ -469,7 +469,9 @@ impl Dispatch<'_> {
                 wait(&mut tx, holder, key, run, WaitReason::Overlap, &by).await?;
                 continue;
             }
-            if running >= self.workspace_running {
+            // A `run_job` task only waits for its run, whose tasks count.
+            let counts = *kind != TaskKind::RunJob;
+            if counts && running >= self.workspace_running {
                 made.capped = true;
                 let reason = WaitReason::Concurrency;
                 wait(&mut tx, holder, key, run, reason, WORKSPACE_CAP).await?;
@@ -504,7 +506,7 @@ impl Dispatch<'_> {
             let (claim, waited) = lease(&mut tx, self.copy, claim).await?;
             made.claimed.push(claim);
             made.waited.push(waited);
-            running += 1;
+            running += i64::from(counts);
         }
         tx.commit().await?;
         Ok(made)

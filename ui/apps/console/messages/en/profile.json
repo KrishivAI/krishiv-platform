@@ -71,7 +71,7 @@
   "colLastSeen": "Last active",
   "thisBrowser": "This browser",
   "signOut": "Sign out",
-  "signOutName": "Sign out {client} at {address}",
+  "sessionName": "{client} at {address}",
   "signedOut": "{client} at {address} signed out.",
   "signOutFailed": "{client} was not signed out. {reason}",
   "signOutEverywhere": "Sign out everywhere",
