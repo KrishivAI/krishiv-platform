@@ -76,6 +76,7 @@ export const withMeHelp = (): string => msg("share", "withMeHelp", "Everything i
 export const byMeHelp = (): string => msg("share", "byMeHelp", "Everything in this workspace that you shared with other people, teams, service principals or agents. To change or end a share, open the object and choose Share.");
 export const listFiles = (): string => msg("share", "listFiles", "Files");
 export const listPlaces = (): string => msg("share", "listPlaces", "Shared lists");
+export const filtersLabel = (): string => msg("share", "filtersLabel", "Filter the shared list");
 export const listKind = (): string => msg("share", "listKind", "Kind");
 export const listAll = (): string => msg("share", "listAll", "All kinds");
 export const listName = (): string => msg("share", "listName", "Name");

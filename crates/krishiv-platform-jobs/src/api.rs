@@ -254,6 +254,9 @@ pub struct Attempt {
     pub state: String,
     /// The engine's query ids of a SQL task, in order.
     pub query_ids: Vec<String>,
+    /// The run that a `run_job` task started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_run_id: Option<String>,
     /// The error class of a failed attempt.
     pub error_class: Option<String>,
     /// When it started.

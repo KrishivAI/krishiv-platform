@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-telemetry"
-description = "Krishiv Platform telemetry: the JSON log of the closed field list, the metrics registry and its Prometheus text (layer 1)"
+description = "Krishiv Data Platform telemetry: the JSON log of the closed field list, the metrics registry and its Prometheus text (layer 1)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

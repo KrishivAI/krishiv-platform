@@ -69,11 +69,14 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
- * an area whose page ships in a later release (pipelines): its entry
+ * an area whose page ships in a later release: its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
  *
  * "jobs" has its pages but not its entry: the engine this release pins (`engine-version.toml`) cannot run a job's SQL
  * task. Row CN-E1, which moves the pin, puts "jobs" back here and "job" back in `NEW_PAGES`.
+ *
+ * "pipelines" has its pages but not its entry for the same reason: that engine cannot check or deploy a pipeline. The
+ * move of the pin adds "pipelines" here and "pipeline" to `NEW_PAGES`, with the server's `capability_lists.rs`.
  *
  * "files" has its page but not its entry: no server route makes a volume yet, so the page would always be empty. Add it
  * here, and in the server's `capability_lists.rs`, when one does.
