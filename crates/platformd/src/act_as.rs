@@ -46,6 +46,7 @@ use axum::response::Response;
 use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{Caller, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
+use krishiv_platform_catalog::iceberg::metric_views;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_store::Store;
@@ -63,6 +64,11 @@ const MEMBER_TOKEN_ONLY: &str = "the catalog takes a member's compute or stateme
 /// [`crate::mounts::iceberg_state`]), behind [`act_as`].
 pub(crate) fn iceberg_internal(state: IcebergState) -> Router {
     routes(state.clone()).layer(middleware::from_fn_with_state(state, act_as))
+}
+
+/// The metric view routes for the compute-internal listener, behind [`act_as`] as the Iceberg routes are.
+pub(crate) fn metric_views_internal(state: IcebergState) -> Router {
+    metric_views::routes(state.clone()).layer(middleware::from_fn_with_state(state, act_as))
 }
 
 /// The layer: refuses (through the routes' own answer, so a `5xx` writes its cause under the support id and the

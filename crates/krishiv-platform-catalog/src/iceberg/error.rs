@@ -74,6 +74,20 @@ pub enum IcebergError {
     /// A malformed request.
     #[error("{0}")]
     BadRequest(String),
+    /// The `if_version` of a replace is not the object's version any more.
+    #[error("`{0}` changed since it was read")]
+    VersionMoved(String),
+    /// A metric view past a size limit.
+    #[error("the metric view is past the limit on its {0}")]
+    MetricViewTooLarge(&'static str),
+    /// The name is held by an object of another kind, named only to a caller who sees it.
+    #[error("`{name}` already exists")]
+    NameTaken {
+        /// The name, qualified.
+        name: String,
+        /// The holder's kind, when the caller can see it.
+        existing_kind: Option<&'static str>,
+    },
     /// A properties update that both sets and removes these keys.
     #[error("keys both updated and removed: {}", .0.join(", "))]
     UpdatedAndRemoved(Vec<String>),
@@ -230,14 +244,17 @@ impl IcebergError {
             | Self::NamespaceNotEmpty(_)
             | Self::CommitFailed(_)
             | Self::CommitDeadline
-            | Self::ObjectStore(_) => 409,
+            | Self::ObjectStore(_)
+            | Self::NameTaken { .. } => 409,
+            Self::VersionMoved(_) => 412,
             Self::NestedNamespace(_)
             | Self::BadName(_)
             | Self::BadRequest(_)
             | Self::PathOutsideTable(_)
             | Self::ManagedLocation(_)
             | Self::BranchRefReserved(_)
-            | Self::RegisterNotAllowed => 400,
+            | Self::RegisterNotAllowed
+            | Self::MetricViewTooLarge(_) => 400,
             Self::UpdatedAndRemoved(_) => 422,
             Self::Branch(BranchCommitError::Stale { .. }) => 409,
             Self::Branch(_) => 400,
@@ -270,10 +287,12 @@ impl IcebergError {
             Self::NamespaceExists(_)
             | Self::CatalogExists(_)
             | Self::TableExists(_)
-            | Self::ViewExists(_) => "AlreadyExistsException",
+            | Self::ViewExists(_)
+            | Self::NameTaken { .. } => "AlreadyExistsException",
             Self::NamespaceNotEmpty(_) => "NamespaceNotEmptyException",
             Self::CommitFailed(_)
             | Self::ViewChanged(_)
+            | Self::VersionMoved(_)
             | Self::CommitDeadline
             | Self::ObjectStore(_) => "CommitFailedException",
             Self::NestedNamespace(_)
@@ -282,6 +301,7 @@ impl IcebergError {
             | Self::PathOutsideTable(_)
             | Self::ManagedLocation(_)
             | Self::RegisterNotAllowed
+            | Self::MetricViewTooLarge(_)
             | Self::BranchRefReserved(_)
             | Self::Hook(
                 HookRefusal::SnapshotPinnedByBranch { .. } | HookRefusal::BranchBaseNotRead { .. },
@@ -327,6 +347,7 @@ impl IcebergError {
             Self::PrincipalRequired(_) => Some(PRINCIPAL_REQUIRED),
             Self::PolicyRequiresEngine(_) => Some("KRISHIV_POLICY_REQUIRES_ENGINE"),
             Self::KeyRefused => Some("KRISHIV_STORAGE_KEY_REFUSED"),
+            Self::MetricViewTooLarge(_) => Some("KRISHIV_METRIC_VIEW_TOO_LARGE"),
             Self::KeysUnavailable(_) => Some("KRISHIV_STORAGE_KEYS_UNAVAILABLE"),
             _ => None,
         }
@@ -354,6 +375,13 @@ impl IcebergError {
                 BTreeMap::from([("warehouse".to_owned(), new.clone())])
             }
             Self::PathOutsideTable(e) => BTreeMap::from([("path".to_owned(), e.path.clone())]),
+            Self::MetricViewTooLarge(limit) => {
+                BTreeMap::from([("limit".to_owned(), (*limit).to_owned())])
+            }
+            Self::NameTaken {
+                existing_kind: Some(kind),
+                ..
+            } => BTreeMap::from([("existing_kind".to_owned(), (*kind).to_owned())]),
             Self::Hook(HookRefusal::QuotaExceeded {
                 scope,
                 limit,

@@ -14,6 +14,7 @@ pub mod error;
 pub mod gate;
 pub mod keys;
 pub mod load;
+pub mod metric_views;
 pub mod metrics;
 pub mod register;
 pub mod routes;

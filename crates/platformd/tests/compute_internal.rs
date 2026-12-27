@@ -11,7 +11,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode, header};
 use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
 use krishiv_platform_api::{ErrorLine, ErrorLog, FrameConfig};
-use platformd::compute_internal::{ICEBERG_ROOT, NoVerifier, router};
+use platformd::compute_internal::{ICEBERG_ROOT, METRIC_VIEWS_ROOT, NoVerifier, router};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -410,5 +410,189 @@ async fn the_platform_key_set_admits_the_signers_member_token_once_published() -
     let forged = format!("{head}.e30.{signature}");
     let (status, body) = call(&app, Some(&forged), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "forged claims: {body}");
+    Ok(())
+}
+
+/// One metric view request as `principal`.
+async fn metric(
+    app: &Router,
+    w: &World,
+    principal: Uuid,
+    method: &str,
+    name: &str,
+    body: Option<Value>,
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let verb = if method == "GET" { ":load" } else { "" };
+    let request = HttpRequest::builder()
+        .method(method)
+        .uri(format!(
+            "{METRIC_VIEWS_ROOT}/{}/metric-views{verb}?catalog=main&schema=sales&name={name}",
+            w.ws
+        ))
+        .header(header::AUTHORIZATION, "Bearer good")
+        .header(ACT_AS_USER, principal.to_string())
+        .header(header::CONTENT_TYPE, "application/json");
+    let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+    let response = app.clone().oneshot(request.body(body)?).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 20).await?;
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body)?
+    };
+    Ok((status, body))
+}
+
+fn definition(statement: Uuid) -> Value {
+    json!({
+        "yaml": "version: 0.1\nsecret_expression", "spec_version": "0.1",
+        "source_type": "asset", "source_text": "main.sales.orders", "sources": [],
+        "resolved_in": {"catalog": "main", "schema": "sales"},
+        "fields": {"dimensions": [{"name": "day", "expr": "d"}],
+                   "measures": [{"name": "total", "expr": "sum(secret_column)"}]},
+        "schema_json": {"type": "struct", "fields": [{"id": 1}, {"id": 2}]},
+        "statement_id": statement,
+    })
+}
+
+/// Create, retry, replace, load and drop by name; a caller without grants sees nothing of the view, and the audit
+/// record holds counts and no expression.
+#[tokio::test]
+async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
+    let w = world(&[("running", Uuid::new_v4())]).await?;
+    let bob = Uuid::new_v4();
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'b', 'b', 'b@x', 'b@x')",
+    )
+    .bind(w.org)
+    .bind(bob)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (catalog, schema) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE workspaces SET state = 'active' WHERE id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE console_statements SET writes = true WHERE idempotency_key = 'k0'")
+        .execute(&mut *tx)
+        .await?;
+    for member in [w.asha, bob] {
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(member)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'main', 'main', 'managed', 'workspace', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(w.asha)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 'sales', 'sales', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(w.asha)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let app = router(
+        &w.db.store,
+        fixed(&w, "compute"),
+        FrameConfig::default(),
+        None,
+        Arc::default(),
+    )?;
+
+    let statement = Uuid::new_v4();
+    let create = definition(statement);
+    let (status, made) = metric(&app, &w, w.asha, "PUT", "revenue", Some(create.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["version"], 1);
+    let (status, again) = metric(&app, &w, w.asha, "PUT", "revenue", Some(create.clone())).await?;
+    assert_eq!((status, &again), (StatusCode::OK, &made));
+    let (status, taken) = metric(
+        &app,
+        &w,
+        w.asha,
+        "PUT",
+        "revenue",
+        Some(definition(Uuid::new_v4())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(taken["error"]["details"]["existing_kind"], "metric_view");
+    let mut quiet = definition(Uuid::new_v4());
+    quiet["if_not_exists"] = json!(true);
+    let (status, kept) = metric(&app, &w, w.asha, "PUT", "revenue", Some(quiet)).await?;
+    assert_eq!((status, kept), (StatusCode::OK, json!({"created": false})));
+    let mut short = definition(Uuid::new_v4());
+    short["schema_json"]["fields"] = json!([{"id": 1}]);
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "other", Some(short)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let mut unseen = definition(Uuid::new_v4());
+    unseen["sources"] = json!([{"catalog": "main", "schema": "sales", "name": "nothing"}]);
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "other", Some(unseen)).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+
+    let mut replace = definition(Uuid::new_v4());
+    replace["or_replace"] = json!(true);
+    replace["if_version"] = json!(7);
+    let (status, moved) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace.clone())).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{moved}");
+    replace["if_version"] = json!(1);
+    let (status, next) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace)).await?;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!((&next["id"], &next["version"]), (&made["id"], &json!(2)));
+    let (status, loaded) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::OK, "{loaded}");
+    assert_eq!(loaded["yaml"], create["yaml"]);
+    assert_eq!(loaded["schema_json"], create["schema_json"]);
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: String =
+        sqlx::query_scalar("SELECT coalesce(string_agg(a::text, ' '), '') FROM audit_records a")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert!(records.contains("dimensions"), "{records}");
+    assert!(!records.contains("secret_"), "{records}");
+    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+        .bind(bob)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for method in ["GET", "DELETE"] {
+        let (status, hidden) = metric(&app, &w, bob, method, "revenue", None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {hidden}");
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let (status, gone) = metric(&app, &w, w.asha, "DELETE", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{gone}");
+    let (status, gone) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
     Ok(())
 }
