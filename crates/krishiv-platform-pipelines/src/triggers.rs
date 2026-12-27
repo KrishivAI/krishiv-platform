@@ -340,11 +340,16 @@ impl Pipelines {
                 let Some(at) = at.filter(|at| *at <= now.as_microsecond()) else {
                     return Ok(false);
                 };
-                let next = match self.calendar()?.next(expression, time_zone, now) {
-                    Ok(Some(next)) if next <= now => {
-                        Err("The schedule gives no time that is still to come.".to_owned())
-                    }
-                    next => next,
+                let next = match self.calendar() {
+                    Ok(calendar) => match calendar.next(expression, time_zone, now) {
+                        Ok(Some(next)) if next <= now => {
+                            Err("The schedule gives no time that is still to come.".to_owned())
+                        }
+                        next => next.map(|next| next.map(Timestamp::as_microsecond)),
+                    },
+                    // It stays due, for when the installation has a calendar again.
+                    Err(_) if failed.is_some() => Ok(Some(at)),
+                    Err(none) => return Err(none),
                 };
                 let next = match next {
                     Ok(next) => next,
@@ -357,7 +362,7 @@ impl Pipelines {
                      WHERE id = $1",
                 )
                 .bind(id)
-                .bind(next.map(Timestamp::as_microsecond))
+                .bind(next)
                 .execute(&mut *tx)
                 .await
                 .map_err(sql_error)?;

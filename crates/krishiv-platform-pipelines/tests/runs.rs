@@ -1353,6 +1353,27 @@ async fn a_schedule_needs_a_calendar() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_schedule_waits_for_a_calendar_that_was_taken_away() -> Fallible {
+    let mut it = Running::new().await?;
+    it.triggered(json!([hourly()])).await?;
+    it.sql(DUE).await?;
+    let without = Setup {
+        calendar: None,
+        ..setup(&it.case, &it.work, &[])
+    };
+    it.pipelines = pipelines(&it.case.db, &without);
+    let why = "This installation cannot run pipelines on a schedule.";
+    assert_eq!(it.refused().await?, [why]);
+    assert_eq!(it.fire().await?, 0, "it is said once");
+    let shown = send(&it.owner, "GET", &it.case.at("/triggers"), None).await?;
+    assert_eq!(shown.body["triggers"][0]["last_error"], why);
+
+    it.pipelines = pipelines(&it.case.db, &setup(&it.case, &it.work, &[]));
+    assert_eq!(it.fire().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_triggers_show_the_next_run_and_whether_the_lag_can_be_met() -> Fallible {
     let it = Running::new().await?;
     it.triggered(json!([hourly(), lag(3600)])).await?;
@@ -1382,7 +1403,8 @@ async fn a_whole_run_that_a_full_refresh_joined_still_counts_as_whole() -> Falli
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
     let asked = "SELECT concat_ws(' ', requested_datasets::text, every_dataset) FROM updates";
     assert_eq!(it.texts(asked).await?, ["{orders} t"]);
-    assert_ne!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    assert_eq!(it.step(job_run).await?, Progress::Running, "started");
     it.work.says(0, "SUCCEEDED", vec![committed()])?;
     assert_eq!(it.step(job_run).await?, COMPLETED);
     assert_eq!(it.fire().await?, 0, "fresh");
