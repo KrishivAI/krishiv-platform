@@ -28,7 +28,7 @@ use crate::{
     pipelines::{Pipelines, Row, by_id},
     run_state::{Asked, RunEnd, dataset_at_end, dataset_is_over, dataset_state, runs, select},
     runs::{event, live_plan},
-    seams::{DatasetRun, EngineRun, Generation, RunAsk, Source, Subject},
+    seams::{DatasetRun, EngineRun, Generation, JobEnd, RunAsk, Source, Subject},
 };
 
 /// The class of a run that the engine failed without saying why.
@@ -175,6 +175,20 @@ impl<'a> Ending<'a> {
             end: self.end,
             class: self.class.map(str::to_owned),
         }
+    }
+
+    /// How a run ends that has not started and whose job run ended as `end`.
+    pub(crate) fn of_job(end: &'a JobEnd) -> Self {
+        if end.cancelled {
+            return Self::CANCELLED;
+        }
+        Self::failed(
+            end.class.as_deref().unwrap_or(RUN_FAILED),
+            end.message
+                .as_deref()
+                .unwrap_or("The run's job ended before the run did."),
+            true,
+        )
     }
 }
 
@@ -803,9 +817,32 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
 
 /// Ends `run`, and with it each of its datasets that was not over.
 async fn over(mut tx: TenantTx, run: &Run, ending: &Ending<'_>) -> Result<Progress, ApiError> {
+    close(&mut tx, run, ending).await?;
+    tx.commit().await.map_err(store_error)?;
+    Ok(ending.progress())
+}
+
+/// Ends the run `id`, which has not started, in `tx`, which holds the lock of its pipeline.
+pub(crate) async fn end_unstarted(
+    tx: &mut TenantTx,
+    id: Uuid,
+    ending: &Ending<'_>,
+) -> Result<(), ApiError> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "{RUN_COLUMNS} WHERE u.id = $1"
+    )))
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    close(tx, &Run::of(&row)?, ending).await
+}
+
+/// Writes down in `tx` that `run` is over, and with it each of its datasets that was not.
+async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<(), ApiError> {
     let open = sqlx::query("SELECT dataset_name, state FROM table_refreshes WHERE update_id = $1")
         .bind(run.id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await
         .map_err(sql_error)?;
     for row in open {
@@ -821,11 +858,11 @@ async fn over(mut tx: TenantTx, run: &Run, ending: &Ending<'_>) -> Result<Progre
         .bind(run.id)
         .bind(&name)
         .bind(last)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
         event(
-            &mut tx,
+            tx,
             run.key(),
             "dataset_state",
             Some(&name),
@@ -842,13 +879,12 @@ async fn over(mut tx: TenantTx, run: &Run, ending: &Ending<'_>) -> Result<Progre
     .bind(ending.class)
     .bind(ending.message)
     .bind(ending.settled)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(sql_error)?;
     let detail = json!({"state": ending.end.as_str(), "error_class": ending.class});
-    event(&mut tx, run.key(), "ended", None, &detail).await?;
-    tx.commit().await.map_err(store_error)?;
-    Ok(ending.progress())
+    event(tx, run.key(), "ended", None, &detail).await?;
+    Ok(())
 }
 
 /// Has `run`, whose engine run is over, begin again from what is deployed and defined now. It stays the run under way.

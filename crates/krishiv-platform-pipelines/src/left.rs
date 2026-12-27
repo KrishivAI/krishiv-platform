@@ -12,7 +12,7 @@ use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
 use crate::{
-    advance::{Ending, Progress, RUN_FAILED},
+    advance::{Ending, Progress},
     checks::sql_error,
     pipelines::Pipelines,
     seams::Queue,
@@ -78,18 +78,10 @@ impl Pipelines {
         let Some(end) = end else {
             return Ok(false);
         };
-        let ending = if end.cancelled {
-            Ending::CANCELLED
-        } else {
-            Ending::failed(
-                end.class.as_deref().unwrap_or(RUN_FAILED),
-                end.message
-                    .as_deref()
-                    .unwrap_or("The run's job ended before the run did."),
-                true,
-            )
-        };
-        if self.give_up(org, ws, job_run, &ending).await? {
+        if self
+            .give_up(org, ws, job_run, &Ending::of_job(&end))
+            .await?
+        {
             return Ok(true);
         }
         let progress = self.advance(org, ws, job_run).await?;

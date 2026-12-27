@@ -29,6 +29,7 @@ use sqlx::{Row as _, postgres::PgRow};
 use uuid::Uuid;
 
 use crate::{
+    advance::{Ending, end_unstarted},
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
@@ -188,14 +189,23 @@ impl Pipelines {
         };
         select(&plan.run, &wanted)?;
 
-        let waiting = sqlx::query(
-            "SELECT id, requested_datasets, include_downstream, full_refresh FROM updates \
+        let mut waiting = sqlx::query(
+            "SELECT id, job_run_id, requested_datasets, include_downstream, full_refresh FROM updates \
              WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
         )
         .bind(row.id)
         .fetch_optional(&mut **tx)
         .await
         .map_err(sql_error)?;
+        // One whose job run is over will never start: joining it would lose this request.
+        if let Some(left) = &waiting {
+            let job_run: Uuid = left.try_get("job_run_id").map_err(sql_error)?;
+            if let Some(end) = working.queue.ended(tx, job_run).await? {
+                let left: Uuid = left.try_get("id").map_err(sql_error)?;
+                end_unstarted(tx, left, &Ending::of_job(&end)).await?;
+                waiting = None;
+            }
+        }
         let id = if let Some(waiting) = waiting {
             let id: Uuid = waiting.try_get("id").map_err(sql_error)?;
             wanted = joined(
