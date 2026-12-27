@@ -52,6 +52,7 @@
   "badStop": "[Štöp; Î wîll fîx thé fîlé ········]",
   "badCell": "[döéš ñöt réád áš {type} ········]",
   "shown": "[Šhöwîñg {count} öf thé {total} röwš réád. Týpéš áré çhéçkéd ágáîñšt áll {total}; thé whölé fîlé îš çhéçkéd whéñ thé táblé îš çréátéd. ····················································]",
+  "oversizedRow": "[Åt léášt öñé öf thé röwš réád îš lárgér tháñ 16 MîB. ···················]",
   "chooseFirst": "[Çhööšé whát háppéñš tö thé válüéš thát dö ñöt fît fîršt. ·····················]",
   "stopped": "[Štöppéd: fîx thé fîlé, üplöád ît ágáîñ, áñd réád ît ágáîñ. ······················]",
   "catalog": "[Çátálög ·]",
