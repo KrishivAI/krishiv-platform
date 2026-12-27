@@ -53,7 +53,7 @@
   {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.listTitle()}>
-    <table class="k-grid k-grid--cards">
+    <table class="k-grid k-grid--rows">
       <thead>
         <tr>
           <th scope="col">{m.listName()}</th>
@@ -66,10 +66,10 @@
       <tbody>
         {#each rows as s (s.id)}
           <tr>
-            <td class="lead wraps">
+            <td class="lead">
               <a href={resolve("/(app)/w/[ws]/files/results/[share]", { ws, share: s.id })}>{s.title}</a>
             </td>
-            <td class="wraps" data-label={m.listState()}>
+            <td class="state wraps">
               <span>
                 {stateWord(s.state)}
                 {#if !isLive(s)}<span class="muted">{reasonText(s)}</span>{/if}
