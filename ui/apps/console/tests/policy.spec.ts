@@ -77,7 +77,7 @@ test("the start script runs under the production header with no violation", asyn
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
   expect(parsePolicy(response?.headers()["content-security-policy"] ?? "")).toEqual(expectedPolicy());
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Krishiv Console");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No workspace yet");
   expect(await violations(page)).toEqual([]);
   expect(problems).toEqual([]);
 });

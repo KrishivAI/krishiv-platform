@@ -278,6 +278,13 @@ describe("task list edits", () => {
     v.tasks[0]!.kind = "python";
     expect(definitionOf(v).tasks[0]).not.toHaveProperty("capture_result");
   });
+  it("send back a run_job task's job and parameters", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[1] = { key: "child", kind: "run_job", job: "nightly", parameters: { day: "today" } };
+    const v = jobForm(saved);
+    expect(patchOf(v, saved)).toEqual({});
+    expect(definitionOf(v).tasks[1]).toMatchObject({ job: "nightly", parameters: { day: "today" } });
+  });
   it("drop a removed task from every after list", () => {
     const v = form();
     removeTask(v, 0);
