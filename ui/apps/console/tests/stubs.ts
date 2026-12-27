@@ -2177,7 +2177,7 @@ export const RUN_212_TASKS = {
   ],
 };
 
-/** `GET …/runs/run_211/tasks`: both tasks ran at the first attempt. */
+/** `GET …/runs/run_211/tasks`: both tasks ran at the first attempt, one after the other. */
 export const RUN_211_TASKS = {
   items: ["extract", "aggregate"].map((task_key, i) => ({
     ...RUN_212_TASKS.items[1],
@@ -2187,6 +2187,8 @@ export const RUN_211_TASKS = {
     state: "succeeded",
     query_ids: [],
     error_class: null,
+    started_at: `2026-11-27T02:0${2 * i}:05Z`,
+    ended_at: `2026-11-27T02:0${2 * i + 2}:05Z`,
   })),
 };
 

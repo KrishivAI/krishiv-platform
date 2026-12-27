@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- How each task ended in each run: a row per task, a column per run, newest first. The arrow keys move in it. A phone
-     has the ten newest runs, under each task's name. -->
+     has the eight newest runs, under each task's name. -->
 <script lang="ts" module>
   import type { State } from "./state.ts";
 
@@ -206,14 +206,14 @@
       padding: 8px 0 0;
     }
     .fl-cell {
-      flex: 1 1 0;
-      max-width: 40px;
+      flex: 1 0 40px;
+      max-width: 44px;
     }
     .fl-cell [data-at] {
       height: 44px;
     }
-    /* After the name and ten runs. */
-    .fl-cell:nth-child(n + 12) {
+    /* After the name and eight runs. */
+    .fl-cell:nth-child(n + 10) {
       display: none;
     }
   }

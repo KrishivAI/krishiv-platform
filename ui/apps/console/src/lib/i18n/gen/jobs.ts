@@ -63,6 +63,7 @@ export const factCompute = (): string => msg("jobs", "factCompute", "Compute");
 export const factRunsAs = (): string => msg("jobs", "factRunsAs", "Runs as");
 export const factStartedBy = (): string => msg("jobs", "factStartedBy", "Started by");
 export const factStarted = (): string => msg("jobs", "factStarted", "Started");
+export const factEnded = (): string => msg("jobs", "factEnded", "Ended");
 export const factCost = (): string => msg("jobs", "factCost", "Cost");
 export const factCostHelp = (): string => msg("jobs", "factCostHelp", "At today's rates, in the smallest unit of your operator's currency.");
 export const factJobDeleted = (): string => msg("jobs", "factJobDeleted", "Job deleted");
@@ -113,7 +114,6 @@ export const runRepairPass = (values: { n: string | number }): string => msg("jo
 export const runParamsTitle = (): string => msg("jobs", "runParamsTitle", "Parameters");
 export const runFireTime = (values: { time: string | number }): string => msg("jobs", "runFireTime", "Scheduled for {time}", values);
 export const runStarted = (values: { time: string | number }): string => msg("jobs", "runStarted", "Started {time}", values);
-export const runEnded = (values: { time: string | number }): string => msg("jobs", "runEnded", "Ended {time}", values);
 export const runTookLine = (values: { took: string | number }): string => msg("jobs", "runTookLine", "Took {took}", values);
 export const runWaiting = (values: { reason: string | number }): string => msg("jobs", "runWaiting", "Waiting: {reason}", values);
 export const cancelRun = (): string => msg("jobs", "cancelRun", "Cancel run");

@@ -88,6 +88,7 @@
       { label: m.factStartedBy(), value: r.actor ? `${trigger}, ${principalText(r.actor)}` : trigger },
       { label: m.colVersion(), value: r.job_version == null ? m.factJobDeleted() : String(r.job_version) },
       { label: m.factStarted(), value: time(r.started_at) },
+      ...(r.ended_at ? [{ label: m.factEnded(), value: time(r.ended_at) }] : []),
       { label: m.colTook(), value: took === undefined ? m.noValue() : durationText(took, loc) },
       // The server does not send a run's cost yet; null means a size that ran has no rate.
       ...(r.cost == null
@@ -217,7 +218,7 @@
       <RunFailure {ws} run={r.id} job={r.job_version == null ? undefined : r.job_id} {failure} />
     {/if}
     <Facts items={facts(r)} />
-    {#if waiting || r.repair_pass > 0 || r.replay_of || r.fire_time || r.ended_at}
+    {#if waiting || r.repair_pass > 0 || r.replay_of || r.fire_time}
       <ul class="jb-facts">
         {#if waiting}<li>{m.runWaiting({ reason: waiting })}</li>{/if}
         {#if r.repair_pass > 0}<li>{m.runRepairPass({ n: r.repair_pass })}</li>{/if}
@@ -230,7 +231,6 @@
           </li>
         {/if}
         {#if r.fire_time}<li>{m.runFireTime({ time: time(r.fire_time) })}</li>{/if}
-        {#if r.ended_at}<li>{m.runEnded({ time: time(r.ended_at) })}</li>{/if}
       </ul>
     {/if}
 

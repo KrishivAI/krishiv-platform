@@ -201,7 +201,8 @@ test("a failed run: the error first, then the order of its tasks, then what the 
   // The task that broke the run is chosen, never the task that only failed because of it.
   const graph = page.getByRole("region", { name: "Order of the tasks" });
   await expect(graph.getByRole("button", { name: /extract/ })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("list", { name: "When each task ran" }).getByRole("listitem")).toHaveCount(2);
+  // Only one task ever started, so there is no timeline.
+  await expect(page.getByRole("list", { name: "When each task ran" })).toHaveCount(0);
   const task = page.getByRole("region", { name: "Task extract" });
   const last = task.getByRole("listitem").first();
   await expect(last).toContainText("Attempt 2");
@@ -231,7 +232,18 @@ test("a failed run: the error first, then the order of its tasks, then what the 
   await expect(page.getByRole("button", { name: "Cancel run" })).toHaveCount(0);
 });
 
-test("the run page with its graph, timeline and log fits every screen size, light and dark", async ({ page }) => {
+test("a run whose tasks all ran: the timeline has one line for each", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211": { json: fullRun(211, "succeeded") },
+  });
+  const lines = page.getByRole("list", { name: "When each task ran" }).getByRole("listitem");
+  await expect(lines).toHaveCount(2);
+  await expect(lines.first()).toContainText("extract");
+  await expect(lines.last()).toContainText("aggregate");
+  await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("the run page with its graph and log fits every screen size, light and dark", async ({ page }) => {
   test.setTimeout(120_000);
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212");
   await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
@@ -1106,8 +1118,8 @@ test("when a run ends, its attempts are read once more, every page of them", asy
     });
   });
   await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213");
-  const grid = page.getByRole("region", { name: "Tasks of this run" });
-  await expect(grid.getByRole("row")).toHaveCount(2);
+  const graph = page.getByRole("region", { name: "Order of the tasks" });
+  await expect(graph.getByRole("button", { name: /extract/ })).toBeVisible();
   pages = true;
   overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
   await page.clock.runFor(10_000);

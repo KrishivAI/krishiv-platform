@@ -45,7 +45,7 @@
   const href = (run: string) => resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run });
 </script>
 
-<section class="jb-grid" aria-labelledby="jb-grid-title">
+<section class="jb-lately" aria-labelledby="jb-grid-title">
   <h2 id="jb-grid-title">{t.gridTitle()}</h2>
   {#if failed.length > 0}
     <ErrorState read error={failed[0]?.error} onRetry={() => failed.forEach((r) => void r.refetch())} />

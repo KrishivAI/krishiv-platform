@@ -167,8 +167,6 @@
   display: flex;
   gap: 0 12px;
   padding: 1px 12px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 22px;
 }
 .jb-log-box time,
 .jb-log-level {
@@ -275,7 +273,7 @@
 .jb-schedule {
   display: block;
 }
-.jb-grid {
+.jb-lately {
   margin-bottom: var(--space-6);
 }
 
