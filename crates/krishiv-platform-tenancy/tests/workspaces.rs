@@ -52,6 +52,8 @@ struct Fixture {
     db: TestDb,
     org: Uuid,
     admin: Caller,
+    /// Mounted as the open build mounts it: one workspace per install.
+    single: bool,
 }
 
 struct Answer {
@@ -88,7 +90,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Fixture { db, org, admin })
+    Ok(Fixture {
+        db,
+        org,
+        admin,
+        single: false,
+    })
 }
 
 impl Fixture {
@@ -182,9 +189,13 @@ impl Fixture {
             .idempotency(Idempotency::new(self.db.store.clone(), clock))
             .authenticate(Extension(caller));
         let names: Arc<dyn CatalogNames> = Arc::new(WorkspaceNames);
-        let router = krishiv_platform_tenancy::mount(router, &names)
-            .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
-            .map_err(|e| format!("{e:?}"))?;
+        let router = (if self.single {
+            krishiv_platform_tenancy::mount_single
+        } else {
+            krishiv_platform_tenancy::mount
+        })(router, &names)
+        .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
+        .map_err(|e| format!("{e:?}"))?;
         Ok(router)
     }
 
@@ -2007,5 +2018,67 @@ async fn an_admin_sets_and_removes_the_vcpu_limit_of_the_open_edition_only() -> 
     tx.commit().await?;
     let paid = f.call(f.admin, "PUT", url, Some(eight), None).await?;
     assert_eq!(paid.status, StatusCode::FORBIDDEN, "{}", paid.body);
+    Ok(())
+}
+
+async fn second(f: &Fixture, name: &str) -> Result<Answer, Box<dyn Error>> {
+    f.call(
+        f.admin,
+        "POST",
+        "/api/v1/org/workspaces",
+        Some(json!({ "name": name })),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_open_build_takes_one_workspace_and_a_deleted_one_makes_room() -> TestResult {
+    let mut f = fixture().await?;
+    f.single = true;
+    let old = f.create_active("sales").await?;
+    let refused = second(&f, "ops").await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(
+        f.count("SELECT count(*) FROM workspaces").await?,
+        1,
+        "the refused create left a row"
+    );
+    let deleted = f
+        .call(f.admin, "DELETE", &path(old), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    f.create_active("ops").await?;
+    let restore = format!("{}:restore", path(old));
+    let restored = f.call(f.admin, "POST", &restore, None, None).await?;
+    assert_eq!(restored.status, StatusCode::CONFLICT, "{}", restored.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_creates_that_race_leave_one_workspace_in_the_open_build() -> TestResult {
+    let mut f = fixture().await?;
+    f.single = true;
+    let (a, b) = tokio::join!(second(&f, "a"), second(&f, "b"));
+    let mut statuses = [a?.status, b?.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::ACCEPTED, StatusCode::CONFLICT]);
+    assert_eq!(f.count("SELECT count(*) FROM workspaces").await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_install_with_two_workspaces_still_reads_both_in_the_open_build() -> TestResult {
+    let mut f = fixture().await?;
+    let first = f.create_active("a").await?;
+    f.create_active("b").await?;
+    f.single = true;
+    let listed = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&listed.body)?, ["a", "b"]);
+    let by_id = f.call(f.admin, "GET", &path(first), None, None).await?;
+    assert_eq!(by_id.status, StatusCode::OK, "{}", by_id.body);
+    assert_eq!(second(&f, "c").await?.status, StatusCode::CONFLICT);
     Ok(())
 }

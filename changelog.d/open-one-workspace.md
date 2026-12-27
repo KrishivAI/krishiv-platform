@@ -1,0 +1,1 @@
+- Changed: an install without the enterprise features holds one workspace; creating or restoring a second one answers 409. Workspaces that already exist stay readable.
