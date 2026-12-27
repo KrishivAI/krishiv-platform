@@ -43,9 +43,6 @@
     padding-block: 11px;
   }
 }
-.p-form {
-  max-width: 40rem;
-}
 .p-form-actions {
   display: flex;
   flex-wrap: wrap;
@@ -129,12 +126,6 @@
 /* A table that ends the panel keeps the panel's rounded corners. */
 .p-section > .k-grid-wrap--bare:last-child {
   border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
-}
-.p-form fieldset {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
 }
 .p-join-teams {
   display: flex;
