@@ -784,6 +784,23 @@ async fn a_job_run_cancelled_before_its_run_started_ends_it() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_request_does_not_join_a_run_whose_job_run_is_over() -> Fallible {
+    let it = Running::new().await?;
+    let first = it.queued().await?;
+    let cancelled = JobEnd {
+        cancelled: true,
+        ..JobEnd::default()
+    };
+    it.work.shop().ended.insert(first, Some(cancelled));
+    assert_ne!(it.queued().await?, first, "it has its own run");
+    assert_eq!(it.last("state").await?, "queued");
+    let left = it.pipelines.end_left_runs().await;
+    let left = left.map_err(|e| e.message().to_owned())?;
+    assert_eq!(left, Left::default(), "the first is over already");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_whose_job_run_is_over_is_ended() -> Fallible {
     let it = Running::new().await?;
     let sweep = async || {
