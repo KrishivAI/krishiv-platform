@@ -3477,6 +3477,7 @@ class SignIn(TypedDict):
 class SignInMethods(TypedDict):
     """What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set."""
 
+    authenticator_app: Required[bool]
     device: Required[bool]
     oidc: Required[list["OidcChoice"]]
     passkey: Required[bool]
