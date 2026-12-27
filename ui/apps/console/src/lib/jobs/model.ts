@@ -56,17 +56,23 @@ export function runStateView(text: string): { state: RunState; word: string; ton
   }
 }
 
-/** The list's filters, in the address (U4): `q=` the start of a name, `failing=1`. */
-export type JobFilters = { q: string; failing: boolean };
+/** The list's filters, in the address (U4): `q=` the start of a name, `failing=1`, `compute=` as a definition
+ *  names it (`auto`, `shared:<name>`, `job:<size>`; "" for any). */
+export type JobFilters = { q: string; failing: boolean; compute: string };
 
 export function parseJobFilters(params: Pick<URLSearchParams, "get">): JobFilters {
-  return { q: (params.get("q") ?? "").trim(), failing: params.get("failing") === "1" };
+  return {
+    q: (params.get("q") ?? "").trim(),
+    failing: params.get("failing") === "1",
+    compute: params.get("compute") ?? "",
+  };
 }
 
 export function jobFilterSearch(f: JobFilters): string {
   const out = new URLSearchParams();
   if (f.q.trim()) out.set("q", f.q.trim());
   if (f.failing) out.set("failing", "1");
+  if (f.compute) out.set("compute", f.compute);
   const text = out.toString();
   return text ? `?${text}` : "";
 }

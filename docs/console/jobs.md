@@ -16,8 +16,8 @@ is in [SQL tasks](../reference/jobs/sql-tasks.md).
 
 **Jobs** lists the jobs you can see, with the last ten runs of each, the last run, the next run and the owner. The filter
 **Last run failed** keeps only the jobs whose last run failed, and the search keeps the jobs whose name starts with what
-you type, in any case. A job made by a project's deploy is marked **Managed by a
-project**: change it in the project's files and deploy again, not here.
+you type, in any case. **Compute** keeps the jobs set to run on one compute. A job made by a project's deploy is marked
+**Managed by a project**: change it in the project's files and deploy again, not here.
 
 The API's list, `GET /api/v1/w/{ws}/jobs`, narrows further than the page does:
 
@@ -107,6 +107,10 @@ editor. Below it are the order of the tasks, as a graph or a table, and a timeli
 Choose a task to see its attempts and the **log** of one of them: what each statement did, and the error that stopped it.
 The log follows the task while it runs. The page's address keeps the task and the attempt, so a copied link opens the
 same log.
+
+A SQL task whose definition has `"capture_result": true` keeps the first rows of its last statement. Below the log, its
+**output** gives the number of rows and their size. **Show rows** reads the rows: only the principal the attempt ran as
+can do this, and each read is in the audit log.
 
 The job's **Runs** tab shows each task in the last 20 runs. A cell opens that run on that task.
 

@@ -35,6 +35,7 @@
   let { ws, run, attempts, over, now, time, span }: Props = $props();
 
   const log = () => import("./RunLog.svelte");
+  const output = () => import("./RunOutput.svelte");
 
   const tasks = $derived(runTasks(attempts));
   const view = $derived(parseRunView(page.url.searchParams));
@@ -178,6 +179,15 @@
             {/key}
           {/snippet}
         </Lazy>
+        {#if shown.ended_at && defined.find((d) => d.key === task.key)?.capture_result}
+          <Lazy load={output} loading={Loading}>
+            {#snippet children(RunOutput)}
+              {#key `${of.task} ${of.pass}.${of.attempt}`}
+                <RunOutput {of} />
+              {/key}
+            {/snippet}
+          </Lazy>
+        {/if}
       {:else}
         <p class="jb-quiet">{t.logNotStarted()}</p>
       {/if}

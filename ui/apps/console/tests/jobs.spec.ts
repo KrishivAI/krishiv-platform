@@ -8,6 +8,7 @@ import { DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Ov
 import { BACKFILL_SERVED, REPLAY_SERVED } from "../src/lib/jobs/served";
 import { fitsEverywhere } from "./widths";
 
+const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const ASHA = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -241,6 +242,110 @@ test("a run whose tasks all ran: the timeline has one line for each", async ({ p
   await expect(lines.first()).toContainText("extract");
   await expect(lines.last()).toContainText("aggregate");
   await fitsEverywhere(page, page.getByRole("main"));
+});
+
+test("jobs on one compute: the filter is in the address and sent to the server", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs");
+  const grid = page.getByRole("region", { name: "List of jobs" });
+  const filter = page.getByLabel("Compute", { exact: true });
+  await filter.selectOption("auto");
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\?compute=auto$/);
+  await expect(grid).toContainText("orders_rollup");
+  expect(stubs.sent.some((s) => s.path === `${WS}/jobs` && s.request.url().includes("compute=auto"))).toBe(true);
+
+  // A compute the lists do not have stays chosen, and no job matches it.
+  await page.goto("/w/acme/jobs?compute=shared%3Agone");
+  await expect(filter).toHaveValue("shared:gone");
+  await expect(page.getByText("No job you can see matches these filters.")).toBeVisible();
+  await page.getByRole("button", { name: "Show all jobs" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await expect(filter).toHaveValue("");
+});
+
+const OUTPUT = { state: "captured", row_count: 2, bytes: 2048, truncated: true, repair_pass: 0, attempt: 1 };
+/** Run 211, whose `extract` task keeps its result; `about` is the answer to every read of it. */
+const keeping = (about: object): Overrides => ({
+  [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded") },
+  [`GET ${WS}/jobs/job_daily_device_stats/versions`]: {
+    json: {
+      items: [
+        {
+          id: "jv_3",
+          number: 3,
+          source: "ui",
+          definition: {
+            ...DAILY.definition,
+            tasks: DAILY.definition.tasks.map((t) => (t.key === "extract" ? { ...t, capture_result: true } : t)),
+          },
+          created_at: "2026-11-27T10:00:00Z",
+          created_by: ASHA,
+        },
+      ],
+    },
+  },
+  [`GET ${WS}/runs/run_211/tasks/extract/output`]: { json: about },
+});
+
+test("a task that keeps its result shows its size, and its rows when asked", async ({ page }) => {
+  const stubs = await open(
+    page,
+    "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract",
+    keeping({
+      ...OUTPUT,
+      columns: [
+        { name: "device", type: "string" },
+        { name: "readings", type: "bigint" },
+      ],
+      rows: [
+        ["pump-1", 42],
+        [null, 7],
+      ],
+    }),
+  );
+  const reads = () => stubs.sent.filter((s) => s.path.endsWith("/tasks/extract/output")).map((s) => s.request.url());
+  await expect(page.getByText("2 rows, 2 KiB")).toBeVisible();
+  await expect(page.getByText("Only the first rows are kept.")).toBeVisible();
+  // Without the rows until they are asked for: each read of them is audited.
+  expect(reads().every((u) => u.includes("rows=false"))).toBe(true);
+  await page.getByRole("button", { name: "Show rows" }).click();
+  const table = page.getByRole("region", { name: "Output of extract" });
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(table).toContainText("pump-1");
+  await expect(table).toContainText("NULL");
+  expect(reads().filter((u) => !u.includes("rows=false"))).toHaveLength(1);
+  await fitsEverywhere(page, page.getByRole("main"));
+
+  // A task that keeps nothing has no output.
+  await page.goto("/w/acme/jobs/daily_device_stats/runs/run_211?task=aggregate");
+  await expect(page.getByRole("heading", { name: "Log of aggregate" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Output of aggregate" })).toHaveCount(0);
+});
+
+test("a task's output that is gone says why", async ({ page }) => {
+  await open(
+    page,
+    "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract",
+    keeping({
+      ...OUTPUT,
+      state: "unavailable",
+      row_count: 0,
+      bytes: 0,
+      truncated: false,
+      reason: "the attempt did not succeed",
+    }),
+  );
+  await expect(page.getByText("There is no output: the attempt did not succeed")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show rows" })).toHaveCount(0);
+});
+
+test("rows another principal's attempt kept are refused in words", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract", keeping(OUTPUT));
+  await expect(page.getByText("2 rows, 2 KiB")).toBeVisible();
+  await page.route(/\/tasks\/extract\/output\?/, (route) =>
+    route.fulfill({ status: 403, json: { error: { code: "permission_denied", message: "Not yours." } } }),
+  );
+  await page.getByRole("button", { name: "Show rows" }).click();
+  await expect(page.getByText("Only the principal this attempt ran as can read its rows.")).toBeVisible();
 });
 
 test("the run page with its graph and log fits every screen size, light and dark", async ({ page }) => {

@@ -33,6 +33,17 @@
   "logCopyFailed": "[Thé lög çöüld ñöt bé çöpîéd. Šéléçt thé lîñéš áñd çöpý thém. ······················]",
   "logInfo": "[Îñfö ·]",
   "logError": "[Érrör ·]",
+  "outputTitle": "[Öütpüt öf {task} ·····]",
+  "outputRows": {
+    "one": "[{count} röw ···]",
+    "other": "[{count} röwš ···]"
+  },
+  "outputTruncated": "[Öñlý thé fîršt röwš áré képt. ··········]",
+  "outputNone": "[Thé réšült háš ñö röwš. ········]",
+  "outputShow": "[Šhöw röwš ··]",
+  "outputRefused": "[Öñlý thé prîñçîpál thîš áttémpt ráñ áš çáñ réád îtš röwš. ·····················]",
+  "outputNotKept": "[Thîš áttémpt képt ñö öütpüt. ··········]",
+  "outputUnavailable": "[Théré îš ñö öütpüt: {reason} ··········]",
   "gridTitle": "[Táškš îñ thé lášt rüñš ·······]",
   "gridLabel": "[Éáçh tášk îñ thé lášt rüñš ·········]"
 }

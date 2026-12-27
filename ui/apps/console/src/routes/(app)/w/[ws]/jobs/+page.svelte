@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Jobs, `/w/{ws}/jobs` (the server's `GET …/jobs`): the jobs the person may read,
      each with its last 10 runs as a strip, its last run, its next run (from `GET …/jobs/fires`) and its owner; the
-     "Last run failed" filter in the address, sent as `failing=`; and "Show more". -->
+     "Last run failed" and compute filters in the address, sent as `failing=` and `compute=`; and "Show more". -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/jobs/jobs.css";
@@ -35,6 +35,7 @@
   import { startedText } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -66,6 +67,7 @@
   let search = $state(untrack(() => filters.q));
   let asked = untrack(() => filters.q);
   const q = $derived(filters.q);
+  const computeFilter = () => import("#lib/jobs/ComputeFilter.svelte");
   $effect(() => {
     if (q !== asked) search = asked = q;
   });
@@ -121,15 +123,29 @@
     {/snippet}
   </PageHead>
 
-  <FilterRow label={m.filtersLabel()} bind:search searchLabel={m.searchLabel()} set={filters.failing ? 1 : 0}>
+  <FilterRow
+    label={m.filtersLabel()}
+    bind:search
+    searchLabel={m.searchLabel()}
+    set={(filters.failing ? 1 : 0) + (filters.compute ? 1 : 0)}
+  >
     <label class="k-filter">
       <input
         type="checkbox"
         checked={filters.failing}
-        onchange={(e) => show({ q: search.trim(), failing: e.currentTarget.checked })}
+        onchange={(e) => show({ ...filters, q: search.trim(), failing: e.currentTarget.checked })}
       />
       <span>{m.filterFailing()}</span>
     </label>
+    <Lazy load={computeFilter}>
+      {#snippet children(ComputeFilter)}
+        <ComputeFilter
+          {ws}
+          value={filters.compute}
+          onchange={(compute) => show({ ...filters, q: search.trim(), compute })}
+        />
+      {/snippet}
+    </Lazy>
   </FilterRow>
 
   {#if list.isPending}
@@ -137,18 +153,20 @@
   {:else if list.isError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if shown.length === 0}
-    {#if filters.failing || filters.q}
+    {#if filters.failing || filters.compute || filters.q}
       <Empty
-        title={filters.q ? m.noFoundTitle() : m.noMatchTitle()}
-        body={!filters.q
-          ? m.noMatchBody()
-          : filters.failing
-            ? m.noFoundFailingBody({ text: filters.q })
-            : m.noFoundBody({ text: filters.q })}
+        title={filters.q || filters.compute ? m.noFoundTitle() : m.noMatchTitle()}
+        body={filters.compute
+          ? m.noFoundComputeBody()
+          : !filters.q
+            ? m.noMatchBody()
+            : filters.failing
+              ? m.noFoundFailingBody({ text: filters.q })
+              : m.noFoundBody({ text: filters.q })}
         icon="search"
       >
         {#snippet actions()}
-          <button class="k-btn" onclick={() => show({ q: "", failing: false })}>{m.clearFilters()}</button>
+          <button class="k-btn" onclick={() => show({ q: "", failing: false, compute: "" })}>{m.clearFilters()}</button>
           {@render more()}
         {/snippet}
       </Empty>

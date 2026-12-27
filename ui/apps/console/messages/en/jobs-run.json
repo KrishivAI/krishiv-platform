@@ -33,6 +33,17 @@
   "logCopyFailed": "The log could not be copied. Select the lines and copy them.",
   "logInfo": "Info",
   "logError": "Error",
+  "outputTitle": "Output of {task}",
+  "outputRows": {
+    "one": "{count} row",
+    "other": "{count} rows"
+  },
+  "outputTruncated": "Only the first rows are kept.",
+  "outputNone": "The result has no rows.",
+  "outputShow": "Show rows",
+  "outputRefused": "Only the principal this attempt ran as can read its rows.",
+  "outputNotKept": "This attempt kept no output.",
+  "outputUnavailable": "There is no output: {reason}",
   "gridTitle": "Tasks in the last runs",
   "gridLabel": "Each task in the last runs"
 }

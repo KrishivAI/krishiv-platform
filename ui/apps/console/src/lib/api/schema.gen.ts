@@ -2193,6 +2193,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`. */
+    get: operations["get_task_output"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/runs/{run}/tasks": {
     parameters: {
       query?: never;
@@ -6901,6 +6918,48 @@ export interface components {
       /** @description The caller hid the page (`:dismiss`). */
       dismissed: boolean;
     };
+    /** @description One column of a kept result. */
+    CapturedColumn: {
+      /** @description The column's name. */
+      name: string;
+      /** @description The Spark SQL type name (`bigint`, `decimal(10,2)`). */
+      type: string;
+    };
+    /** @description Whether an output is there. */
+    OutputState: ("captured" | "not_requested" | "unavailable") | string;
+    /** @description The output of one attempt of a task. */
+    TaskOutput: {
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /**
+       * Format: int64
+       * @description The size of the kept rows.
+       */
+      bytes: number;
+      /** @description The result's columns; not given with `rows=false`. */
+      columns?: components["schemas"]["CapturedColumn"][] | null;
+      /** @description Why there is none, when `state` is `unavailable`. */
+      reason?: string | null;
+      /**
+       * Format: int32
+       * @description The repair pass of the attempt that is answered.
+       */
+      repair_pass: number;
+      /**
+       * Format: int64
+       * @description How many rows the result has, those left out included.
+       */
+      row_count: number;
+      /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
+      rows?: Record<string, never>[][] | null;
+      /** @description Whether an output is there. */
+      state: components["schemas"]["OutputState"];
+      /** @description The result had more rows than were kept. */
+      truncated: boolean;
+    };
     /** @description One task of a job definition. */
     TaskDefinition: {
       /** @description Unique in the job. */
@@ -6911,6 +6970,8 @@ export interface components {
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
+      capture_result?: boolean;
       /** @description A condition task's expression. */
       expression?: string | null;
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
@@ -15998,6 +16059,8 @@ export interface operations {
         page_token?: string;
         /** @description Jobs a person or service principal owns (`usr_…`, `sp_…`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet. */
         owner?: string;
+        /** @description Only jobs whose current definition names exactly this compute, for example `shared:<name>`. */
+        compute?: string;
         /** @description Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet. */
         failing?: boolean;
         /** @description Only jobs whose name starts with this text, in any case. */
@@ -16579,6 +16642,53 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_task_output: {
+    parameters: {
+      query?: {
+        /** @description The repair pass; the newest that fits without it. */
+        pass?: string;
+        /** @description The attempt in the pass; the newest that fits without it. */
+        attempt?: string;
+        /** @description `false` leaves out the columns and rows. They are given only to the principal the attempt ran as. */
+        rows?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        task_key: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The attempt's output. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["TaskOutput"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };
