@@ -9,6 +9,7 @@ use krishiv_platform_api::{ApiRouter, RouteEntry};
 use krishiv_platform_projects::routes::project_entries;
 use krishiv_platform_records::alert_routes::alert_rule_entries;
 use krishiv_platform_records::audit::audit_entries;
+use krishiv_platform_records::lineage_graph::lineage_entries;
 use krishiv_platform_records::queries::query_entries;
 use krishiv_platform_records::rule_coverage::rule_coverage_entries;
 use krishiv_platform_store::Store;
@@ -103,6 +104,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_sandboxes::sandbox_api::entries());
     entries.extend(query_entries());
+    entries.extend(lineage_entries());
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_dashboards::routes::entries());
     entries.extend(krishiv_platform_dashboards::alert_api::entries());
