@@ -36,6 +36,11 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, name: string) => page.getByRole("rowgroup", { name });
+/** Picks an action of a budget's menu. */
+async function fromMenu(page: Page, name: string, action: "Edit" | "Delete") {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  await page.getByRole("menuitem", { name: action }).click();
+}
 const alertsOf = (page: Page, name: string) => page.getByRole("list", { name: `Alerts of ${name}` });
 
 async function newBudget(page: Page) {
@@ -105,7 +110,7 @@ test("a press on a row opens its alerts, and one on its buttons does not", async
   await expect(alertsOf(page, "Nightly project")).toBeVisible();
   await tag.getByText("Tag project = nightly").click();
   await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
-  await tag.getByRole("button", { name: "Delete Nightly project" }).click();
+  await fromMenu(page, "Nightly project", "Delete");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
 });
@@ -115,7 +120,7 @@ test("a member reads the budgets and their alerts, with nothing to change them",
   await expect(page.getByRole("columnheader")).toHaveText(["Name", "Used this month", "Forecast", "State"]);
   await page.getByRole("button", { name: "Alerts: 4, of Nightly project" }).click();
   await expect(alertsOf(page, "Nightly project")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^(New budget|Edit|Delete)/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(New budget|More actions)/ })).toHaveCount(0);
   await fitsEverywhere(page, page.getByRole("region", { name: "Budgets" }));
 });
 
@@ -225,7 +230,7 @@ test("a change names its version; one made meanwhile is said, and its values are
   const at = `${API}/${TEAM.id}`;
   const overrides: Overrides = { [`PATCH ${at}`]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit Team data-eng" }).click();
+  await fromMenu(page, "Team data-eng", "Edit");
   const form = page.getByRole("form", { name: "Edit Team data-eng" });
   await expect(form.getByLabel("Name")).toBeFocused();
   await expect(form.getByText("Team data-eng", { exact: true })).toBeVisible();
@@ -249,7 +254,7 @@ test("a change names its version; one made meanwhile is said, and its values are
   await form.getByLabel("Amount for a month").fill("2500");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Edit Team data-eng" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: Team data-eng" })).toBeFocused();
   const sent = sentTo(stubs, "PATCH", at);
   expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
   expect(sent[1]?.request.postDataJSON()).toEqual({
@@ -264,13 +269,13 @@ test("a change names its version; one made meanwhile is said, and its values are
 test("Delete asks first, and the row goes", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Delete Team data-eng" }).click();
+  await fromMenu(page, "Team data-eng", "Delete");
   const ask = page.getByRole("dialog", { name: "Delete the budget Team data-eng?" });
   await fitsEverywhere(page, ask, { modal: true });
   await ask.getByRole("button", { name: "Cancel" }).click();
   expect(sentTo(stubs, "DELETE", `${API}/${TEAM.id}`)).toHaveLength(0);
   overrides[`GET ${API}`] = { json: { items: BUDGETS.items.filter((b) => b.id !== TEAM.id) } };
-  await page.getByRole("button", { name: "Delete Team data-eng" }).click();
+  await fromMenu(page, "Team data-eng", "Delete");
   await ask.getByRole("button", { name: "Delete" }).click();
   await expect(row(page, "Team data-eng")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New budget" })).toBeFocused();
