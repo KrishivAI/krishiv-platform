@@ -69,7 +69,8 @@
         (r) => !isNewer(r, upTo) && (open.includes(r) || said(r) !== undefined || refusal(r) !== undefined),
       ),
       ...gone,
-    ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+      // Ties go by id: a row that changes places loses the focus.
+    ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || a.id.localeCompare(b.id)),
   );
   const later = $derived(open.filter((r) => isNewer(r, upTo)));
   // Nothing is on screen that could move: the first read, or a request that comes to an empty list.
