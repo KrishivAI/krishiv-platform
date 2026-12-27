@@ -54,7 +54,8 @@ export class EventParser {
 }
 
 /**
- * The events of `path` (with its query, the workspace by its name or id), those that came together in one list. It ends
+ * The events of `path` (with its query, the workspace by its name or id), those that came together in one list; the
+ * first list is empty and says that the stream is open. It ends
  * when the server ends the stream or the connection is lost; a refusal is an `ApiError`. Ending the loop, or
  * `signal`, closes the connection.
  */
@@ -79,6 +80,7 @@ export async function* events(path: string, options: Options = {}): AsyncGenerat
   const text = new TextDecoder();
   const parser = new EventParser();
   try {
+    yield [];
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return;

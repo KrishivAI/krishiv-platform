@@ -2,6 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- One attempt's log: read from its start and followed while the attempt runs. The page mounts one for each attempt. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import * as m from "#lib/i18n/gen/jobs-run.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -40,7 +41,8 @@
   $effect(() => {
     void round;
     const stop = new AbortController();
-    void follow(stop.signal);
+    // A read of the run gives a new object for the same attempt: that must not start the log again.
+    untrack(() => void follow(stop.signal));
     return () => stop.abort();
   });
   function retry() {

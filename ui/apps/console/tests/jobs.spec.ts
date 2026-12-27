@@ -262,6 +262,42 @@ test("a run whose log cannot be read says so and tries again; the rest of the pa
   await expect(page.getByRole("region", { name: "Log of extract" }).getByRole("listitem")).toHaveCount(3);
 });
 
+test("the log of a task that still runs: its pages, then the lines the server sends", async ({ page }) => {
+  const line = (n: number, message: string) =>
+    JSON.stringify({ time: `2026-11-27T02:02:0${n}Z`, source: "statement", level: "info", message });
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page);
+  const asked: string[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith("/runs/run_212/logs"),
+    (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const after = Number(params.get("after") ?? 0);
+      const follow = params.get("follow") === "true";
+      asked.push(`${follow ? "stream" : "page"} ${after}`);
+      if (!follow) {
+        const items = after === 0 ? [{ offset: 100, line: line(1, "Statement 1 started") }] : [];
+        return route.fulfill({ json: { items, next_after: 100, repair_pass: 0, attempt: 2, ended: false } });
+      }
+      // The server's own text: the event's data is the stored line, its id where the next one starts.
+      const body = [
+        `event: line\nid: 200\ndata: ${line(2, "Statement 1 finished: 1 row")}\n\n`,
+        "event: line\nid: 211\ndata: plain text\n\n",
+        'event: end\ndata: {"next":null,"reason":"final"}\n\n',
+      ].join("");
+      return route.fulfill({ contentType: "text/event-stream", body });
+    },
+  );
+  await page.goto("/w/acme/jobs/daily_device_stats/runs/run_212");
+  await stubs.settled();
+  const lines = page.getByRole("region", { name: "Log of extract" }).getByRole("listitem");
+  await expect(lines).toHaveCount(3);
+  await expect(lines.nth(1)).toContainText("Statement 1 finished: 1 row");
+  await expect(lines.nth(2)).toContainText("plain text");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(asked).toContain("stream 100");
+});
+
 test("a job's tasks in its last runs: a cell opens that run on that task", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   const grid = page.getByRole("grid", { name: "Each task in the last runs" });
@@ -276,7 +312,7 @@ test("jobs found by the start of their name; the address keeps the search", asyn
   await open(page, "/w/acme/jobs");
   const list = page.getByRole("region", { name: "List of jobs" });
   const search = page.getByLabel("Job name starts with");
-  await expect(list).toContainText("Every day, 02:00");
+  await expect(list).toContainText("Every day, 02:00 (UTC)");
   await search.fill("WEEK");
   await expect(page).toHaveURL(/\/w\/acme\/jobs\?q=WEEK$/);
   await expect(list.getByRole("row")).toHaveCount(2); // the header and weekly_export

@@ -7,10 +7,10 @@
   import * as t from "#lib/i18n/gen/jobs-run.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { runStateView, type Run } from "#lib/jobs/model.ts";
+  import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
   import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
-  import { startedText } from "#lib/queries/live.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import RunGrid from "#lib/ui/flow/RunGrid.svelte";
@@ -32,7 +32,16 @@
     now: number;
   } = $props();
 
-  const reads = createQueries(() => ({ queries: runs.map((r) => runTasksQuery(ws, r.id)) }));
+  // Read again while the run goes on, and after its end until no attempt is left open in what was read.
+  const reads = createQueries(() => ({
+    queries: runs.map((r) => ({
+      ...runTasksQuery(ws, r.id),
+      refetchInterval: (query: { state: { data?: Attempt[] | undefined } }) =>
+        runStateView(r.state).busy || query.state.data?.some((a) => attemptStateView(a.state).busy)
+          ? LIVE_POLL_MS
+          : (false as const),
+    })),
+  }));
   const failed = $derived(reads.filter((r) => r.isError));
   // A run shows once its tasks are read: before that, "not in this run" would not be true.
   const read = $derived(

@@ -128,14 +128,17 @@ export async function* followLog(
         }
         if (!more) break;
       }
-      yield { connected: true };
+      let open = false;
       let last: string | undefined;
       for await (const some of parts.stream(of, after, signal)) {
-        failures = 0;
+        if (!open) yield { connected: true };
+        open = true;
+        if (some.length > 0) failures = 0;
         const lines: LogEntry[] = [];
         for (const e of some) {
           if (e.event === "line") {
-            const entry = logEntry(JSON.parse(e.data) as StoredLine);
+            // The event is the stored line itself; its id says where the next one starts.
+            const entry = logEntry({ offset: Number(e.id), line: e.data });
             after = Math.max(after, entry.offset);
             lines.push(entry);
           } else if (e.event === "end") {

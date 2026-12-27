@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import type { StreamEvent } from "#lib/api/stream.ts";
+import { EventParser, type StreamEvent } from "#lib/api/stream.ts";
 import { followLog, KEPT, logEntry, withLines, type LogEntry, type LogNews, type LogPage } from "./log.ts";
 
 const stored = (offset: number, message = `line ${offset}`) => ({
@@ -64,7 +64,7 @@ describe("followLog", () => {
   const line = (offset: number): StreamEvent => ({
     event: "line",
     id: String(offset),
-    data: JSON.stringify(stored(offset)),
+    data: stored(offset).line,
   });
   const end = (reason: string): StreamEvent => ({ event: "end", data: JSON.stringify({ reason, next: null }) });
 
@@ -87,6 +87,7 @@ describe("followLog", () => {
         did.push(`stream ${after}`);
         const next = streams.shift() ?? [];
         if (next instanceof Error) throw next;
+        yield [];
         for (const e of next) yield [e];
       },
       wait: (ms: number) => {
@@ -118,6 +119,26 @@ describe("followLog", () => {
     const { did, told } = await run([page([5], 5), page([], 5)], [[line(9), line(12), end("final")]]);
     expect(did).toEqual(["page 0", "page 5", "stream 5"]);
     expect(told).toEqual(["lines 5", "connected true", "lines 9", "lines 12", "ended"]);
+  });
+
+  it("reads the server's own text; a line that is not JSON is shown as it is", async () => {
+    const text = `event: line\nid: 40\ndata: ${stored(40, "Statement 1 started").line}\n\nevent: line\nid: 52\ndata: plain text\n\nevent: end\ndata: {"next":null,"reason":"final"}\n\n`;
+    const seen: LogEntry[] = [];
+    const parts = {
+      page: () => Promise.resolve(page([], 0)),
+      stream: async function* () {
+        yield [];
+        yield new EventParser().push(text);
+      },
+      wait: () => Promise.resolve(),
+    };
+    for await (const news of followLog(OF, new AbortController().signal, parts)) {
+      if ("lines" in news) seen.push(...news.lines);
+    }
+    expect(seen.map((l) => [l.offset, l.text])).toEqual([
+      [40, "Statement 1 started"],
+      [52, "plain text"],
+    ]);
   });
 
   it("goes on at once after the server's own limits", async () => {

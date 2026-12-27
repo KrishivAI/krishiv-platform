@@ -35,11 +35,12 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import RunFailure from "#lib/jobs/RunFailure.svelte";
-  import RunTasks from "#lib/jobs/RunTasks.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
+  // The tasks' graph, timeline and log: loaded beside the attempts, below what the run's state and facts need.
+  const runTasks = () => import("#lib/jobs/RunTasks.svelte");
   // Only a finished run needs it.
   const rerun = () => import("#lib/jobs/Rerun.svelte");
 
@@ -236,17 +237,21 @@
 
     <section aria-labelledby="jb-attempts-title">
       <h2 id="jb-attempts-title">{m.attemptsTitle()}</h2>
-      {#if tasks.isPending}
-        <Loading lines={3} />
-      {:else if tasks.isError}
-        <ErrorState read error={tasks.error} onRetry={() => tasks.refetch()} />
-      {:else if attempts.length === 0}
-        <p class="jb-quiet">{m.noAttempts()}</p>
-      {:else}
-        {#key r.id}
-          <RunTasks {ws} run={r} {attempts} over={!busy(r)} {now} {time} {span} />
-        {/key}
-      {/if}
+      <Lazy load={runTasks} loading={Loading}>
+        {#snippet children(RunTasks)}
+          {#if tasks.isPending}
+            <Loading lines={3} />
+          {:else if tasks.isError}
+            <ErrorState read error={tasks.error} onRetry={() => tasks.refetch()} />
+          {:else if attempts.length === 0}
+            <p class="jb-quiet">{m.noAttempts()}</p>
+          {:else}
+            {#key r.id}
+              <RunTasks {ws} run={r} {attempts} over={!busy(r)} {now} {time} {span} />
+            {/key}
+          {/if}
+        {/snippet}
+      </Lazy>
     </section>
 
     {#if Object.keys(r.parameters).length > 0}

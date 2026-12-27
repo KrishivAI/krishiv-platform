@@ -13,6 +13,7 @@
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { badgeClass } from "#lib/computes/badge.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
@@ -78,10 +79,14 @@
     return () => clearTimeout(timer);
   });
 
-  /** The schedules in words; a job with none has nothing here. */
+  /** The schedules in words, each with its time zone; a job with none has nothing here. */
   const schedule = (job: Job) =>
     (job.definition.triggers ?? [])
-      .flatMap((trigger) => (trigger.kind === "cron" ? [repeatText(trigger.expression, loc)] : []))
+      .flatMap((trigger) =>
+        trigger.kind === "cron"
+          ? [em.summarySchedule({ when: repeatText(trigger.expression, loc), zone: trigger.time_zone })]
+          : [],
+      )
       .join("; ");
 
   const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : "");
