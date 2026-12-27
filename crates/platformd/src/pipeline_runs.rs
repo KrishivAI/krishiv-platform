@@ -19,6 +19,7 @@ use krishiv_platform_engine_client::{AdminClient, CallError};
 use krishiv_platform_jobs::loops::RunnerFuture;
 use krishiv_platform_jobs::managed::{self, PipelineJob};
 use krishiv_platform_jobs::model::TaskKind;
+use krishiv_platform_jobs::outcome::Failure;
 use krishiv_platform_jobs::outside_task::{Look, Outside};
 use krishiv_platform_jobs::scheduler::Holder;
 use krishiv_platform_pipelines::run_state::RunEnd;
@@ -67,8 +68,13 @@ impl Outside for PipelineTask {
         &'a self,
         holder: &'a Holder,
         run: Uuid,
+        why: Option<&'a Failure>,
     ) -> RunnerFuture<'a, Result<(), ApiError>> {
-        Box::pin(self.0.cancel_run(holder.org_id, holder.workspace_id, run))
+        let why = why.map(|f| (f.class.as_str(), f.message.as_str()));
+        Box::pin(
+            self.0
+                .cancel_run(holder.org_id, holder.workspace_id, run, why),
+        )
     }
 }
 

@@ -19,6 +19,7 @@ use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::loops::{RunnerFuture, TaskRunner as _};
 use krishiv_platform_jobs::managed::{PipelineJob, cancel_run, queue_run};
 use krishiv_platform_jobs::model::TaskKind;
+use krishiv_platform_jobs::outcome::Failure;
 use krishiv_platform_jobs::outside_task::{Look, Outside, OutsideRunner};
 use krishiv_platform_jobs::reaper::{Reaper, Taken};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
@@ -80,6 +81,8 @@ struct Script {
     /// What a look answers once the work was asked to stop and this many looks have passed.
     stops_after: usize,
     cancels: Mutex<Vec<Uuid>>,
+    /// The class each cancel gave as its reason.
+    whys: Mutex<Vec<Option<String>>>,
     looked: Mutex<Vec<Uuid>>,
     /// Looks since the first cancel.
     since: Mutex<usize>,
@@ -106,6 +109,7 @@ impl Script {
             stops_after,
             slow,
             cancels: Mutex::new(Vec::new()),
+            whys: Mutex::new(Vec::new()),
             looked: Mutex::new(Vec::new()),
             since: Mutex::new(0),
         }
@@ -150,8 +154,14 @@ impl Outside for Script {
         })
     }
 
-    fn cancel<'a>(&'a self, _: &'a Holder, run: Uuid) -> RunnerFuture<'a, Result<(), ApiError>> {
+    fn cancel<'a>(
+        &'a self,
+        _: &'a Holder,
+        run: Uuid,
+        why: Option<&'a Failure>,
+    ) -> RunnerFuture<'a, Result<(), ApiError>> {
         Box::pin(async move {
+            locked(&self.whys).push(why.map(|f| f.class.clone()));
             locked(&self.cancels).push(run);
             Ok(())
         })
@@ -351,6 +361,24 @@ async fn the_task_follows_the_work_past_answers_that_did_not_come() -> TestResul
     // Every look named the job run, and work that ended by itself was not asked to stop.
     assert_eq!(*locked(&script.looked), vec![run; 5]);
     assert!(!script.cancelled());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refusal_fails_the_task_though_every_later_look_is_refused_too() -> TestResult {
+    let (db, w, run) = queued().await?;
+    let script =
+        Script::stopping_after(vec![Ok(Look::Going), Err(ErrorCode::Conflict)], usize::MAX);
+    follow(&runner(&db, COPY, &script), &claim_one(&db).await?).await?;
+    let class = krishiv_platform_jobs::python_task::TASK_FAILED;
+    assert_eq!(
+        texts(&db, w, ATTEMPT).await?,
+        [format!("failed {class} The task's work was refused.")]
+    );
+    assert_eq!(texts(&db, w, RUNS).await?, ["failed"]);
+    // The module was asked once to stop the work, and told why.
+    assert_eq!(*locked(&script.cancels), [run]);
+    assert_eq!(*locked(&script.whys), [Some(class.to_owned())]);
     Ok(())
 }
 
