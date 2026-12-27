@@ -69,9 +69,9 @@ const RUN_SELECT: &str = "SELECT u.id, u.state, u.wait_reason, u.trigger_kind, u
      AND v.id = u.pipeline_version_id WHERE u.pipeline_id = $1";
 
 /// What a caller may see of the runs of a pipeline.
-struct Sight {
+pub(crate) struct Sight {
     /// The datasets the caller may see; `None` for every one.
-    datasets: Option<BTreeSet<String>>,
+    pub(crate) datasets: Option<BTreeSet<String>>,
     /// Whether the caller may read the errors' texts, which can hold values of rows: it takes the right to read every
     /// source, and a pipeline that reads a connection shows them to nobody.
     messages: bool,
@@ -511,7 +511,7 @@ impl Pipelines {
 
     /// What `caller` may see of the runs of `row`: someone who may change the pipeline knows its code, and with it
     /// its datasets; the texts of errors need every source.
-    async fn sight(
+    pub(crate) async fn sight(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -674,7 +674,7 @@ async fn one(
     shown(&row, sight)
 }
 
-fn time(row: &PgRow, column: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn time(row: &PgRow, column: &str) -> Result<Option<String>, ApiError> {
     row.try_get::<Option<i64>, _>(column)
         .map_err(sql_error)?
         .map(time_text)

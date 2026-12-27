@@ -21,8 +21,8 @@ use krishiv_platform_types::ApiError;
 use krishiv_platform_types::log::Cause;
 
 use crate::api::{
-    CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelinePlan,
-    PipelineRun, PipelineVersion, RunPipeline, StoppedRuns,
+    CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelineEvent,
+    PipelineGraph, PipelinePlan, PipelineRun, PipelineVersion, RunPipeline, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::pipelines::{ListQuery, PageQuery, Pipelines};
@@ -325,6 +325,39 @@ pub(crate) static PLAN: RouteEntry = RouteEntry::new(
     )],
 });
 
+pub(crate) static EVENTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/events",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["at, newest first", "run", "seq"])
+.doc(Doc {
+    operation_id: "list_pipeline_events",
+    summary: "List what happened in the runs of a pipeline in the last 30 days",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of events.",
+        page_of::<PipelineEvent>,
+    )],
+});
+
+pub(crate) static GRAPH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/graph",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_pipeline_graph",
+    summary: "Read the graph of the deployed version",
+    request: None,
+    answers: &[Answer::json(200, "The graph.", schema::<PipelineGraph>)],
+});
+
 /// The routes of this crate.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
@@ -345,6 +378,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &STOP,
         &UPDATES,
         &UPDATE,
+        &EVENTS,
+        &GRAPH,
     ]
 }
 
@@ -382,6 +417,7 @@ where
         pipelines.clone(),
         pipelines.clone(),
     );
+    let (events, graph) = (pipelines.clone(), pipelines.clone());
     let (validate, deploy, resume, plan) = (
         pipelines.clone(),
         pipelines.clone(),
@@ -602,6 +638,34 @@ where
                     .update(&caller, ws, &pipeline, &id)
                     .await
                     .map(|run| ApiJson(run).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &EVENTS,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                events
+                    .events(&caller, ws, &pipeline, &query, raw.as_deref())
+                    .await
+                    .map(|page| ApiJson(page).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &GRAPH,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                graph
+                    .graph(&caller, ws, &pipeline)
+                    .await
+                    .map(|graph| ApiJson(graph).into_response())
                     .map_err(HttpError)
             },
         )

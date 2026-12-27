@@ -10,6 +10,8 @@ mod advance;
 pub mod api;
 mod checks;
 mod deploy;
+mod events;
+mod graph;
 mod left;
 pub mod pipelines;
 mod plan;

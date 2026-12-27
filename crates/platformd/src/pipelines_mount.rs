@@ -49,6 +49,11 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 }
                 Err(e) => log_error("pipeline_deploy_sweep_failed", None, &e),
             }
+            match pipelines.trim_events().await {
+                Ok(0) => {}
+                Ok(removed) => log("pipeline_events_trimmed", &format!("removed {removed}")),
+                Err(e) => log_error("pipeline_event_trim_failed", None, &e),
+            }
             match pipelines.end_left_runs().await {
                 Ok(left) => {
                     if left.ended > 0 {

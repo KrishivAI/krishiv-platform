@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use krishiv_platform_types::PipelineUpdateId;
+
 use crate::seams::{DatasetClass, DatasetKind, Decision};
 
 /// One file of a pipeline.
@@ -302,6 +304,60 @@ pub struct DatasetRefresh {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub committed_at: Option<String>,
+}
+
+/// Something that happened in a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineEvent {
+    /// The run.
+    #[schema(value_type = String)]
+    pub run: PipelineUpdateId,
+    /// Its number in the run, from 1.
+    pub seq: i64,
+    /// When it happened.
+    pub at: String,
+    /// What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come.
+    pub kind: String,
+    /// Who says so: `platform` or `engine`.
+    pub source: String,
+    /// The dataset it is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub dataset: Option<String>,
+    /// More about it, by its kind.
+    #[schema(value_type = Object)]
+    pub detail: serde_json::Value,
+}
+
+/// The graph of the deployed version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineGraph {
+    /// The number of the deployed version.
+    pub version: u32,
+    /// Its datasets.
+    pub datasets: Vec<GraphDataset>,
+    /// Whether something was left out because the caller may not see it.
+    pub hidden: bool,
+}
+
+/// One dataset of a graph.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct GraphDataset {
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub kind: DatasetKind,
+    /// What it reads.
+    pub reads: Vec<GraphRead>,
+}
+
+/// Something that a dataset reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct GraphRead {
+    /// Its name.
+    pub name: String,
+    /// Whether it is a dataset of the same pipeline.
+    pub dataset: bool,
 }
 
 /// What a stop asked for.

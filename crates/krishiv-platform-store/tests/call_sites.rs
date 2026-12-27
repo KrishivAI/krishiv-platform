@@ -271,6 +271,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
         ".cross_organization()",
     ),
+    // The trim of the events of pipeline runs finds the workspaces with events over 30 days old, in every organization:
+    // two ids a row, no content; the events are removed in each workspace's own transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/events.rs",
+        ".cross_organization()",
+    ),
     // The orphan sweep (computes.md section 6.7) finds the member rows of the objects a backend lists, in every
     // organization, with no holder set: ids, states and the compute's name. It frees a member's user and writes the
     // event under that compute's settings.
