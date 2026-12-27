@@ -124,12 +124,13 @@ async fn s07_workspaces_and_settings_work() -> Step {
             None,
         )
         .await?;
-    assert!(made.status.is_success(), "{}: {}", made.status, made.body);
+    // An install without the enterprise features holds one workspace.
+    assert_eq!(made.status, StatusCode::CONFLICT, "{}", made.body);
     let list = install
         .admin(Method::GET, "/api/v1/org/workspaces", None)
         .await?
         .expect(StatusCode::OK)?;
-    assert!(list.to_string().contains("finance"), "{list}");
+    assert!(!list.to_string().contains("finance"), "{list}");
     let org = install.admin(Method::GET, "/api/v1/org", None).await?;
     let tag = org
         .headers
