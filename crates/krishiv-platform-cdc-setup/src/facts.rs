@@ -155,3 +155,34 @@ impl Facts {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+    use crate::{Identifier, TableName};
+
+    #[test]
+    fn the_parameters_pair_each_table_with_its_schema() -> Result<(), Box<dyn Error>> {
+        let setup = Setup::new(
+            Identifier::new("cdc")?,
+            Identifier::new("sales")?,
+            vec![
+                TableName::new("shop", "orders")?,
+                TableName::new("archive", "Orders")?,
+                TableName::new("shop", r#"a"b"#)?,
+            ],
+        )?;
+        // They are values, so they are not quoted.
+        assert_eq!(
+            params(&setup),
+            (
+                "sales",
+                vec!["shop", "archive", "shop"],
+                vec!["orders", "Orders", r#"a"b"#]
+            )
+        );
+        Ok(())
+    }
+}

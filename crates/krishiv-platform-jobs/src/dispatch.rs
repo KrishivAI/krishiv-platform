@@ -430,7 +430,7 @@ impl Dispatch<'_> {
         let ready = lock_attempts(&mut tx, holder, &runs, now).await?;
         let mut running: i64 =
             sqlx::query_scalar(
-                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running' AND task_kind <> 'run_job'",
+                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running' AND task_kind NOT IN ('run_job', 'pipeline_refresh')",
             )
             .bind(holder.org_id)
             .bind(holder.workspace_id)
@@ -469,8 +469,8 @@ impl Dispatch<'_> {
                 wait(&mut tx, holder, key, run, WaitReason::Overlap, &by).await?;
                 continue;
             }
-            // A `run_job` task only waits for its run, whose tasks count.
-            let counts = *kind != TaskKind::RunJob;
+            // The tasks of the run that a `run_job` task waits for count themselves.
+            let counts = !kind.only_waits();
             if counts && running >= self.workspace_running {
                 made.capped = true;
                 let reason = WaitReason::Concurrency;

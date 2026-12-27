@@ -65,7 +65,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
         -- The branches' rows (C2): `br_<w>` a branch holding `tb_<w>`, and
         -- `brs_<w>` a branch with no table yet (the own insert's).
-        -- The pipelines module: `pl_<w>` a pipeline, `plv_<w>` its version.
+        -- The pipelines module: `pl_<w>` a pipeline, `plv_<w>` its version, `upd_<w>` its run.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'), ('vwl', '99'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
@@ -73,7 +73,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
                            ('pt', '10'), ('pd', '11'),
                            ('job', '12'), ('jobv', '13'), ('run', '14'), ('se', '15'), ('ses', '16'),
                            ('br', '17'), ('brs', '18'), ('mv', '19'), ('mvs', '1a'),
-                           ('pl', '1b'), ('plv', '1c')) AS k (p, n),
+                           ('pl', '1b'), ('plv', '1c'), ('upd', '1d')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -301,6 +301,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, ''s3://t/own'', ''00000000-0000-4000-8000-0000000000a2'', '
          '''00000000-0000-4000-8000-000000001ba2'')',
          'claimed_at = now()', false, NULL, false, NULL),
+        -- A run of `pl_wa`, whose fixture run is over; a refresh and an event of that run (`upd_wa`).
+        ('updates', 'org_id', 'workspace',
+         'INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, '
+         'request_id) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', '
+         'gen_random_uuid(), ''manual'', gen_random_uuid(), gen_random_uuid())',
+         'reason = ''renamed''', false, NULL, false, NULL),
+        ('table_refreshes', 'org_id', 'workspace',
+         'INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', ''own'', ''queued'')',
+         'reason = ''renamed''', false, NULL, false, NULL),
+        ('pipeline_events', 'org_id', 'workspace',
+         'INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', 2, ''run.state'', ''platform'')',
+         'kind = ''renamed''', false, NULL, false, NULL),
         -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
         ('jobs', 'org_id', 'workspace',
          'INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, creat'
@@ -1027,6 +1041,18 @@ BEGIN
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id)
     SELECT tap_tests.id(o), 's3://b/' || w, tap_tests.id(w), tap_tests.id('pl_' || w)
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    -- Per pipeline a run that is over, with a refresh and an event.
+    INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, state, trigger_kind, requested_by,
+                         request_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), tap_tests.id('pl_' || w), gen_random_uuid(),
+           'completed', 'manual', gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 'd', 'completed'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 1, 'run.state', 'platform'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.
     INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, created_by)

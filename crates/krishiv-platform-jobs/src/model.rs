@@ -201,6 +201,17 @@ text_enum! {
         Ingest => "ingest",
         /// A run of another job of the workspace, which the task waits for ([`crate::run_job_task`]).
         RunJob => "run_job",
+        /// A pipeline's run, carried out by the pipelines module ([`crate::outside_task`]). Only a job that a pipeline
+        /// manages has one.
+        PipelineRefresh => "pipeline_refresh",
+    }
+}
+
+impl TaskKind {
+    /// Whether its task only waits for work that runs elsewhere, and so takes none of the places of running tasks.
+    #[must_use]
+    pub const fn only_waits(self) -> bool {
+        matches!(self, Self::RunJob | Self::PipelineRefresh)
     }
 }
 
