@@ -14965,6 +14965,13 @@
         "additionalProperties": false,
         "description": "Starts a run.",
         "properties": {
+          "confirm_data_loss": {
+            "description": "The streaming tables of `full_refresh`, named again. Such a table is emptied and reads its sources from their\nstart: rows that a source no longer has are lost. Without its name here the run is refused.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "datasets": {
             "description": "The datasets to refresh. Empty for every dataset, unless `full_refresh` names some: then only those run.",
             "items": {

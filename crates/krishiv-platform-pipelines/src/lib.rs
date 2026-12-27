@@ -41,7 +41,7 @@ pub use plan::{
     USER_CODE_REQUIRES_OWNER,
 };
 pub use routes::{entries, mount};
-pub use runs::{NOT_DEPLOYED, RUN_ACTIVE, RUN_UNAVAILABLE};
+pub use runs::{MAY_LOSE_DATA, NOT_DEPLOYED, RUN_ACTIVE, RUN_UNAVAILABLE};
 pub use settle::DEPLOY_NOT_SENT;
 pub use sweeper::Swept;
 

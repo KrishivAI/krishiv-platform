@@ -3318,6 +3318,7 @@ class RunJob(TypedDict):
 class RunPipeline(TypedDict):
     """Starts a run."""
 
+    confirm_data_loss: NotRequired[list[str]]
     datasets: NotRequired[list[str]]
     full_refresh: NotRequired[list[str]]
     include_downstream: NotRequired[bool]

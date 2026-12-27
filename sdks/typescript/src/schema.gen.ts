@@ -10831,6 +10831,11 @@ export interface components {
         };
         /** @description Starts a run. */
         RunPipeline: {
+            /**
+             * @description The streaming tables of `full_refresh`, named again. Such a table is emptied and reads its sources from their
+             *     start: rows that a source no longer has are lost. Without its name here the run is refused.
+             */
+            confirm_data_loss?: string[];
             /** @description The datasets to refresh. Empty for every dataset, unless `full_refresh` names some: then only those run. */
             datasets?: string[];
             /** @description The datasets to empty and fill again from their sources. They run whether `datasets` names them or not. */

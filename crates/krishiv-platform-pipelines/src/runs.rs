@@ -38,7 +38,7 @@ use crate::{
     plan::Planned,
     record::By,
     routes::{RUN, STOP},
-    run_state::{Asked, runs, select},
+    run_state::{Asked, runs, select, unconfirmed},
     seams::{Queue, Runs},
     settle::{STANDING_COLUMNS, Version},
 };
@@ -48,6 +48,8 @@ pub const RUN_UNAVAILABLE: &str = "KRISHIV_PIPELINE_RUN_UNAVAILABLE";
 
 /// The class of a refusal because the pipeline has a run that is not over.
 pub const RUN_ACTIVE: &str = "KRISHIV_PIPELINE_RUN_ACTIVE";
+/// The class of a full refresh that can lose rows and was not confirmed.
+pub const MAY_LOSE_DATA: &str = "KRISHIV_PIPELINE_FULL_REFRESH_MAY_LOSE_DATA";
 /// The class of a refusal of a run of a pipeline that was never deployed.
 pub const NOT_DEPLOYED: &str = "KRISHIV_PIPELINE_NOT_DEPLOYED";
 
@@ -64,6 +66,8 @@ pub(crate) struct Start<'a> {
     /// The kind of its trigger, such as `manual`.
     pub(crate) trigger: &'static str,
     pub(crate) asked: Asked,
+    /// The datasets that may lose rows by their full refresh.
+    pub(crate) confirmed: &'a [String],
     pub(crate) reason: Option<&'a str>,
 }
 
@@ -198,6 +202,16 @@ impl Pipelines {
         if full && reason.is_none() {
             return Err(bad_field("reason", "is required with full_refresh"));
         }
+        if asked
+            .confirm_data_loss
+            .iter()
+            .any(|name| !asked.full_refresh.contains(name))
+        {
+            return Err(bad_field(
+                "confirm_data_loss",
+                "names a dataset that is not in full_refresh",
+            ));
+        }
         let started = self
             .start(
                 tx,
@@ -211,6 +225,7 @@ impl Pipelines {
                         include_downstream: asked.include_downstream,
                         full_refresh: asked.full_refresh,
                     },
+                    confirmed: &asked.confirm_data_loss,
                     reason,
                 },
             )
@@ -269,10 +284,15 @@ impl Pipelines {
         let Start {
             trigger,
             asked: mut wanted,
+            confirmed,
             reason,
         } = start;
         let full = !wanted.full_refresh.is_empty();
         select(&plan.run, &wanted)?;
+        let open = unconfirmed(&plan.run, &wanted.full_refresh, confirmed);
+        if !open.is_empty() {
+            return Err(may_lose_data(&open));
+        }
 
         let mut waiting = sqlx::query(
             "SELECT id, job_run_id, requested_datasets, include_downstream, full_refresh FROM updates \
@@ -664,6 +684,18 @@ pub(crate) async fn live_plan(
         .clone()
         .ok_or_else(|| internal("a live pipeline version has no plan"))?;
     Ok((version, Planned::of(plan)?))
+}
+
+fn may_lose_data(datasets: &BTreeSet<&str>) -> ApiError {
+    let mut facts = serde_json::Map::new();
+    facts.insert("datasets".to_owned(), json!(datasets));
+    ApiError::new(
+        ErrorCode::Conflict,
+        "A full refresh empties a streaming table first, and rows that its sources no longer have are lost.",
+    )
+    .with_class(MAY_LOSE_DATA, None)
+    .with_hint("To go on, name each dataset of `datasets` in `confirm_data_loss` too.")
+    .with_facts(facts)
 }
 
 /// What both ask for. `every` names all the datasets that run: asking for all of them and for a full refresh of some

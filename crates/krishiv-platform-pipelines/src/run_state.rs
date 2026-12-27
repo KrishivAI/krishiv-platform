@@ -154,6 +154,23 @@ pub fn select(run: &DryRun, asked: &Asked) -> Result<Selection, ApiError> {
     })
 }
 
+/// The datasets of `full_refresh` that can lose rows by it and are not in `confirmed`, each once.
+///
+/// A streaming table reads its sources from their start, and a source may no longer have what the table holds. Nothing
+/// here knows whether it does, so every streaming table counts. A materialized view is computed from tables.
+pub(crate) fn unconfirmed<'a>(
+    run: &'a DryRun,
+    full_refresh: &[String],
+    confirmed: &[String],
+) -> BTreeSet<&'a str> {
+    run.members
+        .iter()
+        .filter(|m| m.kind == DatasetKind::StreamingTable && m.class != DatasetClass::Removed)
+        .filter(|m| full_refresh.contains(&m.name) && !confirmed.contains(&m.name))
+        .map(|m| m.name.as_str())
+        .collect()
+}
+
 /// Adds to `chosen` everything that reads it, also through temporary views.
 fn add_readers<'a>(known: &BTreeMap<&'a str, &'a Member>, chosen: &mut BTreeSet<&'a str>) {
     let mut readers: BTreeMap<&str, Vec<&'a Member>> = BTreeMap::new();

@@ -277,6 +277,10 @@ pub struct RunPipeline {
     /// The datasets to empty and fill again from their sources. They run whether `datasets` names them or not.
     #[serde(default)]
     pub full_refresh: Vec<String>,
+    /// The streaming tables of `full_refresh`, named again. Such a table is emptied and reads its sources from their
+    /// start: rows that a source no longer has are lost. Without its name here the run is refused.
+    #[serde(default)]
+    pub confirm_data_loss: Vec<String>,
     /// Why. Required with `full_refresh`. At most 1,024 characters.
     #[serde(default)]
     pub reason: Option<String>,

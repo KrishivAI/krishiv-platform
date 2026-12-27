@@ -910,23 +910,48 @@ async fn again(mut tx: TenantTx, run: &Run) -> Result<Progress, ApiError> {
     Ok(Progress::Running)
 }
 
+/// Why the engine computes a dataset again from nothing though nobody asked for it: something it found, not how the
+/// dataset is defined. The other reasons hold for every refresh, or for the first.
+const FOUND: [&str; 6] = [
+    "expired_source_snapshot",
+    "source_schema_changed",
+    "late_retraction_full_refresh",
+    "missing_operator_state",
+    "mv_table_modified_externally",
+    "mv_table_history_expired",
+];
+
+/// The reason of a full refresh that the engine chose, where `dataset` had one.
+fn chosen_full_refresh(asked: &Asked, dataset: &DatasetRun) -> Option<&'static str> {
+    let reason = dataset.reason.as_deref()?;
+    FOUND
+        .into_iter()
+        .find(|found| found.eq_ignore_ascii_case(reason))
+        .filter(|_| !asked.full_refresh.contains(&dataset.name))
+}
+
 /// Writes down where the engine says each dataset is.
 async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(), ApiError> {
-    let mut before: BTreeMap<String, String> = BTreeMap::new();
-    for row in sqlx::query("SELECT dataset_name, state FROM table_refreshes WHERE update_id = $1")
-        .bind(run.id)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(sql_error)?
+    let mut before: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+    for row in
+        sqlx::query("SELECT dataset_name, state, reason FROM table_refreshes WHERE update_id = $1")
+            .bind(run.id)
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(sql_error)?
     {
         before.insert(
             row.try_get("dataset_name").map_err(sql_error)?,
-            row.try_get("state").map_err(sql_error)?,
+            (
+                row.try_get("state").map_err(sql_error)?,
+                row.try_get("reason").map_err(sql_error)?,
+            ),
         );
     }
     for dataset in said {
         let state = dataset_state(&dataset.status);
-        let old = before.get(&dataset.name).map(String::as_str);
+        let known = before.get(&dataset.name);
+        let old = known.map(|(state, _)| state.as_str());
         if old == Some("not_selected") && state != "running" && dataset.committed_us.is_none() {
             // The engine names every dataset, those that were left out too.
             continue;
@@ -962,6 +987,12 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
         if old != Some(state) {
             let detail = json!({"state": state, "error_class": dataset.error_class});
             event(tx, run.key(), "dataset_state", Some(&dataset.name), &detail).await?;
+        }
+        if let Some(reason) = chosen_full_refresh(&run.asked, dataset)
+            && known.and_then(|(_, reason)| reason.as_ref()) != dataset.reason.as_ref()
+        {
+            let detail = json!({ "reason": reason });
+            event(tx, run.key(), "full_refresh", Some(&dataset.name), &detail).await?;
         }
     }
     Ok(())

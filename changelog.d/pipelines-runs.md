@@ -4,6 +4,9 @@
 - Added: `:pause` cancels the waiting run of a pipeline and starts no more until `:resume`; the run under way goes to its
   end. A deployed pipeline has a `state`.
 - Added: `/events` lists what happened in the runs of a pipeline, and `/graph` shows its datasets and what they read.
+- Added: a full refresh of a streaming table can lose rows that its sources no longer have, so `:run` refuses it with
+  `KRISHIV_PIPELINE_FULL_REFRESH_MAY_LOSE_DATA` until `confirm_data_loss` names the table too. A full refresh that the
+  engine chose by itself is a `full_refresh` event with its reason.
 - Changed: a row filter or a column mask that would newly reach a source of a pipeline's dataset is refused with
   `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS`.
 - Changed: a pipeline with a run under way cannot be deleted.

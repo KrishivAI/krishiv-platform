@@ -33,8 +33,8 @@ use krishiv_platform_pipelines::seams::{
     UsedName,
 };
 use krishiv_platform_pipelines::{
-    AWAITING_OWNER, COMPUTE_LOST, Left, NOT_DEPLOYED, PAUSED, Pipelines, Progress, RUN_FAILED,
-    RUN_LOST, RUN_STALE,
+    AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
+    RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -794,7 +794,7 @@ async fn a_run_needs_write_and_a_full_refresh_needs_manage_and_a_reason() -> Fal
     let path = it.case.at(":run");
     let (plain, full) = (
         json!({}),
-        json!({ "full_refresh": ["orders"], "reason": "a late fix" }),
+        json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"], "reason": "a late fix" }),
     );
     let unseen = send(&it.other(&[])?, "POST", &path, Some(&plain)).await?;
     assert_eq!(unseen.status, StatusCode::NOT_FOUND, "{}", unseen.body);
@@ -816,6 +816,59 @@ async fn a_run_needs_write_and_a_full_refresh_needs_manage_and_a_reason() -> Fal
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
     let answer = send(&manager, "POST", &path, Some(&full)).await?;
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_refresh_of_a_streaming_table_needs_its_name_again() -> Fallible {
+    let it = Running::new().await?;
+    // A run that waits already is not joined by a request that is refused.
+    it.queued().await?;
+    let mut body = json!({ "full_refresh": ["orders"], "reason": "a late fix" });
+    let refused = it.run(&body).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.class(), MAY_LOSE_DATA);
+    assert!(
+        refused
+            .body
+            .to_string()
+            .contains(r#""datasets":["orders"]"#),
+        "{}",
+        refused.body
+    );
+    body["confirm_data_loss"] = json!(["orders", "others"]);
+    let refused = it.run(&body).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let asked = "SELECT array_to_string(full_refresh, ',') FROM updates";
+    assert_eq!(it.texts(asked).await?, [""]);
+
+    body["confirm_data_loss"] = json!(["orders"]);
+    let answer = it.run(&body).await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    assert_eq!(it.texts(asked).await?, ["orders"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
+    let events = "SELECT concat_ws(' ', dataset_name, detail->>'reason') FROM pipeline_events \
+                  WHERE kind = 'full_refresh'";
+    let with = |status: &str, reason: &str| DatasetRun {
+        reason: Some(reason.to_owned()),
+        ..dataset(status)
+    };
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work
+        .says(0, "RUNNING", vec![with("RUNNING", "initial_refresh")])?;
+    it.step(job_run).await?;
+    assert!(it.texts(events).await?.is_empty());
+    for status in ["RUNNING", "RUNNING", "COMPLETED"] {
+        it.work
+            .says(0, "RUNNING", vec![with(status, "missing_operator_state")])?;
+        it.step(job_run).await?;
+    }
+    assert_eq!(it.texts(events).await?, ["orders missing_operator_state"]);
     Ok(())
 }
 
@@ -925,7 +978,7 @@ async fn a_run_whose_job_run_is_over_is_ended() -> Fallible {
 #[tokio::test]
 async fn a_run_that_was_joined_keeps_its_first_reason_except_for_a_full_refresh() -> Fallible {
     let it = Running::new().await?;
-    let full = json!({ "full_refresh": ["orders"], "reason": "the source was repaired" });
+    let full = json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"], "reason": "the source was repaired" });
     for (body, reason) in [
         (json!({ "reason": "the nightly load" }), "the nightly load"),
         (json!({ "reason": "me too" }), "the nightly load"),

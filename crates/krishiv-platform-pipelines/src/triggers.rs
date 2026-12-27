@@ -392,6 +392,7 @@ impl Pipelines {
                 include_downstream: false,
                 full_refresh: Vec::new(),
             },
+            confirmed: &[],
             reason: None,
         };
         let started = self.start(tx, &caller, ws, row, start).await?;
