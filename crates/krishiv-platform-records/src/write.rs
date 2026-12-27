@@ -347,13 +347,17 @@ async fn mark_buffer_full(
     member: &Member,
     full: bool,
 ) -> Result<(), sqlx::Error> {
+    // A member id that is not a UUID has no `compute_members` row.
+    let Ok(id) = member.member_id.parse::<Uuid>() else {
+        return Ok(());
+    };
     sqlx::query(
         "UPDATE compute_members SET records_buffer_full = $4 \
-         WHERE org_id = $1 AND workspace_id = $2 AND id = $3::uuid AND records_buffer_full <> $4",
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND records_buffer_full <> $4",
     )
     .bind(member.org_id)
     .bind(member.workspace_id)
-    .bind(&member.member_id)
+    .bind(id)
     .bind(full)
     .execute(&mut **tx)
     .await?;
