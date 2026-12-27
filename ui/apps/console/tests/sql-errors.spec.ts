@@ -27,6 +27,7 @@ test("an engine error names its class, SQLSTATE and line, and marks the line", a
   await expect(alert).toContainText("UNRESOLVED_COLUMN.WITH_SUGGESTION");
   await expect(alert).toContainText("42703");
   await expect(alert).toContainText("sup-42");
+  await expect(alert).toContainText("Correct the statement: check the spelling");
   await expect(page.getByText("Line 2, column 8")).toBeVisible();
   await expect(page.locator(".cm-line.cm-k-error")).toHaveText("  device_rgn");
   await page.getByRole("button", { name: "Go to line 2" }).click();
@@ -34,6 +35,33 @@ test("an engine error names its class, SQLSTATE and line, and marks the line", a
   // The text stays as it was; the next edit clears the mark.
   await page.keyboard.type("x");
   await expect(page.locator(".cm-k-error")).toHaveCount(0);
+});
+
+test("the server's own hint replaces the class hint, and a class without advice shows none", async ({ page }) => {
+  const script: Script = {
+    state: () =>
+      statement("failed", {
+        error: {
+          code: "KRISHIV_STATEMENT_FAILED",
+          class: "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+          message: "A column with name `rgn` cannot be resolved.",
+          hint: "Did you mean region?",
+        },
+      }),
+  };
+  await open(page, script);
+  await typeSql(page, "SELECT rgn");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Did you mean region?");
+  await expect(alert).not.toContainText("Correct the statement");
+  script.state = () =>
+    statement("failed", {
+      error: { code: "KRISHIV_STATEMENT_FAILED", class: "SOMETHING_NEW", message: "Something else went wrong." },
+    });
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(alert).toContainText("Something else went wrong.");
+  await expect(alert.locator("p.muted")).toHaveCount(0);
 });
 
 const FAILED_AT_2_8 = () =>
