@@ -11046,6 +11046,8 @@ export interface components {
         };
         /** @description What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set. */
         SignInMethods: {
+            /** @description Whether an authenticator app can be added: the install can seal its seed. */
+            authenticator_app: boolean;
             /** @description Whether the device flow is on. */
             device: boolean;
             /** @description The providers. */
