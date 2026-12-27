@@ -6890,7 +6890,7 @@ export interface components {
             type: components["schemas"]["ConnectorFieldType"];
         };
         /** @description What an option holds. */
-        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean") | string;
+        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean" | "servers") | string;
         /** @description What a connection of one kind takes. */
         ConnectorManifest: {
             /** @description The checks that a test of a connection makes, in their order. */
