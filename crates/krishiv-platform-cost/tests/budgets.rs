@@ -447,7 +447,7 @@ async fn what_cannot_work_is_refused_with_its_field() -> TestResult {
         assert_eq!(answer.refused(), [named], "{field} = {value}");
     }
     let tag = json!({
-        "name": "tag", "scope": { "kind": "tag", "key": "team", "value": "data" }, "unit": "core_hours",
+        "name": "tag", "scope": { "kind": "tag", "key": "query_tag", "value": "data" }, "unit": "core_hours",
         "amount": 100
     });
     let mut stops = tag.clone();

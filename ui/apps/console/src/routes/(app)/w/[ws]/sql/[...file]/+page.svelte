@@ -44,7 +44,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { monthText } from "#lib/format.ts";
+  import { monthText } from "#lib/month.ts";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
   import {

@@ -28,9 +28,3 @@ export function dataBytes(n: number, locale?: string): string {
   }
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: u === 0 ? 0 : 1 }).format(v)} ${BYTE_UNITS[u]}`;
 }
-
-/** A `YYYY-MM` month in words, in `locale`. */
-export const monthText = (month: string, locale: string) =>
-  new Intl.DateTimeFormat(locale, { timeZone: "UTC", month: "long", year: "numeric" }).format(
-    new Date(`${month}-01T00:00:00Z`),
-  );

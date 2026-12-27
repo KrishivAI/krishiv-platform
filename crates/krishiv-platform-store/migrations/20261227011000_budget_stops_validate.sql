@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
 --
--- Validates the checks 20261225012900 added NOT VALID. VALIDATE CONSTRAINT takes a SHARE UPDATE EXCLUSIVE lock, so the
+-- Validates the checks 20261227010900 added NOT VALID. VALIDATE CONSTRAINT takes a SHARE UPDATE EXCLUSIVE lock, so the
 -- diagnoses and statements are read and written while it runs.
 
 SET lock_timeout = '5s';

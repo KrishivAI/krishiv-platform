@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The read tools the platform itself answers: `query_history`, `list_computes` and `get_compute`.
+//! The read tools the platform itself answers: `query_history`, `list_computes`, `get_compute`, `list_pipelines`
+//! and `get_pipeline`.
 //!
 //! The role holds no data. It sends a verified call to [`READS`] on the program-internal listener, where
 //! `platformd` checks that the token is still live and answers as the principal the token names, with the rules of
@@ -23,10 +24,12 @@ use crate::internal::{BackendFuture, CALLERS, StatementBackends};
 use crate::statement::{StatementRequest, uint_arg};
 
 /// The tools [`READS`] answers.
-pub const READ_TOOLS: [&str; 6] = [
+pub const READ_TOOLS: [&str; 8] = [
     "get_compute",
+    "get_pipeline",
     "get_table_context",
     "list_computes",
+    "list_pipelines",
     "list_verified_queries",
     "query_history",
     "search_terms",
@@ -99,6 +102,20 @@ pub enum Read {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_token: Option<String>,
     },
+    /// The pipelines the principal may read, a page at a time.
+    ListPipelines {
+        /// Most items to return.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        /// The `next_page_token` of the previous answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_token: Option<String>,
+    },
+    /// One pipeline.
+    GetPipeline {
+        /// The pipeline's id or name.
+        pipeline: String,
+    },
 }
 
 impl Read {
@@ -111,6 +128,8 @@ impl Read {
             "query_history" => &["limit", "page_token", "status"],
             "list_computes" => &["limit", "page_token"],
             "get_compute" => &["compute"],
+            "list_pipelines" => &["limit", "page_token"],
+            "get_pipeline" => &["pipeline"],
             "get_table_context" => &["table"],
             "list_verified_queries" => &["limit", "page_token", "query", "table"],
             "search_terms" => &["limit", "page_token", "query"],
@@ -123,6 +142,12 @@ impl Read {
             return match text_arg(args, "compute")? {
                 Some(compute) => Ok(Self::GetCompute { compute }),
                 None => Err("`compute` is required: a compute's id or name".to_owned()),
+            };
+        }
+        if tool == "get_pipeline" {
+            return match text_arg(args, "pipeline")? {
+                Some(pipeline) => Ok(Self::GetPipeline { pipeline }),
+                None => Err("`pipeline` is required: a pipeline's id or name".to_owned()),
             };
         }
         if tool == "get_table_context" {
@@ -141,6 +166,9 @@ impl Read {
         let page_token = text_arg(args, "page_token")?;
         if tool == "list_computes" {
             return Ok(Self::ListComputes { limit, page_token });
+        }
+        if tool == "list_pipelines" {
+            return Ok(Self::ListPipelines { limit, page_token });
         }
         if tool == "search_terms" {
             return match text_arg(args, "query")? {
@@ -324,6 +352,25 @@ mod tests {
 
     fn parse(tool: &str, args: &Value) -> Result<Read, String> {
         Read::parse(tool, args.as_object().unwrap_or(&Map::new()))
+    }
+
+    #[test]
+    fn the_pipeline_tools_read_their_arguments() {
+        assert_eq!(
+            parse("list_pipelines", &json!({"limit": 2})),
+            Ok(Read::ListPipelines {
+                limit: Some(2),
+                page_token: None
+            })
+        );
+        assert_eq!(
+            parse("get_pipeline", &json!({"pipeline": "daily"})),
+            Ok(Read::GetPipeline {
+                pipeline: "daily".into()
+            })
+        );
+        assert!(parse("get_pipeline", &json!({})).is_err());
+        assert!(parse("get_pipeline", &json!({"compute": "x"})).is_err());
     }
 
     #[test]

@@ -20,6 +20,7 @@ use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work as _};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{BudgetId, PlatformId as _, StatementId};
+use sqlx::Connection as _;
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
@@ -399,28 +400,68 @@ impl<'a> World<'a> {
         .await?)
     }
 
-    /// The engine's record of the statement's end arrives: the live row and the history's.
+    /// The engine's record of the statement's end arrives, as the ingest writes it: it replaces the platform's own end,
+    /// or is the first.
     async fn engine_ends(&self, id: Uuid, state: &str) -> TestResult {
-        let mut tx = self
-            .db
-            .store
-            .workspace(self.k.org_id, self.k.workspace_id)
-            .await?;
-        sqlx::query(
-            "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, seq, \
-             ended_at, ended_by) \
-             SELECT org_id, workspace_id, compute_id::text, session_id::text, operation_id::text, 'm', 'ended', 3, \
-             now(), 'engine' FROM console_statements WHERE id = $1",
+        let mut admin = self.db.connect_admin().await?;
+        let mut tx = admin.begin().await?;
+        let platform: Option<String> = sqlx::query_scalar(
+            "SELECT q.ended_at::text FROM query_live q JOIN console_statements s \
+             ON q.query_id = s.operation_id::text AND q.session_id = s.session_id::text WHERE s.id = $1 FOR UPDATE OF q",
         )
         .bind(id)
-        .execute(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await?;
-        sqlx::query(HISTORY)
+        if let Some(old_ended_at) = platform {
+            sqlx::query(
+                "UPDATE query_live q SET ended_at = now(), ended_by = 'engine', seq = 3 FROM console_statements s \
+                 WHERE s.id = $1 AND q.query_id = s.operation_id::text AND q.session_id = s.session_id::text",
+            )
             .bind(id)
-            .bind(state)
             .execute(&mut *tx)
             .await?;
+            let replaced: Option<String> = sqlx::query_scalar(
+                "SELECT query_history_rewrite(org_id, workspace_id, compute_id::text, session_id::text, \
+                 operation_id::text, $2::timestamptz, jsonb_build_object('ended_at', now(), 'member_id', 'm', \
+                 'state', $3::text, 'seq', 3, 'ended_by', 'engine'), true) FROM console_statements WHERE id = $1",
+            )
+            .bind(id)
+            .bind(old_ended_at)
+            .bind(state)
+            .fetch_one(&mut *tx)
+            .await?;
+            assert!(replaced.is_some(), "the platform's end has its history row");
+        } else {
+            sqlx::query(
+                "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, \
+                 seq, ended_at, ended_by) \
+                 SELECT org_id, workspace_id, compute_id::text, session_id::text, operation_id::text, 'm', 'ended', 3, \
+                 now(), 'engine' FROM console_statements WHERE id = $1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(HISTORY)
+                .bind(id)
+                .bind(state)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
+        Ok(())
+    }
+
+    /// Takes the statement's history row away.
+    async fn lose_history(&self, id: Uuid) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        let lost = sqlx::query(
+            "DELETE FROM query_history h USING console_statements s WHERE s.id = $1 \
+             AND h.query_id = s.operation_id::text AND h.session_id = s.session_id::text",
+        )
+        .bind(id)
+        .execute(&mut admin)
+        .await?;
+        assert_eq!(lost.rows_affected(), 1);
         Ok(())
     }
 
@@ -600,7 +641,7 @@ async fn a_worker_that_ends_in_the_middle_leaves_its_stop_to_the_next() -> TestR
     assert_eq!(engine.asked(), 2);
     assert_eq!(
         w.see(id).await?,
-        seen("cancelled", BUDGET, [true, true, false])
+        seen("cancelled", BUDGET, [true, true, true])
     );
     assert_eq!(w.records(id).await?.len(), 1);
     assert_eq!(w.stop(budget).await?, (1, 0, 0, false));
@@ -632,7 +673,7 @@ async fn a_cancel_without_an_answer_is_asked_again_and_keeps_its_reason() -> Tes
     pass(&db.store, &work, at(0)?).await?;
     assert_eq!(
         w.see(id).await?,
-        seen("cancelled", BUDGET, [true, true, false])
+        seen("cancelled", BUDGET, [true, true, true])
     );
     assert_eq!(w.records(id).await?.len(), 1);
     Ok(())
@@ -703,6 +744,7 @@ async fn the_reason_reaches_the_history_whenever_the_engines_record_comes() -> T
     w.engine_ends(first, "cancelled").await?;
     w.engine_ends(finished, "finished").await?;
     pass(&db.store, &work, at(0)?).await?;
+    w.lose_history(never).await?;
     // The records and the reasons do not need the stop any more.
     w.exec("DELETE FROM budgets WHERE id = $1", budget).await?;
     pass(&db.store, &work, at(0)?).await?;
@@ -711,11 +753,10 @@ async fn the_reason_reaches_the_history_whenever_the_engines_record_comes() -> T
     assert_eq!(w.history_reason(first).await?.as_deref(), BUDGET);
     assert_eq!(w.see(finished).await?, copied);
     assert_eq!(w.history_reason(finished).await?, None);
-    assert!(!w.see(late).await?.4);
-
-    w.engine_ends(late, "cancelled").await?;
-    pass(&db.store, &work, at(0)?).await?;
+    // The platform's own end is there at once, and its reason outlives the engine's record.
     assert_eq!(w.see(late).await?, copied);
+    assert_eq!(w.history_reason(late).await?.as_deref(), BUDGET);
+    w.engine_ends(late, "cancelled").await?;
     assert_eq!(w.history_reason(late).await?.as_deref(), BUDGET);
 
     // Without a history row it is left after an hour, and its audit record stays.

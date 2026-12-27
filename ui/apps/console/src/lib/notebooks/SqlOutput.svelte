@@ -4,9 +4,10 @@
      stored. Both are one table of text. `note` says why a shown result is not the stored one. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import { durationText, monthText } from "#lib/format.ts";
+  import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { monthText } from "#lib/month.ts";
   import { cellValue } from "#lib/notebooks/render.ts";
   import { SHOWN_ROWS, type SqlRun } from "#lib/notebooks/sqlcell.ts";
   import { totalOf, type StoredSql, type StoreNote } from "#lib/notebooks/sqlstore.ts";
