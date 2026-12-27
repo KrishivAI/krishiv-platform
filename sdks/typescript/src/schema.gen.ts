@@ -5336,6 +5336,8 @@ export interface components {
              * @description The attempt in the pass.
              */
             attempt: number;
+            /** @description The run that a `run_job` task started. */
+            child_run_id?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The error class of a failed attempt. */
@@ -6888,7 +6890,7 @@ export interface components {
             type: components["schemas"]["ConnectorFieldType"];
         };
         /** @description What an option holds. */
-        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean") | string;
+        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean" | "servers") | string;
         /** @description What a connection of one kind takes. */
         ConnectorManifest: {
             /** @description The checks that a test of a connection makes, in their order. */
