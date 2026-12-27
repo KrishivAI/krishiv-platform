@@ -92,6 +92,12 @@ pub struct TaskDefinition {
     /// An `ingest` task's connection, target and streams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingest: Option<IngestDefinition>,
+    /// A `run_job` task's job, its id or its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// A `run_job` task's parameters for the run it starts, over that job's defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, String>,
     /// A `sql` task only: keep the columns and first rows of the last statement's result as the attempt's output.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub capture_result: bool,
@@ -308,12 +314,14 @@ impl JobDefinition {
                 TaskKind::Python => "file",
                 TaskKind::Condition => "expression",
                 TaskKind::Ingest => "ingest",
+                TaskKind::RunJob => "job",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
                 ("file", task.file.is_some()),
                 ("expression", task.expression.is_some()),
                 ("ingest", task.ingest.is_some()),
+                ("job", task.job.is_some()),
             ] {
                 if given != (field == needed) {
                     let verb = if given { "has no" } else { "needs" };
@@ -330,6 +338,12 @@ impl JobDefinition {
                         ),
                     ));
                 }
+            }
+            if task.kind != TaskKind::RunJob && !task.parameters.is_empty() {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/parameters"),
+                    format!("a {} task has no `parameters`", task.kind.as_str()),
+                ));
             }
         }
         for (i, task) in self.tasks.iter().enumerate() {
@@ -582,6 +596,8 @@ mod tests {
             file: None,
             expression: None,
             ingest: None,
+            job: None,
+            parameters: BTreeMap::new(),
             capture_result: false,
             when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),

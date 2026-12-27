@@ -29572,7 +29572,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "ingest"],
+            "enum": ["sql", "python", "condition", "run_job", "ingest"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -29593,6 +29593,17 @@
           "expression": {
             "type": ["string", "null"],
             "description": "A condition task's expression."
+          },
+          "job": {
+            "type": ["string", "null"],
+            "description": "A run_job task's job, by id or name."
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "A run_job task's parameters for the run it starts."
           },
           "ingest": {
             "type": ["object", "null"],
@@ -30392,6 +30403,10 @@
           },
           "ended_at": {
             "description": "When it ended.",
+            "type": ["string", "null"]
+          },
+          "child_run_id": {
+            "description": "The run that a `run_job` task started.",
             "type": ["string", "null"]
           },
           "error_class": {

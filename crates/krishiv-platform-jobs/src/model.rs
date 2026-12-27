@@ -188,7 +188,7 @@ text_enum! {
 }
 
 text_enum! {
-    /// The task kinds of this bundle. A later release adds notebook, Rust, container and run-job; a kind with no
+    /// The task kinds of this bundle. A later release adds notebook, Rust and container; a kind with no
     /// executor registered is refused when a job is saved.
     TaskKind {
         /// SQL statements over Spark Connect on the run's compute, one session per attempt.
@@ -199,6 +199,8 @@ text_enum! {
         Condition => "condition",
         /// Batch loads from a connection into tables.
         Ingest => "ingest",
+        /// A run of another job of the workspace, which the task waits for ([`crate::run_job_task`]).
+        RunJob => "run_job",
     }
 }
 

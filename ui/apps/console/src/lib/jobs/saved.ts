@@ -22,13 +22,21 @@ export function jobForm(job: Job): JobFormValues {
       statements: t.statements && t.statements.length > 0 ? [...t.statements] : [""],
       file: t.file ?? "",
       expression: t.expression ?? "",
+      job: t.job ?? "",
       ...(t.when && Object.keys(t.when).length > 0 ? { when: { ...t.when } } : {}),
       after: [...(t.after ?? [])],
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if || t.capture_result || t.ingest
-        ? { saved: { run_if: t.run_if, capture_result: t.capture_result, ingest: t.ingest } }
+      ...(t.run_if || t.capture_result || t.parameters || t.ingest
+        ? {
+            saved: {
+              run_if: t.run_if,
+              capture_result: t.capture_result,
+              ingest: t.ingest,
+              ...(t.parameters ? { parameters: { ...t.parameters } } : {}),
+            },
+          }
         : {}),
     })),
     triggers: (d.triggers ?? []).map((t) => ({

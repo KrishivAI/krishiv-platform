@@ -58,6 +58,7 @@
               <span class="jb-name">{t.key}</span>
               {#if t.kind === "python" && t.file}<span class="jb-quiet">{t.file}</span>{/if}
               {#if t.kind === "condition" && t.expression}<span class="jb-quiet mono">{t.expression}</span>{/if}
+              {#if t.kind === "run_job" && t.job}<span class="jb-quiet mono">{t.job}</span>{/if}
               {#if t.kind === "sql"}
                 <span class="jb-quiet">{m.statementsLine({ count: t.statements?.length ?? 0 })}</span>
               {/if}
@@ -71,6 +72,8 @@
                     ? m.kindCondition()
                     : t.kind === "ingest"
                       ? m.kindIngest()
+                      : t.kind === "run_job"
+                        ? m.kindRunJob()
                       : t.kind}
             </td>
             <td data-label={m.colAfter()}>
