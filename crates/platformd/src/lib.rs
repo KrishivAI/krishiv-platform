@@ -49,6 +49,7 @@ pub mod object_store;
 mod pipelines_mount;
 pub mod probe;
 pub mod program_engine;
+pub mod program_secret;
 pub mod programs_tls;
 pub mod purge_release;
 pub mod run_as;
