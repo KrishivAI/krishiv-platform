@@ -132,3 +132,66 @@ impl Setup {
         &self.tables
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use super::*;
+
+    fn stream(tables: Vec<TableName>) -> Result<Result<Setup, TablesError>, NameError> {
+        Ok(Setup::new(
+            Identifier::new("cdc")?,
+            Identifier::new("sales")?,
+            tables,
+        ))
+    }
+
+    fn numbered(count: usize) -> Result<Vec<TableName>, NameError> {
+        (0..count)
+            .map(|n| TableName::new("public", format!("t{n}")))
+            .collect()
+    }
+
+    #[test]
+    fn a_stream_has_at_least_one_table_and_at_most_a_thousand() -> Result<(), Box<dyn Error>> {
+        assert_eq!(stream(Vec::new())?.err(), Some(TablesError::None));
+        assert_eq!(stream(numbered(1000)?)??.tables().len(), 1000);
+        let refused = stream(numbered(1001)?)?.err().ok_or("1001 tables")?;
+        assert_eq!(refused, TablesError::TooMany);
+        assert_eq!(refused.to_string(), "name at most 1000 tables");
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_is_named_once() -> Result<(), Box<dyn Error>> {
+        let orders = TableName::new("public", "orders")?;
+        let refused = stream(vec![
+            orders.clone(),
+            TableName::new("public", "items")?,
+            orders.clone(),
+        ])?
+        .err()
+        .ok_or("a table named twice")?;
+        assert_eq!(refused, TablesError::Twice(orders.clone()));
+        assert_eq!(refused.to_string(), r#""public"."orders" is named twice"#);
+        // Another schema or another case is another table.
+        let others = vec![
+            orders,
+            TableName::new("archive", "orders")?,
+            TableName::new("public", "Orders")?,
+        ];
+        assert_eq!(stream(others.clone())??.tables(), others);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_stream_accepts_no_risk_by_itself() -> Result<(), Box<dyn Error>> {
+        let new = stream(numbered(1)?)??;
+        assert_eq!(new.ownership, Ownership::Provided);
+        assert_eq!(new.unbounded_wal, UnboundedWal::Refuse);
+        assert_eq!(new.parallel_copies.get(), 1);
+        assert!(!new.has_slot);
+        Ok(())
+    }
+}

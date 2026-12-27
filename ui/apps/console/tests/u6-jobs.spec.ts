@@ -6,6 +6,21 @@ import { pageGates } from "./page-gates";
 
 pageGates([
   { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
+  { path: "/w/acme/pipelines", ready: "Pipelines", controls: 25 },
+  { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 25 },
+  {
+    path: "/w/acme/pipelines/pl_orders?tab=settings",
+    ready: "orders_daily",
+    longReady: "orders_daily",
+    controls: 27,
+  },
+  {
+    path: "/w/acme/pipelines/pl_orders/edit",
+    ready: "orders_daily",
+    longReady: "orders_daily",
+    controls: 25,
+    part: ".cm-content",
+  },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
