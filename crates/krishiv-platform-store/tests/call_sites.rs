@@ -644,13 +644,17 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
     (
         "EngineClient::connect",
-        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+        &[
+            "crates/krishiv-platform-computes/src/statement_api/connect.rs",
+            // Its test of the cached clients: a lazy client that dials nothing.
+            "crates/krishiv-platform-computes/src/statement_api/connect/tests.rs",
+        ],
     ),
     (
         "SessionMode::Write",
         &[
             // The question to the member, whether it takes such sessions: it carries no statement.
-            "crates/krishiv-platform-computes/src/statement_api/connect.rs",
+            "crates/krishiv-platform-computes/src/statement_api/connect/submit.rs",
             // The decision: the owner may write, and the member takes it.
             "crates/krishiv-platform-computes/src/statement_api/run.rs",
             // The groups that go with the mode.
