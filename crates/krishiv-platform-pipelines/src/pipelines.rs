@@ -528,6 +528,40 @@ impl Pipelines {
         Ok(())
     }
 
+    /// The pipeline, as its `GET` route answers it to this caller.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` for a pipeline that is not there or that the caller may not read.
+    pub async fn read_one(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        pipeline: &str,
+    ) -> Result<Pipeline, ApiError> {
+        self.get(caller, ws, pipeline).await
+    }
+
+    /// One page of the pipelines this caller may read, as the list route answers it.
+    ///
+    /// # Errors
+    ///
+    /// A page size or page token that is not valid, and a failure of the store.
+    pub async fn read_page(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<Page<Pipeline>, ApiError> {
+        let query = ListQuery {
+            page_size,
+            page_token,
+            ..ListQuery::default()
+        };
+        self.list(caller, ws, &query, None).await
+    }
+
     pub(crate) async fn get(
         &self,
         caller: &Caller,
@@ -939,7 +973,12 @@ impl Pipelines {
                 .with_class(NOT_FOUND, None)
                 .with_hint("List the versions of the pipeline to see their numbers.")
         };
-        let number: i32 = number.parse().map_err(|_| no_version())?;
+        // Only the number as the list writes it: `+1` and `01` name no version.
+        let number = number
+            .parse::<i32>()
+            .ok()
+            .filter(|n| n.to_string() == number)
+            .ok_or_else(no_version)?;
         let text = format!("{VERSION_SELECT} AND v.number = $2");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(row.id)

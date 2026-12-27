@@ -49,6 +49,7 @@ fn token(person: &str, workspace: &str, audience: String) -> VerifiedToken {
         jti: format!("jti-{person}"),
         audience,
         data_tools: DataTools::On,
+        calls_per_minute: 60,
     }
 }
 
@@ -58,6 +59,10 @@ impl TokenVerifier for FakeVerifier {
             "alice" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_1"))),
             "agent" => Ok(token("agt_1", "ws_1", mcp_audience("ws_1"))),
             "bob" => Ok(token("usr_bob", "ws_1", mcp_audience("ws_1"))),
+            "two-a-minute" => Ok(VerifiedToken {
+                calls_per_minute: 2,
+                ..token("agt_1", "ws_1", mcp_audience("ws_1"))
+            }),
             "other-ws" => Ok(token("usr_alice", "ws_2", mcp_audience("ws_2"))),
             "ws-aud" => Ok(token("usr_alice", "ws_1", "krishiv:ws:ws_1".into())),
             "wrong-aud" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_2"))),
@@ -170,6 +175,18 @@ impl StatementRoute for FakeRoute {
                 "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
+            Read::ListCatalogs {} => json!({"catalogs": ["workspace"], "complete": true}),
+            Read::ListTables { .. } | Read::SearchTables { .. } => json!({"rows": []}),
+            Read::DescribeTable { .. } => json!({"schema": null, "sample": null}),
+            Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
+            Read::GetPipeline { .. } => json!({
+                "id": "pl_1", "name": "nightly", "description": "", "storage": "pl_1",
+                "managed_by": "console", "current_version": 1,
+                "owner": {"kind": "user", "id": "usr_alice"},
+                "run_as": {"kind": "user", "id": "usr_alice"},
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                "version": 1
+            }),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -525,18 +542,27 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
     assert_eq!(
         names,
         [
+            "describe_table",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_pipelines",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
             "run_query",
+            "search_tables",
             "search_terms",
             "server_status"
         ]
     );
-    let run_query = &tools[6];
+    let run_query = tools
+        .iter()
+        .find(|t| t["name"] == "run_query")
+        .unwrap_or_else(|| unreachable!("run_query is listed"));
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
@@ -635,12 +661,18 @@ async fn server_status_answers_rule_5() {
     assert_eq!(
         preview,
         [
+            "describe_table",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_pipelines",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
+            "search_tables",
             "search_terms"
         ]
     );
@@ -744,6 +776,40 @@ async fn a_secret_in_an_argument_is_refused_unechoed_and_never_run() {
 }
 
 #[tokio::test]
+async fn a_call_over_the_minute_s_limit_is_refused_and_never_run() {
+    let h = harness(true);
+    let session = open(&h.app, "two-a-minute", "/w/default/mcp").await;
+    let mut answers = Vec::new();
+    for name in ["search_terms", "run_query", "run_query"] {
+        let arguments = if name == "run_query" {
+            json!({"sql": "SELECT 1"})
+        } else {
+            json!({"query": "orders"})
+        };
+        let answer = send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("two-a-minute"),
+            Some(&session),
+            call(name, arguments),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        answers.push(answer);
+    }
+    let over = &answers[2].body;
+    assert_eq!(over["result"]["isError"], true, "{over}");
+    assert!(
+        tool_text(over).contains("KRISHIV_AGENT_LIMIT_EXCEEDED"),
+        "{over}"
+    );
+    assert!(tool_text(over).contains("Call again in"), "{over}");
+    assert_eq!(h.route.reads.lock().map(|r| r.len()).unwrap_or_default(), 1);
+    assert_eq!(h.route.seen.lock().map(|r| r.len()).unwrap_or_default(), 1);
+}
+
+#[tokio::test]
 async fn route_refusals_are_tool_errors_with_their_class() {
     let h = harness(true);
     let session = open(&h.app, "alice", "/w/default/mcp").await;
@@ -790,6 +856,21 @@ async fn each_read_tool_reaches_the_route_as_the_token_s_person() {
             Read::ListComputes {
                 limit: None,
                 page_token: None,
+            },
+        ),
+        (
+            "list_pipelines",
+            json!({}),
+            Read::ListPipelines {
+                limit: None,
+                page_token: None,
+            },
+        ),
+        (
+            "get_pipeline",
+            json!({"pipeline": "nightly"}),
+            Read::GetPipeline {
+                pipeline: "nightly".into(),
             },
         ),
         (
@@ -871,6 +952,11 @@ async fn a_wrong_argument_or_an_absent_compute_is_the_tool_s_error() {
         ("get_table_context", json!({}), "table"),
         ("list_verified_queries", json!({"kind": "term"}), "kind"),
         ("search_terms", json!({"limit": 5}), "query"),
+        (
+            "describe_table",
+            json!({"table": "main.s.t", "sample_rows": 21}),
+            "sample_rows",
+        ),
     ] {
         let answer = send(
             &h.app,
@@ -1395,18 +1481,34 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             .filter_map(|t| t["name"].as_str())
             .collect();
         let mut expected = vec![
+            "describe_table",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_pipelines",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
             "run_query",
+            "search_tables",
             "search_terms",
             "server_status",
         ];
         expected.retain(|n| {
-            (run_query || *n != "run_query") && (query_history || *n != "query_history")
+            // `run_query` returns rows; the data group is off with `off`.
+            (run_query || *n != "run_query")
+                && (query_history
+                    || ![
+                        "query_history",
+                        "describe_table",
+                        "list_catalogs",
+                        "list_tables",
+                        "search_tables",
+                    ]
+                    .contains(n))
         });
         assert_eq!(names, expected, "{setting}");
 
@@ -1452,6 +1554,24 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
         let content = &verified.body["result"]["structuredContent"];
         assert_eq!(content["verified_queries"][0]["sql"], sql, "{setting}");
         assert_eq!(verified.raw.contains("'Ann'"), setting == "on", "{setting}");
+
+        if setting == "metadata_only" {
+            let sampled = rpc(call(
+                "describe_table",
+                json!({"table": "main.s.t", "sample_rows": 1}),
+            ))
+            .await;
+            assert_eq!(sampled.body["result"]["isError"], true, "{}", sampled.raw);
+            assert!(sampled.raw.contains("sample_rows"), "{}", sampled.raw);
+            let after = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
+            assert_eq!(after, reads + 1, "only `list_verified_queries` since");
+            let none = rpc(call(
+                "describe_table",
+                json!({"table": "main.s.t", "sample_rows": 0}),
+            ))
+            .await;
+            assert_eq!(none.body["result"]["isError"], false, "{}", none.raw);
+        }
 
         let unknown = rpc(call("no_such_tool", json!({}))).await;
         assert_eq!(unknown.body["error"]["code"], -32602, "{setting}");

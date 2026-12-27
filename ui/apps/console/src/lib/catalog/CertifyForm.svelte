@@ -127,6 +127,7 @@
           <option value="deprecated">{m.deprecated()}</option>
           {#if before}<option value="none">{m.none()}</option>{/if}
         </select>
+        <Icon name="cd" small />
       </span>
     {/snippet}
   </Field>
