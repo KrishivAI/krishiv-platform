@@ -74,6 +74,14 @@ impl LogStore for Logs {
         self.memory.read(key, start)
     }
 
+    fn write_output<'a>(&'a self, key: &'a LogKey, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        self.memory.write_output(key, body)
+    }
+
+    fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
+        self.memory.read_output(key)
+    }
+
     fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
         self.memory.write(key, start, body)
     }
@@ -109,6 +117,21 @@ impl HoldsCheck for HoldsNothing {
     }
 }
 
+/// Holds everything: a caller reads every run of the workspace.
+struct HoldsAll;
+
+impl HoldsCheck for HoldsAll {
+    fn holds<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        Box::pin(async { Ok(true) })
+    }
+}
+
 /// One run whose task `t` has a running first attempt.
 struct Fixture {
     db: TestDb,
@@ -119,7 +142,12 @@ struct Fixture {
 }
 
 async fn fixture() -> Result<Fixture, Box<dyn Error>> {
-    let (db, w) = run::run(json!([run::sql("t")])).await?;
+    fixture_of(run::sql("t")).await
+}
+
+/// The fixture whose task `t` is `task`.
+async fn fixture_of(task: Value) -> Result<Fixture, Box<dyn Error>> {
+    let (db, w) = run::run(json!([task])).await?;
     let ids = texts(
         &db,
         w,
@@ -169,8 +197,8 @@ impl Fixture {
         .await
     }
 
-    async fn write(&self, pass: u32, attempt: u32, start: u64, text: &str) -> TestResult {
-        let key = LogKey {
+    fn key(&self, pass: u32, attempt: u32) -> LogKey {
+        LogKey {
             holder: Holder {
                 org_id: self.w.org,
                 workspace_id: self.w.ws,
@@ -181,7 +209,11 @@ impl Fixture {
                 repair_pass: pass,
                 attempt,
             },
-        };
+        }
+    }
+
+    async fn write(&self, pass: u32, attempt: u32, start: u64, text: &str) -> TestResult {
+        let key = self.key(pass, attempt);
         let wrote = self
             .logs
             .write(&key, start, text.as_bytes().to_vec())
@@ -197,16 +229,22 @@ impl Fixture {
         store: Option<Arc<dyn LogStore>>,
         limits: FollowLimits,
     ) -> Result<(Router, RunLogs), Box<dyn Error>> {
+        self.routes_holding(caller, store, limits, Arc::new(HoldsNothing))
+    }
+
+    fn routes_holding(
+        &self,
+        caller: &Caller,
+        store: Option<Arc<dyn LogStore>>,
+        limits: FollowLimits,
+        holds: Arc<dyn HoldsCheck>,
+    ) -> Result<(Router, RunLogs), Box<dyn Error>> {
         let table = RouteTable::new(log_entries()).map_err(|p| format!("{p:?}"))?;
         let router = ApiRouter::new(table, Listener::Public)
             .access(Arc::new(Allow))
             .authenticate(Extension(*caller))
             .denials(Denials::new(self.db.store.clone(), Arc::new(SystemClock)));
-        let jobs = Jobs::new(
-            self.db.store.clone(),
-            Arc::new(HoldsNothing),
-            Arc::new(Metrics::new()),
-        );
+        let jobs = Jobs::new(self.db.store.clone(), holds, Arc::new(Metrics::new()));
         let logs = RunLogs::new(jobs, store, limits);
         let router = mount_logs(router, &logs)?;
         Ok((router.finish((), FrameConfig::default())?, logs))
@@ -242,6 +280,23 @@ impl Fixture {
             request = request.header("last-event-id", id);
         }
         Ok(app.clone().oneshot(request.body(Body::empty())?).await?)
+    }
+
+    /// `GET .../tasks/t/output{query}`.
+    async fn output(
+        &self,
+        app: &Router,
+        ws: Uuid,
+        query: &str,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(ws);
+        let run = RunId::from_uuid(self.run);
+        let path = format!("/api/v1/w/{ws}/runs/{run}/tasks/t/output{query}");
+        let request = Request::get(path).body(Body::empty())?;
+        let response = app.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 22).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
     }
 
     async fn page(&self, app: &Router, query: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
@@ -562,5 +617,185 @@ async fn a_store_that_hangs_fails_a_page_and_does_not_hold_up_a_stop() -> TestRe
     );
     assert_eq!(ended.0?, None);
     assert!(ended.1.duration_since(stopped?) < STORE_WITHIN / 2);
+    Ok(())
+}
+
+const READS: &str = "SELECT concat_ws(' ', outcome, object_kind, details->>'task', details->>'attempt') \
+                     FROM audit_records WHERE action = 'job.output.read' ORDER BY at, id";
+
+fn capturing() -> Value {
+    let mut task = run::sql("t");
+    task["capture_result"] = json!(true);
+    task
+}
+
+#[tokio::test]
+async fn an_output_says_why_it_is_not_there() -> TestResult {
+    let plain = fixture().await?;
+    let (status, body) = plain.output(&plain.app()?, plain.w.ws, "").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "not_requested");
+
+    let f = fixture_of(capturing()).await?;
+    let app = f.app()?;
+    for (state, reason) in [
+        ("running", "the attempt has not ended"),
+        ("failed", "the attempt did not succeed"),
+        (
+            "succeeded",
+            "the output could not be stored or has been removed with the log",
+        ),
+    ] {
+        f.set(state).await?;
+        let (status, body) = f.output(&app, f.w.ws, "").await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            (&body["state"], &body["reason"]),
+            (&json!("unavailable"), &json!(reason))
+        );
+    }
+    let stored =
+        json!({"run_as": f.owner.principal_id, "state": "unavailable", "reason": "why not"});
+    f.logs
+        .write_output(&f.key(0, 1), serde_json::to_vec(&stored)?)
+        .await
+        .map_err(|e| e.0)?;
+    let (_, body) = f.output(&app, f.w.ws, "").await?;
+    assert_eq!(body["reason"], "why not");
+    let (without, _) = f.routes(&f.owner, None, FollowLimits::default())?;
+    let (status, body) = f.output(&without, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(texts(&f.db, f.w, READS).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_run_as_principal_reads_the_rows_and_each_read_is_recorded() -> TestResult {
+    let f = fixture_of(capturing()).await?;
+    f.set("succeeded").await?;
+    let stored = json!({
+        "run_as": f.owner.principal_id,
+        "state": "captured",
+        "columns": [{"name": "n", "type": "bigint"}],
+        "rows": [["1"]],
+        "row_count": 1,
+        "bytes": 5,
+        "truncated": true,
+    });
+    f.logs
+        .write_output(&f.key(0, 1), serde_json::to_vec(&stored)?)
+        .await
+        .map_err(|e| e.0)?;
+    let app = f.app()?;
+    let metadata = json!({
+        "state": "captured", "row_count": 1, "bytes": 5, "truncated": true,
+        "repair_pass": 0, "attempt": 1,
+    });
+
+    let (status, body) = f.output(&app, f.w.ws, "?rows=false").await?;
+    assert_eq!((status, &body), (StatusCode::OK, &metadata));
+    assert!(texts(&f.db, f.w, READS).await?.is_empty());
+
+    let (status, body) = f.output(&app, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["columns"], stored["columns"]);
+    assert_eq!(body["rows"], stored["rows"]);
+    assert_eq!(texts(&f.db, f.w, READS).await?, ["allowed run t 0.1"]);
+
+    let other = Caller {
+        org_id: f.w.org,
+        principal_id: Uuid::new_v4(),
+    };
+    let logs: Arc<dyn LogStore> = f.logs.clone();
+    let (reader, _) = f.routes_holding(
+        &other,
+        Some(logs.clone()),
+        FollowLimits::default(),
+        Arc::new(HoldsAll),
+    )?;
+    let (status, body) = f.output(&reader, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = f.output(&reader, f.w.ws, "?rows=false").await?;
+    assert_eq!((status, &body), (StatusCode::OK, &metadata));
+
+    // Who may not read the run, and another workspace, learn nothing.
+    let (stranger, _) = f.routes(&other, Some(logs), FollowLimits::default())?;
+    for (app, ws) in [(&stranger, f.w.ws), (&app, Uuid::new_v4())] {
+        let (status, body) = f.output(app, ws, "?rows=false").await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+    assert_eq!(
+        texts(&f.db, f.w, READS).await?,
+        ["allowed run t 0.1", "denied run"]
+    );
+    Ok(())
+}
+
+/// A repair onto a new job version: whether rows were asked for is read from the version each attempt ran.
+#[tokio::test]
+async fn whether_rows_were_asked_for_is_read_from_the_attempts_own_job_version() -> TestResult {
+    let f = fixture_of(capturing()).await?;
+    f.attempt(1, 1).await?;
+    exec(
+        &f.db,
+        f.w,
+        "INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, source, \
+                                   created_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), job_id, 2, \
+                jsonb_set(definition, '{tasks,0,capture_result}', 'false'), definition_hash, source, created_by \
+         FROM job_versions",
+    )
+    .await?;
+    exec(
+        &f.db,
+        f.w,
+        "UPDATE task_attempts SET job_version_id = (SELECT id FROM job_versions WHERE number = 2) \
+         WHERE repair_pass = 1",
+    )
+    .await?;
+    exec(&f.db, f.w, "UPDATE task_attempts SET state = 'succeeded'").await?;
+    let app = f.app()?;
+    for (query, state) in [("", "not_requested"), ("?pass=0&attempt=1", "unavailable")] {
+        let (status, body) = f.output(&app, f.w.ws, query).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"], state, "{body}");
+    }
+    Ok(())
+}
+
+/// A repair gives the run a new run-as principal; an earlier attempt's rows stay with the one it ran as.
+#[tokio::test]
+async fn rows_are_read_by_who_the_attempt_ran_as_not_who_the_run_is_now() -> TestResult {
+    let f = fixture_of(capturing()).await?;
+    f.set("succeeded").await?;
+    let before = Caller {
+        org_id: f.w.org,
+        principal_id: Uuid::new_v4(),
+    };
+    let stored = json!({
+        "run_as": before.principal_id,
+        "state": "captured",
+        "columns": [{"name": "n", "type": "bigint"}],
+        "rows": [["1"]],
+        "row_count": 1,
+        "bytes": 5,
+        "truncated": false,
+    });
+    f.logs
+        .write_output(&f.key(0, 1), serde_json::to_vec(&stored)?)
+        .await
+        .map_err(|e| e.0)?;
+    let (status, body) = f.output(&f.app()?, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let logs: Arc<dyn LogStore> = f.logs.clone();
+    let (then, _) = f.routes_holding(
+        &before,
+        Some(logs),
+        FollowLimits::default(),
+        Arc::new(HoldsAll),
+    )?;
+    let (status, body) = f.output(&then, f.w.ws, "").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["rows"], stored["rows"]);
     Ok(())
 }
