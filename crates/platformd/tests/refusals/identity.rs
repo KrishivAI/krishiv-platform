@@ -19,6 +19,9 @@ pub(crate) const AREA: Area = Area {
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("add_passkey_begin", [200, 200, 200, 200]),
     ("add_passkey_finish", [400, 400, 400, 400]),
+    // This install has no secrets store, so no authenticator app is offered.
+    ("add_totp_begin", [503, 503, 503, 503]),
+    ("add_totp_finish", [400, 400, 400, 400]),
     ("approve_device_request", [404, 404, 404, 404]),
     ("change_my_password", [400, 400, 400, 400]),
     ("create_my_token", [201, 201, 201, 201]),
