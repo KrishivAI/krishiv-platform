@@ -66,6 +66,14 @@ impl Memory {
 }
 
 impl LogStore for Memory {
+    fn write_output<'a>(&'a self, _: &'a LogKey, _: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async { Ok(Wrote::Exists) })
+    }
+
+    fn read_output<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn chunks<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
         Box::pin(async move {
             let mut stored = self.call()?;

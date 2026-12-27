@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A saved job in the job editor: its form and the change to send. Apart from `form.ts`, so that a new job's page
-// loads none of it and stays inside its size budget (U5).
-import { definitionOf, OVERLAPS, type JobDefinition, type JobFormValues, type Overlap } from "./form";
+// A saved job as the editor's form, and the edit as a `PATCH`. Apart from `form.ts`, so that the new-job route, which
+// needs neither, does not load them.
+import { definitionOf, OVERLAPS, type JobDefinition, type JobFormValues, type Overlap } from "./form.ts";
 import type { Job } from "./model";
 
 /** Seconds as the minutes a field shows (up to 3 decimals), or "" for none. */
@@ -27,7 +27,7 @@ export function jobForm(job: Job): JobFormValues {
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if ? { saved: { run_if: t.run_if } } : {}),
+      ...(t.run_if || t.capture_result ? { saved: { run_if: t.run_if, capture_result: t.capture_result } } : {}),
     })),
     triggers: (d.triggers ?? []).map((t) => ({
       expression: t.expression,

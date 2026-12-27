@@ -41,7 +41,7 @@ export type TaskValues = {
   backoff: string;
   timeoutMin: string;
   /** What the saved task says that the form does not show: sent back as it came. */
-  saved?: Pick<TaskDefinition, "run_if">;
+  saved?: Pick<TaskDefinition, "run_if" | "capture_result">;
 };
 export type TriggerValues = { expression: string; timeZone: string; overlap: Overlap };
 export type ParameterValues = { name: string; value: string };
@@ -120,7 +120,9 @@ export function definitionOf(v: JobFormValues): JobDefinition {
       after: t.after,
       ...branchOf(t),
       // The server refuses a condition on tasks the task does not name.
-      ...(t.after.length > 0 ? t.saved : {}),
+      ...(t.after.length > 0 && t.saved?.run_if ? { run_if: t.saved.run_if } : {}),
+      // Only a SQL task may keep its result.
+      ...(t.kind === "sql" && t.saved?.capture_result ? { capture_result: true } : {}),
       retries: whole(t.retries, 0) ?? 0,
       retry_backoff_seconds: whole(t.backoff, 0) ?? DEFAULT_BACKOFF,
       timeout_seconds: t.timeoutMin.trim() === "" ? null : (seconds(t.timeoutMin) ?? null),
