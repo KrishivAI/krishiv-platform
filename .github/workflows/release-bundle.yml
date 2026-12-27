@@ -124,7 +124,7 @@ jobs:
           KRISHIV_CONSOLE_REQUIRE: "1"
           ARCH: ${{ matrix.arch }}
           # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         # The workspace is mounted read-only (each container's EXIT trap gives what it wrote back to the runner user,
         # under a rootless or a rootful daemon, as in release.yml's `runner set-up`); CARGO_HOME
         # and the target folder are in the job's temp folder. aarch64: Debian's cross gcc and libc and the Rust
@@ -212,7 +212,7 @@ jobs:
         # Built and checked here so a tag run is not its first run; the dry-run bundle does not carry it (the image
         # does, with the image's row).
         env:
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
       - name: bundle
         env:

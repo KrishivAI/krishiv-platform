@@ -92,6 +92,9 @@ pub struct TaskDefinition {
     /// An `ingest` task's connection, target and streams.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ingest: Option<IngestDefinition>,
+    /// A `sql` task only: keep the columns and first rows of the last statement's result as the attempt's output.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capture_result: bool,
     /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
     /// condition was the given value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -244,6 +247,12 @@ impl JobDefinition {
         }
         let mut seen = BTreeSet::new();
         for (i, task) in self.tasks.iter().enumerate() {
+            if task.capture_result && task.kind != TaskKind::Sql {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/capture_result"),
+                    "only a `sql` task keeps a result",
+                ));
+            }
             if !key_ok(&task.key) {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/key"),
@@ -573,6 +582,7 @@ mod tests {
             file: None,
             expression: None,
             ingest: None,
+            capture_result: false,
             when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,

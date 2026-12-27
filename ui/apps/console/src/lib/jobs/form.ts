@@ -7,7 +7,6 @@
 // evaluator: a schedule's expression and time zone are checked by the server alone.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as em from "#lib/i18n/gen/jobs-edit.ts";
-import type { Job } from "./model";
 
 export type JobDefinition = components["schemas"]["JobDefinition"];
 type TaskDefinition = components["schemas"]["TaskDefinition"];
@@ -42,7 +41,7 @@ export type TaskValues = {
   backoff: string;
   timeoutMin: string;
   /** What the saved task says that the form does not show: sent back as it came. */
-  saved?: Pick<TaskDefinition, "run_if" | "ingest">;
+  saved?: Pick<TaskDefinition, "run_if" | "capture_result" | "ingest">;
 };
 export type TriggerValues = { expression: string; timeZone: string; overlap: Overlap };
 export type ParameterValues = { name: string; value: string };
@@ -78,41 +77,6 @@ export function emptyTrigger(timeZone: string): TriggerValues {
 
 export function emptyJobForm(): JobFormValues {
   return { name: "", tasks: [emptyTask("main")], triggers: [], parameters: [], timeoutMin: "", compute: "auto" };
-}
-
-/** Seconds as the minutes a field shows (up to 3 decimals), or "" for none. */
-function minutes(seconds: number | null | undefined): string {
-  return seconds == null ? "" : String(Math.round((seconds / 60) * 1000) / 1000);
-}
-
-/** The form of a saved job, as its current version reads. */
-export function jobForm(job: Job): JobFormValues {
-  const d = job.definition;
-  return {
-    name: job.name,
-    tasks: d.tasks.map((t) => ({
-      key: t.key,
-      known: t.key,
-      kind: TASK_KINDS.find((k) => k === t.kind) ?? "sql",
-      statements: t.statements && t.statements.length > 0 ? [...t.statements] : [""],
-      file: t.file ?? "",
-      expression: t.expression ?? "",
-      ...(t.when && Object.keys(t.when).length > 0 ? { when: { ...t.when } } : {}),
-      after: [...(t.after ?? [])],
-      retries: String(t.retries ?? 0),
-      backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
-      timeoutMin: minutes(t.timeout_seconds),
-      ...(t.run_if || t.ingest ? { saved: { run_if: t.run_if, ingest: t.ingest } } : {}),
-    })),
-    triggers: (d.triggers ?? []).map((t) => ({
-      expression: t.expression,
-      timeZone: t.time_zone,
-      overlap: (OVERLAPS as readonly string[]).includes(t.overlap ?? "") ? (t.overlap as Overlap) : "skip",
-    })),
-    parameters: Object.entries(d.parameters ?? {}).map(([name, value]) => ({ name, value })),
-    timeoutMin: minutes(d.timeout_seconds),
-    compute: d.compute ?? "auto",
-  };
 }
 
 /** A whole number at least `min`, or undefined for text that is not one. */
@@ -157,7 +121,9 @@ export function definitionOf(v: JobFormValues): JobDefinition {
       after: t.after,
       ...branchOf(t),
       // The server refuses a condition on tasks the task does not name.
-      ...(t.after.length > 0 && { run_if: t.saved?.run_if }),
+      ...(t.after.length > 0 && t.saved?.run_if ? { run_if: t.saved.run_if } : {}),
+      // Only a SQL task may keep its result.
+      ...(t.kind === "sql" && t.saved?.capture_result ? { capture_result: true } : {}),
       retries: whole(t.retries, 0) ?? 0,
       retry_backoff_seconds: whole(t.backoff, 0) ?? DEFAULT_BACKOFF,
       timeout_seconds: t.timeoutMin.trim() === "" ? null : (seconds(t.timeoutMin) ?? null),
@@ -285,15 +251,6 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
   });
   v.parameters.forEach((_, i) => own.add(`/definition/parameters/${i}`));
   return Object.entries(p).filter(([k]) => !own.has(k) && !lists.some((l) => k === l || k.startsWith(`${l}/`)));
-}
-
-/** The `PATCH` body: only what changed (a merge patch); a definition is sent whole and makes the next version. */
-export function patchOf(v: JobFormValues, before: Job): { name?: string; definition?: JobDefinition } {
-  const out: { name?: string; definition?: JobDefinition } = {};
-  if (v.name.trim() !== before.name) out.name = v.name.trim();
-  const def = definitionOf(v);
-  if (JSON.stringify(def) !== JSON.stringify(definitionOf(jobForm(before)))) out.definition = def;
-  return out;
 }
 
 /** The keys other tasks may follow from task `i`: every other task's key, as typed. */

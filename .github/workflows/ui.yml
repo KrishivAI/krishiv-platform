@@ -79,8 +79,8 @@ jobs:
     # The whole suite in one job outgrew the 30 min limit: 865 tests were cancelled at ~460 (run 47765714839).
     # Three shards, each with its own limit; label `vps2` matches all three platform runners (the release one too),
     # so a nightly run fills them for about 10 min, as the one job could take any of them before. `--fully-parallel`
-    # lets a shard split a spec file (u6.spec.ts alone is a third of the suite); every test opens its own page and
-    # stubs, so the order is free.
+    # lets a shard split a spec file (the page gates, `u6-*.spec.ts`, are a third of the suite); every test opens its own
+    # page and stubs, so the order is free.
     needs: ui
     if: inputs.e2e
     runs-on: ubuntu-latest
