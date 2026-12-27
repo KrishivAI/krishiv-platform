@@ -1,25 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The temporary statement routes' metadata row (task HQ1-1): the store side of `console_statements`, the start
-//! gate for a statement, and the housekeeping work that ends and removes rows. Removed with the routes when a
-//! statement API branch lands.
+//! The temporary statement routes' metadata row (task HQ1-1): the store side of `console_statements`, the start gate
+//! for a statement, and the housekeeping work that ends and removes rows. Removed with the routes when a statement API
+//! branch lands.
 //!
-//! A row holds a statement's metadata, never its data. The route chooses the engine session id and the operation
-//! id, commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member
-//! ([`submitting`]) and only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's
-//! end makes it final ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A
-//! repeat with the same key and request answers the stored row; one that only reads may submit again with the same ids
-//! while [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
-//! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of
-//! it.
+//! A row holds a statement's metadata, never its data. The route chooses the engine session id and the operation id,
+//! commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member ([`submitting`]) and
+//! only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's end makes it final
+//! ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A repeat with the same key
+//! and request answers the stored row; one that only reads may submit again with the same ids while
+//! [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
+//! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of it.
 //!
-//! [`StatementHousekeeping`] runs every 60 s in the install's housekeeping loop, one workspace a step: it removes
-//! final rows past `expires_at` (and frees what their members still hold for them), ends a `running` row whose
-//! member is gone with [`MEMBER_LOST`], asks the engine about the other `running` rows, and the `succeeded`
-//! ones inside their hour, every [`FOLLOW_EVERY`] (so an operation or a result whose replica ended is kept, and a
-//! running row ends as it did), and hands each
-//! `pending` row past the window to a [`Reattach`] (which never submits) and ends it as that answers, or with
-//! [`OUTCOME_UNKNOWN`] ([`NOT_RUN`] when the route never recorded a member to submit to, [`submitting`]).
+//! [`StatementHousekeeping`] runs every 60 s in the install's housekeeping loop, one workspace a step: it removes final
+//! rows past `expires_at` (and frees what their members still hold for them), ends a `running` row whose member is gone
+//! with [`MEMBER_LOST`], asks the engine about the other `running` rows, and the `succeeded` ones inside their hour,
+//! every [`FOLLOW_EVERY`] (so an operation or a result whose replica ended is kept, and a running row ends as it did),
+//! and hands each `pending` row past the window to a [`Reattach`] (which never submits) and ends it as that answers, or
+//! with [`OUTCOME_UNKNOWN`] ([`NOT_RUN`] when the route never recorded a member to submit to, [`submitting`]).
 
 use std::sync::Arc;
 use std::time::Duration;

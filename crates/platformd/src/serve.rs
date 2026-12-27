@@ -106,7 +106,6 @@ use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_outbound::resolve::SystemResolver;
 use krishiv_platform_records::queries::Queries;
-use krishiv_platform_records::report_route::mount_report;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -119,7 +118,7 @@ use uuid::Uuid;
 use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
 use crate::compute_loop::Computes;
-use crate::computes_mount::{self, RoleComputes};
+use crate::computes_mount::RoleComputes;
 use crate::config::CONSOLE_URL;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
@@ -431,13 +430,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         )
         .listen()
         .await;
-    let engines = config
-        .computes
-        .as_ref()
-        .map(Computes::engines)
-        .transpose()?;
-    let rules = computes_mount::install_rules(backend, engines, config.admission)
-        .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
+    let rules = parts::compute_rules(backend, config.computes.as_ref(), config.admission)?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
     // policy's start timeout as the cold-start allowance.
     let auto_work = krishiv_platform_computes::auto_loop::auto_work(
@@ -510,8 +503,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let statements = Arc::new(public_state.statements());
     // One records ingest for the members that post over HTTP, the collectors this process runs and the engines of
     // registered computes.
-    let ingest = IngestService::new(store.clone(), records);
-    let router = mount_report(router, &ingest)?;
+    let (router, ingest) = parts::records_ingest(router, &store, records)?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(&store, &statements, &clock);
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;

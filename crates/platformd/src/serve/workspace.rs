@@ -97,6 +97,15 @@ pub(super) fn workspace_routes(
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
     // The Git copies, their operations and conflicts.
-    let router = mount_git(router, &git_mount::git(store))?;
+    let router = with_git(router, store)?;
     Ok(router)
+}
+
+/// Mounts the Git routes in a frame of its own: `workspace_routes` is on the start path, whose stack is bounded.
+#[inline(never)]
+fn with_git(
+    router: ApiRouter<mounts::PublicState>,
+    store: &Store,
+) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
+    Ok(mount_git(router, &git_mount::git(store))?)
 }

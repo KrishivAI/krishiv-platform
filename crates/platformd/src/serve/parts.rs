@@ -36,7 +36,8 @@ use krishiv_platform_catalog::storage::Storage;
 use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
 use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_catalog::trash::FolderPurge;
-use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::compute_api::{ComputeApi, ComputeRules};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
@@ -49,6 +50,8 @@ use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_projects::apply::Apply;
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects};
+use krishiv_platform_records::report_route::mount_report;
+use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
@@ -62,7 +65,8 @@ use super::{
 };
 use crate::access_mount::access_routes;
 use crate::backup::{health::BackupPart, routes as backup_routes};
-use crate::computes_mount::SetupComputes;
+use crate::compute_loop::Computes;
+use crate::computes_mount::{self, SetupComputes};
 use crate::connection_access::ConnectionGrants;
 use crate::ext::Extensions;
 use crate::folder_purge::{FolderPurges, TemporaryFiles};
@@ -196,6 +200,30 @@ pub(super) fn job_routes(
         Limits::default(),
     );
     Ok((mount_projects(router, &projects)?, run_logs))
+}
+
+/// The computes' rules under the configured engines and admission limits. Out of line, like [`records_ingest`]: what
+/// it holds would otherwise widen the start future's stack frame.
+#[inline(never)]
+pub(super) fn compute_rules(
+    backend: &str,
+    computes: Option<&Computes>,
+    admission: Admission,
+) -> Result<ComputeRules, ServeError> {
+    let engines = computes.map(Computes::engines).transpose()?;
+    computes_mount::install_rules(backend, engines, admission)
+        .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))
+}
+
+/// The records ingest and its report route on `router`.
+#[inline(never)]
+pub(super) fn records_ingest(
+    router: ApiRouter<PublicState>,
+    store: &Store,
+    records: Arc<IngestCounters>,
+) -> Result<(ApiRouter<PublicState>, IngestService), ServeError> {
+    let ingest = IngestService::new(store.clone(), records);
+    Ok((mount_report(router, &ingest)?, ingest))
 }
 
 /// The loop that applies the project deployments, with the kinds of object the modules bring: none yet.
