@@ -413,7 +413,9 @@ test("a job's tasks in its last runs: a cell opens that run on that task", async
   await expect(page.getByRole("region", { name: "Task extract" })).toBeVisible();
 });
 
-test("one run whose tasks cannot be read: the others stay in the grid, and a retry brings it back", async ({ page }) => {
+test("one run whose tasks cannot be read: the others stay in the grid, and a retry brings it back", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   const key = `GET ${WS}/runs/run_212/tasks`;
   const overrides: Overrides = { [key]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE" } } } };

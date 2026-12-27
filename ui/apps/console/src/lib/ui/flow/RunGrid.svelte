@@ -144,7 +144,7 @@
     align-items: center;
     width: 200px;
     padding: 4px var(--space-3) 4px 0;
-    background: var(--surface);
+    background: var(--bg);
     font-weight: 600;
     overflow-wrap: anywhere;
   }

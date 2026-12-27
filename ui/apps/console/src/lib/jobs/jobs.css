@@ -135,6 +135,9 @@
   gap: 4px 16px;
 }
 /* An attempt's log. */
+.jb-log + .jb-log {
+  margin-top: var(--space-4);
+}
 .jb-log header {
   display: flex;
   flex-wrap: wrap;

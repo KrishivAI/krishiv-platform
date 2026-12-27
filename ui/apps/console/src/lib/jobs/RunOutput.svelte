@@ -51,8 +51,10 @@
     <p class="jb-quiet">{m.outputNone()}</p>
   {:else}
     <p class="jb-quiet">
-      {m.outputRows({ count: about.data.row_count })}, {dataBytes(about.data.bytes, locale())}
-      {#if about.data.truncated}{m.outputTruncated()}{/if}
+      {m.outputRows({ count: about.data.row_count })}, {dataBytes(
+        about.data.bytes,
+        locale(),
+      )}{#if about.data.truncated}. {m.outputTruncated()}{/if}
     </p>
     {#if asked}
       {#if refused}
