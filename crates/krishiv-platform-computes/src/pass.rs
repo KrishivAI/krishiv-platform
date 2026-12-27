@@ -1550,7 +1550,7 @@ where
     }
 
     /// Forgets the reference of an object that did not delete within the bound, with an event naming it:
-    /// removing the object is then the administrator's.
+    /// removing the object is then the orphan sweep's ([`crate::orphans`]).
     async fn orphan(
         &self,
         claim: &ComputeClaim,
@@ -1565,7 +1565,7 @@ where
         };
         if f.forget_object(m.id).await? {
             let named = serde_json::Value::Object(r.as_object().clone());
-            // Its processes may still run as its user: the user stays held, and nothing frees it yet.
+            // Its processes may still run as its user: the user stays held until the orphan sweep.
             let held_back = match m.local_uid {
                 Some(uid) if f.hold_back_local_uid(m.id).await? => {
                     format!("; its compute.local_users user {uid} is held back")
