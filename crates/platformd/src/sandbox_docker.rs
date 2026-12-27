@@ -146,12 +146,27 @@ impl DockerSandboxSettings {
     /// The backend's configuration.
     #[must_use]
     pub fn backend(&self, install: InstallId, callers: Callers, key: ControlKey) -> DockerConfig {
+        self.config(install, callers, agent_keys(key))
+    }
+
+    /// What `platformd doctor` checks the host with: it starts no sandbox, so it has no caller and no key.
+    pub(crate) fn host_check(&self, install: InstallId) -> DockerConfig {
+        let callers = Callers {
+            ca: String::new(),
+            control: String::new(),
+            data: None,
+        };
+        let keys: AgentKeys = Arc::new(|_| Err("the doctor starts no sandbox".to_owned()));
+        self.config(install, callers, keys)
+    }
+
+    fn config(&self, install: InstallId, callers: Callers, keys: AgentKeys) -> DockerConfig {
         DockerConfig {
             install,
             agent: self.agent.clone(),
             helper: self.helper.clone(),
             callers,
-            keys: agent_keys(key),
+            keys,
             probe_image: Some(self.probe_image.clone()),
             socket: self.socket.clone(),
             proxy: Some(self.proxy.clone()),

@@ -57,7 +57,7 @@ test.describe("/ and workspaces that cannot be opened yet", () => {
     const overrides: Overrides = { ...MEMBER, [LIST]: CREATING };
     await stubApi(page, overrides);
     await page.goto("/");
-    await expect(page.getByText("The workspace is still being created")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("The workspace is still being created");
     await expect(page.getByRole("button", { name: "Start again" })).toHaveCount(0);
     await expect(page).toHaveURL(/\/$/);
     overrides[LIST] = { json: { items: [acme] } };
@@ -85,10 +85,24 @@ test.describe("/ and workspaces that cannot be opened yet", () => {
     await fitsEverywhere(page, page.getByRole("main"));
   });
 
+  test("when the workspaces cannot be read, the card says so and Try again reads them again", async ({ page }) => {
+    const overrides: Overrides = {
+      [LIST]: { status: 503, json: { error: { code: "unavailable", message: "Not available.", request_id: "r" } } },
+    };
+    await stubApi(page, overrides);
+    await page.goto("/");
+    const card = page.getByRole("main");
+    await expect(card.getByRole("alert")).toContainText("Not available.", { timeout: 15_000 });
+    overrides[LIST] = { json: { items: [acme] } };
+    await card.getByRole("button", { name: "Try again" }).click();
+    await expect(page).toHaveURL(/\/w\/acme$/);
+  });
+
   test("with none, an organization admin is sent to Workspaces and a member to their admin", async ({ page }) => {
     const overrides: Overrides = { [LIST]: { json: { items: [] } } };
     await stubApi(page, overrides);
     await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("No workspace yet");
     await expect(page.getByRole("link", { name: "Open Workspaces" })).toHaveAttribute("href", "/org/workspaces");
     Object.assign(overrides, MEMBER);
     await page.reload();
