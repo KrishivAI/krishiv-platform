@@ -6,7 +6,7 @@
 //! [`krishiv_platform_identity::secret_ref::SECRETS_DIR`] must be a directory), then
 //! [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
 //! the schema's compatibility row ([`migrate::schema_compat`](krishiv_platform_store::migrate::schema_compat): this binary's [`RELEASE`] must be one the schema
-//! admits), then [`partitions::ensure`] on the housekeeping role's connection, then the install authority is
+//! admits), then [`partitions::ensure`](krishiv_platform_store::records::partitions::ensure) on the housekeeping role's connection, then the install authority is
 //! read or made ([`AUTHORITY_DIR`], optional; [`crate::install_authority`]), then both routers are built, then
 //! the ops and public addresses are bound. Any failure before the bind ends the process with no port open; each
 //! database step has a time limit ([`START_STEP_TIMEOUT`]).
@@ -42,7 +42,7 @@
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
 //! with [`PublicCheck`](crate::volume_access::PublicCheck): the access module's decision for a volume (roles, grants, teams, ownership) and its minimal
-//! checker for every other kind ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
+//! checker for every other kind ([`RoleCheck`](krishiv_platform_access::decide::RoleCheck), ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
@@ -384,7 +384,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let (router, copies) = Box::pin(files_routes(router, &store, volumes, loads)).await?;
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
     let router = features::connections::mount(router, config, &store)?;
-    let mcp_reads = features::mcp::reads(&store, computes.clone(), queries, context);
+    let mcp_reads = features::mcp::reads(&store, computes, queries, context);
     let public_router = finished_api(
         router,
         &operations,

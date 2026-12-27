@@ -55,7 +55,7 @@ pub struct Started {
     /// The product events' queue and where `run` writes it; `None` without a place to write.
     pub(super) events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     pub(super) engine: Arc<dyn StatementEngine>,
-    /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
+    /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`](super::ServeConfig::from_vars)).
     pub(super) computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`crate::compute_loop::catalog_wiring`]).
     pub(super) storage_folder: Option<PathBuf>,
