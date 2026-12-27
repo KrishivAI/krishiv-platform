@@ -11,8 +11,11 @@ use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::lineage::LineageSink;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_pipelines::seams::{Engine, SeamFuture, Sources, Storage, Tables};
+use krishiv_platform_pipelines::seams::{
+    Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables,
+};
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
 use krishiv_platform_store::TenantTx;
@@ -181,6 +184,9 @@ impl Workspace {
 /// What a deploy asks: the engine, the sources and the tables.
 pub(crate) type Deploys = (Arc<dyn Engine>, Arc<dyn Sources>, Arc<dyn Tables>);
 
+/// The compute, the job queue and the lineage records behind the runs of a test.
+pub(crate) type Working = (Arc<dyn Runs>, Arc<dyn Queue>, Arc<dyn LineageSink>);
+
 /// How the routes are put together for one caller.
 pub(crate) struct Setup {
     pub(crate) holds: &'static [&'static str],
@@ -188,6 +194,7 @@ pub(crate) struct Setup {
     pub(crate) most_stored: Option<i64>,
     pub(crate) keys: Option<Idempotency>,
     pub(crate) deploys: Option<Deploys>,
+    pub(crate) runs: Option<Working>,
 }
 
 impl Default for Setup {
@@ -198,6 +205,7 @@ impl Default for Setup {
             most_stored: None,
             keys: None,
             deploys: None,
+            runs: None,
         }
     }
 }
@@ -216,6 +224,9 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some((engine, sources, tables)) = &setup.deploys {
         pipelines = pipelines.with_deploy(engine.clone(), sources.clone(), tables.clone());
+    }
+    if let Some((runs, queue, lineage)) = &setup.runs {
+        pipelines = pipelines.with_runs(runs.clone(), queue.clone(), lineage.clone());
     }
     pipelines
 }
