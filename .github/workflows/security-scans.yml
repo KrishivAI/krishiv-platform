@@ -152,6 +152,7 @@ jobs:
         env:
           REQUIRE: ${{ inputs.require || false }}
           PASSWORD_FILE: ${{ runner.temp }}/scan-password
+          JOB_TOKEN_FILE: ${{ runner.temp }}/job-token
         run: |
           token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
           if [ -z "$token" ]; then
@@ -176,6 +177,20 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
+      - name: a CI client runs, follows and cancels a job
+        # deploy/compose/job-check.sh with the service token scan-token.sh made: the run, poll and cancel contract of
+        # docs/developers/orchestrators.md. SQL tasks need engine 0.4.0, so with an older one the run must fail. Before
+        # the restore, which refuses every token made before it.
+        if: steps.token.outputs.token != ''
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
+          [ -n "$version" ] || { echo "::error::engine-version.toml names no version"; exit 1; }
+          expect=failed
+          [ "$(printf '%s\n' 0.4.0 "$version" | sort -V | head -n 1)" != 0.4.0 ] || expect=succeeded
+          [ -s "$RUNNER_TEMP/job-token" ] || { echo "::error::scan-token.sh made no job token"; exit 1; }
+          echo "::add-mask::$(cat "$RUNNER_TEMP/job-token")"
+          TOKEN="$(cat "$RUNNER_TEMP/job-token")" WORKSPACE="$(cat "$RUNNER_TEMP/job-token.workspace")" \
+            EXPECT="$expect" KRISHIV_SCAN_BASE="$BASE" deploy/compose/job-check.sh
       - name: a backup restores on the emptied install
         # deploy/compose/restore-check.sh: a real backup, the database and the authority deleted, a real restore with
         # nothing but the store, the tables' storage and the kit. The token from before it is refused after it, so the
@@ -252,7 +267,8 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password"
+          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password" \
+            "$RUNNER_TEMP/job-token" "$RUNNER_TEMP/job-token.workspace"
       - name: registry logout
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/docker"

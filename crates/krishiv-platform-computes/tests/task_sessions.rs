@@ -11,7 +11,7 @@ use std::time::Duration;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::task_session::{
-    EngineAnswer, EngineSession, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
+    Capture, EngineAnswer, EngineSession, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
 };
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
@@ -209,6 +209,23 @@ impl Lab {
             sql,
             parameters: &parameters,
             follow,
+            capture: None,
+        };
+        self.sessions.run(&self.session, statement).await
+    }
+
+    /// [`Lab::run`] following a query whose rows are to be kept.
+    async fn follow_keeping(&self, id: &str, sql: &str) -> EngineAnswer {
+        let parameters = BTreeMap::from([("day".to_owned(), "x".to_owned())]);
+        let statement = TaskStatement {
+            query_id: id,
+            sql,
+            parameters: &parameters,
+            follow: true,
+            capture: Some(Capture {
+                max_rows: 10,
+                max_bytes: 1024,
+            }),
         };
         self.sessions.run(&self.session, statement).await
     }
@@ -327,6 +344,9 @@ async fn a_query_whose_result_is_out_of_reach_says_so() -> TestResult {
             if class == "INVALID_HANDLE.OPERATION_ABANDONED" && message.contains("its result could not be read")),
         "{answer:?}"
     );
+    // Asking for the rows changes nothing: how the query ended is not known, so it is not reported as a success
+    // without output.
+    assert_eq!(lab.follow_keeping("q1", "SELECT 2").await, answer);
     Ok(())
 }
 
@@ -570,6 +590,7 @@ async fn a_refused_identity_reaches_no_engine() -> TestResult {
         sql: INSERT,
         parameters: &parameters,
         follow: false,
+        capture: None,
     };
     let answer = lab.sessions.run(&session, statement).await;
     assert_ne!(answer, EngineAnswer::Done);

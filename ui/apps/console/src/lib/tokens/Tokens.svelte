@@ -226,24 +226,33 @@
   </Field>
   <Field label={m.scope()} help={texts.scopeHelp}>
     {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={scope}>
-        {#each SCOPES as sc (sc)}<option value={sc}>{scopeWord(sc)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={scope}>
+          {#each SCOPES as sc (sc)}<option value={sc}>{scopeWord(sc)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     {/snippet}
   </Field>
   <Field label={m.workspace()}>
     {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={workspace}>
-        <option value="">{texts.allWorkspaces}</option>
-        {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={workspace}>
+          <option value="">{texts.allWorkspaces}</option>
+          {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     {/snippet}
   </Field>
   <Field label={m.lifetime()} help={limit}>
     {#snippet control(at)}
-      <select class="k-select" {...at} bind:value={days}>
-        {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={days}>
+          {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     {/snippet}
   </Field>
 </FormDialog>
