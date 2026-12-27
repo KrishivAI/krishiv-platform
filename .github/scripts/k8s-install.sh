@@ -127,7 +127,7 @@ esac
 step "the chart"
 # A stand-in for the engine's definition of KrishivCluster, at the revision the chart asks for: no release of the engine
 # has its chart of definitions yet. This run makes no KrishivCluster, so it says nothing about the real definition.
-# The second kind is the one an older `platformd` used; nothing in this release defines it.
+# The kind that an older `platformd` used is not in the cluster yet, as in every new installation.
 revision="$(sed -n '/define "krishiv.clusterCrdRevision"/{n;p;}' charts/krishiv/templates/_helpers.tpl)"
 [ -n "$revision" ] || fail "the chart names no revision for KrishivCluster"
 k apply -f - <<EOF
@@ -146,7 +146,22 @@ spec:
       storage: true
       schema:
         openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
----
+EOF
+k wait --for=condition=Established crd/krishivclusters.cluster.krishiv.ai --timeout=60s
+# `--wait` holds until platformd's readiness probe (`/readyz`) passes.
+if ! helm --kube-context "$context" install krishiv charts/krishiv -n "$ns" --wait --timeout 4m \
+  --set images.tag="$tag" --set installId=install-test --set platformd.consoleUrl=https://console.example \
+  --set platformd.allowPlainHttpInCluster=true; then
+  k -n "$ns" describe pods >&2 || true
+  k -n "$ns" logs deployment/krishiv-platformd --tail=50 >&2 || true
+  fail "the chart did not install"
+fi
+
+step "an upgrade is refused while an older platformd's KrishivCompute is left, and only then"
+upgrade() { helm --kube-context "$context" upgrade krishiv charts/krishiv -n "$ns" --reuse-values --dry-run=server; }
+upgrade >/dev/null || fail "the upgrade failed in a cluster without the KrishivCompute definition"
+# The definition as an older release left it; nothing in this release makes it.
+k apply -f - <<EOF
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata: {name: krishivcomputes.compute.krishiv.ai}
@@ -161,18 +176,7 @@ spec:
       schema:
         openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
 EOF
-k wait --for=condition=Established crd/krishivclusters.cluster.krishiv.ai \
-  crd/krishivcomputes.compute.krishiv.ai --timeout=60s
-# `--wait` holds until platformd's readiness probe (`/readyz`) passes.
-if ! helm --kube-context "$context" install krishiv charts/krishiv -n "$ns" --wait --timeout 4m \
-  --set images.tag="$tag" --set installId=install-test --set platformd.consoleUrl=https://console.example \
-  --set platformd.allowPlainHttpInCluster=true; then
-  k -n "$ns" describe pods >&2 || true
-  k -n "$ns" logs deployment/krishiv-platformd --tail=50 >&2 || true
-  fail "the chart did not install"
-fi
-
-step "an upgrade is refused while an older platformd's KrishivCompute is left, and only then"
+k wait --for=condition=Established crd/krishivcomputes.compute.krishiv.ai --timeout=60s
 k -n "$computes" apply -f - <<EOF
 apiVersion: compute.krishiv.ai/v1alpha1
 kind: KrishivCompute
@@ -181,7 +185,6 @@ metadata:
   labels: {krishiv.ai/install: install-test, krishiv.ai/member: mem_foreign}
 spec: {memberId: mem_foreign}
 EOF
-upgrade() { helm --kube-context "$context" upgrade krishiv charts/krishiv -n "$ns" --reuse-values --dry-run=server; }
 upgrade >/dev/null || fail "an object made by hand stops the upgrade"
 # As an older platformd labelled it: the install label holds its organization's id, not the chart's installId.
 k -n "$computes" label --overwrite krishivcompute m-foreign krishiv.ai/compute=cmp_foreign \
@@ -189,6 +192,9 @@ k -n "$computes" label --overwrite krishivcompute m-foreign krishiv.ai/compute=c
 if upgrade >/dev/null 2>"$tmp/upgrade.err"; then fail "the upgrade was not refused"; fi
 grep -q 'cannot stop: m-foreign' "$tmp/upgrade.err" \
   || { cat "$tmp/upgrade.err" >&2; fail "the upgrade failed for another reason"; }
+# The last step of the upgrade page: the definition goes, and every object of its kind with it.
+k delete crd krishivcomputes.compute.krishiv.ai --timeout=60s
+upgrade >/dev/null || fail "the upgrade failed after the KrishivCompute definition was deleted"
 
 step "nothing restarted"
 restarts="$(k -n "$ns" get pods -l app.kubernetes.io/instance=krishiv \

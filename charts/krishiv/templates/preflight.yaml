@@ -8,10 +8,11 @@ A higher revision is additive inside v1alpha1 (TA2.6), so an older platform char
 sees nothing under `helm template` and `--dry-run=client`, where the check is skipped. Emits no object.
 
 It also refuses while a KrishivCompute (the kind of the operator that releases before this one had) that an older
-`platformd` made is left in the compute namespace: nothing in this release would stop its Pod. The lookup returns
-nothing in a cluster without that kind. Only `platformd` writes the `krishiv.ai/compute` label, so
-an object that someone made by hand does not count. The object's install label is not compared: `platformd` wrote its
-organization's id there, which is not this chart's `installId`.
+`platformd` made is left in the compute namespace: nothing in this release would stop its Pod. It asks for the
+definition of that kind first, because `lookup` fails, and does not return nothing, for a group version that the
+cluster does not have. Only `platformd` writes the `krishiv.ai/compute` label, so an object that someone made by hand
+does not count. The object's install label is not compared: `platformd` wrote its organization's id there, which is not
+this chart's `installId`.
 */}}
 {{- if lookup "v1" "Namespace" "" "kube-system" }}
 {{- $name := "krishivclusters.cluster.krishiv.ai" }}
@@ -24,6 +25,7 @@ organization's id there, which is not this chart's `installId`.
 {{- if lt $have $need }}
 {{- fail (printf "the cluster's %s is at revision %d, older than the %d this chart needs: upgrade its chart of definitions first" $name $have $need) }}
 {{- end }}
+{{- if lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "krishivcomputes.compute.krishiv.ai" }}
 {{- $namespace := include "krishiv.computeNamespace" . }}
 {{- $left := list }}
 {{- range (lookup "compute.krishiv.ai/v1alpha1" "KrishivCompute" $namespace "").items }}
@@ -34,5 +36,6 @@ organization's id there, which is not this chart's `installId`.
 {{- end }}
 {{- if $left }}
 {{- fail (printf "namespace %s has KrishivCompute objects that platformd made, which this release cannot stop: %s. Stop every compute with the installed version, delete the objects that are left, then upgrade" $namespace (join ", " $left)) }}
+{{- end }}
 {{- end }}
 {{- end }}
