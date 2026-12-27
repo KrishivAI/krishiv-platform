@@ -17,9 +17,10 @@ mod deployed;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
-use common::{ALL, Fallible, Setup, Workspace, app, get, send};
+use common::{ALL, Fallible, Setup, Workspace, app, get, pipelines, send};
 use deployed::{Case, FILTERED, Fake, Gate, Reply, member};
 use jiff::Timestamp;
 use krishiv_platform_pipelines::seams::{
@@ -27,11 +28,13 @@ use krishiv_platform_pipelines::seams::{
 };
 use krishiv_platform_pipelines::{
     CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, DEPLOY_NOT_SENT, DEPLOY_RUNNING,
-    DEPLOY_UNAVAILABLE, FLOW_UNSUPPORTED, NO_OPEN_DEPLOY, NOT_FOUND, PLAN_STALE, TARGET_EXISTS,
-    USER_CODE_REQUIRES_OWNER, VERSION_DIVERGED,
+    DEPLOY_UNAVAILABLE, FLOW_UNSUPPORTED, NO_OPEN_DEPLOY, NOT_FOUND, PLAN_STALE, Swept,
+    TARGET_EXISTS, USER_CODE_REQUIRES_OWNER, VERSION_DIVERGED,
 };
+use krishiv_platform_types::{PipelineId, PlatformId as _};
 use serde_json::json;
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 const NO_SOURCE: &str = "TABLE_OR_VIEW_NOT_FOUND";
 
@@ -200,6 +203,83 @@ async fn the_sweeper_waits_while_the_install_is_held() -> Fallible {
     case.db.release(held_at).await?;
     assert_eq!(case.fake.sweep(&case.db).await?.finished, 1);
     assert_eq!(case.state_of(2).await?, "live");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pipeline_that_cannot_be_settled_does_not_keep_the_others_from_it() -> Fallible {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    let made = send(
+        &case.owner,
+        "POST",
+        &case.place.path(""),
+        Some(&json!({ "name": "Returns" })),
+    )
+    .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let second = made.text("id")?;
+    {
+        let mut world = case.fake.world();
+        world.engine_id = Uuid::now_v7();
+        world.live = None;
+        world.members = vec![member("returns", DatasetClass::Added)];
+        world.reply = Reply::Lost;
+    }
+    let path = case.place.path(&format!("/{second}:deploy"));
+    let answer = send(&case.owner, "POST", &path, Some(&json!({}))).await?;
+    assert!(answer.status.is_server_error(), "{}", answer.body);
+
+    // The sweeper goes by the id, so the one that cannot be settled comes first.
+    let stopped = case.id.parse::<PipelineId>()?.as_uuid();
+    assert!(stopped < second.parse::<PipelineId>()?.as_uuid());
+    case.fake.world().unreachable = Some(stopped);
+    let swept = case.fake.sweep(&case.db).await?;
+    assert_eq!(
+        swept,
+        Swept {
+            finished: 1,
+            diverged: 0,
+            skipped: vec![(stopped, "The compute is stopped.".to_owned())],
+        }
+    );
+    assert_eq!(case.states().await?, ["1 live", "1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweeper_leaves_a_deploy_that_runs_alone() -> Fallible {
+    let case = Case::stopped_after(2, "g2").await?;
+    let id = case.id.parse::<PipelineId>()?.as_uuid();
+    let lock = case.db.store.session_lock("pipeline-deploy", id).await?;
+    let lock = lock.ok_or("the lock is taken")?;
+    assert_eq!(case.fake.sweep(&case.db).await?, Swept::default());
+    assert_eq!(case.states().await?, ["1 live", "2 pending"]);
+
+    // The database frees the lock when it sees the connection end, which can be a moment later.
+    lock.release().await;
+    let mut finished = 0;
+    for _ in 0..50 {
+        finished = case.fake.sweep(&case.db).await?.finished;
+        if finished > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(finished, 1);
+    assert_eq!(case.state_of(2).await?, "live");
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_an_engine_the_sweeper_settles_nothing() -> Fallible {
+    let case = Case::stopped_after(2, "g2").await?;
+    let swept = pipelines(&case.db, &Setup::default())
+        .sweep(Duration::ZERO)
+        .await
+        .map_err(|e| format!("the sweep failed: {}", e.message()))?;
+    assert_eq!(swept, Swept::default());
+    assert_eq!(case.states().await?, ["1 live", "2 pending"]);
     Ok(())
 }
 

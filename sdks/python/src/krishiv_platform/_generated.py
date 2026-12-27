@@ -4187,7 +4187,7 @@ Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
 
 ConnectionId: TypeAlias = str
 
-ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean"], str]
+ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean", "servers"], str]
 
 ContextDocument: TypeAlias = dict[str, Any]
 

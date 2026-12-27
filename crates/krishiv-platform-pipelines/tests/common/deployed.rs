@@ -61,6 +61,8 @@ pub(crate) struct World {
     pub(crate) hidden: Vec<String>,
     /// Why the files make no graph.
     pub(crate) problems: Vec<GraphProblem>,
+    /// The pipeline whose engine does not answer.
+    pub(crate) unreachable: Option<Uuid>,
     /// The connection that every source is read through.
     pub(crate) connection: Option<Uuid>,
 }
@@ -154,8 +156,17 @@ pub(crate) fn refusal(class: &str) -> ApiError {
 }
 
 impl Engine for Fake {
-    fn live<'a>(&'a self, _subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>> {
-        Box::pin(async { Ok(self.world().live.clone()) })
+    fn live<'a>(&'a self, subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>> {
+        Box::pin(async {
+            let world = self.world();
+            if world.unreachable == Some(subject.pipeline_id) {
+                return Err(ApiError::new(
+                    ErrorCode::Unavailable,
+                    "The compute is stopped.",
+                ));
+            }
+            Ok(world.live.clone())
+        })
     }
 
     fn dry_run<'a>(
