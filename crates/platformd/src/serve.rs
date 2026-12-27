@@ -350,6 +350,7 @@ struct Prepared {
     frame: FrameConfig,
     events: Option<events::ProductEvents>,
     auto_work: Vec<Arc<dyn Work>>,
+    root_keys: Option<Arc<RootKeys>>,
 }
 
 /// The mounted routes and what [`finish`] still needs from mounting them.
@@ -565,6 +566,7 @@ async fn prepare(
         frame,
         events,
         auto_work,
+        root_keys,
     });
     Ok((prepared, public_table, auth, sandboxes))
 }
@@ -696,6 +698,7 @@ async fn finish(
         frame,
         events,
         auto_work,
+        root_keys,
     } = *prepared;
     let Routed {
         router,

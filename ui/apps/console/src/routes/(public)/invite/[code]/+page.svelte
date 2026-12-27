@@ -19,6 +19,7 @@
   import FormError from "#lib/auth/FormError.svelte";
   import SecondStep from "#lib/auth/SecondStep.svelte";
   import { httpsUrl } from "#lib/auth/ceremony.ts";
+  import { AUTHENTICATOR_APP_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
@@ -51,6 +52,11 @@
     return methods.passkey ? ("passkey" as const) : undefined;
   });
   const provider = $derived(inv?.methods.oidc[0]?.name);
+  // The second step after a password, or the passkey itself, needs a browser with passkeys unless an app will do.
+  const noPasskey = $derived(
+    !passkeysAvailable() &&
+      (mode === "passkey" || (mode === "password" && !(AUTHENTICATOR_APP_SERVED && inv?.methods.authenticator_app))),
+  );
   // A reset of someone's sign-in uses the same link and is never worded as "you were added".
   const reset = $derived(inv?.purpose === "reset");
   // A reset of the second step only: the password stays, and the page asks for the one the person has.
@@ -144,7 +150,7 @@
 <svelte:head><title>{m.titleNoOrg()} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={mode === "passkey" ? "passkey" : undefined} onDone={signedIn} onSessionEnded={sessionEnded} />
+    <Enrol kind={mode === "passkey" ? "passkey" : undefined} app={inv?.methods.authenticator_app} onDone={signedIn} onSessionEnded={sessionEnded} />
   {:else if stage?.kind === "second_step"}
     <SecondStep {onStep} />
   {:else if stage?.kind === "unknown"}
@@ -170,11 +176,11 @@
       <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
         <Icon name="key" />{provider ? auth.provider({ provider }) : m.submitProvider()}
       </button>
-    {:else if mode === "passkey" && !passkeysAvailable()}
+    {:else if noPasskey}
       <!-- Said before anything is accepted: the link still works in a browser that can add a passkey. -->
       <div class="k-callout k-callout--err" role="alert">
         <Icon name="err" />
-        <p>{auth.passkeyNeeded()}</p>
+        <p>{mode === "passkey" ? auth.passkeyNeeded() : auth.passkeyRequired()}</p>
       </div>
     {:else if mode === "passkey"}
       <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>

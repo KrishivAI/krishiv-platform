@@ -50,24 +50,38 @@ pub struct Allowed {
 /// # Errors
 /// The database failed.
 pub async fn allowed(conn: &mut PgConnection, org_id: Uuid) -> Result<Allowed, sqlx::Error> {
-    let all = (true, true, true);
-    let (passkey, totp, recovery) = if methods(conn, org_id).await? == DEFAULT_METHODS {
+    Ok(policy(conn, org_id).await?.1)
+}
+
+/// [`methods`] and [`allowed`] in one statement, for a decision that needs both: a change to the settings between
+/// two reads must not mix the old method with the new one.
+///
+/// # Errors
+/// The database failed.
+pub async fn policy(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(String, Allowed), sqlx::Error> {
+    let (set, passkey, totp, recovery): (Option<String>, Option<bool>, Option<bool>, Option<bool>) =
         sqlx::query_as(
-            "SELECT value::jsonb ? 'passkey', value::jsonb ? 'totp', value::jsonb ? 'recovery' \
-             FROM org_settings WHERE org_id = $1 AND key = 'sign_in.second_steps'",
+            "SELECT m.value::jsonb #>> '{}', s.value::jsonb ? 'passkey', s.value::jsonb ? 'totp', \
+                s.value::jsonb ? 'recovery' \
+         FROM (SELECT) one \
+         LEFT JOIN org_settings m ON m.org_id = $1 AND m.key = 'sign_in.methods' \
+         LEFT JOIN org_settings s ON s.org_id = $1 AND s.key = 'sign_in.second_steps'",
         )
         .bind(org_id)
-        .fetch_optional(conn)
-        .await?
-        .unwrap_or(all)
-    } else {
-        all
+        .fetch_one(conn)
+        .await?;
+    let method = set.unwrap_or_else(|| DEFAULT_METHODS.to_owned());
+    let listed = method == DEFAULT_METHODS;
+    let step = |value: Option<bool>| !listed || value.unwrap_or(true);
+    let allowed = Allowed {
+        passkey: step(passkey),
+        totp: step(totp),
+        recovery: step(recovery),
     };
-    Ok(Allowed {
-        passkey,
-        totp,
-        recovery,
-    })
+    Ok((method, allowed))
 }
 
 /// The organization's `sign_in.methods`, [`DEFAULT_METHODS`] when it is not set.

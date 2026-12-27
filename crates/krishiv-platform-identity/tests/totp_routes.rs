@@ -295,6 +295,17 @@ impl World {
         Ok(pending.seed)
     }
 
+    /// `authenticator_app` of `GET /auth/methods`.
+    async fn app_offered(&self) -> Result<Value, Box<dyn Error>> {
+        let request = Request::builder()
+            .uri("/api/v1/auth/methods")
+            .body(Body::empty())?;
+        let response = self.app.clone().oneshot(request).await?;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body: Value = serde_json::from_slice(&bytes)?;
+        Ok(body["authenticator_app"].clone())
+    }
+
     /// A password sign-in of the first person: the `Cookie` header of its live step.
     async fn step_cookie(&self) -> Result<String, Box<dyn Error>> {
         let password = self
@@ -323,6 +334,19 @@ impl World {
         )
         .bind(self.org)
         .bind(kinds)
+        .execute(&mut conn)
+        .await?;
+        Ok(())
+    }
+
+    async fn set_methods(&self, methods: &str) -> TestResult {
+        let mut conn = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', to_jsonb($2::text)::text) \
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(self.org)
+        .bind(methods)
         .execute(&mut conn)
         .await?;
         Ok(())
@@ -380,8 +404,26 @@ async fn an_app_the_organization_does_not_allow_is_refused() -> TestResult {
 }
 
 #[tokio::test]
+async fn under_passkey_only_an_enrolment_session_takes_no_app() -> TestResult {
+    let w = World::new().await?;
+    let pending = w.begin().await?;
+    assert_eq!(w.app_offered().await?, json!(true));
+    w.set_methods("passkey_only").await?;
+    assert_eq!(w.app_offered().await?, json!(false));
+
+    let finish = w.finish(&pending, &code(&pending.seed, w.step()?)).await?;
+    assert_eq!(finish.status, StatusCode::FORBIDDEN, "{}", finish.body);
+    assert!(finish.cookies.is_empty());
+    let begin = w.post(BEGIN, Some(&w.enrol), None).await?;
+    assert_eq!(begin.status, StatusCode::FORBIDDEN, "{}", begin.body);
+    assert_eq!(w.apps().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_install_without_a_secrets_store_answers_unavailable() -> TestResult {
     let w = World::made(false, SignInLimits::default()).await?;
+    assert_eq!(w.app_offered().await?, json!(false));
     let refused = w.post(BEGIN, Some(&w.enrol), None).await?;
     assert_eq!(
         refused.status,

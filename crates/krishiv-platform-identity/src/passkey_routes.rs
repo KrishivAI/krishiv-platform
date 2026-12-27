@@ -179,13 +179,13 @@ async fn sign_in_finish(
     let outcome = match passkey::sign_in_finish(&mut tx, party, org_id, step, &body, &origin).await
     {
         Ok(outcome) => outcome,
-        Err(PasskeyError::PasskeySignInOff) => {
+        Err(off @ (PasskeyError::PasskeySignInOff | PasskeyError::PasskeyNotAllowed)) => {
             // Section 5.1 rules 1 and 3: the refused attempt is recorded and counted before the `403`, as
             // `/auth/password`'s twin is.
             let details = [("method", "passkey"), ("state", "failed")];
             let record = failed_record("passkey_sign_in_off", &details, &from, support.as_deref());
             denied(tx, &record, &from, api.denial_minute()).await?;
-            return Err(refusal(PasskeyError::PasskeySignInOff));
+            return Err(refusal(off));
         }
         Err(e) => return Err(finish_error(tx, e).await),
     };
@@ -589,6 +589,7 @@ fn refusal(error: PasskeyError) -> HttpError {
             )
             .with_class(PASSKEY_SIGN_IN_OFF, None),
         ),
+        PasskeyError::PasskeyNotAllowed => second_step_not_allowed(),
         PasskeyError::NoPasskey => HttpError(
             ApiError::new(ErrorCode::NotFound, "No passkey is registered.")
                 .with_hint("Use a one-time code instead."),

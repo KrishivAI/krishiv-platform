@@ -360,11 +360,12 @@ impl AuthApi {
         self.oidc.as_ref()
     }
 
-    /// The passkey relying party, when the install has one.
+    /// What seals an authenticator app's seed, when the install has a root key.
     pub(crate) fn seed_sealer(&self) -> Option<&dyn SeedSealer> {
         self.seed_sealer.as_deref()
     }
 
+    /// The passkey relying party, when the install has one.
     pub(crate) fn passkeys(&self) -> Option<&PasskeyParty> {
         self.passkeys.as_deref()
     }

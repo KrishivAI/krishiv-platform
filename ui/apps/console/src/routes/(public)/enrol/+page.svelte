@@ -42,6 +42,7 @@
     <!-- Without the methods (an error) both choices show; the server refuses what the install does not allow. -->
     <Enrol
       kind={methods.data?.password === false ? "passkey" : undefined}
+      app={methods.data?.authenticator_app !== false}
       onDone={() => void done()}
       onSessionEnded={() =>
         void goto(sessionEndedHref(next ?? "/", methods.data?.password !== false), { replaceState: true })}

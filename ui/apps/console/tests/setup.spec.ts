@@ -7,7 +7,7 @@
 // link offers sign-in and the command.
 import { expect, test } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
-import { setupLink, stubApi } from "./stubs";
+import { AUTH_METHODS, setupLink, stubApi } from "./stubs";
 
 const LINK_PATH = "/api/v1/auth/setup/c0de";
 
@@ -511,4 +511,20 @@ test("a browser that cannot add a passkey sets up the authenticator app", async 
   ]);
   await expect(page.getByText("Add this key to your authenticator app, then type the code it shows.")).toBeVisible();
   await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
+});
+
+test("an install that cannot seal an app secret offers the passkey only", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.addInitScript(() => {
+    // No WebAuthn in this browser.
+    Object.defineProperty(window, "PublicKeyCredential", { value: undefined, configurable: true });
+  });
+  await stubApi(page, {
+    "GET /api/v1/auth/setup/c0de": RECOVER,
+    "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, authenticator_app: false } },
+  });
+  await open(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue" })).toBeDisabled();
 });

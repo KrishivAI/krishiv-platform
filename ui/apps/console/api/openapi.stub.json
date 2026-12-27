@@ -28732,12 +28732,16 @@
       },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
         "properties": {
           "password": {
             "type": "boolean"
           },
           "passkey": {
+            "type": "boolean"
+          },
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
             "type": "boolean"
           },
           "oidc": {

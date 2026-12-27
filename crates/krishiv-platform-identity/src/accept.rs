@@ -232,7 +232,17 @@ impl Accepting<'_> {
         self.api.limits().succeeded(auth::ACCEPT.path, &tried);
         let mut tx = self.begin(PASSWORD_METHOD).await?;
         let coded = self.locked(&mut tx).await?;
-        // The password may have changed since it was read, outside this transaction.
+        // The password may have changed since it was read, outside this transaction. The row lock holds a change that
+        // has not committed yet until this commits, so that its end of sessions takes the one opened here too.
+        sqlx::query(
+            "SELECT 1 FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind = 'password' \
+             FOR NO KEY UPDATE",
+        )
+        .bind(self.org_id)
+        .bind(coded.person)
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
         let now = password_of(&mut tx, self.org_id, coded.person)
             .await
             .map_err(database)?;
@@ -276,9 +286,14 @@ impl Accepting<'_> {
     /// Sends the person to the organization's provider.
     async fn by_provider(&self) -> Result<Response, HttpError> {
         let mut tx = self.begin(OIDC_ONLY).await?;
-        let choices = sign_in_methods(&mut tx, self.org_id, self.api.passkeys().is_some())
-            .await
-            .map_err(database)?;
+        let choices = sign_in_methods(
+            &mut tx,
+            self.org_id,
+            self.api.passkeys().is_some(),
+            self.api.seed_sealer().is_some(),
+        )
+        .await
+        .map_err(database)?;
         tx.rollback().await.map_err(|e| store_failure(&e))?;
         let provider = choices.oidc.first().ok_or_else(|| {
             HttpError(

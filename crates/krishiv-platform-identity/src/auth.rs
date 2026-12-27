@@ -394,6 +394,8 @@ pub struct SignInMethods {
     pub password: bool,
     /// Whether a passkey alone signs in.
     pub passkey: bool,
+    /// Whether an authenticator app can be added: the install can seal its seed.
+    pub authenticator_app: bool,
     /// The providers.
     pub oidc: Vec<OidcChoice>,
     /// Whether the device flow is on.

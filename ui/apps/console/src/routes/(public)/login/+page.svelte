@@ -118,6 +118,7 @@
   {:else if stage?.kind === "enrol"}
     <Enrol
       kind={password ? undefined : "passkey"}
+      app={methods.data?.authenticator_app !== false}
       onDone={() => void signedIn()}
       onSessionEnded={() => {
         stage = undefined;

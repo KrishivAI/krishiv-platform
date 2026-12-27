@@ -64,13 +64,14 @@ impl<R: RootKey> Secrets<R> {
         for (key_ref, wrapped) in &rows {
             self.open_check(key_ref, wrapped.clone()).await?;
         }
-        for root in roots {
-            if rows.iter().any(|(known, _)| known == root.as_str()) {
-                continue;
-            }
-            self.write_check(root).await?;
+        let missing: Vec<&RootKeyRef> = roots
+            .iter()
+            .filter(|root| !rows.iter().any(|(known, _)| known == root.as_str()))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        self.write_checks(&missing, &rows).await
     }
 
     async fn open_check(&self, key_ref: &str, wrapped: Vec<u8>) -> Result<(), SecretError> {
@@ -88,37 +89,48 @@ impl<R: RootKey> Secrets<R> {
         }
     }
 
-    async fn write_check(&self, root: &RootKeyRef) -> Result<(), SecretError> {
-        let key_ref = root.as_str();
-        let bound = aad::root_check(self.install, key_ref);
-        let wrapped = self
-            .root
-            .wrap(root, &bound, &Key32::from_bytes(LABEL))
-            .await
-            .map_err(|e| check_error(key_ref, &e))?;
-        let mut tx = self.store.cross_organization().await?;
-        let written = sqlx::query(
-            "INSERT INTO root_key_checks (root_key_ref, wrapped) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-        )
-        .bind(key_ref)
-        .bind(wrapped.as_bytes())
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        let theirs: Option<Vec<u8>> = if written == 0 {
-            sqlx::query_scalar("SELECT wrapped FROM root_key_checks WHERE root_key_ref = $1")
-                .bind(key_ref)
-                .fetch_optional(&mut *tx)
-                .await?
-        } else {
-            None
-        };
-        tx.commit().await?;
-        // Another process started at the same time, perhaps with another file: its row has to open here too.
-        match theirs {
-            Some(wrapped) => self.open_check(key_ref, wrapped).await,
-            None => Ok(()),
+    async fn write_checks(
+        &self,
+        missing: &[&RootKeyRef],
+        opened: &[(String, Vec<u8>)],
+    ) -> Result<(), SecretError> {
+        let mut checks = Vec::with_capacity(missing.len());
+        for root in missing {
+            let bound = aad::root_check(self.install, root.as_str());
+            let wrapped = self
+                .root
+                .wrap(root, &bound, &Key32::from_bytes(LABEL))
+                .await
+                .map_err(|e| check_error(root.as_str(), &e))?;
+            checks.push((root.as_str(), wrapped));
         }
+        let mut tx = self.store.cross_organization().await?;
+        // Processes that start at the same time, perhaps with other files (each file has a ref of its own), write one
+        // at a time: the later one has to open what the earlier one wrote, and writes nothing when it cannot.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('root_key_checks', 0))")
+            .execute(&mut *tx)
+            .await?;
+        let rows: Vec<(String, Vec<u8>)> = sqlx::query_as(
+            "SELECT root_key_ref, wrapped FROM root_key_checks ORDER BY root_key_ref",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for (key_ref, wrapped) in &rows {
+            if !opened.iter().any(|(known, _)| known == key_ref) {
+                self.open_check(key_ref, wrapped.clone()).await?;
+            }
+        }
+        for (key_ref, wrapped) in checks {
+            sqlx::query(
+                "INSERT INTO root_key_checks (root_key_ref, wrapped) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            )
+            .bind(key_ref)
+            .bind(wrapped.as_bytes())
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 }
 

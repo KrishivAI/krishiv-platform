@@ -153,7 +153,10 @@ async fn second_step(
                 {
                     return step_ended(tx, &api, method, &from, support).await;
                 }
-                match totp::matching_step(&seed, typed, api.now()) {
+                // The settings may have changed meanwhile too.
+                let (now_method, now) = ways_in::policy(&mut tx, org_id).await.map_err(database)?;
+                let allowed_now = now_method == sign_in::PASSWORD_METHOD && now.totp;
+                match totp::matching_step(&seed, typed, api.now()).filter(|_| allowed_now) {
                     Some(at) => totp::accept(&mut tx, org_id, credential_id, at)
                         .await
                         .map_err(database)?,

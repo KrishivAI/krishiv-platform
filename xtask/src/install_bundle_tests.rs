@@ -414,6 +414,7 @@ const TOOLS: &[&str] = &[
 const DOCKER: &str = r#"#!/bin/sh
 S=$STUB
 echo "$*" >>"$S/docker.log"
+case " $* " in *" root-key "*) printf '%s\n' "$@" >"$S/root-key.args" ;; esac
 [ -f "$S/docker_down" ] && exit 1
 case " $* " in
   *" version --format "*) cat "$S/docker_version" 2>/dev/null || echo 27.3.1 ;;
@@ -1546,6 +1547,13 @@ fn admin_init_and_root_key_run_in_the_platformd_container_with_their_words() {
             .contains(" exec -T platformd platformd admin root-key add /var/lib/krishiv/root 2"),
         "{}",
         m.log("docker.log")
+    );
+    // The path reaches platformd as one word, spaces and all.
+    assert!(
+        m.log("root-key.args")
+            .ends_with("\nadd\n/var/lib/krishiv/root 2\n"),
+        "{}",
+        m.log("root-key.args")
     );
     // `admin` alone, or before another word, is the usage line; nothing reaches platformd.
     for words in [&["admin"][..], &["admin", "serve"], &["admin", "--recover"]] {
