@@ -202,8 +202,7 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
-/// What starts a run of a pipeline besides a person, as a request sets it and the platform stores it. An answer shows
-/// it as [`CurrentPipelineTrigger`].
+/// What starts a run of a pipeline besides a person, as a request sets it and the platform stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PipelineTrigger {
@@ -231,8 +230,9 @@ impl PipelineTrigger {
     }
 }
 
-/// What starts a run of a pipeline besides a person, in an answer. It has the fields of [`PipelineTrigger`], but a type
-/// of its own: a request takes only the kinds that this release knows, and a later release may answer with another.
+// It has the fields of `PipelineTrigger`, but a type of its own: a request takes only the kinds that this release knows.
+/// What starts a run of a pipeline besides a person, in an answer. A later release may answer with a kind that is not
+/// here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CurrentPipelineTrigger {

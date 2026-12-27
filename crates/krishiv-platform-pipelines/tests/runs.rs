@@ -1296,6 +1296,42 @@ async fn triggers_are_replaced_as_a_whole_and_no_other_organization_sees_them() 
 }
 
 #[tokio::test]
+async fn another_organization_sets_no_trigger_and_pauses_and_resumes_nothing() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([hourly()])).await?;
+    let other = Workspace::make(&it.case.db, "other").await?;
+    let theirs = app(&it.case.db, other.person(), setup(&it.case, &it.work, ALL))?;
+    let pipeline = it.pipeline().await?;
+    let none = json!({ "triggers": [] });
+    let state = "SELECT engine_state FROM pipelines";
+    // A resume is tried on a paused pipeline, where it would change something.
+    for (method, rest, body, stays) in [
+        ("PUT", "/triggers", Some(&none), "active"),
+        ("POST", ":pause", None, "active"),
+        ("POST", ":resume", None, "paused"),
+    ] {
+        if stays == "paused" {
+            let answer = it.call(":pause").await?;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        }
+        // By the address in their own workspace, and by the one in ours.
+        for path in [other.path(&format!("/{pipeline}{rest}")), it.case.at(rest)] {
+            let refused = send(&theirs, method, &path, body).await?;
+            assert_eq!(
+                refused.status,
+                StatusCode::NOT_FOUND,
+                "{path}: {}",
+                refused.body
+            );
+        }
+        assert_eq!(it.texts(state).await?, [stays], "{rest}");
+    }
+    let kept = it.texts("SELECT kind FROM pipeline_triggers").await?;
+    assert_eq!(kept, ["cron"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn triggers_that_cannot_work_are_refused_and_the_old_ones_stay() -> Fallible {
     let it = Running::new().await?;
     it.triggered(json!([hourly()])).await?;

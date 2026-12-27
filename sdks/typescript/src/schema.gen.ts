@@ -7406,8 +7406,8 @@ export interface components {
             prefix?: string;
         };
         /**
-         * @description What starts a run of a pipeline besides a person, in an answer. It has the fields of [`PipelineTrigger`], but a type
-         *     of its own: a request takes only the kinds that this release knows, and a later release may answer with another.
+         * @description What starts a run of a pipeline besides a person, in an answer. A later release may answer with a kind that is not
+         *     here.
          */
         CurrentPipelineTrigger: {
             /** @description Five fields, or six with the seconds first. */
@@ -9990,10 +9990,7 @@ export interface components {
              */
             wait_reason?: string;
         };
-        /**
-         * @description What starts a run of a pipeline besides a person, as a request sets it and the platform stores it. An answer shows
-         *     it as [`CurrentPipelineTrigger`].
-         */
+        /** @description What starts a run of a pipeline besides a person, as a request sets it and the platform stores it. */
         PipelineTrigger: {
             /** @description Five fields, or six with the seconds first. */
             expression: string;
