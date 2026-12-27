@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform extension-point suites (test-only, open or closed, passes).
+//! Krishiv Data Platform extension-point suites (test-only, open or closed, passes).
 //!
 //! - [`suite`]: the `StorageBackend` suite (listing, delete, copy; the caller binding of isolation test 11).
 //! - [`minio`]: a fresh bucket per test on a real MinIO, and requests signed with a vended key, for the isolation

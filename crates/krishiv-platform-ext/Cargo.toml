@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-ext"
-description = "Krishiv Platform extension points (layer 1, TA3.7): the StorageBackend trait, its types and the open key modes"
+description = "Krishiv Data Platform extension points (layer 1, TA3.7): the StorageBackend trait, its types and the open key modes"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
