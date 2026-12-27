@@ -8,6 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use krishiv_platform_store::doctor::DatabaseSchema;
+use krishiv_platform_store::install::init_identity;
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::doctor::{Check, CheckFuture, CheckStatus, Finding};
@@ -15,12 +16,17 @@ use platformd::compute_loop::{
     LOCAL_CGROUP, LOCAL_ENGINE, LOCAL_ENGINE_MEMBER_ID, LOCAL_ENGINE_VERSION, LOCAL_PORTS,
     LOCAL_ROOT,
 };
-use platformd::doctor::{Line, Report, collect, run};
+use platformd::doctor::{Found, Line, Report, collect, run};
+use platformd::sandbox_docker::{
+    DOCKER_AGENT, DOCKER_CONNECT, DOCKER_HELPER, DOCKER_PROBE_IMAGE, DOCKER_PROXY_IMAGE,
+    DOCKER_PROXY_PROGRAM, DOCKER_SOCKET,
+};
 use platformd::serve::{
     APP_URL_FILE, AUTHORITY_DIR, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError,
     XORG_URL_FILE,
 };
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -79,7 +85,10 @@ async fn a_check_that_hangs_is_a_failure() {
 
 #[test]
 fn the_worst_status_is_the_exit_code_and_the_words_say_it() -> TestResult {
-    let line = |name, finding| Line { name, finding };
+    let line = |name, finding: Finding| Line {
+        name,
+        finding: finding.into(),
+    };
     let ok = line("a", Finding::ok("fine"));
     let warning = line("b", Finding::warning("old", "renew it"));
     let failure = line("c", Finding::failure("gone", "put it back"));
@@ -107,7 +116,7 @@ fn the_worst_status_is_the_exit_code_and_the_words_say_it() -> TestResult {
 }
 
 /// The `computes` line of a `local` backend whose delegated cgroup is `cgroup`.
-async fn computes(cgroup: Option<&str>) -> Result<Finding, Box<dyn Error>> {
+async fn computes(cgroup: Option<&str>) -> Result<Found, Box<dyn Error>> {
     let var = |name: &str| match name {
         n if n == LOCAL_ENGINE => Some("/srv/someone/engine".to_owned()),
         n if n == LOCAL_ENGINE_VERSION => Some("1".to_owned()),
@@ -195,5 +204,48 @@ fn the_binary_names_no_path_and_exits_by_the_worst_check() -> TestResult {
     let out = doctor(&["--fix"]).output()?;
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
+    Ok(())
+}
+
+/// Settings of `docker` sandboxes whose Engine socket is not there.
+fn docker_without_an_engine(name: &str) -> Option<String> {
+    let digest = "reg/sbx@sha256:0000000000000000000000000000000000000000000000000000000000000001";
+    let value = match name {
+        n if n == DOCKER_SOCKET => "/srv/someone/docker.sock",
+        n if n == DOCKER_AGENT => "/srv/someone/krishiv-sandboxd",
+        n if n == DOCKER_HELPER => "/srv/someone/krishiv-sandbox-files",
+        n if n == DOCKER_PROBE_IMAGE || n == DOCKER_PROXY_IMAGE => digest,
+        n if n == DOCKER_PROXY_PROGRAM => "/srv/someone/krishiv-egress-proxy",
+        n if n == DOCKER_CONNECT => "10.0.0.5:15002",
+        _ => return None,
+    };
+    Some(value.to_owned())
+}
+
+#[tokio::test]
+async fn docker_sandboxes_are_checked_once_the_install_has_an_identity() -> TestResult {
+    let db = TestDb::new().await?;
+    let report = run(Ok(db.store.clone()), docker_without_an_engine).await;
+    let found = statuses(&report);
+    assert!(
+        found.contains(&("sandbox", CheckStatus::Warning)),
+        "{}",
+        report.to_text()
+    );
+    assert_eq!(found.last(), Some(&("telemetry", CheckStatus::Ok)));
+
+    let mut tx = db.store.cross_organization().await?;
+    init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    tx.commit().await?;
+    let report = run(Ok(db.store.clone()), docker_without_an_engine).await;
+    let text = report.to_text();
+    assert!(
+        statuses(&report).contains(&("sandbox.docker.engine", CheckStatus::Failure)),
+        "{text}"
+    );
+    assert!(
+        !text.contains("someone") && !text.contains("10.0.0.5"),
+        "{text}"
+    );
     Ok(())
 }

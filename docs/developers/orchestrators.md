@@ -1,5 +1,5 @@
 ---
-description: "Start a Krishiv Platform job from Airflow, Dagster, Prefect or any other orchestrator: sign in, start a run safely, follow it to its end and cancel it."
+description: "Start a Krishiv Data Platform job from Airflow, Dagster, Prefect or any other orchestrator: sign in, start a run safely, follow it to its end and cancel it."
 ---
 
 # Run jobs from an orchestrator

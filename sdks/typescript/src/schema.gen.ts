@@ -2770,7 +2770,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused` and `shared` narrow the list further. */
+        /** The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused`, `shared` and `compute` narrow the list further. */
         get: operations["list_jobs"];
         put?: never;
         /** Creates a job and its version 1; the creator owns it and its runs execute as the creator. */
@@ -3909,6 +3909,23 @@ export interface paths {
         };
         /** A run's task attempts by repair pass, task and attempt. */
         get: operations["list_run_tasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`. */
+        get: operations["get_task_output"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5353,6 +5370,8 @@ export interface components {
              * @description The attempt in the pass.
              */
             attempt: number;
+            /** @description The run that a `run_job` task started. */
+            child_run_id?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The error class of a failed attempt. */
@@ -5990,6 +6009,13 @@ export interface components {
             verbs: {
                 [key: string]: string[];
             };
+        };
+        /** @description One column of a kept result. */
+        CapturedColumn: {
+            /** @description The column's name. */
+            name: string;
+            /** @description The Spark SQL type name (`bigint`, `decimal(10,2)`). */
+            type: string;
         };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
@@ -6898,7 +6924,7 @@ export interface components {
             type: components["schemas"]["ConnectorFieldType"];
         };
         /** @description What an option holds. */
-        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean") | string;
+        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean" | "servers") | string;
         /** @description What a connection of one kind takes. */
         ConnectorManifest: {
             /** @description The checks that a test of a connection makes, in their order. */
@@ -9454,6 +9480,8 @@ export interface components {
              */
             version: number;
         };
+        /** @description Whether an output is there. */
+        OutputState: ("captured" | "not_requested" | "unavailable") | string;
         /** @description One object a person owns. */
         OwnedObject: {
             /** @description Its id. */
@@ -11486,6 +11514,39 @@ export interface components {
         TagPolicyId: string;
         /** @description What a tag's policy does. */
         TagPolicyKind: ("mask" | "row_filter") | string;
+        /** @description The output of one attempt of a task. */
+        TaskOutput: {
+            /**
+             * Format: int32
+             * @description The attempt in the pass.
+             */
+            attempt: number;
+            /**
+             * Format: int64
+             * @description The size of the kept rows.
+             */
+            bytes: number;
+            /** @description The result's columns; not given with `rows=false`. */
+            columns?: components["schemas"]["CapturedColumn"][] | null;
+            /** @description Why there is none, when `state` is `unavailable`. */
+            reason?: string | null;
+            /**
+             * Format: int32
+             * @description The repair pass of the attempt that is answered.
+             */
+            repair_pass: number;
+            /**
+             * Format: int64
+             * @description How many rows the result has, those left out included.
+             */
+            row_count: number;
+            /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
+            rows?: Record<string, never>[][] | null;
+            /** @description Whether an output is there. */
+            state: components["schemas"]["OutputState"];
+            /** @description The result had more rows than were kept. */
+            truncated: boolean;
+        };
         /** @description The tasks of one run. */
         TasksOfRun: {
             /** @description The run (`run_…`). */
@@ -22130,6 +22191,8 @@ export interface operations {
                 paused?: boolean;
                 /** @description `with_me`: only jobs of other owners that a grant lets the caller read. */
                 shared?: "with_me";
+                /** @description Only jobs whose current definition names exactly this compute, for example `shared:<name>`. */
+                compute?: string;
                 /** @description Only jobs whose latest ended run, skipped ones aside, ended in this state. */
                 last_result?: "succeeded" | "failed" | "cancelled" | "timed_out";
             };
@@ -25999,6 +26062,53 @@ export interface operations {
                         /** @description The token for the next page; absent on the last. */
                         next_page_token?: components["schemas"]["PageToken"];
                     };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_task_output: {
+        parameters: {
+            query?: {
+                /** @description The repair pass; the newest that fits without it. */
+                pass?: string;
+                /** @description The attempt in the pass; the newest that fits without it. */
+                attempt?: string;
+                /** @description `false` leaves out the columns and rows. They are given only to the principal the attempt ran as. */
+                rows?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                run: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                task_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt's output. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskOutput"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
