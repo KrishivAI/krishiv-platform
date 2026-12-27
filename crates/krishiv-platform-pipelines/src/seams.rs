@@ -298,6 +298,10 @@ pub trait Sources: Send + Sync + 'static {
     /// Takes the organization's lock on table locations (shared) and then the catalog rows of `sources` in the order of
     /// their ids, and checks again that none has a filter or a mask and that no path touches a registered table. The
     /// locks last until `tx` ends.
+    ///
+    /// The lock is `pg_advisory_xact_lock_shared(hashtextextended('table_locations:' || org, 0))`. The access crate
+    /// takes the same key exclusive (`policy::dependents::LOCATIONS`) before a filter or a mask reaches a table, and
+    /// looks for the datasets that read it.
     fn hold<'a>(
         &'a self,
         tx: &'a mut TenantTx,

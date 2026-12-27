@@ -250,8 +250,9 @@ impl Pipelines {
         .map_err(sql_error)
     }
 
-    /// Whether the engine's run `engine_run` of `pipeline` may commit in `tx`: it is under way, no view it read
-    /// through changed, and its sources are still what they were when it started. They stay so until `tx` ends.
+    /// Whether the engine's run `engine_run` of `pipeline` may commit in `tx`: it is under way, nobody asked to
+    /// cancel it, no view it read through changed, and its sources are still what they were when it started. They
+    /// stay so until `tx` ends.
     ///
     /// # Errors
     /// A refusal, or a database that does not answer: the commit must then not happen.
@@ -277,11 +278,11 @@ impl Pipelines {
             .as_ref()
             .map(Run::of)
             .transpose()?
-            .filter(|run| !run.stale);
+            .filter(|run| !run.stale && !run.cancel);
         let Some(run) = run else {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
-                "This run may not commit: it is over, or a view it read changed.",
+                "This run may not commit: it is over or being cancelled, or a view it read changed.",
             )
             .with_class(RUN_STALE, None));
         };

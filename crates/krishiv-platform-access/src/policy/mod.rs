@@ -12,6 +12,7 @@
 //! column have no answer that both owners asked for, so the table is refused ([`Outcome::Deny`]) and the refusal
 //! names both. An expression that no longer passes [`expression::check`] refuses the table as well.
 
+pub mod dependents;
 pub mod expression;
 pub mod read;
 

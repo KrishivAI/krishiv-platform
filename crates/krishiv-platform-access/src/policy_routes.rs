@@ -10,6 +10,9 @@
 //! ([`crate::policy::expression::check`]), and `except_teams` names teams of the organization. A policy is never
 //! changed: it is deleted and made again.
 //!
+//! A policy that would reach a table whose rows a pipeline has copied is refused with a `409`
+//! ([`crate::policy::dependents`]).
+//!
 //! Each change writes one `policy.create` or `policy.delete` record, whose object is the tag and whose details carry
 //! the policy, and raises the workspace's permission version with one `policy.created` or `policy.deleted` event,
 //! in the same transaction. `policy.create` carries the expression too: a policy that is gone can be read there.
@@ -37,6 +40,7 @@ use crate::decide::failure;
 use crate::decision::{Outcome, Verb};
 use crate::grant_read::principal_refs;
 use crate::grant_routes::{problem, signed_in, workspace_of};
+use crate::policy::dependents::Watch;
 use crate::policy::expression;
 use crate::policy::read::kind_of;
 use crate::tag_assignment_routes::{after_of, decide_one, named};
@@ -160,7 +164,8 @@ impl TagPolicyRoutes {
         let id = Uuid::now_v7();
         let policy = TagPolicyId::from_uuid(id).to_string();
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
-        let made = insert(attempt.tx(), workspace, &tag, id, &new, caller.principal_id).await;
+        let made =
+            insert_watched(attempt.tx(), workspace, &tag, id, &new, caller.principal_id).await;
         let teams: Vec<String> = new
             .teams
             .iter()
@@ -347,6 +352,21 @@ impl TagPolicyRoutes {
         };
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
+}
+
+/// [`insert`], refused when the policy reaches a table that pipelines have copied.
+async fn insert_watched(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    tag: &Row,
+    id: Uuid,
+    new: &New,
+    by: Uuid,
+) -> Result<TagPolicy, ApiError> {
+    let watch = Watch::policy(tx, tag.0).await?;
+    let made = insert(tx, workspace, tag, id, new, by).await?;
+    watch.check(tx).await?;
+    Ok(made)
 }
 
 /// Writes `new` as the policy `id` of the locked `tag`.
