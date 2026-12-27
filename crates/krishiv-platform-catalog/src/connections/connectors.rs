@@ -94,6 +94,8 @@ pub enum ConnectorFieldType {
     Choice,
     /// `true` or `false`.
     Boolean,
+    /// A list of `host:port` servers, with commas between them.
+    Servers,
 }
 
 /// A place for one secret of a kind.
@@ -206,6 +208,7 @@ impl From<&OptionField> for ConnectorField {
             }
             OptionKind::Flag => {}
             OptionKind::AlwaysOn => field.fixed = true,
+            OptionKind::Servers => field.field_type = ConnectorFieldType::Servers,
         }
         field
     }
