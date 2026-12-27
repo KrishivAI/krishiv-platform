@@ -29,15 +29,7 @@
   import { addressOf } from "./address.ts";
   import { CERTIFIABLE } from "./certification.ts";
   import { queryable } from "./kindnames.ts";
-  import {
-    branchable,
-    HAS_COLUMNS,
-    HAS_LINEAGE,
-    keepsVersions,
-    nameParts,
-    SAMPLED,
-    setComment,
-  } from "./objects.ts";
+  import { branchable, HAS_COLUMNS, HAS_LINEAGE, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { isDefined } from "./definition.ts";
   import { metricDefinition } from "./metricview.ts";
   import { LINEAGE_SERVED } from "./served.ts";
