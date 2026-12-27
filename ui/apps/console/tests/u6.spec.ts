@@ -104,11 +104,11 @@ const PAGES: {
       ]
     : []),
   { path: "/w/acme/computes", ready: "Computes", controls: 23 },
-  { path: "/w/acme/usage", ready: "Usage", controls: 30, part: ".k-stats" },
+  { path: "/w/acme/usage", ready: "Usage", controls: 36, part: ".k-stats" },
   {
     path: "/w/acme/usage/budgets",
     ready: "Budgets",
-    controls: 29,
+    controls: 25,
     part: ".bu-grid tbody:nth-of-type(2) .bu-state",
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS } },
   },
@@ -145,7 +145,7 @@ const PAGES: {
   ...(COMPUTE_POLICIES_SERVED
     ? [{ path: "/w/acme/settings/compute-policies", ready: "Compute policies", controls: 22 }]
     : []),
-  { path: "/w/acme/audit", ready: "Audit", controls: 33, overrides: AUDIT_OVERRIDES },
+  { path: "/w/acme/audit", ready: "Audit", controls: 37, overrides: AUDIT_OVERRIDES },
   { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 22 },
