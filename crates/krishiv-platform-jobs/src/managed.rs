@@ -279,10 +279,8 @@ mod tests {
     fn its_definition_is_refused_from_a_user_and_reads_back() {
         let definition = definition_of("shared:main");
         assert!(!definition.check().is_empty());
-        let (value, _) = definition_json(&definition).unwrap();
-        assert_eq!(
-            serde_json::from_value::<JobDefinition>(value).unwrap(),
-            definition
-        );
+        let value = definition_json(&definition).ok().map(|(value, _)| value);
+        let read = value.and_then(|value| serde_json::from_value::<JobDefinition>(value).ok());
+        assert_eq!(read, Some(definition));
     }
 }
