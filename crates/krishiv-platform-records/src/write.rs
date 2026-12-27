@@ -349,7 +349,7 @@ async fn mark_buffer_full(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE compute_members SET records_buffer_full = $4 \
-         WHERE org_id = $1 AND workspace_id = $2 AND id::text = $3 AND records_buffer_full <> $4",
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3::uuid AND records_buffer_full <> $4",
     )
     .bind(member.org_id)
     .bind(member.workspace_id)

@@ -1,0 +1,14 @@
+{
+  "access": "[Yöür áççéšš döéš ñöt îñçlüdé šöméthîñg thîš štátéméñt ñéédš. Réqüéšt ît fröm thé öbjéçt'š çátálög págé, ör ášk á wörkšpáçé ádmîñ. ··················································]",
+  "catalogFailure": "[Å çátálög çöüld ñöt áñšwér. Çhéçk thát thé çátálög áñd thé šçhémá îñ thé ñámé éxîšt, théñ rüñ thé štátéméñt ágáîñ. ············································]",
+  "computeLost": "[Thé çömpüté štöppéd ör löšt á máçhîñé whîlé thé štátéméñt ráñ. Štárt ît îf ît îš štöppéd, théñ rüñ thé štátéméñt ágáîñ. ··············································]",
+  "data": "[Å válüé îñ thé dátá döéš ñöt fît thîš štátéméñt. Fîltér öüt ör çöñvért šüçh válüéš, för éxámplé wîth trý_çášt ör trý_dîvîdé. ················································]",
+  "internal": "[Thîš îš á fáült îñ thé éñgîñé, ñöt îñ ýöür štátéméñt. Répört ît tö á wörkšpáçé ádmîñ wîth thé qüérý îd. ········································]",
+  "limit": "[Thé štátéméñt réáçhéd á lîmît öñ tîmé, dátá réád ör réšült šîzé. Fîltér ît tö léšš dátá, ör ášk á wörkšpáçé ádmîñ áböüt thé lîmît. ··················································]",
+  "memory": "[Thé štátéméñt ñéédéd möré mémörý tháñ thé çömpüté háš. Fîltér ît tö léšš dátá, ör rüñ ît öñ á lárgér çömpüté. ··········································]",
+  "namespace": "[Thé ñámé háš möré pártš tháñ éxpéçtéd. Wrîté ît áš çátálög.šçhémá.táblé, wîth á çátálög fröm thé Çátálög págé áš thé fîršt párt. ··················································]",
+  "network": "[Thé máçhîñéš öf thé çömpüté çöüld ñöt réáçh éáçh öthér. Rüñ thé štátéméñt ágáîñ; îf ît fáîlš ágáîñ, téll á wörkšpáçé ádmîñ. ················································]",
+  "notFound": "[Ñöthîñg wîth thîš ñámé éxîštš, ör ýöü dö ñöt hávé áççéšš tö ît. Çhéçk thé špéllîñg, áñd wrîté á táblé áš çátálög.šçhémá.táblé. ·················································]",
+  "statement": "[Çörréçt thé štátéméñt: çhéçk thé špéllîñg öf îtš kéýwördš, çölümñš áñd füñçtîöñš, áñd thé týpéš ît çömpáréš. ··········································]",
+  "storage": "[Thé çömpüté çöüld ñöt réád ör wrîté îtš štörágé. Rüñ thé štátéméñt ágáîñ; îf ît fáîlš ágáîñ, téll á wörkšpáçé ádmîñ. ·············································]"
+}
