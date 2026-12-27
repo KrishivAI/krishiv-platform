@@ -92,6 +92,38 @@ export const settingsQuery = () => ({
   },
 });
 
+/** What the server's `:test` can say of a check, each with what to do about it. */
+const OUTCOMES: ReadonlyMap<string, () => string> = new Map(
+  Object.entries({
+    ok: m.checkOk,
+    not_checked: m.outcomeNotChecked,
+    bad_address: m.outcomeBadAddress,
+    unresolved: m.outcomeUnresolved,
+    address_refused: m.outcomeAddressRefused,
+    unreachable: m.outcomeUnreachable,
+    tls_failed: m.outcomeTlsFailed,
+    http_failed: m.outcomeHttpFailed,
+    timeout: m.outcomeTimeout,
+    too_large: m.outcomeTooLarge,
+    error_status: m.outcomeErrorStatus,
+    not_json: m.outcomeNotJson,
+    issuer_mismatch: m.outcomeIssuerMismatch,
+    incomplete: m.outcomeIncomplete,
+    refused: m.outcomeRefused,
+    not_a_key_set: m.outcomeNotAKeySet,
+    no_usable_key: m.outcomeNoUsableKey,
+  }),
+);
+
+/** Outcomes whose advice is about the issuer. The key set's address comes from the provider's configuration instead. */
+const OF_THE_ADDRESS: ReadonlySet<string> = new Set(["bad_address", "unresolved", "too_large", "error_status"]);
+
+/** A check's outcome in words; one the console does not know is shown as the server wrote it. */
+export function outcomeWord({ check, outcome }: Pick<ProviderCheck, "check" | "outcome">): string {
+  if (check === "key_set" && OF_THE_ADDRESS.has(outcome)) return m.outcomeKeysAddress();
+  return OUTCOMES.get(outcome)?.() ?? m.outcomeOther({ word: outcome });
+}
+
 /** Every identity provider of the organization, by name. */
 export const providersQuery = () => ({
   queryKey: keys.providers(),
