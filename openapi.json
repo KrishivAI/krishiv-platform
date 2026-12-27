@@ -34796,8 +34796,8 @@
         },
         "summary": "Makes a connection to a database outside the platform. Needs `CREATE CONNECTION` on the workspace and `READ` on every secret that it names. Nothing connects to the database yet.",
         "x-krishiv-needs": {
-          "resource_kind": "connection",
-          "verb": "create"
+          "resource_kind": "workspace",
+          "verb": "use"
         }
       }
     },

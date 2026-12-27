@@ -82,10 +82,6 @@ pub(crate) const CREATES: &[Create] = &[
         "catalog",
         &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
     ),
-    (
-        "connection",
-        &krishiv_platform_catalog::connections::routes::CREATE_CONNECTION,
-    ),
 ];
 
 #[cfg(test)]

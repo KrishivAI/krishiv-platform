@@ -171,10 +171,6 @@ const MANAGER: Credential = Credential::Needs {
     verb: "manage",
     resource_kind: "connection",
 };
-const CREATOR: Credential = Credential::Needs {
-    verb: "create",
-    resource_kind: "connection",
-};
 
 /// Lists the connections.
 pub static LIST_CONNECTIONS: RouteEntry =
@@ -193,7 +189,7 @@ pub static LIST_CONNECTIONS: RouteEntry =
 pub static CREATE_CONNECTION: RouteEntry = RouteEntry::new(
     Method::Post,
     LIST_PATH,
-    CREATOR,
+    WS_USER,
     Audit::Action("connection.create"),
 )
 .phase(2)
