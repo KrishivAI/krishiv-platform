@@ -2539,6 +2539,24 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-dialog .body {
   padding: 6px 20px 16px;
 }
+.k-keys {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 16px;
+  align-items: center;
+  margin: 0;
+}
+.k-keys dd {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0;
+}
+.k-keys .or,
+.k-keys-note {
+  color: var(--muted);
+}
 .k-dialog footer {
   display: flex;
   justify-content: flex-end;
@@ -2790,25 +2808,6 @@ progress.k-heat::-webkit-progress-value {
   width: 24px;
   height: 1px;
   background: var(--border-strong);
-}
-
-/* ---------- Key map ---------- */
-.k-keys {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 4px 24px;
-}
-.k-keys div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  align-items: center;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-}
-.k-keys span:last-child {
-  display: inline-flex;
-  gap: 4px;
 }
 
 /* ---------- Charts (inline SVG; sizes are attributes, so they pass style-src 'self') ---------- */
