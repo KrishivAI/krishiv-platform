@@ -1344,7 +1344,7 @@ async fn a_schedule_needs_a_calendar() -> Fallible {
         calendar: None,
         ..setup(&it.case, &it.work, &["write"])
     };
-    let caller = app(&it.case.db, it.case.place.person(), without)?;
+    let caller = app(&it.case.db, it.case.maker, without)?;
     let path = it.case.at("/triggers");
     let body = json!({ "triggers": [hourly()] });
     let answer = send(&caller, "PUT", &path, Some(&body)).await?;
@@ -1398,7 +1398,7 @@ async fn a_whole_run_that_a_full_refresh_joined_still_counts_as_whole() -> Falli
     let it = Running::new().await?;
     it.triggered(json!([lag(3600)])).await?;
     let job_run = it.queued().await?;
-    let full = json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"] });
+    let full = json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"], "reason": "a late fix" });
     let answer = it.run(&full).await?;
     assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
     let asked = "SELECT concat_ws(' ', requested_datasets::text, every_dataset) FROM updates";
