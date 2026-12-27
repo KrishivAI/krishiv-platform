@@ -5066,7 +5066,8 @@
               "text",
               "integer",
               "choice",
-              "boolean"
+              "boolean",
+              "servers"
             ],
             "type": "string"
           },
