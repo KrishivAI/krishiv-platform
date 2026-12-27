@@ -10,7 +10,7 @@ use krishiv_platform_compute_backend::MemberId;
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
-/// The `KrishivCompute` object's name, also its Pod's and its Service's.
+/// The `KrishivCluster` object's name, also its Pod's and its Service's.
 #[must_use]
 pub fn object(member: &MemberId) -> String {
     let mut out = String::with_capacity(28);
@@ -50,7 +50,7 @@ pub fn member_token(member: &MemberId) -> String {
     format!("{}-tok", object(member))
 }
 
-/// The Secret with the collector's compute-internal token.
+/// The Secret with the collector's compute-internal token, which members of the platform's own operator have.
 #[must_use]
 pub fn collector_token(member: &MemberId) -> String {
     format!("{}-coltok", object(member))

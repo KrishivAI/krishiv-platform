@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `platformd doctor`'s check of the cluster: `KrishivCompute` is served and its definition is not older than this
+//! `platformd doctor`'s check of the cluster: `KrishivCluster` is served and its definition is not older than this
 //! release. It only reads.
 //!
 //! `platformd`'s Role is namespaced, so it may not read the definition object itself (a cluster-scoped one): there the
@@ -15,9 +15,10 @@ use kube::api::ListParams;
 use kube::{Api, Client, CustomResourceExt};
 
 use crate::cluster::{ApiError, call};
-use crate::crd::{CRD_REVISION, CRD_REVISION_ANNOTATION, KrishivCompute};
+use crate::crd::CRD_REVISION_ANNOTATION;
+use crate::engine_cluster::{CRD_REVISION, KrishivCluster};
 
-/// The `KrishivCompute` definition in the cluster, as `platformd` sees it from `namespace`.
+/// The `KrishivCluster` definition in the cluster, as `platformd` sees it from `namespace`.
 pub struct Definition {
     client: Option<Client>,
     namespace: String,
@@ -55,13 +56,13 @@ impl Definition {
                 "run it where `platformd serve` runs: in its pod, or with its kubeconfig",
             );
         };
-        let computes: Api<KrishivCompute> = Api::namespaced(client.clone(), &self.namespace);
+        let computes: Api<KrishivCluster> = Api::namespaced(client.clone(), &self.namespace);
         match call(computes.list(&ListParams::default().limit(1))).await {
             Ok(_) => {}
             Err(ApiError::Status { code: 404, .. }) => {
                 return Finding::failure(
-                    "the cluster does not serve KrishivCompute v1alpha1",
-                    "install the krishiv-crds chart of this release",
+                    "the cluster does not serve KrishivCluster v1alpha1",
+                    "install the engine's chart of definitions",
                 );
             }
             Err(ApiError::Status {
@@ -80,7 +81,7 @@ impl Definition {
             }
         }
         let definitions: Api<CustomResourceDefinition> = Api::all(client.clone());
-        match call(definitions.get(KrishivCompute::crd_name())).await {
+        match call(definitions.get(KrishivCluster::crd_name())).await {
             Ok(definition) => {
                 let revision = definition
                     .metadata
@@ -90,19 +91,19 @@ impl Definition {
                     .and_then(|r| r.parse::<u32>().ok());
                 // A higher revision is additive inside v1alpha1 (TA2.6).
                 if revision.is_some_and(|r| r >= CRD_REVISION) {
-                    Finding::ok("the KrishivCompute definition is served and current")
+                    Finding::ok("the KrishivCluster definition is served and current")
                 } else {
                     Finding::failure(
-                        "the KrishivCompute definition is older than this release",
-                        "upgrade the krishiv-crds chart first",
+                        "the KrishivCluster definition is older than this release",
+                        "upgrade the engine's chart of definitions first",
                     )
                 }
             }
             Err(ApiError::Status { code: 403, .. }) => Finding::ok(
-                "KrishivCompute is served; platformd may not read its revision, which the chart's preflight checks",
+                "KrishivCluster is served; platformd may not read its revision, which the chart's preflight checks",
             ),
             Err(_) => Finding::warning(
-                "KrishivCompute is served; the revision of its definition could not be read",
+                "KrishivCluster is served; the revision of its definition could not be read",
                 "run it again; look at the API server",
             ),
         }

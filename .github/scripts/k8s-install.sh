@@ -3,9 +3,10 @@
 # Copyright 2026 Krishiv AI
 #
 # Installs both charts on a kind cluster and checks that what they install works: platformd answers `/readyz` against
-# a migrated database, and the operator refuses a compute whose image is off its allow-list. The images are made here
-# from BIN_DIR's binaries under the names the chart gives them by default (`<images.registry>/<program>`), so only
-# `images.tag` is set: a chart that names an image nobody builds fails here.
+# a migrated database, the operator refuses a compute whose image is off its allow-list, and an upgrade is refused
+# while a compute's object of an older `platformd` is left. The images are made here from BIN_DIR's binaries under the
+# names the chart gives them by default (`<images.registry>/<program>`), so only `images.tag` is set: a chart that names
+# an image nobody builds fails here.
 #
 # usage: KIND_CLUSTER=<name> k8s-install.sh BIN_DIR
 #   BIN_DIR       `platformd` and `krishiv-operator` for the cluster's architecture, built against glibc 2.36 or older
@@ -128,6 +129,28 @@ esac
 step "the charts"
 helm --kube-context "$context" install krishiv-crds charts/krishiv-crds -n "$ns" --wait
 k wait --for=condition=Established crd/krishivcomputes.compute.krishiv.ai --timeout=60s
+# A stand-in for the engine's definition of KrishivCluster, at the revision the chart asks for: no release of the engine
+# has its chart of definitions yet. This run makes no KrishivCluster, so it says nothing about the real definition.
+revision="$(sed -n '/define "krishiv.clusterCrdRevision"/{n;p;}' charts/krishiv/templates/_helpers.tpl)"
+[ -n "$revision" ] || fail "the chart names no revision for KrishivCluster"
+k apply -f - <<EOF
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: krishivclusters.cluster.krishiv.ai
+  annotations: {krishiv.ai/crd-revision: "$revision"}
+spec:
+  group: cluster.krishiv.ai
+  scope: Namespaced
+  names: {kind: KrishivCluster, plural: krishivclusters, singular: krishivcluster}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
+EOF
+k wait --for=condition=Established crd/krishivclusters.cluster.krishiv.ai --timeout=60s
 # `--wait` holds until platformd's readiness probe (`/readyz`) passes and the operator runs.
 if ! helm --kube-context "$context" install krishiv charts/krishiv -n "$ns" --wait --timeout 4m \
   --set images.tag="$tag" --set installId=install-test --set platformd.consoleUrl=https://console.example \
@@ -161,6 +184,16 @@ reason="$(k -n "$computes" get krishivcompute m-foreign \
   -o jsonpath='{.status.conditions[?(@.type=="SpecAccepted")].reason}')"
 [ "$reason" = ImageNotAllowed ] || fail "refused with reason '$reason', not ImageNotAllowed"
 [ -z "$(k -n "$computes" get pods -o name)" ] || fail "the refused compute has a Pod"
+
+step "an upgrade is refused while an older platformd's KrishivCompute is left, and only then"
+upgrade() { helm --kube-context "$context" upgrade krishiv charts/krishiv -n "$ns" --reuse-values --dry-run=server; }
+upgrade >/dev/null || fail "an object made by hand stops the upgrade"
+# As an older platformd labelled it: the install label holds its organization's id, not the chart's installId.
+k -n "$computes" label --overwrite krishivcompute m-foreign krishiv.ai/compute=cmp_foreign \
+  krishiv.ai/install=0197f3a0-0000-7000-8000-000000000001
+if upgrade >/dev/null 2>"$tmp/upgrade.err"; then fail "the upgrade was not refused"; fi
+grep -q 'cannot stop: m-foreign' "$tmp/upgrade.err" \
+  || { cat "$tmp/upgrade.err" >&2; fail "the upgrade failed for another reason"; }
 
 step "nothing restarted"
 restarts="$(k -n "$ns" get pods -l app.kubernetes.io/instance=krishiv \
