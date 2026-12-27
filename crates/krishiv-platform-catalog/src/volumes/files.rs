@@ -36,6 +36,8 @@ pub struct VolumeAt {
     pub volume_id: Uuid,
     /// Its owner.
     pub volume_owner: Uuid,
+    /// Its kind: `managed`, `external` or `git`.
+    pub volume_kind: String,
     /// The store location of its folder.
     pub location: String,
 }
@@ -51,7 +53,7 @@ pub async fn volume_at(
     sqlx::query(
         "SELECT c.id AS catalog_id, c.kind AS catalog_kind, c.owner_id AS catalog_owner, \
                 s.id AS schema_id, s.owner_id AS schema_owner, \
-                o.id AS volume_id, o.owner_id AS volume_owner, v.location \
+                o.id AS volume_id, o.owner_id AS volume_owner, v.kind AS volume_kind, v.location \
          FROM volumes v \
          JOIN objects o ON (o.org_id, o.workspace_id, o.id) = (v.org_id, v.workspace_id, v.object_id) \
          JOIN schemas s ON (s.org_id, s.workspace_id, s.id) = (o.org_id, o.workspace_id, o.schema_id) \
@@ -71,6 +73,7 @@ pub async fn volume_at(
             schema_owner: row.try_get("schema_owner")?,
             volume_id: row.try_get("volume_id")?,
             volume_owner: row.try_get("volume_owner")?,
+            volume_kind: row.try_get("volume_kind")?,
             location: row.try_get("location")?,
         })
     })

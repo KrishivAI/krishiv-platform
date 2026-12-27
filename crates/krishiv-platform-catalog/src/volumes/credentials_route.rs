@@ -43,7 +43,7 @@ use crate::volumes::api::{CredentialsAnswer, CredentialsMode, CredentialsRequest
 use crate::volumes::files;
 use crate::volumes::handles;
 use crate::volumes::records;
-use crate::volumes::route::{Files, failed, field_path_refusal, principal, refused};
+use crate::volumes::route::{Files, failed, field_path_refusal, principal, refused, writable};
 use crate::volumes::upload_route::{
     Call, NO_PUBLIC_ADDRESS_HINT, internal, over_quota, storage_refusal, to_its_end, unavailable,
 };
@@ -107,6 +107,7 @@ struct Asked {
     /// The caller's id as a key's record names it.
     principal_id: String,
     room: Option<SchemaRoom>,
+    volume_kind: String,
 }
 
 impl CredentialsMode {
@@ -204,6 +205,9 @@ impl<B: StorageBackend> Files<B> {
                 .with_hint("Ask an admin of the workspace or the organization."));
             }
         }
+        if body.mode != CredentialsMode::Read {
+            writable(&asked.volume_kind)?;
+        }
         let endpoint = keys.endpoint.clone().ok_or_else(no_public_address)?;
         let prefix = key_prefix(&asked.location, &body.prefix)?;
         if body.mode == CredentialsMode::WriteFiles
@@ -253,6 +257,7 @@ impl<B: StorageBackend> Files<B> {
         tx.commit().await.map_err(failed)?;
         Ok(Asked {
             location: volume.location,
+            volume_kind: volume.volume_kind,
             principal_id: principal(id, &kind, name).map_err(failed)?.id,
             kind,
             room,

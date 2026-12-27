@@ -46,7 +46,7 @@ use crate::volumes::api::{
 use crate::volumes::commit_read::{CommitError, Target};
 use crate::volumes::files;
 use crate::volumes::handles::HandleError;
-use crate::volumes::route::{Files, entry, failed, path_refusal, refused, writers};
+use crate::volumes::route::{Files, entry, failed, path_refusal, refused, writable, writers};
 use crate::volumes::uploads::{self, Asker, PlanError, Start, UploadError, Uploader};
 use crate::volumes::{FilePath, records};
 
@@ -241,7 +241,7 @@ pub(crate) async fn uploader_of(
 }
 
 impl<B: StorageBackend> Files<B> {
-    /// Checks the volume is there and the caller is of a kind that writes files; with `handle`, also finds its file.
+    /// Checks the volume is there and takes writes, and the caller is of a kind that writes files; with `handle`, also finds its file.
     pub(crate) async fn opening(
         &self,
         call: &Call,
@@ -252,11 +252,12 @@ impl<B: StorageBackend> Files<B> {
             .workspace(call.caller.org_id, call.workspace_id)
             .await
             .map_err(failed)?;
-        files::volume_at(&mut tx, call.volume_id)
+        let volume = files::volume_at(&mut tx, call.volume_id)
             .await
             .map_err(failed)?
             .ok_or_else(ApiError::not_found)?;
         let uploader = uploader_of(&mut tx, call.caller.principal_id).await?;
+        writable(&volume.volume_kind)?;
         let file = match handle {
             None => None,
             Some(handle) => Some(

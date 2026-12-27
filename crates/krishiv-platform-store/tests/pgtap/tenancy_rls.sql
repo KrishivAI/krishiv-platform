@@ -174,6 +174,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000000ba1'', ''x'', '
          'gen_random_uuid())', 'keeper_made = true', false, NULL, false, NULL),
+        ('volume_git_syncs', 'org_id', 'workspace',
+         'INSERT INTO volume_git_syncs (org_id, workspace_id, volume_id, sync_as, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000ba1'', gen_random_uuid(), gen_random_uuid())',
+         'failures = 1', false, NULL, false, NULL),
+        ('volume_git_paths', 'org_id', 'workspace',
+         'INSERT INTO volume_git_paths (org_id, workspace_id, volume_id, path, blob_id, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000000ba1'', gen_random_uuid()::text, ''x'', '
+         'gen_random_uuid())', 'blob_id = ''renamed''', false, NULL, false, NULL),
         ('file_write_handles', 'org_id', 'workspace',
          'INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, if_version, staging_key, '
          'expires_at, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
@@ -946,6 +954,12 @@ BEGIN
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('fl_' || w), tap_tests.id('vo_' || w), 'a.csv',
            gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO volume_git_syncs (org_id, workspace_id, volume_id, sync_as, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vo_' || w), gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO volume_git_paths (org_id, workspace_id, volume_id, path, blob_id, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vo_' || w), 'a.csv', 'x', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, if_version, staging_key,
                                     expires_at, created_by)

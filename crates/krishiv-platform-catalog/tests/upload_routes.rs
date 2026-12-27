@@ -693,3 +693,35 @@ async fn minio_a_broken_upload_goes_on_from_its_stored_parts() -> TestResult {
     assert_eq!(done.body["size"], json!((5 << 20) + 4));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_git_volume_takes_no_write_from_the_platform() -> TestResult {
+    let v = setup().await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    sqlx::query("UPDATE volumes SET kind = 'git', git = '{}' WHERE object_id = $1")
+        .bind(v.volume)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let folder = Folder::new();
+    let app = app(&v, v.person, &Arc::new(folder.backend.clone()))?;
+
+    let body = plan("a.txt", &[b"abc"]);
+    let upload = post(&app, &v, "upload", "k1", &body).await?;
+    let uri = format!(
+        "/api/v1/w/{}/volumes/{}/files/a.txt?if_version={}",
+        WorkspaceId::from_uuid(v.ws),
+        VolumeId::from_uuid(v.volume),
+        Uuid::now_v7()
+    );
+    let request = Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .body(Body::empty())?;
+    let delete = app.clone().oneshot(request).await?;
+
+    assert_eq!(upload.status, StatusCode::CONFLICT, "{}", upload.body);
+    assert_eq!(delete.status(), StatusCode::CONFLICT);
+    assert!(handles(&v).await?.is_empty());
+    Ok(())
+}

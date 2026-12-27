@@ -493,11 +493,12 @@ impl<B: StorageBackend> Files<B> {
             .workspace(caller.org_id, workspace_id)
             .await
             .map_err(failed)?;
-        files::volume_at(&mut tx, volume_id)
+        let volume = files::volume_at(&mut tx, volume_id)
             .await
             .map_err(failed)?
             .ok_or_else(ApiError::not_found)?;
         uploader_of(&mut tx, caller.principal_id).await?;
+        writable(&volume.volume_kind)?;
         let deleted =
             match files::delete(&mut tx, volume_id, path, if_version, caller.principal_id).await {
                 Ok(deleted) => deleted,
@@ -593,6 +594,18 @@ pub(crate) fn entry(file: File, writers: &BTreeMap<Uuid, PrincipalRef>) -> FileE
         modified_at: file.modified_at.to_string(),
         modified_by: file.modified_by.and_then(|id| writers.get(&id).cloned()),
     }
+}
+
+/// Refuses a write by the platform to a Git volume: only its sync writes its files.
+pub(crate) fn writable(volume_kind: &str) -> Result<(), ApiError> {
+    if volume_kind != "git" {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "A Git volume is read-only here: its files come from its repository.",
+    )
+    .with_hint("Change the repository, then sync the volume."))
 }
 
 pub(crate) fn refused(message: &str, field: &str, problem: &str) -> ApiError {

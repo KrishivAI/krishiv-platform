@@ -263,6 +263,10 @@ pub const RULES: &[TableRule] = &[
         "UPDATE proposals SET lease_until = NULL, lease_epoch = lease_epoch + 1 WHERE lease_until IS \
          NOT NULL",
     ]),
+    table("volume_git_syncs", Rule::Clear).restore(&[
+        "UPDATE volume_git_syncs SET lease_holder = NULL, lease_until = NULL WHERE lease_holder IS NOT \
+         NULL",
+    ]),
     table("outbox", Rule::Drop).restore(&[
         "DELETE FROM outbox",
     ]),
@@ -356,6 +360,7 @@ pub const RULES: &[TableRule] = &[
     table("views", Rule::Check),
     table("volumes", Rule::Check),
     table("volume_files", Rule::Check),
+    table("volume_git_paths", Rule::Check),
     table("file_versions", Rule::Check),
     table("commit_log", Rule::Check),
     table("_sqlx_migrations", Rule::Keep),

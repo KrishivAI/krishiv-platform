@@ -488,6 +488,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
     INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
     SELECT org_id, workspace_id, gen_random_uuid(), object_id, 'a.csv', gen_random_uuid() FROM volumes; \
+    INSERT INTO volume_git_syncs (org_id, workspace_id, volume_id, sync_as, created_by) \
+    SELECT org_id, workspace_id, object_id, {p}, {p} FROM volumes; \
+    INSERT INTO volume_git_paths (org_id, workspace_id, volume_id, path, blob_id, created_by) \
+    SELECT org_id, workspace_id, object_id, 'a.csv', 'x', {p} FROM volumes; \
     INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, if_version, staging_key, \
                                     expires_at, created_by) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, {p}, version_token, 'v/x/.staging/h', now(), {p} \
@@ -717,6 +721,10 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),
     ("volume_files", "org_id", "keeper_made = true"),
+    ("volume_git_syncs", "org_id", "failures = 1"),
+    ("volume_git_paths", "org_id", "blob_id = 'renamed'"),
+    ("volume_git_syncs", "org_id", "failures = 1"),
+    ("volume_git_paths", "org_id", "blob_id = 'renamed'"),
     ("file_write_handles", "org_id", "replace_head = true"),
     ("file_versions", "org_id", "checksum = 'renamed'"),
     ("commit_log", "org_id", "support_id = 'renamed'"),

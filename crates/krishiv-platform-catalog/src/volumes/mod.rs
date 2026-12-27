@@ -11,6 +11,8 @@ pub mod create;
 pub mod credentials_route;
 pub mod files;
 pub mod git;
+pub mod git_route;
+pub mod git_sync;
 pub mod handles;
 pub mod hidden;
 pub mod load_copy;
