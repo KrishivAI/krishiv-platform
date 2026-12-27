@@ -454,7 +454,8 @@ pageTest("Hide this page dismisses it and goes Home; Show it again restores it",
   await page.getByRole("menuitem", { name: "Set up with your agent" }).click();
   await expect(page.getByText("This page is hidden from Home.")).toBeVisible();
   await page.getByRole("button", { name: "Open this page again after sign-in" }).click();
-  await expect(page.getByRole("button", { name: "More actions: Set up with your agent" })).toBeVisible();
+  await page.getByRole("button", { name: "More actions: Set up with your agent" }).click();
+  await expect(page.getByRole("menuitem", { name: "Hide this page" })).toBeVisible();
   expect(posted).toEqual([
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:dismiss",
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding:restore",
