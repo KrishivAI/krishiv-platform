@@ -26,9 +26,11 @@ use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
 };
+use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject, UsedName,
+    Calendar, DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject,
+    UsedName,
 };
 use krishiv_platform_pipelines::{
     AWAITING_OWNER, COMPUTE_LOST, Left, NOT_DEPLOYED, PAUSED, Pipelines, Progress, RUN_FAILED,
@@ -349,6 +351,7 @@ fn setup(case: &Case, work: &Work, holds: &'static [&'static str]) -> Setup {
             Arc::new(work.clone()),
             Arc::new(work.clone()),
         )),
+        calendar: Some(Arc::new(Hourly)),
         ..case.fake.setup(holds)
     }
 }
@@ -953,5 +956,258 @@ async fn a_pipeline_that_reads_a_connection_shows_no_error_text() -> Fallible {
     let seen = send(&it.owner, "GET", &path, None).await?;
     assert_eq!(seen.status, StatusCode::OK, "{}", seen.body);
     assert!(!seen.body.to_string().contains("4711"), "{}", seen.body);
+    Ok(())
+}
+
+/// Schedules without a clock to wait for: `hourly` is an hour from now, `never` has no date to come.
+struct Hourly;
+
+impl Calendar for Hourly {
+    fn next(
+        &self,
+        expression: &str,
+        _time_zone: &str,
+        after: jiff::Timestamp,
+    ) -> Result<Option<jiff::Timestamp>, String> {
+        match expression {
+            "hourly" => Ok(Some(after + jiff::SignedDuration::from_hours(1))),
+            "never" => Ok(None),
+            _ => Err("it is no schedule".to_owned()),
+        }
+    }
+}
+
+fn hourly() -> Value {
+    json!({ "kind": "cron", "expression": "hourly", "time_zone": "UTC" })
+}
+
+fn lag(seconds: i64) -> Value {
+    json!({ "kind": "target_lag", "seconds": seconds })
+}
+
+impl Running {
+    async fn put(&self, triggers: Value) -> Fallible<Answer> {
+        let body = json!({ "triggers": triggers });
+        send(&self.owner, "PUT", &self.case.at("/triggers"), Some(&body)).await
+    }
+
+    /// Sets the triggers, which have to be taken.
+    async fn triggered(&self, triggers: Value) -> Fallible {
+        let answer = self.put(triggers).await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        Ok(())
+    }
+
+    async fn sql(&self, statement: &'static str) -> Fallible {
+        let place = self.case.place;
+        let mut tx = self.case.db.store.workspace(place.org, place.ws).await?;
+        let done = sqlx::query(statement).execute(&mut *tx).await?;
+        assert!(done.rows_affected() > 0, "{statement}");
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// How many runs a pass over the triggers starts, with nothing going wrong.
+    async fn fire(&self) -> Fallible<u32> {
+        let fired = self
+            .pipelines
+            .fire_triggers()
+            .await
+            .map_err(|e| e.message().to_owned())?;
+        assert_eq!(fired.skipped, []);
+        Ok(fired.started)
+    }
+
+    /// Whether the next time of the schedule is still to come.
+    async fn waits(&self) -> Fallible<bool> {
+        let rows = self
+            .texts("SELECT (next_fire_at > now())::text FROM pipeline_triggers")
+            .await?;
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        Ok(rows == ["true"])
+    }
+
+    /// A run of every dataset that ends well.
+    async fn completed(&self) -> Fallible {
+        let job_run = self.started().await?;
+        self.work.says(0, "SUCCEEDED", vec![committed()])?;
+        assert_eq!(self.step(job_run).await?, COMPLETED);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn triggers_are_replaced_as_a_whole_and_no_other_organization_sees_them() -> Fallible {
+    let it = Running::new().await?;
+    let path = it.case.at("/triggers");
+    let none = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(none.body, json!({ "triggers": [] }));
+
+    let set = it.put(json!([hourly(), lag(3600)])).await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let read = send(&it.owner, "GET", &path, None).await?;
+    assert_eq!(read.body, set.body);
+    let shown = &read.body["triggers"];
+    assert_eq!(shown[0]["trigger"], hourly(), "{shown}");
+    assert!(shown[0]["next_run_at"].is_string(), "{shown}");
+    assert_eq!(shown[1]["trigger"], lag(3600), "{shown}");
+    assert!(shown[1].get("next_run_at").is_none(), "{shown}");
+
+    let foreign = Workspace::make(&it.case.db, "v").await?;
+    let count = "SELECT count(*)::text FROM pipeline_triggers";
+    assert_eq!(it.texts(count).await?, ["2"]);
+    assert_eq!(foreign.texts(&it.case.db, count).await?, ["0"]);
+
+    it.triggered(json!([])).await?;
+    assert_eq!(it.texts(count).await?, ["0"]);
+    let records = it
+        .texts("SELECT outcome FROM audit_records WHERE details ? 'triggers'")
+        .await?;
+    assert_eq!(records, ["allowed", "allowed"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn triggers_that_cannot_work_are_refused_and_the_old_ones_stay() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([hourly()])).await?;
+    let cron = |expression: &str| json!([{ "kind": "cron", "expression": expression, "time_zone": "UTC" }]);
+    for (triggers, says) in [
+        (json!(vec![hourly(); 11]), "more than 10"),
+        (json!([lag(60), lag(61)]), "more than one target lag"),
+        (json!([lag(59)]), "triggers[0].seconds"),
+        (json!([hourly(), lag(2_678_401)]), "triggers[1].seconds"),
+        (cron("never"), "no date to come"),
+        (cron("sometimes"), "it is no schedule"),
+        (json!([{ "kind": "full_moon" }]), ""),
+    ] {
+        let refused = it.put(triggers).await?;
+        assert!(refused.status.is_client_error(), "{}", refused.body);
+        assert!(refused.message().contains(says), "{}", refused.body);
+    }
+    let kept = it.texts("SELECT kind FROM pipeline_triggers").await?;
+    assert_eq!(kept, ["cron"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn triggers_need_write_and_a_pipeline_of_no_project() -> Fallible {
+    let it = Running::new().await?;
+    let (path, body) = (it.case.at("/triggers"), json!({ "triggers": [] }));
+    let reader = it.other(&["read"])?;
+    let read = send(&reader, "GET", &path, None).await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let refused = send(&reader, "PUT", &path, Some(&body)).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let unseen = send(&it.other(&[])?, "GET", &path, None).await?;
+    assert_eq!(unseen.status, StatusCode::NOT_FOUND, "{}", unseen.body);
+
+    it.sql("UPDATE pipelines SET managed_by = 'project'")
+        .await?;
+    let refused = it.put(json!([])).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.class(), MANAGED_BY_PROJECT);
+    Ok(())
+}
+
+const DUE: &str = "UPDATE pipeline_triggers SET next_fire_at = now() - interval '1 minute'";
+
+#[tokio::test]
+async fn a_schedule_starts_one_run_as_the_owner_and_moves_on() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([hourly()])).await?;
+    assert_eq!(it.fire().await?, 0, "not yet");
+    it.sql(DUE).await?;
+    assert_eq!(it.fire().await?, 1);
+    assert!(it.waits().await?);
+    assert_eq!(it.fire().await?, 0, "it fired already");
+    assert_eq!(it.work.shop().queued.len(), 1);
+    let runs = it.texts("SELECT trigger_kind FROM updates").await?;
+    assert_eq!(runs, ["cron"]);
+    let by_owner = it
+        .texts(
+            "SELECT concat_ws(' ', principal_id = details->>'owner', details->>'trigger') FROM audit_records \
+             WHERE action = 'pipeline.run'",
+        )
+        .await?;
+    assert_eq!(by_owner, ["t cron"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_schedule_leaves_out_what_is_too_late_or_paused() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([hourly()])).await?;
+    it.sql("UPDATE pipeline_triggers SET next_fire_at = now() - interval '61 minutes'")
+        .await?;
+    assert_eq!(it.fire().await?, 0, "too late");
+    assert!(it.waits().await?);
+
+    let paused = it.call(":pause").await?;
+    assert_eq!(paused.status, StatusCode::OK, "{}", paused.body);
+    it.sql(DUE).await?;
+    assert_eq!(it.fire().await?, 0, "paused");
+    assert!(it.waits().await?);
+    it.call(":resume").await?;
+    assert_eq!(it.fire().await?, 0, "a missed run is not made up for");
+
+    it.sql("UPDATE pipelines SET engine_state = 'awaiting_owner'")
+        .await?;
+    it.sql(DUE).await?;
+    assert_eq!(it.fire().await?, 0, "awaits its owner");
+    assert!(it.waits().await?);
+    assert!(it.work.shop().queued.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_schedule_that_cannot_be_read_any_more_says_so_and_starts_nothing() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([hourly()])).await?;
+    it.sql(
+        "UPDATE pipeline_triggers SET next_fire_at = now() - interval '1 minute', \
+         spec = jsonb_set(spec, '{expression}', '\"gone\"')",
+    )
+    .await?;
+    let fired = it
+        .pipelines
+        .fire_triggers()
+        .await
+        .map_err(|e| e.message().to_owned())?;
+    assert_eq!(fired.started, 0);
+    assert!(!fired.skipped.is_empty());
+    assert!(it.work.shop().queued.is_empty());
+    let shown = send(&it.owner, "GET", &it.case.at("/triggers"), None).await?;
+    let error = &shown.body["triggers"][0]["last_error"];
+    assert_eq!(*error, "it is no schedule", "{}", shown.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_target_lag_runs_when_the_data_is_about_to_be_too_old() -> Fallible {
+    let it = Running::new().await?;
+    it.triggered(json!([lag(3600)])).await?;
+    assert_eq!(it.fire().await?, 1, "nothing has run yet");
+    assert_eq!(it.fire().await?, 0, "its run is under way");
+    let stopped = it.stop().await?;
+    assert!(stopped.status.is_success(), "{}", stopped.body);
+    assert_eq!(it.last("state").await?, "cancelled");
+    assert_eq!(
+        it.fire().await?,
+        0,
+        "a stopped run is not started again at once"
+    );
+
+    it.completed().await?;
+    assert_eq!(it.fire().await?, 0, "fresh");
+    it.sql(
+        "UPDATE updates SET started_at = started_at - interval '2 hours', \
+         ended_at = ended_at - interval '2 hours' WHERE state = 'completed'",
+    )
+    .await?;
+    it.sql("UPDATE updates SET ended_at = ended_at - interval '2 hours' WHERE state = 'cancelled'")
+        .await?;
+    assert_eq!(it.fire().await?, 1, "too old");
+    assert_eq!(it.last("state").await?, "queued");
     Ok(())
 }

@@ -14,7 +14,7 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::lineage::LineageSink;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_pipelines::seams::{
-    Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables,
+    Calendar, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables,
 };
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
@@ -195,6 +195,7 @@ pub(crate) struct Setup {
     pub(crate) keys: Option<Idempotency>,
     pub(crate) deploys: Option<Deploys>,
     pub(crate) runs: Option<Working>,
+    pub(crate) calendar: Option<Arc<dyn Calendar>>,
 }
 
 impl Default for Setup {
@@ -206,6 +207,7 @@ impl Default for Setup {
             keys: None,
             deploys: None,
             runs: None,
+            calendar: None,
         }
     }
 }
@@ -227,6 +229,9 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some((runs, queue, lineage)) = &setup.runs {
         pipelines = pipelines.with_runs(runs.clone(), queue.clone(), lineage.clone());
+    }
+    if let Some(calendar) = &setup.calendar {
+        pipelines = pipelines.with_calendar(calendar.clone());
     }
     pipelines
 }
