@@ -205,6 +205,7 @@ class Attempt(TypedDict):
     """One attempt in `GET /runs/{run}/tasks`."""
 
     attempt: Required[int]
+    child_run_id: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     error_class: NotRequired[Union[str, None]]
     id: Required[str]
