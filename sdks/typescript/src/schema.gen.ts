@@ -9827,6 +9827,8 @@ export interface components {
             dataset?: string;
             /** @description More about it, by its kind. */
             detail: Record<string, never>;
+            /** @description The run and the number in it: the list's last order field. */
+            id: string;
             /** @description What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come. */
             kind: string;
             /** @description The run. */
@@ -24774,7 +24776,7 @@ export interface operations {
             query?: {
                 /** @description Items on the page (default 50). */
                 page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq. */
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq, id. */
                 page_token?: string;
             };
             header?: never;

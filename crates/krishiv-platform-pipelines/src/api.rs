@@ -380,6 +380,8 @@ pub struct DatasetRefresh {
 /// Something that happened in a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct PipelineEvent {
+    /// The run and the number in it: the list's last order field.
+    pub id: String,
     /// The run.
     #[schema(value_type = String)]
     pub run: PipelineUpdateId,

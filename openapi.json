@@ -7738,8 +7738,8 @@
           }
         },
         "required": [
-          "kind",
           "name",
+          "kind",
           "reads"
         ],
         "type": "object"
@@ -7757,8 +7757,8 @@
           }
         },
         "required": [
-          "dataset",
-          "name"
+          "name",
+          "dataset"
         ],
         "type": "object"
       },
@@ -12354,6 +12354,10 @@
             "description": "More about it, by its kind.",
             "type": "object"
           },
+          "id": {
+            "description": "The run and the number in it: the list's last order field.",
+            "type": "string"
+          },
           "kind": {
             "description": "What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come.",
             "type": "string"
@@ -12373,12 +12377,13 @@
           }
         },
         "required": [
-          "at",
-          "detail",
-          "kind",
+          "id",
           "run",
           "seq",
-          "source"
+          "at",
+          "kind",
+          "source",
+          "detail"
         ],
         "type": "object"
       },
@@ -12423,9 +12428,9 @@
           }
         },
         "required": [
+          "version",
           "datasets",
-          "hidden",
-          "version"
+          "hidden"
         ],
         "type": "object"
       },
@@ -42937,7 +42942,7 @@
             }
           },
           {
-            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq.",
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq, id.",
             "in": "query",
             "name": "page_token",
             "required": false,

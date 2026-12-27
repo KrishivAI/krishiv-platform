@@ -401,7 +401,7 @@ pub(crate) static EVENTS: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
-.lists(&["at, newest first", "run", "seq"])
+.lists(&["at, newest first", "run", "seq", "id"])
 .doc(Doc {
     operation_id: "list_pipeline_events",
     summary: "List what happened in the runs of a pipeline in the last 30 days",
@@ -816,5 +816,15 @@ where
         } else {
             "the task of the request was stopped"
         })))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_api::RouteTable;
+
+    #[test]
+    fn the_routes_make_a_valid_table() {
+        assert_eq!(RouteTable::new(super::entries()).err(), None);
     }
 }

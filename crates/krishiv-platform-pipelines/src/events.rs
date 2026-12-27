@@ -135,8 +135,10 @@ impl Pipelines {
             let seq: i64 = r.try_get("seq").map_err(sql_error)?;
             let at: i64 = r.try_get("at_us").map_err(sql_error)?;
             last = Some((at, update, seq));
+            let run = PipelineUpdateId::from_uuid(update);
             items.push(PipelineEvent {
-                run: PipelineUpdateId::from_uuid(update),
+                id: format!("{run}:{seq}"),
+                run,
                 seq,
                 at: time(r, "at_us")?.ok_or_else(|| internal("an event of a run has no time"))?,
                 kind: r.try_get("kind").map_err(sql_error)?,

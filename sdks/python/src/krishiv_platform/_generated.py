@@ -2752,6 +2752,7 @@ class PipelineEvent(TypedDict):
     at: Required[str]
     dataset: NotRequired[str]
     detail: Required[dict[str, Any]]
+    id: Required[str]
     kind: Required[str]
     run: Required[str]
     seq: Required[int]

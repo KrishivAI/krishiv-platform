@@ -1449,6 +1449,10 @@ async fn events_of_one_time_come_page_by_page_without_what_is_hidden() -> Fallib
             let page = send(&reader, "GET", &path, None).await?;
             assert_eq!(page.status, StatusCode::OK, "{}", page.body);
             let items = page.body["items"].as_array().ok_or("no items")?;
+            for e in items {
+                let run = e["run"].as_str().ok_or("no run")?;
+                assert_eq!(e["id"], format!("{run}:{}", e["seq"]));
+            }
             let of_test = items.iter().filter(|e| e["kind"] == "test");
             let seqs: Vec<i64> = of_test.filter_map(|e| e["seq"].as_i64()).collect();
             // The run's own events are older, and end the list.
