@@ -20,11 +20,13 @@ use krishiv_platform_jobs::dispatch::Failure;
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::loops::{Loops, Observe, Report, TaskRunner};
 use krishiv_platform_jobs::model::TaskKind;
+use krishiv_platform_jobs::outside_task::OutsideRunner;
 use krishiv_platform_jobs::run_job_task::ChildRunRunner;
 use krishiv_platform_jobs::sandbox_task::SandboxRunner;
 use krishiv_platform_jobs::scheduler::AttemptKey;
 use krishiv_platform_jobs::sql_task::{SqlRunner, Timing};
 use krishiv_platform_jobs::task_log::LogStore;
+use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
@@ -35,6 +37,7 @@ use crate::job_container::{ContainerLaunch, SandboxSlot};
 use crate::job_grants::HeldOnJobs;
 use crate::job_placement::JobPlacement;
 use crate::log_text::log_error;
+use crate::pipeline_runs::PipelineTask;
 use crate::program_engine::{RETRY_AFTER, tls_source};
 use crate::serve::log;
 use crate::statement_access::DecisionStatements;
@@ -55,6 +58,8 @@ pub(crate) struct JobLoops {
     pub logs: Option<Arc<dyn LogStore>>,
     /// Where `container` tasks run; `None` without sandbox settings.
     pub containers: Option<Containers>,
+    /// The pipelines, whose runs are tasks of jobs.
+    pub pipelines: Pipelines,
 }
 
 /// What the runner of `container` tasks is made of.
@@ -64,6 +69,16 @@ pub(crate) struct Containers {
     pub sandboxes: SandboxSlot,
     /// What runs in an attempt's sandbox.
     pub launch: ContainerLaunch,
+}
+
+/// What the task runners are made of, beside the store and the compute.
+pub(crate) struct Runners {
+    /// Where the tasks' logs go.
+    pub logs: Option<Arc<dyn LogStore>>,
+    /// Where `container` tasks run.
+    pub containers: Option<Containers>,
+    /// The pipelines, whose runs are tasks of jobs.
+    pub pipelines: Pipelines,
 }
 
 impl JobLoops {
@@ -90,8 +105,11 @@ impl JobLoops {
             &self.clock,
             &self.metrics,
             engine,
-            self.logs,
-            self.containers,
+            Runners {
+                logs: self.logs,
+                containers: self.containers,
+                pipelines: self.pipelines,
+            },
         )
         .serve(stop)
         .await;
@@ -105,8 +123,7 @@ pub(crate) fn loops(
     clock: &Arc<dyn Clock>,
     metrics: &Arc<Metrics>,
     engine: ConnectEngine,
-    logs: Option<Arc<dyn LogStore>>,
-    containers: Option<Containers>,
+    runners: Runners,
 ) -> Loops {
     let copy = Uuid::new_v4();
     let access = DecisionStatements::new(store.clone(), Arc::clone(clock));
@@ -117,7 +134,7 @@ pub(crate) fn loops(
         sessions: Arc::new(sessions),
         timing: Timing::default(),
         metrics: Arc::clone(metrics),
-        logs,
+        logs: runners.logs,
     };
     let jobs = Jobs::new(
         store.clone(),
@@ -126,9 +143,19 @@ pub(crate) fn loops(
     )
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let child_runs = ChildRunRunner::new(jobs, copy, Arc::clone(metrics));
-    let mut runners: Vec<Arc<dyn TaskRunner>> = vec![Arc::new(runner), Arc::new(child_runs)];
-    if let Some(containers) = containers {
-        runners.push(Arc::new(SandboxRunner::new(
+    let pipeline_runs = OutsideRunner::new(
+        store.clone(),
+        Arc::new(PipelineTask(runners.pipelines)),
+        copy,
+        Arc::clone(metrics),
+    );
+    let mut task_runners: Vec<Arc<dyn TaskRunner>> = vec![
+        Arc::new(runner),
+        Arc::new(child_runs),
+        Arc::new(pipeline_runs),
+    ];
+    if let Some(containers) = runners.containers {
+        task_runners.push(Arc::new(SandboxRunner::new(
             TaskKind::Container,
             store.clone(),
             copy,
@@ -144,7 +171,7 @@ pub(crate) fn loops(
             copy,
             store.clone(),
             Arc::new(JobPlacement::new(computes.clone(), Arc::clone(clock))),
-            runners,
+            task_runners,
             observe(),
             Arc::clone(metrics),
         )

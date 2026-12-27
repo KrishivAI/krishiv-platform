@@ -71,7 +71,7 @@ impl End {
         }
     }
 
-    const fn failure(&self) -> Option<&Failure> {
+    pub(crate) const fn failure(&self) -> Option<&Failure> {
         match self {
             Self::Failed(f) | Self::TimedOut(f) | Self::Lost(f) => Some(f),
             Self::Succeeded | Self::Cancelled => None,

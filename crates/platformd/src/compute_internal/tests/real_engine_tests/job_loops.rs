@@ -302,14 +302,18 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
     let computes = ComputeApi::new(lab.db.store.clone(), access, rules);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let metrics = Arc::new(Metrics::new());
+    let pipelines = crate::pipelines_mount::pipelines(&lab.db.store, None, None);
     let scheduler = loops(
         &lab.db.store,
         &computes,
         &clock,
         &metrics,
         engine,
-        None,
-        None,
+        crate::job_loops::Runners {
+            logs: None,
+            containers: None,
+            pipelines,
+        },
     );
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let serving = tokio::spawn(scheduler.serve(async {

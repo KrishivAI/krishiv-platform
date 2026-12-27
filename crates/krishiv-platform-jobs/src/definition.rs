@@ -356,7 +356,11 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
     let needed = match nested.kind {
         TaskKind::Sql => "statements",
         TaskKind::RunJob => "job",
-        TaskKind::Python | TaskKind::Condition | TaskKind::ForEach | TaskKind::Container => {
+        TaskKind::Python
+        | TaskKind::Condition
+        | TaskKind::ForEach
+        | TaskKind::Container
+        | TaskKind::PipelineRefresh => {
             at(
                 "task/kind",
                 String::from("the nested task is `sql` or `run_job`"),
@@ -628,7 +632,14 @@ impl JobDefinition {
                     "`run_if` needs the tasks it reads in `after`",
                 ));
             }
+            if task.kind == TaskKind::PipelineRefresh {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/kind"),
+                    "a pipeline's run is started from the pipeline, not from a job",
+                ));
+            }
             let needed = match task.kind {
+                TaskKind::PipelineRefresh => "",
                 TaskKind::Sql => "statements",
                 TaskKind::Python => "file",
                 TaskKind::Condition => "expression",

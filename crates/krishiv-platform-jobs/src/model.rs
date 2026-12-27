@@ -203,6 +203,17 @@ text_enum! {
         ForEach => "for_each",
         /// A command of a container image, pinned by digest, in a sandbox of profile `task`.
         Container => "container",
+        /// A pipeline's run, carried out by the pipelines module ([`crate::outside_task`]). Only a job that a pipeline
+        /// manages has one.
+        PipelineRefresh => "pipeline_refresh",
+    }
+}
+
+impl TaskKind {
+    /// Whether its task only waits for work that runs elsewhere, and so takes none of the places of running tasks.
+    #[must_use]
+    pub const fn only_waits(self) -> bool {
+        matches!(self, Self::RunJob | Self::PipelineRefresh)
     }
 }
 
