@@ -10,9 +10,12 @@
 //! was, although their token is still live.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_catalog::api::browse::BrowseRoutes;
+use krishiv_platform_catalog::api::browse::agent::{AgentColumn, AgentTables};
 use krishiv_platform_catalog::context::ContextItems;
 use krishiv_platform_catalog::context::reads::Asked;
 use krishiv_platform_computes::compute_api::{Compute, ComputeApi};
@@ -25,6 +28,7 @@ use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_records::queries::{Queries, QueryRecord};
 use krishiv_platform_types::{ApiError, ErrorCode, OrgId, PageToken, WorkspaceId};
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use crate::mcp_statements::{principal_row, uuid_of};
 
@@ -36,6 +40,7 @@ pub struct StoreReads {
     context: ContextItems,
     pipelines: Pipelines,
     holds: Arc<dyn HoldsCheck>,
+    catalog: BrowseRoutes,
 }
 
 impl std::fmt::Debug for StoreReads {
@@ -45,7 +50,7 @@ impl std::fmt::Debug for StoreReads {
 }
 
 impl StoreReads {
-    /// The tools over these four parts of the API, and the role decision their routes have.
+    /// The tools over these parts of the API, and the role decision their routes have.
     #[must_use]
     pub fn new(
         computes: ComputeApi,
@@ -53,6 +58,7 @@ impl StoreReads {
         context: ContextItems,
         pipelines: Pipelines,
         holds: Arc<dyn HoldsCheck>,
+        catalog: BrowseRoutes,
     ) -> Self {
         Self {
             computes,
@@ -60,6 +66,7 @@ impl StoreReads {
             context,
             pipelines,
             holds,
+            catalog,
         }
     }
 
@@ -86,7 +93,43 @@ impl StoreReads {
         {
             return Err(ApiError::not_found());
         }
+        let started = Instant::now();
         let result = match &request.read {
+            Read::ListCatalogs {} => {
+                let found = self
+                    .catalog
+                    .agent_catalogs(&caller, workspace)
+                    .await
+                    .map_err(|e| e.0)?;
+                json!({ "catalogs": found.names, "complete": found.complete })
+            }
+            Read::ListTables { namespace } => {
+                let found = self
+                    .catalog
+                    .agent_tables(&caller, workspace, namespace.as_deref())
+                    .await
+                    .map_err(|e| e.0)?;
+                table_rows(&found, started)
+            }
+            Read::SearchTables { pattern } => {
+                let found = self
+                    .catalog
+                    .agent_search(&caller, workspace, pattern)
+                    .await
+                    .map_err(|e| e.0)?;
+                table_rows(&found, started)
+            }
+            Read::DescribeTable { table } => {
+                let columns = self
+                    .catalog
+                    .agent_describe(&caller, workspace, table)
+                    .await
+                    .map_err(|e| e.0)?;
+                json!({
+                    "schema": columns.map(|columns| column_rows(&columns, started)),
+                    "sample": Value::Null,
+                })
+            }
             Read::QueryHistory {
                 status,
                 limit,
@@ -191,6 +234,68 @@ impl McpReads for StoreReads {
     fn read<'a>(&'a self, request: &'a ReadRequest) -> BackendFuture<'a, ReadAnswer> {
         Box::pin(self.answer(request))
     }
+}
+
+/// An answer in the shape of an SQL result, for the tools the engine answers with a statement.
+fn result_shape(
+    columns: &[(&str, &str)],
+    rows: Vec<Value>,
+    complete: bool,
+    started: Instant,
+) -> Value {
+    let columns: Vec<Value> = columns
+        .iter()
+        .map(|(name, data_type)| json!({"name": name, "type": data_type}))
+        .collect();
+    json!({
+        "query_id": Uuid::now_v7().to_string(),
+        "columns": columns,
+        "status": if complete { "complete" } else { "row_cap" },
+        "rows_shown": rows.len(),
+        "rows_total": rows.len(),
+        "total_exact": complete,
+        "rows": rows,
+        "hash": Value::Null,
+        "elapsed_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "tables": [],
+    })
+}
+
+/// The columns of `SHOW TABLES`.
+fn table_rows(found: &AgentTables, started: Instant) -> Value {
+    let rows = found
+        .tables
+        .iter()
+        .map(|t| json!([t.namespace, t.name, "false"]))
+        .collect();
+    result_shape(
+        &[
+            ("namespace", "string"),
+            ("tableName", "string"),
+            ("isTemporary", "boolean"),
+        ],
+        rows,
+        found.complete,
+        started,
+    )
+}
+
+/// The columns of `DESCRIBE TABLE`.
+fn column_rows(columns: &[AgentColumn], started: Instant) -> Value {
+    let rows = columns
+        .iter()
+        .map(|c| json!([c.name, c.data_type, c.comment]))
+        .collect();
+    result_shape(
+        &[
+            ("col_name", "string"),
+            ("data_type", "string"),
+            ("comment", "string"),
+        ],
+        rows,
+        true,
+        started,
+    )
 }
 
 /// One row of the query history. `statement` is the text the store keeps: the engine masks its literals before it sends

@@ -9,7 +9,7 @@ register("onboarding", { "en-XA": () => import("./onboarding.en-XA.json") });
 export const title = (): string => msg("onboarding", "title", "Set up with your agent");
 export const intro = (): string => msg("onboarding", "intro", "An agent that runs commands on your machine (Claude Code, Codex, Cursor and others) can walk you through the rest. Paste this line into it:");
 export const noAgent = (): string => msg("onboarding", "noAgent", "No agent? Every step below also works here in the console.");
-export const secretsRule = (): string => msg("onboarding", "secretsRule", "Passwords, keys, tokens and connection strings are typed only in this browser. Never give one to the agent.");
+export const secretsRule = (): string => msg("onboarding", "secretsRule", "Never give a password, key, token or connection string to the agent.");
 export const progress = (values: { done: string | number; total: string | number }): string => msg("onboarding", "progress", "{done} of {total} steps done", values);
 export const stepDone = (values: { time: string | number }): string => msg("onboarding", "stepDone", "Done {time}", values);
 export const stepDoneNoTime = (): string => msg("onboarding", "stepDoneNoTime", "Done");
