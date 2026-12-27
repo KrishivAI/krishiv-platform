@@ -71,6 +71,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/settle.rs",
         "AssertSqlSafe",
     ),
+    // The jobs among a list of ids leave out those that belong to a pipeline: the constant condition `OF_THE_USER`;
+    // the ids are bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-jobs/src/granted.rs",
+        "AssertSqlSafe",
+    ),
     // The runs of a pipeline are read through a constant column list and fixed conditions; every id and place in a
     // list is a bound `$n`, never statement text.
     (
