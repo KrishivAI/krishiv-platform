@@ -661,8 +661,17 @@ async fn the_sweeper_leaves_a_deploy_that_runs_alone() -> Fallible {
     assert_eq!(case.fake.sweep(&case.db).await?, Swept::default());
     assert_eq!(case.states().await?, ["1 live", "2 pending"]);
 
+    // The database frees the lock when it sees the connection end, which can be a moment later.
     lock.release().await;
-    assert_eq!(case.fake.sweep(&case.db).await?.finished, 1);
+    let mut finished = 0;
+    for _ in 0..50 {
+        finished = case.fake.sweep(&case.db).await?.finished;
+        if finished > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(finished, 1);
     assert_eq!(case.state_of(2).await?, "live");
     Ok(())
 }
