@@ -49,6 +49,7 @@ fn token(person: &str, workspace: &str, audience: String) -> VerifiedToken {
         jti: format!("jti-{person}"),
         audience,
         data_tools: DataTools::On,
+        calls_per_minute: 60,
     }
 }
 
@@ -58,6 +59,10 @@ impl TokenVerifier for FakeVerifier {
             "alice" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_1"))),
             "agent" => Ok(token("agt_1", "ws_1", mcp_audience("ws_1"))),
             "bob" => Ok(token("usr_bob", "ws_1", mcp_audience("ws_1"))),
+            "two-a-minute" => Ok(VerifiedToken {
+                calls_per_minute: 2,
+                ..token("agt_1", "ws_1", mcp_audience("ws_1"))
+            }),
             "other-ws" => Ok(token("usr_alice", "ws_2", mcp_audience("ws_2"))),
             "ws-aud" => Ok(token("usr_alice", "ws_1", "krishiv:ws:ws_1".into())),
             "wrong-aud" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_2"))),
@@ -173,6 +178,15 @@ impl StatementRoute for FakeRoute {
             Read::ListCatalogs {} => json!({"catalogs": ["workspace"]}),
             Read::ListTables { .. } | Read::SearchTables { .. } => json!({"rows": []}),
             Read::DescribeTable { .. } => json!({"schema": null, "sample": null}),
+            Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
+            Read::GetPipeline { .. } => json!({
+                "id": "pl_1", "name": "nightly", "description": "", "storage": "pl_1",
+                "managed_by": "console", "current_version": 1,
+                "owner": {"kind": "user", "id": "usr_alice"},
+                "run_as": {"kind": "user", "id": "usr_alice"},
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                "version": 1
+            }),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -530,9 +544,11 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
         [
             "describe_table",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
             "list_catalogs",
             "list_computes",
+            "list_pipelines",
             "list_tables",
             "list_verified_queries",
             "propose_change",
@@ -647,9 +663,11 @@ async fn server_status_answers_rule_5() {
         [
             "describe_table",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
             "list_catalogs",
             "list_computes",
+            "list_pipelines",
             "list_tables",
             "list_verified_queries",
             "propose_change",
@@ -758,6 +776,40 @@ async fn a_secret_in_an_argument_is_refused_unechoed_and_never_run() {
 }
 
 #[tokio::test]
+async fn a_call_over_the_minute_s_limit_is_refused_and_never_run() {
+    let h = harness(true);
+    let session = open(&h.app, "two-a-minute", "/w/default/mcp").await;
+    let mut answers = Vec::new();
+    for name in ["search_terms", "run_query", "run_query"] {
+        let arguments = if name == "run_query" {
+            json!({"sql": "SELECT 1"})
+        } else {
+            json!({"query": "orders"})
+        };
+        let answer = send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("two-a-minute"),
+            Some(&session),
+            call(name, arguments),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        answers.push(answer);
+    }
+    let over = &answers[2].body;
+    assert_eq!(over["result"]["isError"], true, "{over}");
+    assert!(
+        tool_text(over).contains("KRISHIV_AGENT_LIMIT_EXCEEDED"),
+        "{over}"
+    );
+    assert!(tool_text(over).contains("Call again in"), "{over}");
+    assert_eq!(h.route.reads.lock().map(|r| r.len()).unwrap_or_default(), 1);
+    assert_eq!(h.route.seen.lock().map(|r| r.len()).unwrap_or_default(), 1);
+}
+
+#[tokio::test]
 async fn route_refusals_are_tool_errors_with_their_class() {
     let h = harness(true);
     let session = open(&h.app, "alice", "/w/default/mcp").await;
@@ -804,6 +856,21 @@ async fn each_read_tool_reaches_the_route_as_the_token_s_person() {
             Read::ListComputes {
                 limit: None,
                 page_token: None,
+            },
+        ),
+        (
+            "list_pipelines",
+            json!({}),
+            Read::ListPipelines {
+                limit: None,
+                page_token: None,
+            },
+        ),
+        (
+            "get_pipeline",
+            json!({"pipeline": "nightly"}),
+            Read::GetPipeline {
+                pipeline: "nightly".into(),
             },
         ),
         (
@@ -1416,9 +1483,11 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
         let mut expected = vec![
             "describe_table",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
             "list_catalogs",
             "list_computes",
+            "list_pipelines",
             "list_tables",
             "list_verified_queries",
             "propose_change",

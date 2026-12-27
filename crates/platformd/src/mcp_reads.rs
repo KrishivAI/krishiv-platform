@@ -24,6 +24,7 @@ use krishiv_platform_mcp::internal::{
     BackendFuture, DEFAULT_MAX_BYTES, DEFAULT_MAX_ROWS, DEFAULT_MAX_SECONDS,
 };
 use krishiv_platform_mcp::reads::{McpReads, Read, ReadAnswer, ReadRequest};
+use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_records::queries::{Queries, QueryRecord};
 use krishiv_platform_types::{ApiError, ErrorCode, OrgId, PageToken, WorkspaceId};
 use serde_json::{Map, Value, json};
@@ -37,6 +38,7 @@ pub struct StoreReads {
     computes: ComputeApi,
     queries: Queries,
     context: ContextItems,
+    pipelines: Pipelines,
     holds: Arc<dyn HoldsCheck>,
     catalog: BrowseRoutes,
 }
@@ -54,6 +56,7 @@ impl StoreReads {
         computes: ComputeApi,
         queries: Queries,
         context: ContextItems,
+        pipelines: Pipelines,
         holds: Arc<dyn HoldsCheck>,
         catalog: BrowseRoutes,
     ) -> Self {
@@ -61,6 +64,7 @@ impl StoreReads {
             computes,
             queries,
             context,
+            pipelines,
             holds,
             catalog,
         }
@@ -160,6 +164,24 @@ impl StoreReads {
                 let mut one = compute(&found);
                 one.insert("limits".into(), limits());
                 Value::Object(one)
+            }
+            Read::ListPipelines { limit, page_token } => {
+                let token = page_token.as_deref().map(PageToken::new);
+                let page = self
+                    .pipelines
+                    .read_page(&caller, workspace, *limit, token)
+                    .await?;
+                json!({
+                    "pipelines": page.items,
+                    "next_page_token": page.next_page_token,
+                })
+            }
+            Read::GetPipeline { pipeline } => {
+                json!(
+                    self.pipelines
+                        .read_one(&caller, workspace, pipeline)
+                        .await?
+                )
             }
             Read::GetTableContext { table } => {
                 self.context
