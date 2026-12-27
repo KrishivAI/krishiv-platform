@@ -385,6 +385,37 @@ async fn the_start_check_refuses_another_root() -> TestResult {
 }
 
 #[tokio::test]
+async fn of_two_first_starts_with_other_roots_only_one_passes() -> TestResult {
+    let f = Fixture::new().await?;
+    // Two processes, each with a key file of its own: no ref in common, and neither service has the other's.
+    let one = Secrets::new(Root::default(), INSTALL, f.db.store.clone());
+    let two = Secrets::new(Root::default(), INSTALL, f.db.store.clone());
+    let (a, b) = (
+        common::root_ref("double:rk_a"),
+        common::root_ref("double:rk_b"),
+    );
+    let both = tokio::join!(
+        one.check_roots(std::slice::from_ref(&a)),
+        two.check_roots(std::slice::from_ref(&b)),
+    );
+    assert!(
+        matches!(
+            both,
+            (Ok(()), Err(SecretError::RootKeyMismatch(_)))
+                | (Err(SecretError::RootKeyMismatch(_)), Ok(()))
+        ),
+        "{both:?}"
+    );
+    // The one refused wrote nothing: the other starts again.
+    if both.0.is_ok() {
+        one.check_roots(std::slice::from_ref(&a)).await?;
+    } else {
+        two.check_roots(std::slice::from_ref(&b)).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_secret_whose_version_row_is_gone_is_unreadable_and_not_missing() -> TestResult {
     let f = Fixture::new().await?;
     let at = f.place(None).await?;

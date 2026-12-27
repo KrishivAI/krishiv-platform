@@ -151,10 +151,11 @@ To replace the root key:
 1. Make the new file: `./krishiv admin root-key add /var/lib/krishiv/root-2.key`, and back it up.
 2. In `compose.yml`, set `KRISHIV_ROOT_KEY_FILE` to the new file and add `KRISHIV_ROOT_KEY_FILES_OLD` with the old one
    (several are separated by `:`). Then run `./krishiv start`, which restarts `platformd` with them.
-3. Within about an hour the log says `root_key_done` for the old key. If you run more than one `platformd`, first check
-   that every one of them has restarted with the new file: one that still has the old file as its current key can
-   write under it. Remove `KRISHIV_ROOT_KEY_FILES_OLD` and run
-   `./krishiv start` again. Keep the old file for as long as you keep database backups from before the change.
+3. Within about an hour the log says `root_key_done` for the old key. Read only a line logged after the last
+   `platformd` restart. If you run more than one `platformd`, first check that every one of them has restarted with the
+   new file: one that still has the old file as its current key can write under it. Remove `KRISHIV_ROOT_KEY_FILES_OLD`
+   and run `./krishiv start` again. A backup taken before that `root_key_done` line can need the old key, so keep the
+   old file for as long as you keep such a backup.
 
 An upgrade replaces `compose.yml`, so set `KRISHIV_ROOT_KEY_FILE` to the new file again after it. Until then `platformd`
 does not start, and no secret is lost.

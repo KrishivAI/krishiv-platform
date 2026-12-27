@@ -99,6 +99,9 @@ pub enum PasskeyError {
     /// The organization signs in only through its provider (`403 passkey_sign_in_off`, section 6a rule 3).
     #[error("this organization signs in only through its identity provider")]
     PasskeySignInOff,
+    /// `sign_in.second_steps` leaves passkeys out (`403`).
+    #[error("this organization does not allow a passkey as a second step")]
+    PasskeyNotAllowed,
     /// A second step's `:begin` for a person with no passkey (`404`).
     #[error("no passkey is registered")]
     NoPasskey,
@@ -140,6 +143,7 @@ impl PasskeyError {
         matches!(
             self,
             Self::PasskeySignInOff
+                | Self::PasskeyNotAllowed
                 | Self::NoPasskey
                 | Self::StepEnded
                 | Self::UnknownCeremony
@@ -439,17 +443,24 @@ pub(crate) async fn complete_enrolment(
     Ok((recovery_codes, session))
 }
 
-/// Whether no passkey signs in: under `oidc_only`, and where `sign_in.second_steps` leaves passkeys out.
-async fn off(conn: &mut PgConnection, org_id: Uuid) -> Result<bool, sqlx::Error> {
-    Ok(sign_in::methods(conn, org_id).await? == OIDC_ONLY
-        || !ways_in::allowed(conn, org_id).await?.passkey)
+/// Refuses where no passkey signs in: under `oidc_only`, and where `sign_in.second_steps` leaves passkeys out.
+async fn check_on(conn: &mut PgConnection, org_id: Uuid) -> Result<(), PasskeyError> {
+    let (method, allowed) = ways_in::policy(conn, org_id).await?;
+    if method == OIDC_ONLY {
+        return Err(PasskeyError::PasskeySignInOff);
+    }
+    if !allowed.passkey {
+        return Err(PasskeyError::PasskeyNotAllowed);
+    }
+    Ok(())
 }
 
 /// `POST /api/v1/auth/passkey:begin` in the organization `org_id` (the step's, or the request's by `tenancy.md`
 /// section 4 rule 7): with a step, the second step over the person's passkeys; without one, a passkey alone.
 ///
 /// # Errors
-/// [`PasskeyError::PasskeySignInOff`] under `oidc_only` or where passkeys are not an allowed second step;
+/// [`PasskeyError::PasskeySignInOff`] under `oidc_only`; [`PasskeyError::PasskeyNotAllowed`] where passkeys are not an
+/// allowed second step;
 /// [`PasskeyError::StepEnded`] for a step that is not live;
 /// [`PasskeyError::NoPasskey`] when the step's person has none; a database refusal.
 pub async fn sign_in_begin(
@@ -458,9 +469,7 @@ pub async fn sign_in_begin(
     org_id: Uuid,
     step: Option<&str>,
 ) -> Result<PasskeyChallenge, PasskeyError> {
-    if off(conn, org_id).await? {
-        return Err(PasskeyError::PasskeySignInOff);
-    }
+    check_on(conn, org_id).await?;
     let (options, id) = if let Some(step) = step {
         if sign_in::step_org(step) != Some(org_id) {
             return Err(PasskeyError::StepEnded);
@@ -505,7 +514,8 @@ pub async fn sign_in_begin(
 /// and opens a full session. `step` is the `krishiv_step` cookie, which a second-step ceremony needs.
 ///
 /// # Errors
-/// [`PasskeyError::PasskeySignInOff`] as at the begin; [`PasskeyError::Malformed`] for an answer that is not
+/// [`PasskeyError::PasskeySignInOff`] and [`PasskeyError::PasskeyNotAllowed`] as at the begin;
+/// [`PasskeyError::Malformed`] for an answer that is not
 /// WebAuthn's JSON form (the ceremony is spent: the handler commits); [`PasskeyError::StoredState`]; a database or
 /// random-source failure. A refused sign-in is [`SignInOutcome::Failed`].
 pub async fn sign_in_finish(
@@ -516,9 +526,7 @@ pub async fn sign_in_finish(
     response: &PasskeyResponse,
     origin: &Origin<'_>,
 ) -> Result<SignInOutcome, PasskeyError> {
-    if off(conn, org_id).await? {
-        return Err(PasskeyError::PasskeySignInOff);
-    }
+    check_on(conn, org_id).await?;
     // Taken before the answer is read: every finish spends its ceremony, a malformed answer too.
     let ceremony = take(conn, org_id, &response.challenge_id).await?;
     let answer: PublicKeyCredential = serde_json::from_value(response.credential.clone())

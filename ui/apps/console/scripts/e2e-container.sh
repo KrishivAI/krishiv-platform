@@ -7,7 +7,7 @@
 # `--stop` (the workflow's always() step) kills any container this job (and shard) of the CI run left behind,
 # never another shard's.
 set -euo pipefail
-IMAGE="mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
+IMAGE="mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199"
 console="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$(cd "$console/../.." && pwd)"
 # A user without access to the system socket (the vps2 runner) uses its own rootless daemon when it has one.

@@ -617,7 +617,12 @@ async fn reset_sign_in(
             Reset::All => person::reset(tx, org_id, id).await.map_err(db)?,
             Reset::SecondStep => {
                 if !keeps_a_password(tx, org_id, id).await.map_err(db)? {
-                    let message = "This person has no password to keep.";
+                    let method = crate::sign_in::methods(tx, org_id).await.map_err(db)?;
+                    let message = if method == crate::sign_in::PASSWORD_METHOD {
+                        "This person has no password to keep."
+                    } else {
+                        "This organization does not sign in with passwords."
+                    };
                     return Err(HttpError(
                         ApiError::new(ErrorCode::Conflict, message)
                             .with_class(RESET_NO_PASSWORD, None)

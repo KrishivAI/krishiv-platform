@@ -28732,12 +28732,16 @@
       },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
         "properties": {
           "password": {
             "type": "boolean"
           },
           "passkey": {
+            "type": "boolean"
+          },
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
             "type": "boolean"
           },
           "oidc": {
@@ -29589,6 +29593,10 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "capture_result": {
+            "type": "boolean",
+            "description": "A SQL task only: keep the columns and first rows of the last statement's result."
           },
           "expression": {
             "type": ["string", "null"],

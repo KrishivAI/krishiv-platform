@@ -2038,6 +2038,22 @@ async fn a_second_step_reset_refuses_the_caller_others_and_a_person_without_a_pa
     assert_eq!(class(&oidc.body), Some(RESET_OIDC_ONLY));
     w.exec(
         None,
+        "UPDATE org_settings SET value = '\"passkey_only\"' WHERE org_id = $1 AND key = 'sign_in.methods'",
+        &[w.org],
+    )
+    .await?;
+    let passkeys = w.call(&write, "POST", &reset(bo), None, None).await?;
+    assert_eq!(class(&passkeys.body), Some(RESET_NO_PASSWORD));
+    assert!(
+        passkeys
+            .body
+            .to_string()
+            .contains("does not sign in with passwords"),
+        "{}",
+        passkeys.body
+    );
+    w.exec(
+        None,
         "DELETE FROM org_settings WHERE org_id = $1 AND key = 'sign_in.methods'",
         &[w.org],
     )

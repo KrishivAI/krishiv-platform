@@ -628,6 +628,25 @@ async fn oidc_only_takes_no_passkey() -> TestResult {
 }
 
 #[tokio::test]
+async fn second_steps_without_passkeys_take_none() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, _, _) = enrolling(&db).await?;
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.second_steps', '[\"totp\"]')",
+    )
+    .bind(org)
+    .execute(&mut conn)
+    .await?;
+    let refused = begin(&db, org, None).await?;
+    assert!(
+        matches!(refused, Err(PasskeyError::PasskeyNotAllowed)),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_passkey_is_named_at_registration_and_renamed_from_a_session() -> TestResult {
     let db = TestDb::new().await?;
     let (org, asha, enrol) = enrolling(&db).await?;

@@ -60,6 +60,7 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         authority_dir: None,
         root_key: Some(root_key),
         computes: None,
+        router: None,
         storage_root: None,
         samples_dir: None,
         mcp_spool_dir: None,
@@ -158,7 +159,8 @@ async fn init_makes_the_file_once_and_the_start_takes_it() -> TestResult {
     let (code, _, stderr) = admin_init(&db, dir.path(), &path)?;
     assert_eq!(code, Some(0), "{stderr}");
     assert!(!stderr.contains("root key:"), "{stderr}");
-    assert_eq!(std::fs::read(&path)?, made);
+    // Not `assert_eq!`: a failure must not print the key.
+    assert!(std::fs::read(&path)? == made, "the root key file changed");
     drop(start(&config(&db, files(&path, &[]))).await?);
 
     // A file that others can read is refused.

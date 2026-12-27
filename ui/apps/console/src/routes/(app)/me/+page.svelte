@@ -516,16 +516,19 @@
       <div class="p-zone">
         <Field label={m.timeZone()} help={m.timeZoneHelp()}>
           {#snippet control(at)}
-            <select
-              class="k-select"
-              {...at}
-              bind:value={zone}
-              onchange={pickZone}
-              disabled={!me.data || saveZone.isPending}
-            >
-              <option value="">{m.timeZoneBrowser({ zone: browserZone })}</option>
-              {#each zones as z (z)}<option value={z}>{z}</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select
+                class="k-select"
+                {...at}
+                bind:value={zone}
+                onchange={pickZone}
+                disabled={!me.data || saveZone.isPending}
+              >
+                <option value="">{m.timeZoneBrowser({ zone: browserZone })}</option>
+                {#each zones as z (z)}<option value={z}>{z}</option>{/each}
+              </select>
+              <Icon name="cd" small />
+            </span>
           {/snippet}
         </Field>
       </div>
