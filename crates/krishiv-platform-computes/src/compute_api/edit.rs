@@ -637,6 +637,14 @@ pub(super) async fn remove_in(tx: &mut TenantTx, key: &ComputeKey) -> Result<(),
             .map_err(internal)?;
         operations::clear(tx, key).await.map_err(internal)?;
     }
+    crate::start::stop_event(
+        tx,
+        key,
+        crate::compute_state::StopReason::Delete,
+        "the compute was deleted",
+    )
+    .await
+    .map_err(internal)?;
     sqlx::query!(
         "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', stop_reason = 'Delete', \
                 start_refusal = 'deleted', generation = generation + 1, updated_at = now() \
