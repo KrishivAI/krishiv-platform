@@ -10,18 +10,8 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
-  import ConnectionForm from "#lib/catalog/ConnectionForm.svelte";
-  import {
-    canManage,
-    changedKeys,
-    keyLabel,
-    manifestQuery,
-    mergeValues,
-    patchBody,
-    savedValues,
-    type Manifest,
-    type Values,
-  } from "#lib/catalog/connectors.ts";
+  import { changedKeys, keyLabel, mergeValues, patchBody, savedValues } from "#lib/catalog/connection-values.ts";
+  import { canManage, manifestQuery, type Manifest, type Values } from "#lib/catalog/connectors.ts";
   import { connectionQuery, type Connection } from "#lib/catalog/external.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import * as m from "#lib/i18n/gen/connectors.ts";
@@ -30,8 +20,11 @@
   import * as t from "#lib/i18n/gen/states.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const form = () => import("#lib/catalog/ConnectionForm.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -131,20 +124,29 @@
         {#if conflict && conflict.both.length + conflict.taken.length === 0}<p>{m.changedNone()}</p>{/if}
       </div>
     {/snippet}
-    <ConnectionForm
-      manifest={of}
-      bind:values
-      busy={save.isPending}
-      error={conflict ? null : save.error}
-      notice={conflict ? changed : undefined}
-      action={save.isPending ? m.saving() : m.save()}
-      onsubmit={async () => values && save.mutateAsync({ of, typed: $state.snapshot(values), before })}
-    >
-      {#snippet cancel()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id })}>
-          {t.cancel()}
-        </a>
+    <Lazy load={form} loading={Loading}>
+      {#snippet children(ConnectionForm)}
+        {#if values}
+          <ConnectionForm
+            manifest={of}
+            bind:values
+            busy={save.isPending}
+            error={conflict ? null : save.error}
+            notice={conflict ? changed : undefined}
+            action={save.isPending ? m.saving() : m.save()}
+            onsubmit={async () => values && save.mutateAsync({ of, typed: $state.snapshot(values), before })}
+          >
+            {#snippet cancel()}
+              <a
+                class="k-btn"
+                href={resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id })}
+              >
+                {t.cancel()}
+              </a>
+            {/snippet}
+          </ConnectionForm>
+        {/if}
       {/snippet}
-    </ConnectionForm>
+    </Lazy>
   {/if}
 </div>

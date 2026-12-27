@@ -12,8 +12,6 @@
   import Radios from "#lib/ui/Radios.svelte";
   import {
     changedKeys,
-    choiceLabel,
-    fieldLabel,
     formProblems,
     initialValues,
     isMore,
@@ -23,6 +21,10 @@
     secretKey,
     secretLabel,
     serverProblems,
+  } from "./connection-values.ts";
+  import {
+    choiceLabel,
+    fieldLabel,
     type Manifest,
     type ManifestField,
     type ManifestSecret,

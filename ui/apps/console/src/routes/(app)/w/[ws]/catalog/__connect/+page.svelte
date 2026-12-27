@@ -13,7 +13,6 @@
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { connectorsQuery, kindName, modeName } from "#lib/catalog/connectors.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
-  import NewConnection from "#lib/catalog/NewConnection.svelte";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";
   import * as c from "#lib/i18n/gen/explorer.ts";
@@ -30,6 +29,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
+  const making = () => import("#lib/catalog/NewConnection.svelte");
   const registering = () => import("#lib/catalog/RegisterDatabase.svelte");
 
   const ws = $derived(page.params.ws ?? "");
@@ -107,11 +107,15 @@
     <ErrorState read error={caps.error} onRetry={() => caps.refetch()} />
   {:else if kind !== "" && canCreate}
     {#key `${ws} ${kind}`}
-      <NewConnection {ws} {kind} onmade={choose}>
-        {#snippet cancel()}
-          <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>{t.cancel()}</a>
+      <Lazy load={making} loading={Loading}>
+        {#snippet children(NewConnection)}
+          <NewConnection {ws} {kind} onmade={choose}>
+            {#snippet cancel()}
+              <a class="k-btn" href={resolve("/(app)/w/[ws]/catalog/__connect", { ws })}>{t.cancel()}</a>
+            {/snippet}
+          </NewConnection>
         {/snippet}
-      </NewConnection>
+      </Lazy>
     {/key}
   {:else if offerExisting && list.isPending}
     <Loading lines={5} />

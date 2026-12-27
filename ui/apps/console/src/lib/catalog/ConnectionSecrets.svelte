@@ -13,7 +13,8 @@
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
-  import { manifestQuery, secretKey, secretLabel, serverProblems, type ManifestSecret } from "./connectors.ts";
+  import { secretKey, secretLabel, serverProblems } from "./connection-values.ts";
+  import { manifestQuery, type ManifestSecret } from "./connectors.ts";
   import type { Connection } from "./external.ts";
   import { catalogKeys as keys } from "./keys.ts";
 

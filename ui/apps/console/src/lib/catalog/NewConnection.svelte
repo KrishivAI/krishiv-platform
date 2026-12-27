@@ -11,7 +11,8 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import ConnectionForm from "./ConnectionForm.svelte";
-  import { createBody, initialValues, manifestQuery, type Manifest, type Values } from "./connectors.ts";
+  import { createBody, initialValues } from "./connection-values.ts";
+  import { manifestQuery, type Manifest, type Values } from "./connectors.ts";
   import type { Connection } from "./external.ts";
   import { catalogKeys as keys } from "./keys.ts";
 

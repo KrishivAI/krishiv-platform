@@ -3,21 +3,16 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import {
-  addressOf,
-  canManage,
   createBody,
-  fieldLabel,
   formProblems,
   inUse,
   initialValues,
-  kindName,
   mergeValues,
   patchBody,
   savedValues,
   serverProblems,
-  type Manifest,
-  type ManifestField,
-} from "./connectors.ts";
+} from "./connection-values.ts";
+import { addressOf, canManage, fieldLabel, kindName, type Manifest, type ManifestField } from "./connectors.ts";
 import type { Connection } from "./external.ts";
 
 const field = (name: string, type: string, rest: Partial<ManifestField> = {}) =>

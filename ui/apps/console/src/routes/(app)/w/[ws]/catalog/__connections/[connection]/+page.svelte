@@ -7,9 +7,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import ConnectionSecrets from "#lib/catalog/ConnectionSecrets.svelte";
   import { canManage, choiceLabel, fieldLabel, kindName, optionsOf } from "#lib/catalog/connectors.ts";
-  import DropConnection from "#lib/catalog/DropConnection.svelte";
   import { connectionQuery, connectionSessionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";
@@ -27,6 +25,8 @@
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const check = () => import("#lib/catalog/ConnectionCheck.svelte");
+  const secrets = () => import("#lib/catalog/ConnectionSecrets.svelte");
+  const drop = () => import("#lib/catalog/DropConnection.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -47,6 +47,8 @@
   const missing = $derived(connection.error instanceof ApiError && connection.error.status === 404);
   const manages = $derived(connection.data !== undefined && canManage(connection.data));
   let dropping = $state(false);
+  /** Drop was pressed once: its dialog is loaded then, and stays for its closing. */
+  let dropAsked = $state(false);
 
   // Where it points and how it signs in: the options outside a group, as far as the caller may see them.
   const WHERE = ["host", "port", "database", "bootstrap_servers", "sasl_mechanism", "user", "tls"];
@@ -113,6 +115,7 @@
               class="danger"
               onclick={() => {
                 close();
+                dropAsked = true;
                 dropping = true;
               }}
             >
@@ -133,7 +136,9 @@
       {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>
             {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} />{/snippet}
           </Lazy>{/key}{/if}
-      {#if manages}{#key id}<ConnectionSecrets {ws} connection={of} />{/key}{/if}
+      {#if manages}{#key id}<Lazy load={secrets} loading={Loading}>
+            {#snippet children(ConnectionSecrets)}<ConnectionSecrets {ws} connection={of} />{/snippet}
+          </Lazy>{/key}{/if}
       {#if limits.length > 0}
         <section>
           <h2>{m.limits()}</h2>
@@ -175,6 +180,9 @@
         </section>
       {/if}
     </div>
-    {#if manages}<DropConnection {ws} connection={of} bind:open={dropping} />{/if}
+    {#if manages && dropAsked}
+      <Lazy load={drop}>
+        {#snippet children(DropConnection)}<DropConnection {ws} connection={of} bind:open={dropping} />{/snippet}
+      </Lazy>{/if}
   {/if}
 </div>

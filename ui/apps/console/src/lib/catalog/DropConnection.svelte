@@ -10,7 +10,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/connectors.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import { inUse } from "./connectors.ts";
+  import { inUse } from "./connection-values.ts";
   import type { Connection } from "./external.ts";
   import { catalogKeys as keys } from "./keys.ts";
 
