@@ -1101,6 +1101,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "child_run_id": {
+            "description": "The run that a `run_job` task started.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended_at": {
             "description": "When it ended.",
             "type": [
@@ -5066,7 +5073,8 @@
               "text",
               "integer",
               "choice",
-              "boolean"
+              "boolean",
+              "servers"
             ],
             "type": "string"
           },

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A holder's tokens: the once-shown secret, the form in a dialog, the table with Revoke (asks once, names the
-     token). The person's own are `/me/tokens`, a service principal's are on its page: the
+<!-- A holder's tokens: the once-shown secret, the form in a dialog, the table with Revoke in each row's
+     "…" (asks once, names the token). The person's own are `/me/tokens`, a service principal's are on its page: the
      calls and the words that differ are props, and `head` places the heading and the New token button. The scope caps
      the token's grants; the lifetimes offered stop at the organization's longest (`token.max_days`). The secret is
      kept nowhere but here while it is shown: mount this in a `key` block on the holder where it
@@ -39,6 +39,7 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   let {
     source,
@@ -266,7 +267,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={texts.listLabel}>
-    <table class="k-grid k-grid--rows k-grid--btn">
+    <table class="k-grid k-grid--rows">
       <thead>
         <tr>
           <th>{m.colName()}</th>
@@ -293,14 +294,21 @@
               {/if}
             </td>
             <td class="acts">
-              <button
-                class="k-btn k-btn--sm"
-                aria-label={m.revokeName({ name: t.name })}
-                disabled={revoke.isPending}
-                onclick={() => askRevoke(t)}
-              >
-                {m.revoke()}
-              </button>
+              <MoreMenu name={t.name}>
+                {#snippet items(close)}
+                  <button
+                    role="menuitem"
+                    class="danger"
+                    disabled={revoke.isPending}
+                    onclick={() => {
+                      close();
+                      askRevoke(t);
+                    }}
+                  >
+                    {m.revoke()}
+                  </button>
+                {/snippet}
+              </MoreMenu>
             </td>
           </tr>
         {/each}
