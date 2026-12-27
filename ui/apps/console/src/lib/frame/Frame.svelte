@@ -106,6 +106,12 @@
   const readyNew = async () => {
     NewItems ??= (await loadPart(newItems).catch(() => undefined))?.default;
   };
+  // No word when the list of keys does not load: nothing on the page needs it.
+  const showKeys = () =>
+    loadPart(() => import("./key-list.ts")).then(
+      (k) => k.showKeyList(!!newMenu),
+      () => {},
+    );
   let newMenu: ReturnType<typeof Dropdown> | undefined = $state();
 
   const workspaces = createQuery(() => ({ ...workspacesQuery(), enabled: ws !== undefined }));
@@ -188,22 +194,25 @@
       menuButton?.focus();
     }
     if (head) return; // The Admin area: no palette there.
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      paletteOpen = true;
-      return;
-    }
-    const t = e.target as HTMLElement | null;
-    const typing = t?.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])");
-    if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const command = e.ctrlKey || e.metaKey;
+    if (command && e.key.toLowerCase() === "k") {
       e.preventDefault();
       paletteOpen = true;
     }
-    if (e.key === "n" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && newMenu) {
-      // Not over an open dialog or menu: the key is theirs.
-      if (document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return;
+    if (command || e.altKey) return;
+    // Not `e.target`: a code editor is in a shadow root, and its host is all that the window is told.
+    const t = e.composedPath()[0];
+    if (t instanceof Element && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) {
+      return; // Typing.
+    }
+    if (e.key === "/") {
       e.preventDefault();
-      void newMenu.show();
+      paletteOpen = true;
+    } else if (e.key === "?" || (e.key === "n" && newMenu)) {
+      // Not over an open dialog, help text or menu: the key is theirs.
+      if (document.querySelector(':modal, :popover-open, [role="menu"]')) return;
+      e.preventDefault();
+      void (e.key === "?" ? showKeys() : newMenu?.show());
     }
   }
 </script>
