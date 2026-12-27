@@ -16,5 +16,6 @@
   "kindStreamingTable": "Streaming table",
   "kindFunction": "Function",
   "kindVolume": "Volume",
+  "kindResult": "Result",
   "kindSecret": "Secret"
 }

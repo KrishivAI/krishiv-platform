@@ -23,4 +23,5 @@ export const kindMaterializedView = (): string => msg("kinds", "kindMaterialized
 export const kindStreamingTable = (): string => msg("kinds", "kindStreamingTable", "Streaming table");
 export const kindFunction = (): string => msg("kinds", "kindFunction", "Function");
 export const kindVolume = (): string => msg("kinds", "kindVolume", "Volume");
+export const kindResult = (): string => msg("kinds", "kindResult", "Result");
 export const kindSecret = (): string => msg("kinds", "kindSecret", "Secret");

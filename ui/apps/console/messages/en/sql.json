@@ -141,5 +141,6 @@
   "showCatalog": "Catalog",
   "hideCatalog": "Hide",
   "errorClass": "Error class {class}",
-  "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}"
+  "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}",
+  "shareResults": "Share results"
 }

@@ -911,7 +911,7 @@
                 <span>{doneLine}</span>
               </p>
             {/if}
-            <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
+            <ResultTabs {ws} statement={s} {columns} truncated={held.truncated} {oversized}>
               {#snippet results()}
                 {#if held.truncated}
                   <p class="sqlx-note">

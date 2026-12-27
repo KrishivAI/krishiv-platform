@@ -10,15 +10,18 @@
   import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import { kindResult } from "#lib/i18n/gen/kinds.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { shareKeys } from "./keys.ts";
   import { kindOf } from "./levels.ts";
   import { shares } from "./people.ts";
+  import { resultList } from "./resultList.ts";
   import SharedHead from "./SharedHead.svelte";
   import { kindName, levelWord, pageOf, SHARED_KINDS } from "./words.ts";
 
@@ -27,10 +30,18 @@
   const ws = $derived(page.params.ws ?? "");
   const mine = $derived(direction === "by_me");
   const title = $derived(mine ? m.byMe() : m.withMe());
-  const kind = $derived(SHARED_KINDS.find((k) => k === page.url.searchParams.get("kind")) ?? "");
+  // A shared result is no grant: it has its own list, shown with the grants of every kind or alone.
+  const RESULT = "result";
+  const kind = $derived([...SHARED_KINDS, RESULT].find((k) => k === page.url.searchParams.get("kind")) ?? "");
+  const onlyResults = $derived(kind === RESULT);
+
+  const resultTable = () => import("./ResultShares.svelte");
+  const results = createInfiniteQuery(() => resultList(ws, direction, kind === "" || onlyResults));
+  const resultRows = $derived(results.data?.pages.flatMap((p) => p.items) ?? []);
 
   const list = createInfiniteQuery(() => ({
     queryKey: shareKeys.shared(ws, direction, kind),
+    enabled: !onlyResults,
     queryFn: async ({ pageParam }) =>
       body(
         await api.GET("/api/v1/w/{ws}/shared", {
@@ -74,10 +85,17 @@
       <select id="{id}-k" class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
         <option value="">{m.listAll()}</option>
         {#each SHARED_KINDS as k (k)}<option value={k}>{kindName(k)}</option>{/each}
+        <option value={RESULT}>{kindResult()}</option>
       </select><Icon name="cd" small />
     </span>
   </div>
-  {#if list.isPending}
+  {#if onlyResults}
+    {#if results.isPending}
+      <Loading lines={4} />
+    {:else if results.isSuccess && resultRows.length === 0 && !results.hasNextPage}
+      <Empty title={m.resultsNone()} body={mine ? m.resultsNoneByMe() : m.resultsNoneWithMe()} icon="users" />
+    {/if}
+  {:else if list.isPending || (rows.length === 0 && results.isLoading)}
     <Loading lines={4} />
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
@@ -129,6 +147,8 @@
       </div>
     {:else if list.hasNextPage || truncated}
       <Empty title={m.listNoneSoFar()} body={m.listNoneSoFarBody()} icon="users" />
+    {:else if resultRows.length > 0 || results.hasNextPage}
+      <!-- Only results are shared: their table, below, is the list. -->
     {:else if kind}
       <Empty title={m.listNoneOfKind()} body={m.listNoneOfKindBody()} icon="users" />
     {:else}
@@ -145,6 +165,18 @@
       </div>
     {/if}
     <More {list} label={m.listMore()} />
+  {/if}
+  {#if kind === "" || onlyResults}
+    {#if results.isError && !results.isFetchNextPageError}
+      <ErrorState read title={m.resultsFailed()} error={results.error} onRetry={() => results.refetch()} />
+    {:else if resultRows.length > 0}
+      <Lazy load={resultTable}>
+        {#snippet children(ResultShares)}
+          <ResultShares {ws} {mine} rows={resultRows} />
+        {/snippet}
+      </Lazy>
+    {/if}
+    <More list={results} label={m.resultsMore()} />
   {/if}
 </div>
 

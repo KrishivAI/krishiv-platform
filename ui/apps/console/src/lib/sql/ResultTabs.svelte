@@ -4,12 +4,14 @@
      query record's plan nodes, read when the tab first opens: GetQuery shape, section 2.7), Messages (what happened to the
      statement, from the statement itself). The Profile link to the Query page comes with that page's route: a link to it now would
      open a "not found".
+     Beside the tabs, "Share results" opens the dialog that copies the rows for other people; it is loaded when it opens.
      The tablist uses a roving tabindex (Arrow keys, Home, End), WAI-ARIA tabs with automatic activation. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import Lazy from "#lib/states/Lazy.svelte";
   import SqlError from "./SqlError.svelte";
   import {
     isTerminal,
@@ -17,6 +19,7 @@
     planLines,
     RESULT_TABS,
     tabAfterKey,
+    type ResultColumn,
     type ResultTab,
     type Statement,
   } from "./model.ts";
@@ -25,10 +28,18 @@
   let {
     ws,
     statement,
+    columns,
     truncated,
     oversized,
     results,
-  }: { ws: string; statement: Statement; truncated: boolean; oversized: boolean; results: Snippet } = $props();
+  }: {
+    ws: string;
+    statement: Statement;
+    columns: ResultColumn[];
+    truncated: boolean;
+    oversized: boolean;
+    results: Snippet;
+  } = $props();
 
   let tab = $state<ResultTab>("results");
   // The plan is read the first time its tab opens, never for a run nobody looks at the plan of.
@@ -44,6 +55,19 @@
   const record = createQuery(() => queryRecordQuery(ws, statement.query_id ?? undefined, planWanted && ended));
   const plan = $derived(record.data?.plan ? planLines(record.data.plan) : []);
   const lines = $derived(messageLines(statement, { truncated, oversized, locale: locale() }));
+
+  // A command has no rows to share.
+  const shareable = $derived(
+    statement.state === "succeeded" && statement.statement_kind !== "command" && columns.length > 0,
+  );
+  const shareDialog = () => import("#lib/share/ResultShareDialog.svelte");
+  // The statement whose rows the dialog names: a new run does not change it under the reader's hands.
+  let sharing = $state.raw<{ statement: Statement; columns: ResultColumn[] }>();
+  let shareButton: HTMLButtonElement | undefined = $state();
+  function shareClosed(): void {
+    sharing = undefined;
+    shareButton?.focus();
+  }
 
   const names: Record<ResultTab, () => string> = {
     results: m.tabResults,
@@ -82,7 +106,26 @@
       </button>
     {/each}
   </div>
+  {#if shareable}
+    <button
+      type="button"
+      class="k-btn k-btn--sm sqlx-share"
+      aria-haspopup="dialog"
+      bind:this={shareButton}
+      onclick={() => (sharing = { statement, columns })}
+    >
+      {m.shareResults()}
+    </button>
+  {/if}
 </div>
+{#if sharing}
+  {@const it = sharing}
+  <Lazy load={shareDialog}>
+    {#snippet children(ResultShareDialog)}
+      <ResultShareDialog {ws} statement={it.statement} columns={it.columns} onclose={shareClosed} />
+    {/snippet}
+  </Lazy>
+{/if}
 
 <div id="sqlx-panel-{tab}" class="sqlx-panel" role="tabpanel" aria-labelledby="sqlx-tab-{tab}">
   {#if tab === "results"}
@@ -119,3 +162,10 @@
     </ol>
   {/if}
 </div>
+
+<style>
+  .sqlx-share {
+    margin-inline-start: auto;
+    margin-block-end: var(--space-1);
+  }
+</style>

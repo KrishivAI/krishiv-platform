@@ -140,3 +140,4 @@ export const showCatalog = (): string => msg("sql", "showCatalog", "Catalog");
 export const hideCatalog = (): string => msg("sql", "hideCatalog", "Hide");
 export const errorClass = (values: { class: string | number }): string => msg("sql", "errorClass", "Error class {class}", values);
 export const errorClassSqlstate = (values: { class: string | number; sqlstate: string | number }): string => msg("sql", "errorClassSqlstate", "Error class {class}, SQLSTATE {sqlstate}", values);
+export const shareResults = (): string => msg("sql", "shareResults", "Share results");
