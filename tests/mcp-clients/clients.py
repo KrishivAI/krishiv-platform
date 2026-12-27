@@ -9,13 +9,24 @@ the console's consent page. Arguments come from the environment: `MCP_URL`, `CON
 
 import asyncio
 import os
+import sys
+import types
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 from langchain_mcp_adapters.client import MultiServerMCPClient
-from llama_index.tools.mcp import BasicMCPClient, McpToolSpec
 from mcp.client.auth import OAuthClientProvider, TokenStorage
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+
+# llama-index-core imports Pillow at load time, and Pillow is left out of this project (pyproject.toml).
+# No image is read here, so an empty stand-in is enough.
+_pil = types.ModuleType("PIL")
+_pil_image = types.ModuleType("PIL.Image")
+_pil_image.Image = type("Image", (), {})
+_pil.Image = _pil_image
+sys.modules.update({"PIL": _pil, "PIL.Image": _pil_image})
+
+from llama_index.tools.mcp import BasicMCPClient, McpToolSpec  # noqa: E402
 
 MCP_URL = os.environ["MCP_URL"]
 CONSOLE_URL = os.environ["CONSOLE_URL"]

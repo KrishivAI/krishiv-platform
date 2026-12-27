@@ -9,6 +9,8 @@
   "kubernetes_tested": [
     "1.37"
   ],
-  "postgres_tested": [],
+  "postgres_tested": [
+    "16"
+  ],
   "crds_version": null
 }
