@@ -115,7 +115,7 @@ pub static READ_ROWS: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/result-shares/{share}/rows",
     READ,
-    Audit::Action("result_share.read"),
+    Audit::AuditedRead("result_share.read"),
 )
 .phase(1)
 .preview()

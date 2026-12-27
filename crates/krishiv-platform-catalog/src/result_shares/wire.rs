@@ -131,7 +131,8 @@ pub struct ResultSharePage {
 
 /// One JSON page of a result. Its `Debug` leaves the rows out.
 ///
-/// Only its schema is used: a page is sent as it was stored.
+/// Only its schema is used: a page is sent as it was stored. The statement routes describe the same page, so every
+/// description here is theirs to the letter, line breaks included.
 #[derive(Serialize, ToSchema)]
 #[schema(
     as = ResultPage,
@@ -140,8 +141,8 @@ pub struct ResultSharePage {
 pub(super) struct SharedRows {
     /// The columns.
     columns: Vec<ShareColumn>,
-    /// The rows, values in column order. A cell is any JSON value: `null`, a boolean, a number, a string (a 64-bit
-    /// integer, a decimal, a date, a time or a timestamp), or JSON text of a nested value.
+    /// The rows, values in column order. A cell is any JSON value: `null`, a boolean, a number, a string (a
+    /// 64-bit integer, a decimal, a date, a time or a timestamp), or JSON text of a nested value.
     #[schema(value_type = Vec<Vec<Value>>)]
     rows: Vec<Vec<Value>>,
     /// The next page's token; absent after the last page.

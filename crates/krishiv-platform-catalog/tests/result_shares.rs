@@ -547,7 +547,7 @@ async fn a_share_is_copied_in_the_background_and_a_repeated_request_copies_once(
     assert_eq!(s.count("SELECT count(*) FROM result_shares").await?, 1);
     let kept = records(&s.v).await?;
     assert_eq!(
-        count(&kept, "result_share.create", "success"),
+        count(&kept, "result_share.create", "allowed"),
         1,
         "{kept:?}"
     );
@@ -590,7 +590,7 @@ async fn what_may_not_be_shared_is_refused_before_a_row_is_written() -> TestResu
     assert_eq!(s.count("SELECT count(*) FROM result_shares").await?, 0);
     let kept = records(&s.v).await?;
     assert_eq!(
-        count(&kept, "result_share.create", "success"),
+        count(&kept, "result_share.create", "allowed"),
         0,
         "{kept:?}"
     );
@@ -629,7 +629,7 @@ async fn a_result_over_a_limit_is_never_cut_short() -> TestResult {
         assert_eq!(row.end(), ("failed", Some("too_large")), "{key}");
     }
     let app = s.app(&Arc::new(Pages::of(&[(3, 1, false), (2, 1, false)])))?;
-    let id = s.create(&app, "at the limit").await?;
+    let id = s.create(&app, "at-the-limit").await?;
     assert_eq!(s.settled(id).await?.end(), ("ready", None));
     Ok(())
 }
@@ -845,7 +845,7 @@ async fn an_admin_sees_a_share_but_not_its_columns_or_rows() -> TestResult {
     }
     let kept = records(&s.v).await?;
     assert_eq!(count(&kept, "result_share.read", "denied"), 3);
-    assert_eq!(count(&kept, "result_share.read", "success"), 0);
+    assert_eq!(count(&kept, "result_share.read", "allowed"), 0);
     Ok(())
 }
 
@@ -870,10 +870,10 @@ async fn each_page_of_rows_is_sent_as_stored_and_recorded() -> TestResult {
     assert_eq!((status, body), (200, json!({"p": "22"})));
     for page in ["0", "3", "x"] {
         let path = format!("{share}/rows?page={page}");
-        assert_eq!(s.status(&ben, "GET", &path, None).await?, 422, "{page}");
+        assert_eq!(s.status(&ben, "GET", &path, None).await?, 400, "{page}");
     }
     let kept = records(&s.v).await?;
-    assert_eq!(count(&kept, "result_share.read", "success"), 2);
+    assert_eq!(count(&kept, "result_share.read", "allowed"), 2);
     Ok(())
 }
 
@@ -913,7 +913,7 @@ async fn an_ended_share_answers_gone_whatever_ended_it() -> TestResult {
             "{why}: {body}"
         );
         let kept = records(&s.v).await?;
-        assert_eq!(count(&kept, "result_share.read", "success"), 1, "{why}");
+        assert_eq!(count(&kept, "result_share.read", "allowed"), 1, "{why}");
     }
 
     // A reader who left the workspace is a stranger.
@@ -964,14 +964,14 @@ async fn the_sharer_changes_who_reads_and_when_it_ends() -> TestResult {
         let body = json!({"ends_at": ends_at.to_string(), "people": [PersonId::from_uuid(s.reader).to_string()]});
         assert_eq!(
             s.status(&ana, "PATCH", &share, Some(body)).await?,
-            422,
+            400,
             "{ends_at}"
         );
     }
     for unknown in [Uuid::new_v4(), s.v.person] {
         assert_eq!(
             s.status(&ana, "PATCH", &share, people(&[unknown])).await?,
-            422
+            400
         );
     }
     assert_eq!(s.status(&ben, "GET", &rows, None).await?, 404);
@@ -1018,7 +1018,7 @@ async fn the_sharer_or_an_admin_ends_a_share_once() -> TestResult {
         );
     }
     let kept = records(&s.v).await?;
-    assert_eq!(count(&kept, "result_share.end", "success"), 2);
+    assert_eq!(count(&kept, "result_share.end", "allowed"), 2);
     Ok(())
 }
 
@@ -1107,7 +1107,7 @@ async fn a_share_that_ends_while_its_page_is_read_sends_nothing() -> TestResult 
     assert_eq!(status, 410, "{body}");
     assert!(body.get("p").is_none(), "{body}");
     let kept = records(&s.v).await?;
-    assert_eq!(count(&kept, "result_share.read", "success"), 0);
+    assert_eq!(count(&kept, "result_share.read", "allowed"), 0);
     Ok(())
 }
 

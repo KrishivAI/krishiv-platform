@@ -289,6 +289,9 @@ async fn one(
         .map_err(sql)
 }
 
+/// What the gate reads: listed or sharer, open now, pages, and the volume's id and location.
+type GateRow = (bool, bool, i32, Option<Uuid>, Option<String>);
+
 /// Whether `principal` may read the share's rows now, in one query and by the database's clock.
 async fn gate(
     conn: &mut PgConnection,
@@ -296,7 +299,7 @@ async fn gate(
     share: Uuid,
     principal: Uuid,
 ) -> Result<Gate, ApiError> {
-    let found: Option<(bool, bool, i32, Option<Uuid>, Option<String>)> = sqlx::query_as(
+    let found: Option<GateRow> = sqlx::query_as(
         "WITH active AS ( \
            SELECT p.id FROM principals p WHERE p.kind = 'person' AND p.state = 'active' \
              AND EXISTS (SELECT 1 FROM workspace_memberships_of($2, p.id)) \

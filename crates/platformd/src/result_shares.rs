@@ -18,14 +18,14 @@ use uuid::Uuid;
 
 /// The [`ShareSource`] over the statement routes' state.
 #[derive(Debug, Clone)]
-pub struct StatementShares {
+pub(crate) struct StatementShares {
     api: StatementApi,
 }
 
 impl StatementShares {
     /// Over `api`, the one the statement routes answer from: its sessions hold the rows.
     #[must_use]
-    pub const fn new(api: StatementApi) -> Self {
+    pub(crate) const fn new(api: StatementApi) -> Self {
         Self { api }
     }
 }
