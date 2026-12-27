@@ -27,6 +27,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_run", [404, 404, 404, 200]),
     ("list_backfills", [404, 404, 404, 200]),
     ("get_run_logs", [404, 404, 404, 503]),
+    ("get_task_output", [404, 404, 404, 200]),
     ("list_job_fires", [200, 200, 404, 200]),
     ("list_job_versions", [404, 404, 404, 200]),
     ("list_jobs", [200, 200, 404, 200]),
@@ -60,6 +61,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         "run",
         queued["id"].as_str().ok_or_else(|| queued.to_string())?,
     );
+    w.name("task_key", "load");
     let range = json!({"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"});
     w.make(boss, "/w/{ws}/jobs/daily:backfill", range).await?;
     let id = w

@@ -746,6 +746,7 @@ async fn finish(
         computes,
         queries,
         context,
+        pipelines.clone(),
         Arc::new(RoleCheck::new(store.clone())),
     ));
     let public_router = finished_api(

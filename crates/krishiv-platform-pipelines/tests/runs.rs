@@ -941,10 +941,36 @@ async fn another_organization_sees_and_moves_no_run() -> Fallible {
         .map_err(|e| e.message().to_owned())?;
     assert_eq!(it.last("state").await?, "queued");
     assert_eq!(it.last("cancel").await?, "false");
-    let seen = other
-        .texts(&it.case.db, "SELECT id::text FROM updates")
-        .await?;
-    assert!(seen.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_organization_reads_nothing_of_a_run() -> Fallible {
+    let it = Running::new().await?;
+    it.started().await?;
+    let other = Workspace::make(&it.case.db, "other").await?;
+    for count in [
+        "SELECT count(*)::text FROM updates",
+        "SELECT count(*)::text FROM table_refreshes",
+        "SELECT count(*)::text FROM pipeline_events",
+    ] {
+        assert_ne!(it.texts(count).await?, ["0"], "{count}");
+        assert_eq!(other.texts(&it.case.db, count).await?, ["0"], "{count}");
+    }
+
+    let theirs = app(&it.case.db, other.person(), setup(&it.case, &it.work, ALL))?;
+    let runs = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
+    let run = runs.body["items"][0]["id"].as_str().ok_or("no run")?;
+    let pipeline = it.pipeline().await?;
+    for rest in ["/updates".to_owned(), format!("/updates/{run}")] {
+        let own = send(&it.owner, "GET", &it.case.at(&rest), None).await?;
+        assert_eq!(own.status, StatusCode::OK, "{rest}: {}", own.body);
+        // By the address in their own workspace, and by the one in ours.
+        for path in [other.path(&format!("/{pipeline}{rest}")), it.case.at(&rest)] {
+            let read = send(&theirs, "GET", &path, None).await?;
+            assert_eq!(read.status, StatusCode::NOT_FOUND, "{path}: {}", read.body);
+        }
+    }
     Ok(())
 }
 
