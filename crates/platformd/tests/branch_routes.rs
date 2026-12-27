@@ -18,8 +18,6 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable}
 use krishiv_platform_catalog::api::branch_routes::{entries, mount_branches};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::branches::store;
-use krishiv_platform_ext::storage::{ObjectEntry, Prefix};
-use krishiv_platform_ext_tests::minio::{Minio, ROOT};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -897,54 +895,45 @@ async fn a_branch_the_sweep_cannot_discard_keeps_none_of_the_others() -> TestRes
     Ok(())
 }
 
-/// The data files of the table the done criterion is measured on: 48 files of 64 MiB, 3 GiB.
-const FILES: usize = 48;
-const FILE_BYTES: usize = 64 << 20;
+/// The tables of the workspace the done criterion is measured on, and the bytes each one says it holds: 3 GiB.
+const TABLES: i32 = 1000;
+const TABLE_BYTES: i64 = 3 << 30;
 
-/// Done criterion of zero-copy branches: creating a workspace branch on a workspace with a table of several GB answers
-/// `201` in under 5 s and writes no object.
+/// Done criterion of zero-copy branches: creating a branch answers `201` in under 5 s whatever the tables hold.
+/// The router is built with no object store, so create cannot read or copy a data or metadata file: its work grows
+/// with the number of tables in scope, one row each, and not with their size.
 #[tokio::test]
-#[ignore = "writes 3 GiB to a MinIO server: run on a server with the KRISHIV_PLATFORM_TEST_S3_* variables"]
-async fn done_branch_create_under_5_s_on_a_multi_gb_table() -> TestResult {
+async fn done_branch_create_under_5_s_on_a_workspace_of_multi_gb_tables() -> TestResult {
     let w = world().await?;
-    let minio = Minio::new().await.map_err(|e| e.to_string())?;
-    let body = vec![0_u8; FILE_BYTES];
-    for n in 0..FILES {
-        let key = format!("orders/data/{n:05}.parquet");
-        assert_eq!(
-            minio
-                .put_with(minio.root_key(), &key, &body)
-                .await
-                .map_err(|e| e.to_string())?,
-            200
-        );
-    }
-    let location = format!("s3://{}/{ROOT}orders", minio.bucket());
-    let id = w.table("2.json").await?;
     w.run(
         &format!(
-            "UPDATE tables SET location = '{location}', metadata_location = '{location}/metadata/2.json', \
-                    stored_bytes = {} WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
-            FILES * FILE_BYTES
+            "WITH o AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                            owner_id, created_by) \
+                        SELECT $1, $2, gen_random_uuid(), $3, 'table', 'relation', 't' || n, 't' || n, '{boss}', \
+                               '{boss}' FROM generate_series(1, {TABLES}) n RETURNING id) \
+             INSERT INTO tables (org_id, workspace_id, object_id, format, location, metadata_location, managed, \
+                                 stored_bytes, created_by) \
+             SELECT $1, $2, o.id, 'iceberg', 's3://b/' || o.id, 's3://b/' || o.id || '/metadata/1.json', true, \
+                    {TABLE_BYTES}, '{boss}' FROM o",
+            boss = w.boss
         ),
-        id,
+        w.schema,
     )
     .await?;
     w.may_branch(w.reader).await?;
-
-    let store = minio.store().map_err(|e| e.to_string())?;
-    let prefix = Prefix::folder("orders")?;
-    let before: Vec<ObjectEntry> = store.list(&prefix).await?;
-    assert_eq!(before.len(), FILES);
-    let bytes: u64 = before.iter().map(|o| o.size).sum();
-    assert_eq!(bytes, (FILES * FILE_BYTES) as u64);
 
     let start = Instant::now();
     let (status, answer) = w.create(w.reader, &dev()).await?;
     let took = start.elapsed();
     assert_eq!(status, 201, "{answer}");
     assert!(took < Duration::from_secs(5), "{took:?}");
-    assert_eq!(store.list(&prefix).await?, before);
-    println!("branch create over {bytes} bytes in {FILES} objects took {took:?}");
+    let taken = w
+        .texts(
+            "SELECT count(*)::text FROM branch_tables WHERE workspace_id = $1",
+            w.ws,
+        )
+        .await?;
+    assert_eq!(taken, [TABLES.to_string()]);
+    println!("branch create over {TABLES} tables of {TABLE_BYTES} bytes each took {took:?}");
     Ok(())
 }
