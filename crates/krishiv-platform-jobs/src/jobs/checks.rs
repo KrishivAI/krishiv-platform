@@ -53,7 +53,7 @@ fn body_problem(e: &serde_json::Error) -> String {
 }
 
 /// A name's key, or the field's refusal.
-pub(super) fn name_key(name: &str) -> Result<String, ApiError> {
+pub(crate) fn name_key(name: &str) -> Result<String, ApiError> {
     let chars = name.chars().count();
     if name.trim().is_empty() || chars > MAX_NAME_CHARS || name.chars().any(char::is_control) {
         return Err(bad_field(
@@ -144,6 +144,13 @@ pub(crate) fn checked_definition(definition: &JobDefinition) -> Result<(Value, V
                 .with_class(class, None),
         );
     }
+    // Every run starts from the defaults, a scheduled one too.
+    parameters_fit(&definition.parameters)?;
+    definition_json(definition)
+}
+
+/// The definition as stored JSON with its hash, without the checks of one that a user writes.
+pub(crate) fn definition_json(definition: &JobDefinition) -> Result<(Value, Vec<u8>), ApiError> {
     let bytes = serde_json::to_vec(definition)
         .map_err(|_| internal("a job definition does not serialize"))?;
     if bytes.len() > MAX_DEFINITION_BYTES {
@@ -153,8 +160,6 @@ pub(crate) fn checked_definition(definition: &JobDefinition) -> Result<(Value, V
         )
         .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None));
     }
-    // Every run starts from the defaults, a scheduled one too.
-    parameters_fit(&definition.parameters)?;
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| internal("a job definition does not parse back"))?;
     if holds_nul(&value) {

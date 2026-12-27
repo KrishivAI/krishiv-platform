@@ -47,6 +47,23 @@ it("graph: the table names what a node runs after, with the rule, and what follo
   ]);
 });
 
+it("graph: the table says the second line of a card too", () => {
+  render(Graph, {
+    nodes: [
+      { id: "a", title: "orders", under: "Not in this pipeline" },
+      { id: "b", title: "daily" },
+    ],
+    edges: [{ from: "a", to: "b" }],
+    label: "Tables",
+    nodeHead: "Table",
+  });
+  const heads = within(screen.getByRole("table", { hidden: true })).getAllByRole("rowheader", { hidden: true });
+  expect(heads.map((h) => h.textContent?.trim().replace(/\s+/g, " "))).toEqual([
+    "orders Not in this pipeline",
+    "daily",
+  ]);
+});
+
 it("graph: a card without a link is a button that selects", async () => {
   const onselect = vi.fn();
   const nodes = [

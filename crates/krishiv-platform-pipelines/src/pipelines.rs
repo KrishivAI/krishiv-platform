@@ -45,6 +45,7 @@ use crate::project::{
 };
 use crate::record::By;
 use crate::routes::{CREATE, DELETE, PATCH, UNDELETE};
+use crate::runs::{RUN_ACTIVE, Working};
 use crate::seams::Storage;
 use crate::storage::StorageUri;
 
@@ -104,8 +105,8 @@ pub(crate) struct ListQuery {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One pipeline as the database has it.
@@ -215,6 +216,8 @@ pub struct Pipelines {
     most_stored: i64,
     /// Absent where no engine can be asked: a deploy is then refused.
     pub(crate) deploys: Option<Deploys>,
+    /// Absent where no engine can run anything: a run is then refused.
+    pub(crate) runs: Option<Working>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -233,6 +236,7 @@ impl Pipelines {
             storage,
             most_stored: MAX_STORED_BYTES,
             deploys: None,
+            runs: None,
         }
     }
 
@@ -829,6 +833,25 @@ impl Pipelines {
             .map_err(|HttpError(e)| e)?;
         not_by_project(&row)?;
         *held = Some(self.free_of_deploys(row.id).await?);
+        // A run starts under the lock of this row, so none can start before the deletion is committed.
+        let runs: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM updates WHERE org_id = $1 AND workspace_id = $2 AND pipeline_id = $3 \
+               AND ended_at IS NULL)",
+        )
+        .bind(caller.org_id)
+        .bind(ws)
+        .bind(row.id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if runs {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "This pipeline has a run that is not over.",
+            )
+            .with_class(RUN_ACTIVE, None)
+            .with_hint("Stop the run, or wait for its end, then delete the pipeline."));
+        }
         sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = $2, version = version + 1, updated_at = now() \
              WHERE id = $1",
@@ -973,7 +996,12 @@ impl Pipelines {
                 .with_class(NOT_FOUND, None)
                 .with_hint("List the versions of the pipeline to see their numbers.")
         };
-        let number: i32 = number.parse().map_err(|_| no_version())?;
+        // Only the number as the list writes it: `+1` and `01` name no version.
+        let number = number
+            .parse::<i32>()
+            .ok()
+            .filter(|n| n.to_string() == number)
+            .ok_or_else(no_version)?;
         let text = format!("{VERSION_SELECT} AND v.number = $2");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(row.id)
