@@ -1,29 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Queries and Query against the served `GET …/queries` (`QueryRecord`): the tasks of queries.notes.html (name
-// a failure's error class; the Source filter; a shareable address; a phone) and the Query page's (what it took,
-// its text), with its states (no profile recorded, failed, not found). Cancel only for my own console statement's
-// query, through that statement (someone else's has no cancel route yet); the plan, profile and error message wait
-// for the engine's GetQuery route (the page says profiles are not shown yet).
-import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
+// The Queries page: whose queries it lists, its filters, its pages and its failed reads.
+import { expect, test } from "@playwright/test";
+import { CAPABILITIES, ME, NOW, QUERIES, queryList, queryRow, stubApi } from "./stubs";
+import { open, listCalls } from "./queries-page";
 
 const MONITOR = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
 };
-
-async function open(page: Page, path: string, overrides: Overrides = {}) {
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, overrides);
-  await page.goto(path);
-  await stubs.settled();
-  return stubs;
-}
-
-const listCalls = (stubs: Awaited<ReturnType<typeof stubApi>>) =>
-  stubs.sent
-    .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
-    .map((s) => new URL(s.request.url()).searchParams);
 
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries");
@@ -74,142 +58,6 @@ test("with Monitor: everyone's, the running one with its time; Cancel only on my
   await expect(page.getByRole("button", { name: /^Cancel/ })).toHaveCount(1);
   // "everyone" sends no person: the server lists what the caller may see.
   await expect.poll(() => listCalls(stubs).some((p) => !p.has("person"))).toBe(true);
-});
-
-const CANCEL = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/stmt_01jdf2qk7m9x4v8c3n5b6t0wz1:cancel";
-const statementAnswer = (state: string) => ({
-  json: { id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state, compute: "etl-m", submitted_at: "2026-11-28T17:40:40Z" },
-});
-
-test("my own query is cancelled at once through its statement, and the lists read again", async ({ page }) => {
-  const stubs = await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("cancelled") });
-  const reads = listCalls(stubs).length;
-  await page
-    .getByRole("button", {
-      name: "Cancel the query SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
-    })
-    .click();
-  // No question first: it is my own.
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect
-    .poll(() => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":cancel")).map((s) => s.path))
-    .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/stmt_01jdf2qk7m9x4v8c3n5b6t0wz1:cancel"]);
-  await expect.poll(() => listCalls(stubs).length).toBeGreaterThan(reads);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-});
-
-test("a query that finished before the cancel says so", async ({ page }) => {
-  await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("succeeded") });
-  await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
-  await expect(page.getByText("The query had already finished.")).toBeVisible();
-});
-
-test("a refused cancel names why", async ({ page }) => {
-  await open(page, "/w/acme/queries", {
-    [CANCEL]: {
-      status: 500,
-      json: { error: { code: "KRISHIV_STATEMENT_FAILED", message: "The compute is not reachable." } },
-    },
-  });
-  await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
-  await expect(page.getByText("Could not cancel the query. The compute is not reachable.")).toBeVisible();
-});
-
-/** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */
-async function myFiles(page: Page, taken: readonly string[] = []) {
-  const files = new Map<string, string>(taken.map((p) => [p, ""]));
-  const puts: { path: string; text: string }[] = [];
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",
-    async (route) => {
-      const path = encodeURIComponent(String((route.request().postDataJSON() as { path: string }).path));
-      await route.fulfill({
-        json: { ticket: "tk-1", url: `/data/v1/acme/me.files/${path}`, expires_at: "2026-11-29T18:00:00Z" },
-      });
-    },
-  );
-  await page.route(
-    (url) => url.pathname.startsWith("/data/v1/acme/me.files/"),
-    async (route) => {
-      const req = route.request();
-      const path = decodeURIComponent(new URL(req.url()).pathname.slice("/data/v1/acme/me.files/".length));
-      if (req.method() === "GET") {
-        const text = files.get(path);
-        return text === undefined
-          ? route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } })
-          : route.fulfill({ body: text, headers: { "Content-Type": "text/plain", ETag: '"v1"' } });
-      }
-      const text = req.postData() ?? "";
-      if (files.has(path))
-        return route.fulfill({ status: 409, json: { error: { code: "KRISHIV_FILE_CHANGED", message: "taken" } } });
-      puts.push({ path, text });
-      files.set(path, text);
-      return route.fulfill({ json: { file_id: `fil-${path}`, path, version: "s1", version_token: "v1" } });
-    },
-  );
-  return puts;
-}
-
-test("run again opens a cancelled query's text in the SQL editor, never runs the masked text", async ({ page }) => {
-  const text = "DELETE FROM main.ops.readings WHERE day < ?";
-  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
-  });
-  // The person's own "Untitled.sql" is there already: the text takes the next free name.
-  const puts = await myFiles(page, ["Untitled.sql"]);
-  await page.goto("/w/acme/queries");
-  await stubs.settled();
-  await page
-    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
-    .click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled%202\.sql$/);
-  const masked = "-- The text as the query's record keeps it: its values are masked. Check them before you run it.";
-  expect(puts).toEqual([{ path: "Untitled 2.sql", text: `${masked}\n${text}\n` }]);
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
-  // Nothing ran: the person checks the text and runs it there.
-  expect(
-    stubs.sent.some((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements"),
-  ).toBe(false);
-  // The server reads a record by the engine's id alone.
-  const read = stubs.sent.find(
-    (s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1",
-  );
-  expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
-});
-
-test("run again on a server without files opens the text in a new tab of the editor, and shows no error", async ({
-  page,
-}) => {
-  const text = "DELETE FROM main.ops.readings WHERE day < ?";
-  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets": {
-      status: 404,
-      json: { error: { code: "not_found", message: "not found", support_id: "s-404" } },
-    },
-  });
-  await page.goto("/w/acme/queries");
-  await stubs.settled();
-  await page
-    .getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb.* in the SQL editor/ })
-    .click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/statements"))).toEqual([]);
-});
-
-test("a record with no text cannot run again, and says so in words", async ({ page }) => {
-  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
-  await open(page, "/w/acme/queries", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: null } },
-  });
-  await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
-  await expect(page.getByText("Could not open the query in the SQL editor. Its record holds no text.")).toBeVisible();
 });
 
 test("a failed capabilities read is a failed page with a retry, not a skeleton for ever", async ({ page }) => {
@@ -349,43 +197,5 @@ test.describe("on a phone", () => {
     });
     await expect(card.getByRole("cell").first()).toHaveText("Succeeded");
     await expect(card.getByRole("cell").first()).toBeInViewport();
-  });
-});
-
-test.describe("the Query page", () => {
-  test("names what the query took, where it ran and its text", async ({ page }) => {
-    await open(page, "/w/acme/queries/q_7f3a91");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which devices reported late yesterday?");
-    const stats = page.getByLabel("What the query took");
-    await expect(stats).toContainText(/Data read\s*312 MiB/);
-    await expect(stats).toContainText(/Wall time\s*1\.4 s/);
-    await expect(stats).toContainText(/CPU time\s*9\.8 s/);
-    await expect(stats).toContainText(/Rows read\s*24/);
-    const where = page.getByRole("complementary");
-    await expect(where.getByRole("link", { name: "default" })).toHaveAttribute("href", "/w/acme/computes/default");
-    // The engine's profile and plan have no served route yet: the record says it holds none.
-    await expect(page.getByText("Query profiles are not shown here yet.")).toBeVisible();
-    await page.getByRole("tab", { name: "Profile" }).focus();
-    await page.keyboard.press("End");
-    await expect(page.getByRole("tabpanel")).toContainText("USING (device_id)");
-  });
-
-  test("a failed query shows its error class and what to do", async ({ page }) => {
-    await open(page, "/w/acme/queries/q_7f3a91", {
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
-        json: { ...QUERY_RECORD, state: "failed", error_class: "INSUFFICIENT_PERMISSIONS" },
-      },
-    });
-    const panel = page.getByRole("region", { name: "The query failed" });
-    await expect(panel).toContainText("INSUFFICIENT_PERMISSIONS");
-    await expect(panel).toContainText("Your access does not include something this statement needs.");
-    await expect(panel).not.toContainText("Where");
-    await expect(panel.getByText("Why can't I?")).toHaveCount(0);
-  });
-
-  test("an id the person may not see is one not-found page", async ({ page }) => {
-    await open(page, "/w/acme/queries/q_nope");
-    await expect(page.getByRole("heading", { level: 1, name: "No such query" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Back to Queries" })).toHaveAttribute("href", "/w/acme/queries");
   });
 });
