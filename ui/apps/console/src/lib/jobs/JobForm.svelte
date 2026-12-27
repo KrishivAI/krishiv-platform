@@ -56,7 +56,13 @@
   const id = $props.id();
   // A job starts with no schedule: a schedule's fields load when there is one to show.
   const scheduleFields = () => import("./ScheduleFields.svelte");
-  const KIND_LABEL = { sql: em.kindSql, python: em.kindPython, condition: em.kindCondition, run_job: em.kindRunJob, ingest: em.kindIngest };
+  const KIND_LABEL = {
+    sql: em.kindSql,
+    python: em.kindPython,
+    condition: em.kindCondition,
+    run_job: em.kindRunJob,
+    ingest: em.kindIngest,
+  };
   /** The one text field of each task type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
     python: ["file", em.formFile, em.formFileHelp],

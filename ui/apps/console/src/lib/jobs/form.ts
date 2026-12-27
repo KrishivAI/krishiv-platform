@@ -99,7 +99,9 @@ function seconds(text: string): number | undefined {
 }
 
 /** The fields only the task's own type has. */
-function ownFields(t: TaskValues): Pick<TaskDefinition, "statements" | "file" | "expression" | "job" | "parameters" | "ingest"> {
+function ownFields(
+  t: TaskValues,
+): Pick<TaskDefinition, "statements" | "file" | "expression" | "job" | "parameters" | "ingest"> {
   if (t.kind === "sql") return { statements: t.statements.map((s) => s.trim()).filter((s) => s !== "") };
   if (t.kind === "python") return { file: t.file.trim() };
   if (t.kind === "condition") return { expression: t.expression.trim() };
@@ -249,7 +251,8 @@ export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, prob
     for (const f of ["key", "kind", "retries", "retry_backoff_seconds", "timeout_seconds"]) own.add(`${at}/${f}`);
     lists.push(`${at}/after`);
     if (t.kind === "sql") lists.push(`${at}/statements`);
-    else if (t.kind !== "ingest") own.add(`${at}/${t.kind === "python" ? "file" : t.kind === "condition" ? "expression" : "job"}`);
+    else if (t.kind !== "ingest")
+      own.add(`${at}/${t.kind === "python" ? "file" : t.kind === "condition" ? "expression" : "job"}`);
   });
   v.triggers.forEach((_, i) => {
     for (const f of ["expression", "time_zone"]) own.add(`/definition/triggers/${i}/${f}`);

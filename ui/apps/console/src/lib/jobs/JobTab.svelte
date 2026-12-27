@@ -74,7 +74,7 @@
                       ? m.kindIngest()
                       : t.kind === "run_job"
                         ? m.kindRunJob()
-                      : t.kind}
+                        : t.kind}
             </td>
             <td data-label={m.colAfter()}>
               {t.after?.length
