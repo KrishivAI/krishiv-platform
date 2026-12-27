@@ -94,6 +94,9 @@ pub struct TaskDefinition {
     /// A `run_job` task's parameters for the run it starts, over that job's defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parameters: BTreeMap<String, String>,
+    /// A `sql` task only: keep the columns and first rows of the last statement's result as the attempt's output.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub capture_result: bool,
     /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
     /// condition was the given value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -246,6 +249,12 @@ impl JobDefinition {
         }
         let mut seen = BTreeSet::new();
         for (i, task) in self.tasks.iter().enumerate() {
+            if task.capture_result && task.kind != TaskKind::Sql {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/capture_result"),
+                    "only a `sql` task keeps a result",
+                ));
+            }
             if !key_ok(&task.key) {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/key"),
@@ -560,6 +569,7 @@ mod tests {
             expression: None,
             job: None,
             parameters: BTreeMap::new(),
+            capture_result: false,
             when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,

@@ -29,6 +29,7 @@ pub mod loops;
 mod metrics;
 pub mod model;
 pub mod outcome;
+pub mod output;
 pub mod python_task;
 pub mod reaper;
 mod record;
