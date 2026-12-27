@@ -81,7 +81,7 @@ jobs:
       # In the release's build image: the images' base is Debian 12 (glibc 2.36), older than the runner's.
       - name: platformd and the operator (pinned container)
         env:
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: |
           mkdir -p "$RUNNER_TEMP/build" "$RUNNER_TEMP/programs"
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/build:/build" -w /src \
