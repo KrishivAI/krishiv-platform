@@ -93,7 +93,7 @@ export function render(notices, fonts = []) {
     a.name === b.name ? (a.version < b.version ? -1 : 1) : a.name < b.name ? -1 : 1,
   );
   const head = [
-    "Krishiv platform console: third-party notices",
+    "Krishiv Data Platform console: third-party notices",
     "",
     "The console's built files include code from the npm packages below and the font files after them.",
     "Each package is listed with its version, its licence, the licence text it ships and its NOTICE",

@@ -10,6 +10,7 @@ use axum::Router;
 use krishiv_platform_api::product_events::EventQueue;
 use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_ext::EventSink;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
@@ -78,6 +79,8 @@ pub struct Started {
     pub(super) pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.
     pub(super) run_logs: RunLogs,
+    /// The router table's streams, which end when the copy stops.
+    pub(super) router_relay: Option<Arc<RouterRelay>>,
 }
 
 impl fmt::Debug for Started {

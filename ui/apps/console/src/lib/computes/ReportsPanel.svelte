@@ -11,7 +11,7 @@
   import type { components } from "#lib/api/schema.gen.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
-  import { computeReportsQuery } from "#lib/computes/queries.ts";
+  import { computeReportsQuery } from "#lib/computes/reports.ts";
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";

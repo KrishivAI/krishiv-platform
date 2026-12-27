@@ -61,7 +61,8 @@ impl DataTools {
     pub fn allows(self, tool: &ToolDef) -> bool {
         match self {
             Self::On => true,
-            Self::MetadataOnly => tool.returns_data == "no",
+            // `sample_rows` returns data only through that argument, which is refused here.
+            Self::MetadataOnly => tool.returns_data != "yes",
             Self::Off => tool.returns_data == "no" && tool.group != "data",
         }
     }
@@ -86,6 +87,8 @@ pub struct VerifiedToken {
     pub audience: String,
     /// The workspace's `mcp_data_tools`, read with the token.
     pub data_tools: DataTools,
+    /// The tool calls a minute the principal may make in this workspace, on each replica.
+    pub calls_per_minute: u64,
 }
 
 impl std::fmt::Debug for VerifiedToken {
