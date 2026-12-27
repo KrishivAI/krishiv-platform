@@ -216,10 +216,10 @@
           bind:this={endField}
           bind:value={end}
           aria-invalid={errors.end ? "true" : undefined}
-          aria-describedby="{id}-uh{errors.end ? ` ${id}-ue` : ''}"
+          aria-describedby="{id}-uh{errors.end ? ` ${id}-ee` : ''}"
         />
         <p class="help" id="{id}-uh">{m.endHelp({ zone })}</p>
-        {#if errors.end}<p class="k-field-msg" id="{id}-ue">{errors.end}</p>{/if}
+        {#if errors.end}<p class="k-field-msg" id="{id}-ee">{errors.end}</p>{/if}
       </div>
       {#if create.isError}
         <ErrorState error={create.error} title={m.failed()} />
