@@ -104,8 +104,20 @@ pageGates([
   {
     path: "/w/acme/catalog/__connect",
     ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
-    controls: 30,
-    part: "[id$='-secret']",
+    controls: 18,
+    part: ".x-kinds",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+    },
+  },
+  {
+    path: "/w/acme/catalog/__connect?kind=postgres",
+    ready: "New Postgres connection",
+    controls: 33,
+    part: "[id$='-secret_refs.password']",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
         json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
@@ -124,8 +136,16 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 17 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    controls: 21 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
+    overrides: EXTERNAL,
+  },
+  {
+    path: "/w/acme/catalog/__connections/con_crm/edit",
+    ready: "Edit crm_pg",
+    longReady: /^\[.*crm_pg.*\]$/,
+    controls: 32,
+    part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },
   // A table's Permissions tab for a person with MANAGE: the rows, Remove on the direct one, Give access (the tab is its own chunk).
