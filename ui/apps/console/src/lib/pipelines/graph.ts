@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // What reads what in a checked pipeline: its datasets, the tables they read from outside it, and the graph of both.
+import { nameParts } from "#lib/catalog/objects.ts";
 import type { GraphEdge, GraphNode } from "#lib/ui/flow/graph.ts";
 import type { PipelinePlan, PlannedDataset } from "./model.ts";
 
@@ -14,12 +15,6 @@ export type Member = {
   reads: string[];
   readBy: string[];
 };
-
-/** The parts of a name; a part between backquotes may hold dots, and two backquotes in it stand for one. */
-export function nameParts(name: string): string[] {
-  const parts = name.match(/(?:`(?:[^`]|``)*`|[^.`])+/g) ?? [name];
-  return parts.map((part) => (/^`.*`$/s.test(part) ? part.slice(1, -1).replaceAll("``", "`") : part));
-}
 
 /** Names are compared as the engine does: by part, upper and lower case the same. */
 const keyOf = (name: string): string => JSON.stringify(nameParts(name).map((part) => part.toLowerCase()));

@@ -133,7 +133,10 @@
     <tbody>
       {#each nodes as node (node.id)}
         <tr>
-          <th scope="row">{@render name(node, plain, "fl-name")}</th>
+          <th scope="row">
+            {@render name(node, plain, "fl-name")}
+            {#if node.under}<span class="fl-note">{node.under}</span>{/if}
+          </th>
           {#if withState}
             <td>
               {#if node.state}<span class="fl-state"><StateMark state={node.state} />{node.state.word}</span>{/if}
@@ -262,6 +265,12 @@
   }
   .fl-name {
     font-weight: 600;
+  }
+  .fl-note {
+    display: block;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 400;
   }
   button.fl-name {
     padding: 0;

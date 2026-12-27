@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { catalogPath, graphOf, membersOf, nameParts } from "./graph.ts";
+import { catalogPath, graphOf, membersOf } from "./graph.ts";
 import type { PipelinePlan, PlannedDataset } from "./model.ts";
 
 const dataset = (name: string, reads: string[] = [], over: Partial<PlannedDataset> = {}): PlannedDataset => ({
@@ -17,15 +17,6 @@ const dataset = (name: string, reads: string[] = [], over: Partial<PlannedDatase
   ...over,
 });
 const plan = (...datasets: PlannedDataset[]): PipelinePlan => ({ version: 8, fingerprint: "f1", datasets });
-
-describe("the parts of a name", () => {
-  it("splits at the dots outside backquotes", () => {
-    expect(nameParts("main.sales.orders")).toEqual(["main", "sales", "orders"]);
-    expect(nameParts("main.`a.b`.`c``d`")).toEqual(["main", "a.b", "c`d"]);
-    expect(nameParts("orders")).toEqual(["orders"]);
-    expect(nameParts("")).toEqual([""]);
-  });
-});
 
 describe("what reads what", () => {
   it("links the datasets and adds the tables from outside at the end", () => {

@@ -380,6 +380,8 @@ test.describe("the editor", () => {
     await expect(page.getByText("From the last check. The files have changed since.").first()).toBeVisible();
     const table = page.getByRole("table", { name: /^Datasets of / });
     await expect(table.getByRole("row", { name: /^orders_by_day/ })).toContainText("orders_raw");
+    await expect(table.getByRole("rowheader", { name: /^orders_by_day/ })).toContainText("Definition changed");
+    await expect(table.getByRole("rowheader", { name: /^orders\b.*Not in this pipeline/ })).toBeVisible();
     await fitsEverywhere(page, page.getByRole("main"));
     await page.setViewportSize({ width: 360, height: 780 });
     await table.getByRole("button", { name: "orders_by_day" }).click();
