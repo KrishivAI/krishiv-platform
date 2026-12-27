@@ -17,11 +17,23 @@
     label: string;
     /** The name of the table's first column, such as "Task". */
     nodeHead: string;
+    /** The names of the columns with a node's neighbours, if they are not steps that run one after the other. */
+    beforeHead?: string;
+    afterHead?: string;
     selected?: string;
     /** Makes a node without `href` a button. */
     onselect?: (id: string) => void;
   };
-  let { nodes, edges, label, nodeHead, selected, onselect }: Props = $props();
+  let {
+    nodes,
+    edges,
+    label,
+    nodeHead,
+    beforeHead = m.colAfter(),
+    afterHead = m.colThen(),
+    selected,
+    onselect,
+  }: Props = $props();
 
   /** Above this many nodes the table opens first. */
   const MANY = 200;
@@ -114,20 +126,23 @@
       <tr>
         <th scope="col">{nodeHead}</th>
         {#if withState}<th scope="col">{m.colState()}</th>{/if}
-        <th scope="col">{m.colAfter()}</th>
-        <th scope="col">{m.colThen()}</th>
+        <th scope="col">{beforeHead}</th>
+        <th scope="col">{afterHead}</th>
       </tr>
     </thead>
     <tbody>
       {#each nodes as node (node.id)}
         <tr>
-          <th scope="row">{@render name(node, plain, "fl-name")}</th>
+          <th scope="row">
+            {@render name(node, plain, "fl-name")}
+            {#if node.under}<span class="fl-note">{node.under}</span>{/if}
+          </th>
           {#if withState}
             <td>
               {#if node.state}<span class="fl-state"><StateMark state={node.state} />{node.state.word}</span>{/if}
             </td>
           {/if}
-          <td data-label={m.colAfter()}>{@render side(sides.get(node.id)?.before ?? [])}</td>
+          <td data-label={beforeHead}>{@render side(sides.get(node.id)?.before ?? [])}</td>
           <td class="fl-then">{@render side(sides.get(node.id)?.after ?? [])}</td>
         </tr>
       {/each}
@@ -251,6 +266,12 @@
   .fl-name {
     font-weight: 600;
   }
+  .fl-note {
+    display: block;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 400;
+  }
   button.fl-name {
     padding: 0;
     border: 0;
@@ -294,6 +315,11 @@
     }
     .fl-table td[data-label]::before {
       content: attr(data-label) ": ";
+    }
+    /* A full touch target. */
+    .fl-views button {
+      height: auto;
+      min-height: 44px;
     }
   }
 </style>

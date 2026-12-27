@@ -21,6 +21,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
   import FileTabs from "./FileTabs.svelte";
   import FileTree from "./FileTree.svelte";
+  import { graphOf, membersOf } from "./graph.ts";
   import {
     fieldProblems,
     fileChanges,
@@ -34,8 +35,9 @@
   } from "./model.ts";
   import type { Pipeline, PipelineFile, PipelinePlan, Problem } from "./model.ts";
   import { checkPipeline, patchPipeline, pipelineQuery, pipelinesKey, versionQuery } from "./queries.ts";
+  import Outline from "./Outline.svelte";
   import { principalText } from "./people.ts";
-  import { kindText, pathText } from "./text.ts";
+  import { changeText, kindText, pathText } from "./text.ts";
 
   let {
     ws,
@@ -101,6 +103,7 @@
     if (!paths.includes(path)) return;
     if (!tabs.includes(path)) tabs = [...tabs, path];
     active = path;
+    graph = false;
     // What was pressed is about to be hidden, or has done its work: the focus goes on to the file. To its tab, not its
     // text, which would bring up the keyboard of a phone.
     const move = side === "files" || at !== undefined;
@@ -291,6 +294,31 @@
     if (!(await check())) deployOpen = false;
   }
 
+  // ---- Datasets ----------------------------------------------------------------------------------------------------
+
+  let graph = $state(false);
+  let picked = $state<string>();
+  let outline: Outline | undefined = $state();
+  const members = $derived(plan ? membersOf(plan) : []);
+  const drawn = $derived(
+    graphOf(members, ({ dataset: d }) =>
+      !d ? m.outside() : d.change === "unchanged" ? kindText(d.kind) : changeText(d.change),
+    ),
+  );
+  const graphShown = $derived(graph && members.length > 0);
+  const stale = $derived(plan !== undefined && (dirty || plan.version !== base.current_version));
+
+  /** Opens a card's dataset beside the graph. Where the datasets were closed, the focus goes there, and back at the end. */
+  async function pick(name: string): Promise<void> {
+    const closed = outlinePane?.getClientRects().length === 0;
+    if (closed) {
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+      side = "outline";
+    }
+    await tick();
+    await outline?.reveal(name, closed);
+  }
+
   // ---- Panes and leaving -------------------------------------------------------------------------------------------
 
   let filesPane: HTMLElement | undefined = $state();
@@ -463,6 +491,11 @@
       >
         {m.problemsCount({ count: problems.length })}
       </button>
+      {#if members.length > 0}
+        <button class="k-btn k-btn--sm" aria-pressed={graphShown} onclick={() => (graph = !graph)}>
+          {m.datasetGraph()}
+        </button>
+      {/if}
       {#if checking}
         <button class="k-btn k-btn--sm" onclick={() => checker?.abort()}>{m.cancelCheck()}</button>
       {:else if !readOnly}
@@ -485,7 +518,26 @@
     <FileTree {paths} {active} {changed} onOpen={(x) => void open(x)} />
   </section>
 
-  <div class="mid">
+  {#if graphShown}
+    <div class="flow">
+      {#if stale}<p class="hint">{m.datasetsStale()}</p>{/if}
+      {#await import("#lib/ui/flow/Graph.svelte") then { default: Graph }}
+        <Graph
+          {...drawn}
+          label={m.graphOf({ name: base.name })}
+          nodeHead={m.dataset()}
+          beforeHead={m.reads()}
+          afterHead={m.readBy()}
+          selected={picked}
+          onselect={(name) => void pick(name)}
+        />
+      {:catch error}
+        <ErrorState {error} />
+      {/await}
+    </div>
+  {/if}
+  <!-- Under the graph the open file stays as it is, with its place and its undo steps. -->
+  <div class="mid" class:away={graphShown}>
     <FileTabs {tabs} {active} {changed} panel="{uid}-panel" onOpen={(x) => void open(x)} onClose={close} />
     {#if file}
       <div id="{uid}-panel" class="text" role="tabpanel" aria-labelledby="{uid}-panel-tab-{tabs.indexOf(active)}">
@@ -527,17 +579,9 @@
     {#if !plan}
       <p class="hint">{m.datasetsUnchecked()}</p>
     {:else}
-      {#if dirty || plan.version !== base.current_version}<p class="hint">{m.datasetsStale()}</p>{/if}
+      {#if stale}<p class="hint">{m.datasetsStale()}</p>{/if}
       {#if plan.datasets.length === 0}<p class="hint">{m.datasetsNone()}</p>{/if}
-      <ul>
-        {#each plan.datasets as d (d.name)}
-          <li>
-            <code>{d.name}</code>
-            <span>{kindText(d.kind)}</span>
-            {#if d.reads.length > 0}<span>{m.readsFrom({ names: d.reads.join(", ") })}</span>{/if}
-          </li>
-        {/each}
-      </ul>
+      <Outline {ws} {members} bind:this={outline} bind:selected={picked} />
     {/if}
   </section>
 
@@ -657,6 +701,19 @@
     flex-direction: column;
     min-width: 0;
   }
+  .tools [aria-pressed="true"] {
+    border-color: var(--sel-edge);
+    background: var(--sel-bg);
+  }
+  .mid.away {
+    display: none;
+  }
+  .flow {
+    grid-area: mid;
+    min-width: 0;
+    padding: var(--space-3) var(--space-4);
+    overflow: auto;
+  }
   .text {
     flex: 1;
     min-height: 0;
@@ -708,20 +765,10 @@
     flex: 1;
     font: var(--t-section);
   }
-  .outline ul,
   .problems ul {
     margin: var(--space-2) 0 0;
     padding: 0;
     list-style: none;
-  }
-  .outline li {
-    display: grid;
-    padding: var(--space-2) 0;
-    border-top: 1px solid var(--border);
-    overflow-wrap: anywhere;
-  }
-  .outline li span {
-    color: var(--muted);
   }
   .problems li > * {
     display: block;
