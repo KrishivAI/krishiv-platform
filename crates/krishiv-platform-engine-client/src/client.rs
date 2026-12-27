@@ -256,6 +256,25 @@ impl std::fmt::Debug for EngineError {
 }
 
 impl EngineError {
+    /// The engine has no such call: it is older than the call.
+    #[must_use]
+    pub fn is_unknown_call(&self) -> bool {
+        self.code == tonic::Code::Unimplemented
+    }
+
+    /// The engine refused the call for what it asks, so the same call gets the same answer.
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        matches!(
+            self.code,
+            tonic::Code::InvalidArgument
+                | tonic::Code::NotFound
+                | tonic::Code::AlreadyExists
+                | tonic::Code::PermissionDenied
+                | tonic::Code::FailedPrecondition
+        )
+    }
+
     /// The class is `class` or one of its subclasses (`INVALID_HANDLE` matches `INVALID_HANDLE.SESSION_CLOSED`).
     #[must_use]
     pub fn is(&self, class: &str) -> bool {

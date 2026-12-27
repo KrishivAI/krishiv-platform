@@ -30,6 +30,9 @@ migration `jobs_core`.
   holder, behind an advisory lock per workspace so the cap is exact. An attempt held back stays `pending` with its
   wait reason (`overlap`, `concurrency`, or the placement's); only a run that has not started goes `waiting`. The
   compute comes from `krishiv_platform_api::placement::ComputePlacement`, asked before the transaction.
+- `src/managed.rs`: the hidden job behind a pipeline: made and started for another module, never shown to users.
+- `src/outside_task.rs`: the runner of a task whose work runs elsewhere: it asks for a step, renews its lease and passes a
+  cancel on.
 - `src/executor.rs`: an executor's fenced writes in tenant transactions: `renew` (answers the run's cancel mark), `end`
   (the outcome transaction) and `session_closed`. Dispatch does not claim a retry before the earlier attempt's engine
   session is recorded closed. `hold` (renewal plus a statement's start), `started`, `statement_ended` and `finish`

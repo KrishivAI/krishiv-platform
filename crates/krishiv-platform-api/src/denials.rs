@@ -37,9 +37,10 @@ use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AccessRequestId, AlertId, ApiError, AuditRecordId, ComputeId, ConnectionId, CredentialId,
     DashboardId, ErrorCode, ExternalLocationId, HiddenObject, JobId, KernelId, NotebookSessionId,
-    NoticeId, OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PlatformId,
-    ProjectDeploymentId, ProposalId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
-    StatementId, StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    NoticeId, OidcProviderId, OperationId, OrgId, PersonId, PipelineId, PipelineUpdateId,
+    PlatformId, ProjectDeploymentId, ProposalId, RunId, SandboxId, SavedQueryId,
+    ServicePrincipalId, SessionId, StatementId, StorageCredentialId, TagId, TeamId, TokenId,
+    VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -112,7 +113,7 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("ws", "workspace"),
     ],
     // Pipelines.
-    &[("pipeline", "pipeline")],
+    &[("pipeline", "pipeline"), ("update", "pipeline_run")],
     // Platform.
     &[
         ("flag", "flag"),
@@ -426,6 +427,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
         "pipeline" => id::<PipelineId>(text),
+        "update" => id::<PipelineUpdateId>(text),
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
@@ -495,7 +497,7 @@ async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
     let id = text.parse::<JobId>().ok().map(|id| id.as_uuid());
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT id, name FROM jobs \
-         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+         WHERE NOT starts_with(managed_by, 'pipeline:') AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
            AND (id = $1 OR name_key = $2)",
     )
     .bind(id)
