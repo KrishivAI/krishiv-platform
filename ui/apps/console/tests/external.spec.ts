@@ -86,7 +86,7 @@ test.describe("register an external Postgres and browse it", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("New Postgres connection");
     await page.getByRole("button", { name: "Create and continue" }).click();
     await expect(field(page, "Connection name")).toBeFocused();
-    await expect(page.getByText("Enter the host only, without a scheme or a port.")).toBeVisible();
+    await expect(page.getByText("Enter the host only, without postgres:// or a port.")).toBeVisible();
     await expect(page.getByText("Enter the database's name.")).toBeVisible();
     await expect(page.getByText("Enter the database user.")).toBeVisible();
 

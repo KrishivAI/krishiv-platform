@@ -292,7 +292,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect",
     ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
-    controls: 20,
+    controls: 18,
     part: ".x-kinds",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -304,7 +304,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect?kind=postgres",
     ready: "New Postgres connection",
-    controls: 32,
+    controls: 33,
     part: "[id$='-secret_refs.password']",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -331,8 +331,8 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connections/con_crm/edit",
     ready: "Edit crm_pg",
-    longReady: "Edit crm_pg",
-    controls: 30,
+    longReady: /^\[.*crm_pg.*\]$/,
+    controls: 32,
     part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },

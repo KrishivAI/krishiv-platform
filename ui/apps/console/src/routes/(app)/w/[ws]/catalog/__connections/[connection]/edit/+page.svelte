@@ -94,7 +94,8 @@
   }));
 
   const missing = $derived(connection.error instanceof ApiError && connection.error.status === 404);
-  const title = $derived(missing ? m.missing() : m.editTitle({ name: connection.data?.name ?? "" }));
+  const name = $derived(connection.data?.name);
+  const title = $derived(missing ? m.missing() : name ? m.editTitle({ name }) : m.edit());
 </script>
 
 <svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
