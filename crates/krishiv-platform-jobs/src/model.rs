@@ -199,6 +199,8 @@ text_enum! {
         Condition => "condition",
         /// A run of another job of the workspace, which the task waits for ([`crate::run_job_task`]).
         RunJob => "run_job",
+        /// A nested task run once per item of a list.
+        ForEach => "for_each",
     }
 }
 

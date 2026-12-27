@@ -19,6 +19,9 @@ use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 pub const MAX_TASKS: usize = 100;
 /// Most retries of one task.
 pub const MAX_RETRIES: u32 = 10;
+/// The longest list of a `for_each`, and the most items of it at once.
+pub(crate) const MAX_ITEMS: usize = 1000;
+const MAX_CONCURRENCY: u32 = 100;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
 /// The least `min_interval_seconds` of a file trigger, and its default.
@@ -94,6 +97,15 @@ pub struct TaskDefinition {
     /// A `run_job` task's parameters for the run it starts, over that job's defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parameters: BTreeMap<String, String>,
+    /// A `for_each` task's list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub items: Option<Items>,
+    /// How many of a `for_each` task's items run at once; 1 when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<u32>,
+    /// A `for_each` task's nested task, run once per item with the item as the parameter `item`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Box<NestedTask>>,
     /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
     /// condition was the given value.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -117,6 +129,52 @@ pub struct TaskDefinition {
 
 const fn default_backoff() -> u32 {
     30
+}
+
+/// A `for_each` task's list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Items {
+    /// The items as written in the job.
+    List(Vec<String>),
+    /// A task value of a task in `after`, which must be a list of strings when the run reaches it.
+    Value(ItemsValue),
+}
+
+/// The task value a `for_each` reads its list from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemsValue {
+    /// A task of `after`.
+    pub task: String,
+    /// The value's name.
+    pub value: String,
+}
+
+/// The task a `for_each` runs per item. It has no key, `after`, `run_if` or `when`; its attempts are the parent's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NestedTask {
+    /// `sql` or `run_job`.
+    pub kind: TaskKind,
+    /// As [`TaskDefinition::statements`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statements: Vec<String>,
+    /// As [`TaskDefinition::job`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// As [`TaskDefinition::parameters`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, String>,
+    /// As [`TaskDefinition::retries`], for each item on its own.
+    #[serde(default)]
+    pub retries: u32,
+    /// As [`TaskDefinition::retry_backoff_seconds`].
+    #[serde(default = "default_backoff")]
+    pub retry_backoff_seconds: u32,
+    /// As [`TaskDefinition::timeout_seconds`], for each item's attempt.
+    #[serde(default)]
+    pub timeout_seconds: Option<u32>,
 }
 
 /// A trigger of this bundle.
@@ -198,6 +256,95 @@ impl Problem {
             message: message.into(),
             cycle: false,
         }
+    }
+}
+
+/// The problems of a `for_each` task's own fields, and of those fields on any other kind.
+fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
+    let mut at = |field: &str, message: String| {
+        problems.push(Problem::at(format!("/tasks/{i}/{field}"), message));
+    };
+    if task.kind != TaskKind::ForEach {
+        let kind = task.kind.as_str();
+        if task.concurrency.is_some() {
+            at("concurrency", format!("a {kind} task has no `concurrency`"));
+        }
+        if task.task.is_some() {
+            at("task", format!("a {kind} task has no `task`"));
+        }
+        return;
+    }
+    // Refused until a run can expand it: a save refuses a kind this release cannot run.
+    at("kind", String::from("`for_each` tasks are not run yet"));
+    // The parent runs nothing itself; the nested task has the retries and the timeout.
+    if task.retries > 0 {
+        at("retries", String::from("set `retries` on the nested task"));
+    }
+    if task.timeout_seconds.is_some() {
+        at(
+            "timeout_seconds",
+            String::from("set `timeout_seconds` on the nested task"),
+        );
+    }
+    if task
+        .concurrency
+        .is_some_and(|c| !(1..=MAX_CONCURRENCY).contains(&c))
+    {
+        at("concurrency", format!("from 1 to {MAX_CONCURRENCY}"));
+    }
+    match &task.items {
+        Some(Items::List(items)) if items.len() > MAX_ITEMS => {
+            at("items", format!("at most {MAX_ITEMS} items"));
+        }
+        Some(Items::Value(from)) if !task.after.contains(&from.task) => {
+            at(
+                "items/task",
+                String::from("the value is read from a task of `after`"),
+            );
+        }
+        _ => {}
+    }
+    let Some(nested) = &task.task else {
+        at("task", String::from("a for_each task needs `task`"));
+        return;
+    };
+    let needed = match nested.kind {
+        TaskKind::Sql => "statements",
+        TaskKind::RunJob => "job",
+        TaskKind::Python | TaskKind::Condition | TaskKind::ForEach => {
+            at(
+                "task/kind",
+                String::from("the nested task is `sql` or `run_job`"),
+            );
+            return;
+        }
+    };
+    for (field, given) in [
+        ("statements", !nested.statements.is_empty()),
+        ("job", nested.job.is_some()),
+    ] {
+        if given != (field == needed) {
+            let verb = if given { "has no" } else { "needs" };
+            at(
+                &format!("task/{field}"),
+                format!("a {} task {verb} `{field}`", nested.kind.as_str()),
+            );
+        }
+    }
+    if nested.kind != TaskKind::RunJob && !nested.parameters.is_empty() {
+        at(
+            "task/parameters",
+            format!("a {} task has no `parameters`", nested.kind.as_str()),
+        );
+    }
+    if nested.retries > MAX_RETRIES {
+        at("task/retries", format!("at most {MAX_RETRIES} retries"));
+    }
+    if nested.timeout_seconds == Some(0) {
+        at(
+            "task/timeout_seconds",
+            String::from("a timeout is at least 1 second"),
+        );
     }
 }
 
@@ -287,12 +434,14 @@ impl JobDefinition {
                 TaskKind::Python => "file",
                 TaskKind::Condition => "expression",
                 TaskKind::RunJob => "job",
+                TaskKind::ForEach => "items",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
                 ("file", task.file.is_some()),
                 ("expression", task.expression.is_some()),
                 ("job", task.job.is_some()),
+                ("items", task.items.is_some()),
             ] {
                 if given != (field == needed) {
                     let verb = if given { "has no" } else { "needs" };
@@ -329,6 +478,7 @@ impl JobDefinition {
         }
         for (i, task) in self.tasks.iter().enumerate() {
             self.check_branches(i, task, &mut problems);
+            check_for_each(i, task, &mut problems);
         }
         for (i, trigger) in self.triggers.iter().enumerate() {
             match trigger {
@@ -549,6 +699,8 @@ impl JobDefinition {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Value, json};
+
     use super::*;
 
     fn sql(key: &str, after: &[&str]) -> TaskDefinition {
@@ -560,6 +712,9 @@ mod tests {
             expression: None,
             job: None,
             parameters: BTreeMap::new(),
+            items: None,
+            concurrency: None,
+            task: None,
             when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,
@@ -647,6 +802,54 @@ mod tests {
         let mut rootless = condition("true");
         rootless.after.clear();
         assert_eq!(pointers(vec![rootless]), ["/tasks/0/after"]);
+    }
+
+    #[test]
+    fn a_for_each_is_checked_where_it_is_wrong() -> Result<(), serde_json::Error> {
+        let each = |extra: Value| -> Result<Vec<String>, serde_json::Error> {
+            let mut task = json!({"key": "each", "kind": "for_each", "after": ["load"], "items": ["a", "b"],
+                "task": {"kind": "sql", "statements": ["SELECT :item"]}});
+            if let (Some(task), Value::Object(extra)) = (task.as_object_mut(), extra) {
+                task.extend(extra);
+            }
+            let each = serde_json::from_value(task)?;
+            // Every `for_each` is refused until a run can expand it.
+            Ok(job(vec![sql("load", &[]), each])
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .filter(|p| p != "/tasks/1/kind")
+                .collect())
+        };
+        assert!(each(json!({}))?.is_empty());
+        assert!(
+            each(json!({"items": {"task": "load", "value": "days"}, "concurrency": 100}))?
+                .is_empty()
+        );
+        for (extra, pointer) in [
+            (
+                json!({"items": {"task": "other", "value": "days"}}),
+                "items/task",
+            ),
+            (json!({"items": vec!["a"; 1001]}), "items"),
+            (json!({"concurrency": 0}), "concurrency"),
+            (json!({"concurrency": 101}), "concurrency"),
+            (json!({"retries": 1}), "retries"),
+            (json!({"timeout_seconds": 5}), "timeout_seconds"),
+            (json!({"task": null}), "task"),
+            (json!({"task": {"kind": "condition"}}), "task/kind"),
+            (json!({"task": {"kind": "sql"}}), "task/statements"),
+            (
+                json!({"task": {"kind": "run_job", "job": "j", "retries": 11}}),
+                "task/retries",
+            ),
+        ] {
+            assert_eq!(each(extra)?, [format!("/tasks/1/{pointer}")], "{pointer}");
+        }
+        let mut other = sql("load", &[]);
+        other.concurrency = Some(2);
+        assert_eq!(job(vec![other]).check()[0].pointer, "/tasks/0/concurrency");
+        Ok(())
     }
 
     #[test]
