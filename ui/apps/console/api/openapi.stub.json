@@ -29877,6 +29877,10 @@
             "type": ["string", "null"],
             "description": "A Python task's file."
           },
+          "capture_result": {
+            "type": "boolean",
+            "description": "A SQL task only: keep the columns and first rows of the last statement's result."
+          },
           "expression": {
             "type": ["string", "null"],
             "description": "A condition task's expression."

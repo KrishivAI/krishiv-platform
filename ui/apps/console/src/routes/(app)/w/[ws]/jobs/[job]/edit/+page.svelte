@@ -18,10 +18,11 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
-  import { jobForm, patchOf, type JobFormValues } from "#lib/jobs/form.ts";
+  import type { JobFormValues } from "#lib/jobs/form.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
+  import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";

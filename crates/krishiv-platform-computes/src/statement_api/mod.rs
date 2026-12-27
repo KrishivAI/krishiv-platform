@@ -52,6 +52,7 @@ mod run;
 mod session_mode;
 mod start_row;
 mod starts;
+mod task_output;
 mod task_sessions;
 mod wire;
 
