@@ -467,7 +467,7 @@ impl Loops {
             attempt: claim.attempt.clone(),
             lease_epoch: claim.lease_epoch,
         };
-        let watches = claim.kind == TaskKind::RunJob;
+        let watches = claim.kind.only_waits();
         let id = running.spawn(held, async move { runner.run(&claim).await });
         if watches {
             running.watching.insert(id);

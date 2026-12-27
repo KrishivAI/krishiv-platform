@@ -3,7 +3,9 @@
 //! The member's admin service (`krishiv.admin.v1`, gRPC on the engine's admin port), for the compute manager: the
 //! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`), the idle stop's `ListQueries`,
 //! the limits' `GetResourceGroupConfig` and `ReplaceResourceGroupConfig`, the agent sweeper's and the sessions list's
-//! `ListSessions` and `KillSession`, and the workload view's `ListResourceGroups`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
+//! `ListSessions` and `KillSession`, and the workload view's `ListResourceGroups`,
+//! and the runs of pipelines (`GetPipeline`, `RunPipeline`, `GetPipelineRun`, `ListPipelineRuns`, `StopPipeline`,
+//! `ResumePipeline`). The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
 //! certificate presented, the member's server certificate checked under the install root and the member's own
 //! name). No act-as metadata: the program certificate calls as itself.
 
@@ -16,11 +18,15 @@ use krishiv_platform_types::log::Cause;
 use crate::client::{CallError, EngineError, MAX_RESPONSE, TlsMaterial, endpoint, no_value};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminSession, GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
-    GetResourceGroupConfigResponse, GetVersionRequest, GetVersionResponse, KillSessionRequest,
-    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
+    AdminSession, GetPipelineRequest, GetPipelineResponse, GetPipelineRunRequest,
+    GetPipelineRunResponse, GetReadinessRequest, GetReadinessResponse,
+    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetVersionRequest,
+    GetVersionResponse, KillSessionRequest, KillSessionResponse, ListPipelineRunsRequest,
+    ListPipelineRunsResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
     ListResourceGroupsResponse, ListSessionsRequest, ListSessionsResponse, MEMBER_ID_REVISION,
-    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
+    PIPELINES_REVISION, Pipeline, PipelineRun, PipelineStateRequest, PipelineStateResponse,
+    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse, RunPipelineRequest,
+    RunPipelineResponse,
 };
 
 const SERVICE: &str = "/krishiv.admin.v1.AdminService/";
@@ -33,6 +39,9 @@ const SESSIONS_PAGE: i32 = 1_000;
 
 /// What the engine answers for a session it does not hold.
 const NO_SESSION: &str = "INVALID_HANDLE.SESSION_NOT_FOUND";
+
+/// What the engine answers for a pipeline or a run it does not have, or that the caller may not see.
+pub const NO_PIPELINE: &str = "KRISHIV_PIPELINE_NOT_FOUND";
 
 /// The class of a request the admin service cannot read: of a list, a page token it did not write.
 pub const INVALID_REQUEST: &str = "KRISHIV_ADMIN_INVALID_REQUEST";
@@ -70,6 +79,15 @@ fn refused(status: tonic::Status) -> CallError {
     })
 }
 
+/// The answer of a call about a pipeline, or `None` where the engine has no such pipeline or run.
+fn there<T>(answer: Result<T, CallError>) -> Result<Option<T>, CallError> {
+    match answer {
+        Ok(answer) => Ok(Some(answer)),
+        Err(CallError::Engine(e)) if e.is(NO_PIPELINE) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The member's resource groups, as `GetResourceGroupConfig` answers them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupConfig {
@@ -92,6 +110,14 @@ pub struct Version {
     /// The member id the engine reports: `None` below [`MEMBER_ID_REVISION`] (the field does not exist there);
     /// from it, the text it answered, empty included.
     pub member_id: Option<String>,
+}
+
+impl Version {
+    /// Whether the engine has the pipeline calls.
+    #[must_use]
+    pub const fn has_pipelines(&self) -> bool {
+        self.admin_v1_revision >= PIPELINES_REVISION
+    }
 }
 
 /// One member's admin client. Cloning shares the channel.
@@ -277,6 +303,118 @@ impl AdminClient {
             Err(CallError::Engine(e)) if e.is(NO_SESSION) => Ok(false),
             Err(e) => Err(e),
         }
+    }
+
+    /// `GetPipeline`: the pipeline, or `None` where the member has none of that id.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn pipeline(&self, pipeline_id: &str) -> Result<Option<Pipeline>, CallError> {
+        let answer: Result<GetPipelineResponse, CallError> = self
+            .unary(
+                "GetPipeline",
+                GetPipelineRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                },
+            )
+            .await;
+        Ok(there(answer)?.and_then(|answer| answer.pipeline))
+    }
+
+    /// `RunPipeline`: queues a run and answers with its id.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer: a run may have been queued then.
+    pub async fn run_pipeline(&self, ask: RunPipelineRequest) -> Result<String, CallError> {
+        let answer: RunPipelineResponse = self.unary("RunPipeline", ask).await?;
+        Ok(answer.run_id)
+    }
+
+    /// `GetPipelineRun`: the run, or `None` where the member has no record of it.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn pipeline_run(
+        &self,
+        pipeline_id: &str,
+        run_id: &str,
+    ) -> Result<Option<PipelineRun>, CallError> {
+        let answer: Result<GetPipelineRunResponse, CallError> = self
+            .unary(
+                "GetPipelineRun",
+                GetPipelineRunRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                    run_id: run_id.to_owned(),
+                },
+            )
+            .await;
+        Ok(there(answer)?.and_then(|answer| answer.run))
+    }
+
+    /// `ListPipelineRuns`: the newest `page_size` runs of the pipeline, newest first.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn newest_pipeline_runs(
+        &self,
+        pipeline_id: &str,
+        page_size: i32,
+    ) -> Result<Vec<PipelineRun>, CallError> {
+        let answer: ListPipelineRunsResponse = self
+            .unary(
+                "ListPipelineRuns",
+                ListPipelineRunsRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                    page_size,
+                    page_token: String::new(),
+                },
+            )
+            .await?;
+        Ok(answer.runs)
+    }
+
+    /// `StopPipeline`: a run at work ends before its next dataset, and none starts until [`Self::resume_pipeline`].
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn stop_pipeline(
+        &self,
+        pipeline_id: &str,
+        request_id: &str,
+    ) -> Result<(), CallError> {
+        self.pipeline_state("StopPipeline", pipeline_id, request_id)
+            .await
+    }
+
+    /// `ResumePipeline`: lets a stopped pipeline run again.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn resume_pipeline(
+        &self,
+        pipeline_id: &str,
+        request_id: &str,
+    ) -> Result<(), CallError> {
+        self.pipeline_state("ResumePipeline", pipeline_id, request_id)
+            .await
+    }
+
+    async fn pipeline_state(
+        &self,
+        method: &'static str,
+        pipeline_id: &str,
+        request_id: &str,
+    ) -> Result<(), CallError> {
+        let _: PipelineStateResponse = self
+            .unary(
+                method,
+                PipelineStateRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                    request_id: request_id.to_owned(),
+                },
+            )
+            .await?;
+        Ok(())
     }
 
     /// `GetResourceGroupConfig`: the resource groups in force.
