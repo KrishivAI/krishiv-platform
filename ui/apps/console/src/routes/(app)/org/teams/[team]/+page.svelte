@@ -475,10 +475,13 @@
       {:else}
         <Field label={m.addLabel()} help={m.addHelp()} error={addError}>
           {#snippet control(at)}
-            <select class="k-select" {...at} bind:value={chosen}>
-              <option value="">{m.addChoose()}</option>
-              {#each candidates as p (p.id)}<option value={p.id}>{p.name} ({p.email})</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select class="k-select" {...at} bind:value={chosen}>
+                <option value="">{m.addChoose()}</option>
+                {#each candidates as p (p.id)}<option value={p.id}>{p.name} ({p.email})</option>{/each}
+              </select>
+              <Icon name="cd" small />
+            </span>
           {/snippet}
         </Field>
       {/if}
