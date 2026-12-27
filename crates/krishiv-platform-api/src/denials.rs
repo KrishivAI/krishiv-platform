@@ -483,7 +483,7 @@ async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
     let id = text.parse::<JobId>().ok().map(|id| id.as_uuid());
     let row: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT id, name FROM jobs \
-         WHERE workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+         WHERE NOT starts_with(managed_by, 'pipeline:') AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
            AND (id = $1 OR name_key = $2)",
     )
     .bind(id)

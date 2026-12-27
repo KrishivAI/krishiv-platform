@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use crate::api::Attempt;
 use crate::jobs::{Jobs, WORKSPACE_USE, bad_field, signed_in, sql_error, workspace_of};
+use crate::managed::RUN_OF_THE_USER;
 use crate::runs::{ATTEMPT_COLUMNS, OWN_RUNS, attempt_of};
 
 /// The most runs one request names.
@@ -113,9 +114,11 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let text = if only.is_some() {
-            format!("SELECT r.id FROM runs r WHERE {OWN_RUNS} AND r.id = ANY($3)")
+            format!(
+                "SELECT r.id FROM runs r WHERE {OWN_RUNS} AND {RUN_OF_THE_USER} AND r.id = ANY($3)"
+            )
         } else {
-            "SELECT r.id FROM runs r WHERE r.id = ANY($1)".to_owned()
+            format!("SELECT r.id FROM runs r WHERE {RUN_OF_THE_USER} AND r.id = ANY($1)")
         };
         let mut sql = sqlx::query_scalar::<_, Uuid>(sqlx::AssertSqlSafe(text));
         if let Some((me, granted)) = only {

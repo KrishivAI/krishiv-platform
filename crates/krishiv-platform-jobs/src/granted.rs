@@ -15,6 +15,8 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
+use crate::managed::OF_THE_USER;
+
 /// The jobs of a workspace a caller holds a verb on by grants.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Granted {
@@ -76,11 +78,12 @@ pub async fn jobs_by_id(
     ids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, GrantedJob>, StoreError> {
     let mut tx = store.workspace(org, workspace).await?;
-    let rows: Vec<(Uuid, String, Uuid)> =
-        sqlx::query_as("SELECT id, name, owner_principal FROM jobs WHERE id = ANY($1)")
-            .bind(ids)
-            .fetch_all(&mut *tx)
-            .await?;
+    let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT id, name, owner_principal FROM jobs j WHERE id = ANY($1) AND {OF_THE_USER}"
+    )))
+    .bind(ids)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.rollback().await?;
     Ok(rows
         .into_iter()
