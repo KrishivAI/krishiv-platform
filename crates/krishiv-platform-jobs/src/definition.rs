@@ -369,6 +369,13 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
             format!("a {} task has no `parameters`", nested.kind.as_str()),
         );
     }
+    // The item is that parameter; a value given here would replace it in every child run.
+    if nested.parameters.contains_key(ITEM_PARAMETER) {
+        at(
+            "task/parameters/item",
+            String::from("`item` is the parameter the item has"),
+        );
+    }
     if nested.retries > MAX_RETRIES {
         at("task/retries", format!("at most {MAX_RETRIES} retries"));
     }
@@ -380,7 +387,7 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
     }
 }
 
-/// The task key of the attempts of item `n` of the `for_each` task `key`; `[` is in no key a job may name.
+/// The task key of the attempts of item `n` of the `for_each` task `key`; `.` is in no key a job may name.
 pub(crate) fn item_key(key: &str, n: usize) -> String {
     format!("{key}.{n}")
 }
@@ -544,6 +551,14 @@ impl JobDefinition {
         for (i, task) in self.tasks.iter().enumerate() {
             self.check_branches(i, task, &mut problems);
             check_for_each(i, task, &mut problems);
+        }
+        if self.parameters.contains_key(ITEM_PARAMETER)
+            && self.tasks.iter().any(|t| t.kind == TaskKind::ForEach)
+        {
+            problems.push(Problem::at(
+                String::from("/parameters/item"),
+                "a job with a for_each task has no parameter `item`",
+            ));
         }
         for (i, trigger) in self.triggers.iter().enumerate() {
             match trigger {
@@ -904,12 +919,24 @@ mod tests {
             (json!({"task": {"kind": "condition"}}), "task/kind"),
             (json!({"task": {"kind": "sql"}}), "task/statements"),
             (
+                json!({"task": {"kind": "run_job", "job": "j", "parameters": {"item": "x"}}}),
+                "task/parameters/item",
+            ),
+            (
                 json!({"task": {"kind": "run_job", "job": "j", "retries": 11}}),
                 "task/retries",
             ),
         ] {
             assert_eq!(each(extra)?, [format!("/tasks/1/{pointer}")], "{pointer}");
         }
+        let each =
+            serde_json::from_value(json!({"key": "each", "kind": "for_each", "after": ["load"],
+            "items": ["a"], "task": {"kind": "sql", "statements": ["SELECT :item"]}}))?;
+        let mut shadowed = job(vec![sql("load", &[]), each]);
+        shadowed
+            .parameters
+            .insert("item".to_owned(), "x".to_owned());
+        assert_eq!(shadowed.check()[0].pointer, "/parameters/item");
         let mut other = sql("load", &[]);
         other.concurrency = Some(2);
         assert_eq!(job(vec![other]).check()[0].pointer, "/tasks/0/concurrency");

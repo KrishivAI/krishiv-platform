@@ -49,6 +49,8 @@ A **For each** task runs one SQL or Run job task once for each item of a list. I
 list (`items`, at most 1,000 strings, or a task value of a task that runs before it), how many run at once
 (`concurrency`, 1 to 100, 1 when empty) and the task to run (`task`). A statement reads its item as `:item`. The
 console shows such a task, and saving the job keeps it.
+A repair that runs a For each task again runs every item again, also the items that succeeded. The job has no
+parameter `item`, which is the item's name.
 
 **Compute, time limit and parameters** holds the settings of the whole job:
 
