@@ -6889,11 +6889,15 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job" | "for_each";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A container task's image, `<name>@sha256:<digest>`. */
+      image?: string | null;
+      /** @description A container task's program and arguments. */
+      command?: string[];
       /** @description A condition task's expression. */
       expression?: string | null;
       /** @description A run_job task's job, by id or name. */

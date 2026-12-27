@@ -199,10 +199,16 @@ impl TaskLaunch for Fake {
                     memory_bytes: 1 << 30,
                     disk_bytes: 1 << 30,
                 },
-                image: None,
+                image: match &request.work {
+                    TaskWork::Python { .. } => None,
+                    TaskWork::Container { .. } => Some(Image::Pinned {
+                        reference: "launch.example/other".to_owned(),
+                        digest: format!("sha256:{}", "b".repeat(64)),
+                    }),
+                },
                 command: match &request.work {
                     TaskWork::Python { file } => Some(vec!["python".to_owned(), file.clone()]),
-                    TaskWork::Container { .. } => None,
+                    TaskWork::Container { .. } => Some(vec!["launch-command".to_owned()]),
                 },
                 env: std::collections::BTreeMap::new(),
                 mounts: Vec::new(),

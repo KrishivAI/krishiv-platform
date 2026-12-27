@@ -29572,7 +29572,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job", "for_each"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -29585,6 +29585,17 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "image": {
+            "type": ["string", "null"],
+            "description": "A container task's image, `<name>@sha256:<digest>`."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A container task's program and arguments."
           },
           "expression": {
             "type": ["string", "null"],

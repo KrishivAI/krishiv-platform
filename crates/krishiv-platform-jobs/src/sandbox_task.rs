@@ -96,10 +96,10 @@ pub enum TaskWork {
 }
 
 impl TaskWork {
-    fn of(started: &Started) -> Option<Self> {
-        match &started.image {
-            Some(image) => {
-                let (reference, digest) = pinned_image(image)?;
+    fn of(kind: TaskKind, started: &Started) -> Option<Self> {
+        match kind {
+            TaskKind::Container => {
+                let (reference, digest) = pinned_image(started.image.as_deref()?)?;
                 Some(Self::Container {
                     image: Image::Pinned {
                         reference: reference.to_owned(),
@@ -108,7 +108,8 @@ impl TaskWork {
                     command: started.command.clone(),
                 })
             }
-            None => started.file.clone().map(|file| Self::Python { file }),
+            TaskKind::Python => started.file.clone().map(|file| Self::Python { file }),
+            _ => None,
         }
     }
 }
@@ -403,7 +404,7 @@ impl Attempt<'_> {
     /// Asks for the attempt's sandbox.
     async fn create(&mut self, key: SandboxKey, started: &Started) -> Result<SandboxView, Stop> {
         let claim = self.claim;
-        let Some(work) = TaskWork::of(started) else {
+        let Some(work) = TaskWork::of(claim.kind, started) else {
             return Err(failed(TASK_FAILED, "the task names nothing to run").into());
         };
         let left = |deadline: Option<Duration>| {

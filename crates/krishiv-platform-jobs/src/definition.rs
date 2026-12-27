@@ -396,13 +396,65 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
     }
 }
 
-/// The name and digest of a `container` task's `image`, when it is pinned by digest.
+/// The longest image name (with its tag) a `container` task takes, as registries allow.
+const MAX_IMAGE_NAME: usize = 255;
+/// The most arguments of a `container` task's `command`, and their bytes in total.
+const MAX_COMMAND_ARGS: usize = 256;
+const MAX_COMMAND_BYTES: usize = 64 * 1024;
+
+/// The name and digest of a `container` task's `image`, when it is pinned by digest and the name is an image
+/// reference. The name reaches the container engine's API path, so anything else is refused.
 pub(crate) fn pinned_image(image: &str) -> Option<(&str, &str)> {
     let (name, digest) = image.split_once('@')?;
     let hex = digest.strip_prefix("sha256:")?;
-    let name_ok = !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || c.is_control());
     let hex_ok = hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    (name_ok && hex_ok).then_some((name, digest))
+    (image_name(name) && hex_ok).then_some((name, digest))
+}
+
+/// Whether `name` is `[host[:port]/]path[/path...][:tag]`.
+fn image_name(name: &str) -> bool {
+    if name.len() > MAX_IMAGE_NAME {
+        return false;
+    }
+    let last_slash = name.rfind('/').map_or(0, |i| i + 1);
+    let (repository, tag) = match name.get(last_slash..).and_then(|l| l.find(':')) {
+        Some(colon) => {
+            let (repository, tag) = name.split_at(last_slash + colon);
+            (repository, tag.strip_prefix(':'))
+        }
+        None => (name, None),
+    };
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let tag_ok = tag.is_none_or(|t| {
+        t.len() <= 128 && t.starts_with(word) && t.chars().all(|c| word(c) || c == '.' || c == '-')
+    });
+    let lower = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let part_ok = |p: &str| {
+        p.starts_with(lower)
+            && p.ends_with(lower)
+            && !p.contains("..")
+            && p.chars().all(|c| lower(c) || matches!(c, '.' | '_' | '-'))
+    };
+    let host_ok = |h: &str| {
+        let (host, port) = h.split_once(':').unwrap_or((h, "1"));
+        host.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && !host.contains("..")
+            && host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+            && !port.is_empty()
+            && port.bytes().all(|b| b.is_ascii_digit())
+    };
+    let path = match repository.split_once('/') {
+        Some((host, path)) if host.contains(['.', ':']) || host == "localhost" => {
+            if !host_ok(host) {
+                return false;
+            }
+            path
+        }
+        _ => repository,
+    };
+    tag_ok && path.split('/').all(part_ok)
 }
 
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
@@ -439,6 +491,15 @@ fn check_container(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>)
         at(
             "command",
             String::from("`command` cannot hold a NUL character"),
+        );
+    } else if task.command.len() > MAX_COMMAND_ARGS
+        || task.command.iter().map(String::len).sum::<usize>() > MAX_COMMAND_BYTES
+    {
+        at(
+            "command",
+            format!(
+                "`command` is at most {MAX_COMMAND_ARGS} arguments and {MAX_COMMAND_BYTES} bytes"
+            ),
         );
     }
 }
@@ -1163,6 +1224,34 @@ mod tests {
             problems.into_iter().map(|p| p.pointer).collect::<Vec<_>>(),
             ["/tasks/0/image", "/tasks/0/command"]
         );
+    }
+
+    #[test]
+    fn an_image_name_is_a_reference() {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let ok = |name: &str| pinned_image(&format!("{name}@{digest}")).is_some();
+        for name in [
+            "busybox",
+            "library/busybox:1.36",
+            "registry.example/a/b_c__d-e:V1.0",
+            "localhost:5000/tool",
+        ] {
+            assert!(ok(name), "{name}");
+        }
+        for name in [
+            "",
+            "busybox/json?q=",
+            "a/../b",
+            "--flag",
+            "UPPER/Case",
+            "a#b",
+            "a:",
+            "a//b",
+            "host.example:x/a",
+            &"a".repeat(256),
+        ] {
+            assert!(!ok(name), "{name}");
+        }
     }
 
     #[test]
