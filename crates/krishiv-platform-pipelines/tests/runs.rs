@@ -962,7 +962,13 @@ async fn another_organization_reads_nothing_of_a_run() -> Fallible {
     let runs = send(&it.owner, "GET", &it.case.at("/updates"), None).await?;
     let run = runs.body["items"][0]["id"].as_str().ok_or("no run")?;
     let pipeline = it.pipeline().await?;
-    for rest in ["/updates".to_owned(), format!("/updates/{run}")] {
+    for rest in [
+        "/updates".to_owned(),
+        format!("/updates/{run}"),
+        "/events".to_owned(),
+        "/graph".to_owned(),
+        "/triggers".to_owned(),
+    ] {
         let own = send(&it.owner, "GET", &it.case.at(&rest), None).await?;
         assert_eq!(own.status, StatusCode::OK, "{rest}: {}", own.body);
         // By the address in their own workspace, and by the one in ours.
