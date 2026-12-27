@@ -8,8 +8,8 @@ description: "The krishiv-collector sidecar, which posts a compute member's even
 yet accepted in a buffer file, and posts them to the platform's compute-internal listener.
 
 **It does not work end to end on Kubernetes yet.** The compute-internal listener serves plain HTTP on loopback,
-and the collector posts only over HTTPS. The Kubernetes operator does not give the sidecar the volumes and
-settings below. The Docker compute backend writes no event file, and members running in user mode are not
+and the collector posts only over HTTPS. A compute on Kubernetes starts no collector beside its members. The
+Docker compute backend writes no event file, and members running in user mode are not
 collected.
 
 ## Settings

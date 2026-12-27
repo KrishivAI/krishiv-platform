@@ -4,14 +4,6 @@ Copyright 2026 Krishiv AI
 */}}
 
 {{/*
-The KrishivCompute CRD revision this chart needs (`krishiv.ai/crd-revision`). Kept equal to
-`krishiv_platform_compute_kubernetes::crd::CRD_REVISION` by that crate's tests/chart.rs.
-*/}}
-{{- define "krishiv.crdRevision" -}}
-1
-{{- end }}
-
-{{/*
 The KrishivCluster definition revision `platformd` writes for. Kept equal to
 `krishiv_platform_compute_kubernetes::engine_cluster::CRD_REVISION` by that crate's tests/chart.rs.
 */}}
@@ -24,8 +16,8 @@ The KrishivCluster definition revision `platformd` writes for. Kept equal to
 {{- end }}
 
 {{/*
-The namespace of the member objects, Pods, Services, Secrets and ConfigMaps (the `kubernetes` row). The
-operator's and platformd's Roles live there, bound to their service accounts in the release namespace.
+The namespace of the member objects, Pods, Services, Secrets and ConfigMaps (the `kubernetes` row). platformd's
+Role lives there, bound to its service account in the release namespace.
 */}}
 {{- define "krishiv.computeNamespace" -}}
 {{- required "computeNamespace is required: the namespace compute members run in" .Values.computeNamespace -}}
@@ -54,19 +46,4 @@ set. Called with a dict of `root` (the chart's top scope), `name` and `override`
 
 {{- define "krishiv.platformdImage" -}}
 {{- include "krishiv.image" (dict "root" . "name" "platformd" "override" .Values.platformd.image) -}}
-{{- end }}
-
-{{- define "krishiv.operatorImage" -}}
-{{- include "krishiv.image" (dict "root" . "name" "operator" "override" .Values.operator.image) -}}
-{{- end }}
-
-{{- define "krishiv.collectorImage" -}}
-{{- include "krishiv.image" (dict "root" . "name" "collector" "override" .Values.operator.collectorImage) -}}
-{{- end }}
-
-{{/*
-The registry prefixes a member's image must start with, as a JSON (and so TOML) array of strings.
-*/}}
-{{- define "krishiv.imagePrefixes" -}}
-{{- .Values.operator.imagePrefixes | default (list (printf "%s/" (trimSuffix "/" .Values.images.registry))) | toJson -}}
 {{- end }}

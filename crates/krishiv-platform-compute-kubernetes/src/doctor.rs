@@ -15,8 +15,7 @@ use kube::api::ListParams;
 use kube::{Api, Client, CustomResourceExt};
 
 use crate::cluster::{ApiError, call};
-use crate::crd::CRD_REVISION_ANNOTATION;
-use crate::engine_cluster::{CRD_REVISION, KrishivCluster};
+use crate::engine_cluster::{CRD_REVISION, CRD_REVISION_ANNOTATION, KrishivCluster};
 
 /// The `KrishivCluster` definition in the cluster, as `platformd` sees it from `namespace`.
 pub struct Definition {

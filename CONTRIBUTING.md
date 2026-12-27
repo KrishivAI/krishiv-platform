@@ -76,8 +76,8 @@ CI on a pull request runs clippy (over every target), the unit tests (`--lib --b
 when `openapi.json` is stale; the integration tests, the tenant-isolation and row-security ones among them, run in the
 merge queue and nightly, in four shards (`.github/workflows/ci.yml`, job `rust-tests`). A release pull request also runs the integration tests, without the slow
 database and compute binaries. CI also skips the console's Playwright run (policy, page gates, screenshots) and the rustdoc
-build. They run in the merge queue, nightly, and on a ready pull request into `release/*`. The Kubernetes tests (the kind
-smoke test and the chart install) run on a ready pull request that changes a chart or operator path, on every push to
+build. They run in the merge queue, nightly, and on a ready pull request into `release/*`. The Kubernetes test (the
+chart install on kind) runs on a ready pull request that changes the chart or the Kubernetes backend, on every push to
 `main` and nightly, not in the merge queue. A failure in the queue takes your pull request out
 of the queue, so when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready, and
 when you change public Rust items or their doc comments, run `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`.

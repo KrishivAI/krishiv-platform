@@ -12,5 +12,3 @@
   `kubectl get krishivcomputes --all-namespaces` lists the objects that are left; delete those of stopped computes.
   The chart refuses the upgrade while one that `platformd` made is left in the compute namespace.
   Give each install a compute namespace of its own.
-  This release still installs the platform's own operator and the `KrishivCompute` definition, for objects that you
-  made yourself. A later release removes both.
