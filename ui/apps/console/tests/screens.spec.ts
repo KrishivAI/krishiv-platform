@@ -6,7 +6,7 @@
 import { expect, test } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
-import { CONNECTION_SESSIONS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "../src/lib/catalog/served";
 import { ONBOARDING_SERVED } from "../src/lib/onboarding-served";
 import { BACKUPS_SERVED } from "../src/lib/org/served";
 import { DRIFT_SERVED } from "../src/lib/projects/served";
@@ -19,6 +19,7 @@ import {
   ACCESS_REQUESTS_PAGE,
   APPROVALS_OVERRIDES,
   AUDIT_OVERRIDES,
+  CAPABILITIES,
   CAPABILITIES_BUDGETS,
   CAPABILITIES_CREATE_COMPUTE,
   COMPARE_PAGE,
@@ -48,6 +49,14 @@ test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned conta
 // (`stubs.settled()`: the caller's name, workspaces, capabilities, version). `reads`: the page's own API reads (the
 // invite page shows "You were invited to Krishiv" until its invitation is read).
 // `at`: the page clock for pages that show times (the computes stubs are written against NOW).
+// A person who may create connections, in a workspace that has none.
+const MAY_CONNECT = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+    json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, connection: ["CREATE"] } },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+};
+
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading (see u6.spec.ts).
 type Screen = {
   name: string;
@@ -265,6 +274,22 @@ const PAGES: Screen[] = [
     ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
     : []),
   {
+    name: "catalog-connect-kinds",
+    path: "/w/acme/catalog/__connect",
+    ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
+    at: NOW,
+    part: ".x-kinds",
+    overrides: MAY_CONNECT,
+  },
+  {
+    name: "catalog-connect-new",
+    path: "/w/acme/catalog/__connect?kind=postgres",
+    ready: "New Postgres connection",
+    at: NOW,
+    part: "[id$='-secret_refs.password']",
+    overrides: MAY_CONNECT,
+  },
+  {
     name: "catalog-connect",
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
@@ -278,6 +303,14 @@ const PAGES: Screen[] = [
     ready: "crm_pg",
     at: NOW,
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
+    overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection-edit",
+    path: "/w/acme/catalog/__connections/con_crm/edit",
+    ready: "Edit crm_pg",
+    at: NOW,
+    part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
