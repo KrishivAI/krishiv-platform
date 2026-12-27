@@ -112,7 +112,8 @@ A SQL task whose definition has `"capture_result": true` keeps the first rows of
 **output** gives the number of rows and their size. **Show rows** reads the rows: only the principal the attempt ran as
 can do this, and each read is in the audit log.
 
-The job's **Runs** tab shows each task in the last 20 runs. A cell opens that run on that task.
+For a job with more than one task, the **Runs** tab shows each task in the last 20 runs, or the last 8 on a phone. A cell
+opens that run on that task.
 
 **Cancel run** stops a run that is queued, waiting or running. Its running tasks are stopped first, so the state is
 **Cancelling** until they have.

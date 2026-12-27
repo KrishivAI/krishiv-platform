@@ -413,6 +413,24 @@ test("a job's tasks in its last runs: a cell opens that run on that task", async
   await expect(page.getByRole("region", { name: "Task extract" })).toBeVisible();
 });
 
+test("one run whose tasks cannot be read: the others stay in the grid, and a retry brings it back", async ({ page }) => {
+  test.setTimeout(120_000);
+  const key = `GET ${WS}/runs/run_212/tasks`;
+  const overrides: Overrides = { [key]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE" } } } };
+  await open(page, "/w/acme/jobs/daily_device_stats", overrides);
+  const grid = page.getByRole("grid", { name: "Each task in the last runs" });
+  const links = grid.getByRole("row").filter({ hasText: "extract" }).getByRole("link");
+  const again = page.getByRole("button", { name: /Retry|Try again/ });
+  await expect(again).toBeVisible();
+  await expect(links).toHaveCount(1);
+  await expect(links).toHaveAttribute("href", /\/runs\/run_211\?task=extract$/);
+  await fitsEverywhere(page, page.getByRole("main"));
+  delete overrides[key];
+  await again.click();
+  await expect(links).toHaveCount(2);
+  await expect(again).toHaveCount(0);
+});
+
 test("jobs found by the start of their name; the address keeps the search", async ({ page }) => {
   await open(page, "/w/acme/jobs");
   const list = page.getByRole("region", { name: "List of jobs" });

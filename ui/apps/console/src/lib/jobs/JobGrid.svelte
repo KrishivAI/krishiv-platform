@@ -60,7 +60,9 @@
     <ErrorState read error={failed[0]?.error} onRetry={() => failed.forEach((r) => void r.refetch())} />
   {:else if read.length === 0}
     <Loading lines={3} />
-  {:else}
+  {/if}
+  <!-- The runs that could be read stay beside the error. -->
+  {#if read.length > 0}
     <RunGrid
       runs={read.map(({ run }) => ({
         id: run.id,
