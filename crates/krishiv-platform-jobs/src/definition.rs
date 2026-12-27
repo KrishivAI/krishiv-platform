@@ -91,6 +91,13 @@ pub struct TaskDefinition {
     /// A `python` task's file in the workspace (a volume or a Git folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// A `container` task's image, `<name>@sha256:<64 lower-case hex digits>`: the digest says what runs, whatever
+    /// the name points at later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// A `container` task's program and its arguments, run without a shell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command: Vec<String>,
     /// A `condition` task's expression ([`crate::condition`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression: Option<String>,
@@ -188,6 +195,8 @@ impl NestedTask {
             kind: self.kind,
             statements: self.statements,
             file: None,
+            image: None,
+            command: Vec::new(),
             expression: None,
             job: self.job,
             parameters: self.parameters,
@@ -343,7 +352,7 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
     let needed = match nested.kind {
         TaskKind::Sql => "statements",
         TaskKind::RunJob => "job",
-        TaskKind::Python | TaskKind::Condition | TaskKind::ForEach => {
+        TaskKind::Python | TaskKind::Condition | TaskKind::ForEach | TaskKind::Container => {
             at(
                 "task/kind",
                 String::from("the nested task is `sql` or `run_job`"),
@@ -383,6 +392,53 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
         at(
             "task/timeout_seconds",
             String::from("a timeout is at least 1 second"),
+        );
+    }
+}
+
+/// The name and digest of a `container` task's `image`, when it is pinned by digest.
+pub(crate) fn pinned_image(image: &str) -> Option<(&str, &str)> {
+    let (name, digest) = image.split_once('@')?;
+    let hex = digest.strip_prefix("sha256:")?;
+    let name_ok = !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || c.is_control());
+    let hex_ok = hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (name_ok && hex_ok).then_some((name, digest))
+}
+
+/// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
+/// `image`, and an `image` on another kind, are found with the other kinds' fields.
+fn check_container(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
+    let mut at = |field: &str, message: String| {
+        problems.push(Problem::at(format!("/tasks/{i}/{field}"), message));
+    };
+    if task.kind != TaskKind::Container {
+        if !task.command.is_empty() {
+            at(
+                "command",
+                format!("a {} task has no `command`", task.kind.as_str()),
+            );
+        }
+        return;
+    }
+    if task
+        .image
+        .as_deref()
+        .is_some_and(|image| pinned_image(image).is_none())
+    {
+        at(
+            "image",
+            String::from("`image` is `<name>@sha256:<64 lower-case hex digits>`"),
+        );
+    }
+    if task.command.first().is_none_or(String::is_empty) {
+        at(
+            "command",
+            String::from("a container task needs the program to run in `command`"),
+        );
+    } else if task.command.iter().any(|arg| arg.contains('\0')) {
+        at(
+            "command",
+            String::from("`command` cannot hold a NUL character"),
         );
     }
 }
@@ -489,10 +545,10 @@ impl JobDefinition {
                     "a timeout is at least 1 second",
                 ));
             }
-            if task.kind == TaskKind::Python {
+            if matches!(task.kind, TaskKind::Python | TaskKind::Container) {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/kind"),
-                    "`python` tasks are not run yet",
+                    format!("`{}` tasks are not run yet", task.kind.as_str()),
                 ));
             }
             if task.after.is_empty() && task.run_if != RunIf::default() {
@@ -507,10 +563,12 @@ impl JobDefinition {
                 TaskKind::Condition => "expression",
                 TaskKind::RunJob => "job",
                 TaskKind::ForEach => "items",
+                TaskKind::Container => "image",
             };
             for (field, given) in [
                 ("statements", !task.statements.is_empty()),
                 ("file", task.file.is_some()),
+                ("image", task.image.is_some()),
                 ("expression", task.expression.is_some()),
                 ("job", task.job.is_some()),
                 ("items", task.items.is_some()),
@@ -551,6 +609,7 @@ impl JobDefinition {
         for (i, task) in self.tasks.iter().enumerate() {
             self.check_branches(i, task, &mut problems);
             check_for_each(i, task, &mut problems);
+            check_container(i, task, &mut problems);
         }
         if self.parameters.contains_key(ITEM_PARAMETER)
             && self.tasks.iter().any(|t| t.kind == TaskKind::ForEach)
@@ -789,6 +848,8 @@ mod tests {
             kind: TaskKind::Sql,
             statements: vec![String::from("SELECT 1")],
             file: None,
+            image: None,
+            command: Vec::new(),
             expression: None,
             job: None,
             parameters: BTreeMap::new(),
@@ -1045,6 +1106,62 @@ mod tests {
                 "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
+        );
+    }
+
+    #[test]
+    fn a_container_task_needs_an_image_by_digest_and_a_command() {
+        let digest = format!("sha256:{}", "a1".repeat(32));
+        let container = |image: Option<String>, command: &[&str]| {
+            let mut task = sql("a", &[]);
+            task.kind = TaskKind::Container;
+            task.statements.clear();
+            task.image = image;
+            task.command = command.iter().map(|c| String::from(*c)).collect();
+            job(vec![task])
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>()
+        };
+        let pinned = format!("registry.example/tool:1.0@{digest}");
+        // Well formed: only the kind, which no executor runs yet.
+        assert_eq!(
+            container(Some(pinned.clone()), &["run", ""]),
+            ["/tasks/0/kind"]
+        );
+        for image in [
+            String::from("registry.example/tool:1.0"),
+            format!("@{digest}"),
+            format!("a tool@{digest}"),
+            format!("tool@sha256:{}", "A1".repeat(32)),
+            format!("tool@sha256:{}", "a".repeat(63)),
+            format!("tool@{digest}@{digest}"),
+        ] {
+            assert_eq!(
+                container(Some(image.clone()), &["run"]),
+                ["/tasks/0/kind", "/tasks/0/image"],
+                "{image}"
+            );
+        }
+        assert_eq!(
+            container(None, &["run"]),
+            ["/tasks/0/kind", "/tasks/0/image"]
+        );
+        for command in [&[][..], &[""], &["run", "a\0b"]] {
+            assert_eq!(
+                container(Some(pinned.clone()), command),
+                ["/tasks/0/kind", "/tasks/0/command"]
+            );
+        }
+
+        let mut other = sql("a", &[]);
+        other.image = Some(pinned);
+        other.command = vec![String::from("run")];
+        let problems = job(vec![other]).check();
+        assert_eq!(
+            problems.into_iter().map(|p| p.pointer).collect::<Vec<_>>(),
+            ["/tasks/0/image", "/tasks/0/command"]
         );
     }
 

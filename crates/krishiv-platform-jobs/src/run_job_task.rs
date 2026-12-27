@@ -34,10 +34,10 @@ use crate::jobs::{Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, sql_error, stored_definition
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::{RunState, TaskKind};
 use crate::outcome::{self, End, Failure};
-use crate::python_task::TASK_FAILED;
 use crate::reaper::Work;
 use crate::record;
 use crate::runs::{NewRun, create_run, parameters_of};
+use crate::sandbox_task::TASK_FAILED;
 use crate::scheduler::{Actor, AttemptKey, Holder, stored};
 use crate::sql_task::{DEFAULT_TIMEOUT, Left, Timing};
 

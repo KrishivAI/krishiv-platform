@@ -90,6 +90,10 @@ pub(crate) struct Started {
     pub(crate) statements: Vec<String>,
     /// A `python` task's file.
     pub(crate) file: Option<String>,
+    /// A `container` task's image, pinned by digest.
+    pub(crate) image: Option<String>,
+    /// A `container` task's program and arguments.
+    pub(crate) command: Vec<String>,
     /// A `run_job` task's job, by id or name.
     pub(crate) job: Option<String>,
     /// A `run_job` task's parameters for the run it starts.
@@ -98,7 +102,7 @@ pub(crate) struct Started {
     pub(crate) item: Option<String>,
     /// The run-as principal is a service principal.
     pub(crate) service: bool,
-    /// What runs the attempt outside this copy: the id of a `python` task's sandbox, or of a `run_job`
+    /// What runs the attempt outside this copy: the id of a task's sandbox, or of a `run_job`
     /// task's run.
     pub(crate) executor_ref: Option<String>,
     pub(crate) timeout: Option<Duration>,
@@ -285,9 +289,17 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, timeout, job, task_parameters) = task
-            .map_or_else(Default::default, |t| {
-                (t.statements, t.file, t.timeout_seconds, t.job, t.parameters)
+        let (statements, file, image, command, timeout, job, task_parameters) =
+            task.map_or_else(Default::default, |t| {
+                (
+                    t.statements,
+                    t.file,
+                    t.image,
+                    t.command,
+                    t.timeout_seconds,
+                    t.job,
+                    t.parameters,
+                )
             });
         let mut parameters: BTreeMap<String, String> =
             serde_json::from_value(row.try_get("parameters")?).map_err(decode)?;
@@ -302,6 +314,8 @@ impl Executor<'_> {
             item,
             statements,
             file,
+            image,
+            command,
             job,
             task_parameters,
             service: row.try_get("service")?,

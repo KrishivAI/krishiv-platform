@@ -188,8 +188,8 @@ text_enum! {
 }
 
 text_enum! {
-    /// The task kinds of this bundle. A later release adds notebook, Rust and container; a kind with no
-    /// executor registered is refused when a job is saved.
+    /// The task kinds of this bundle. A later release adds notebook and Rust; a kind with no executor registered is
+    /// refused when a job is saved.
     TaskKind {
         /// SQL statements over Spark Connect on the run's compute, one session per attempt.
         Sql => "sql",
@@ -201,6 +201,8 @@ text_enum! {
         RunJob => "run_job",
         /// A nested task run once per item of a list.
         ForEach => "for_each",
+        /// A command of a container image, pinned by digest, in a sandbox of profile `task`.
+        Container => "container",
     }
 }
 
