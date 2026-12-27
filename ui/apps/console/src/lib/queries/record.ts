@@ -23,6 +23,7 @@ export type QueryDetail = {
   title: string | null;
   text: string | null;
   person: string | null;
+  person_id: string | null;
   source: QuerySource;
   source_name: string | null;
   source_link: string | null;
@@ -77,6 +78,7 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
     title: null,
     text: r.statement_text ?? null,
     person: r.principal_name ?? r.principal_id ?? null,
+    person_id: r.principal_id ?? null,
     source: (SOURCES.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     source_link: null,

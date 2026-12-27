@@ -58,6 +58,7 @@ describe("summaryOf", () => {
       compute_id: "cmp_1",
       state: "finished",
       person: "Asha Rao",
+      person_id: "usr_asha",
       mine: true,
       wall_ms: 1420,
       rows: 24,

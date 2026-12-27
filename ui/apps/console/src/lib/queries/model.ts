@@ -28,6 +28,8 @@ export type QuerySummary = {
   source: QuerySource;
   source_name: string | null;
   person: string;
+  /** The person's id, for their page in Access; nothing when the record has none. */
+  person_id: string | null;
   mine: boolean;
   submitted_at: string | null;
   started_at: string | null;
@@ -69,6 +71,7 @@ export function summaryOf(
     source: (SOURCE_SET.includes(r.source) ? r.source : "other") as QuerySource,
     source_name: r.actor_name ?? null,
     person: r.principal_name ?? r.principal_id ?? "",
+    person_id: r.principal_id ?? null,
     mine: me !== undefined && (r.principal_id === me || r.actor_id === me),
     submitted_at: r.submitted_at ?? null,
     started_at: r.started_at ?? null,
