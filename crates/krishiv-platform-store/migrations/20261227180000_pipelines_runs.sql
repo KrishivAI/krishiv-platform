@@ -3,7 +3,7 @@
 --
 -- Pipelines: their runs, what each run did to each dataset, and the events of a run.
 --
--- A run here is what the API calls an update. A run of the Jobs module carries it: `job_run_id` names that run, whose one
+-- One run here is what the API calls an update. A run of the Jobs module carries it: `job_run_id` names that run, whose one
 -- task starts the engine's run and follows it. States, methods and sources are open text without a CHECK: a rolling
 -- upgrade, or a newer engine, writes a word the older program does not know.
 
