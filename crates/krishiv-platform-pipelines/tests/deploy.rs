@@ -214,6 +214,28 @@ impl Engine for Fake {
     }
 }
 
+impl Fake {
+    fn sources_of(&self, run: &DryRun) -> Result<Vec<Source>, ApiError> {
+        if let Some(class) = self.world().unreadable {
+            return Err(refusal(class));
+        }
+        Ok(run
+            .members
+            .iter()
+            .flat_map(|member| {
+                member.reads.iter().map(|name| Source {
+                    dataset: member.name.clone(),
+                    table_id: None,
+                    name: name.clone(),
+                    path: Some(format!("s3://raw/{name}")),
+                    policy_version: 3,
+                    connection_id: None,
+                })
+            })
+            .collect())
+    }
+}
+
 impl Sources for Fake {
     fn resolve<'a>(
         &'a self,
@@ -222,24 +244,16 @@ impl Sources for Fake {
         _subject: &'a Subject,
         run: &'a DryRun,
     ) -> SeamFuture<'a, Vec<Source>> {
-        Box::pin(async {
-            if let Some(class) = self.world().unreadable {
-                return Err(refusal(class));
-            }
-            Ok(run
-                .members
-                .iter()
-                .flat_map(|member| {
-                    member.reads.iter().map(|name| Source {
-                        dataset: member.name.clone(),
-                        table_id: None,
-                        name: name.clone(),
-                        path: Some(format!("s3://raw/{name}")),
-                        policy_version: 3,
-                    })
-                })
-                .collect())
-        })
+        Box::pin(async { self.sources_of(run) })
+    }
+
+    fn resolve_for_run<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _subject: &'a Subject,
+        run: &'a DryRun,
+    ) -> SeamFuture<'a, Vec<Source>> {
+        Box::pin(async { self.sources_of(run) })
     }
 
     fn hold<'a>(
