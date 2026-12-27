@@ -2950,14 +2950,16 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One connection. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Shows a connection. */
     get: operations["get_connection"];
     put?: never;
     post?: never;
-    delete?: never;
+    /** Deletes a connection and the grants on it, for good. Refused while a foreign catalog reads through it; `details` names the ones that the caller may see. The secrets stay. */
+    delete: operations["delete_connection"];
     options?: never;
     head?: never;
-    patch?: never;
+    /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too. */
+    patch: operations["update_connection"];
     trace?: never;
   };
   "/api/v1/w/{ws}/connections/{con}:test": {
@@ -4201,6 +4203,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/connectors": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the kinds of connection that this release has, all on one page, in the order of their names. */
+    get: operations["list_connectors"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connectors/{kind}/manifest": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Shows what a connection of one kind takes: its options with their limits and defaults, its secrets, and what it can do. The check of a new connection follows the same manifest. */
+    get: operations["get_connector_manifest"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4350,46 +4386,106 @@ export interface components {
       /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
     };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_refs` names one. The user and the `read.*` guards are shown to a caller with `MANAGE` only. */
+    /**
+     * @description The options of a connection of kind `postgres`. An option that is not given has its default.
+     *
+     *     This is the shape that the API's document shows. A request's options are read as a map and checked against the
+     *     kind's manifest, which can tell an absent option from `null`.
+     */
     ConnectionOptions: {
-      host: string;
-      port?: number;
-      database: string;
-      user?: string | null;
-      /** @description 1 to 64; 4 by default. */
-      "read.max_sessions"?: number | null;
-      "read.statement_timeout_seconds"?: number | null;
+      /** @description The database. Required for a new connection. */
+      database?: string | null;
+      /** @description The name or the IP address of the server, with no scheme, user or port. Required for a new connection. */
+      host?: string | null;
+      /**
+       * Format: int32
+       * @description The port: 5432 unless it is given.
+       */
+      port?: number | null;
+      /** @description Who is told to import a table in place of reading it whole: `managers` (the default) or `everyone`. */
+      "read.large_scan_hint"?: string | null;
+      /**
+       * Format: int64
+       * @description The most rows that a scan may be estimated to read: 10,000,000 unless it is given.
+       */
       "read.max_estimated_rows"?: number | null;
+      /**
+       * Format: int32
+       * @description The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
+       */
+      "read.max_sessions"?: number | null;
+      /**
+       * Format: int64
+       * @description The rows from which a table is read in parts at once: 1,000,000 unless it is given.
+       */
+      "read.parallel_min_rows"?: number | null;
+      /** @description Whether a table is read in parts from the primary too, and not from a replica alone. False unless it is given. */
+      "read.parallel_on_primary"?: boolean | null;
+      /** @description Always true: a connection reads and does not write. */
+      "read.read_only"?: boolean | null;
+      /** @description A replica to read from in place of the host. None unless it is given. */
       "read.replica_host"?: string | null;
+      /**
+       * Format: int32
+       * @description The seconds after which the server ends a statement: 300 unless it is given.
+       */
+      "read.statement_timeout_seconds"?: number | null;
+      /** @description How the server's certificate is checked: `verify-full` (the default) or `verify-ca`. */
+      tls?: string | null;
+      /**
+       * @description The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
+       *     it does with every option below.
+       */
+      user?: string | null;
     };
     /** @description A connection. */
     Connection: {
-      id: string;
-      name: string;
-      /** @description postgres; open value. */
+      /**
+       * Format: date-time
+       * @description When it was made.
+       */
+      created_at: string;
+      /** @description Its id. */
+      id: components["schemas"]["ConnectionId"];
+      /** @description What it connects to. */
       kind: string;
+      /** @description Its name. */
+      name: string;
+      /** @description Its options, defaults included. A caller without `MANAGE` sees the host, the port and the database. */
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The name of each secret, by slot; a value never leaves the server. Null when the caller does not see the secret and when it is gone. Empty for a caller without `MANAGE`. */
-      secret_refs?: {
+      /** @description The id of the principal who owns it. */
+      owner: string;
+      /**
+       * @description The full name of the secret in each slot that has one. A name is null when the caller does not see the secret
+       *     and when the secret is gone. A caller without `MANAGE` on the connection gets an empty object.
+       */
+      secret_refs: {
         [key: string]: string | null;
       };
-      owner: string;
-      created_at: string;
+      /**
+       * Format: int64
+       * @description Its version, for `If-Match`.
+       */
       version: number;
     };
     ConnectionList: {
       items: components["schemas"]["Connection"][];
       next_page_token?: string | null;
     };
-    /** @description POST /connections. */
+    /** @description A new connection. */
     CreateConnection: {
+      /** @description What it connects to: `postgres`. */
+      kind: string;
+      /** @description Its name, unique in the workspace. */
       name: string;
-      /** @enum {string} */
-      kind: "postgres";
+      /** @description Where it connects and how it reads. */
       options: components["schemas"]["ConnectionOptions"];
-      /** @description The name of a secret for each slot of the kind. */
+      /**
+       * @description The secret of each slot of the kind, by the slot's name: the full name of a secret (`catalog.schema.secret`),
+       *     never its value. The kind's manifest names the slots. The caller needs `READ` on each secret.
+       */
       secret_refs: {
-        [key: string]: string | null;
+        [key: string]: string;
       };
     };
     /** @description One answer of the connection test, with the fix when it is no. */
@@ -9849,6 +9945,98 @@ export interface components {
        * @enum {string}
        */
       status: "certified" | "deprecated";
+    };
+    /**
+     * @description A connection id.
+     * @example con_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    ConnectionId: string;
+    /** @description A kind of connection. */
+    Connector: {
+      /** @description The kind, as a connection names it. */
+      kind: string;
+      /**
+       * Format: int32
+       * @description The version of its manifest.
+       */
+      manifest_version: number;
+      /** @description The ways to load a table that the kind supports. */
+      modes: string[];
+    };
+    /** @description One option of a kind. */
+    ConnectorField: {
+      /** @description The words of a choice. */
+      choices?: string[] | null;
+      /** @description What an option that is not given means; `null` when it then means nothing or the option is required. */
+      default?: unknown;
+      /** @description Whether the option always has its default: a request may repeat it, and may not say otherwise. */
+      fixed: boolean;
+      /** @description The most characters of a text. */
+      max_length?: number | null;
+      /**
+       * Format: int64
+       * @description The largest number.
+       */
+      maximum?: number | null;
+      /**
+       * Format: int64
+       * @description The smallest number.
+       */
+      minimum?: number | null;
+      /**
+       * @description Whether the secrets go somewhere else when this changes. Such a change needs `READ` on every stored secret
+       *     that the request does not replace.
+       */
+      moves_secrets: boolean;
+      /** @description Its name in `options`. */
+      name: string;
+      /** @description Whether a new connection must have it. */
+      required: boolean;
+      /** @description What it holds. */
+      type: components["schemas"]["ConnectorFieldType"];
+    };
+    /** @description What an option holds. */
+    ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean") | string;
+    /** @description What a connection of one kind takes. */
+    ConnectorManifest: {
+      /** @description The checks that a test of a connection makes, in their order. */
+      checks: string[];
+      /** @description The options, in the order in which a form asks for them. */
+      fields: components["schemas"]["ConnectorField"][];
+      /** @description The kind, as a connection names it. */
+      kind: string;
+      /**
+       * Format: int32
+       * @description The version of this manifest. It goes up when a client that knows the older one would send something wrong.
+       */
+      manifest_version: number;
+      /**
+       * @description The ways to load a table that the kind supports: `full`, `append`, `merge` and `cdc`. Whether one table can be
+       *     loaded so also depends on the table and on the engine.
+       */
+      modes: string[];
+      /** @description The secrets, by slot. A connection names a stored secret for a slot, and never a value. */
+      secrets: components["schemas"]["ConnectorSecret"][];
+    };
+    /** @description A place for one secret of a kind. */
+    ConnectorSecret: {
+      /** @description Its name in `secret_refs`. */
+      name: string;
+      /** @description Whether a connection must have a secret here. */
+      required: boolean;
+    };
+    /** @description Changes to a connection. What is not given stays. */
+    UpdateConnection: {
+      /** @description The new name. */
+      name?: string | null;
+      options?: components["schemas"]["ConnectionOptions"] | null;
+      /**
+       * @description The slots to change: the full name of another secret, on which the caller needs `READ`, or `null` to empty a
+       *     slot that the kind does not require. A slot that is not named keeps its secret.
+       */
+      secret_refs?: {
+        [key: string]: string | null;
+      } | null;
     };
   };
   responses: never;
@@ -18559,25 +18747,121 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         con: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description OK */
+      /** @description The connection. */
       200: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["Connection"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_connection: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description It is deleted. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  update_connection: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateConnection"];
+      };
+    };
+    responses: {
+      /** @description The connection. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Connection"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
@@ -22897,6 +23181,85 @@ export interface operations {
       /** @description The error object (TA4.6). */
       default: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_connectors: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The kinds. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Connector"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_connector_manifest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        kind: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The manifest. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectorManifest"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
