@@ -1201,7 +1201,10 @@ fn a_failed_run_on_main_is_reported() {
         // Quoted: the text holds ": ", and GitHub refuses the whole file when it is a plain scalar.
         assert!(report.contains("run: '.github/scripts/report-failure.sh \""));
     }
-    assert!(job_of(nightly, "report").contains("    needs: [ci, real-engine]\n"));
+    assert!(
+        job_of(nightly, "report")
+            .contains("    needs: [ci, sandbox-docker, real-engine, catalog-conformance]\n")
+    );
     assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A registered compute's report tokens, apart from the other computes reads so only its panel loads them.
+// The reports panel's read, apart from `queries.ts` so that pages which only pick a compute do not load it.
 import { api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 

@@ -9,6 +9,7 @@ use krishiv_platform_outbound::Egress;
 use super::super::listeners::{browser_origin, forwarded, published_on_loopback};
 use super::super::sign_in::rp_id;
 use super::super::*;
+use crate::managed::STORAGE_ROOT;
 
 /// The document's reserved workspace names are the names the server refuses: the ones reserved for every
 /// resource, and the catalog's.
