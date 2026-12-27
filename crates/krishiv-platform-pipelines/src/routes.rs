@@ -278,6 +278,38 @@ pub(crate) static STOP: RouteEntry = RouteEntry::new(
     )],
 });
 
+pub(crate) static PAUSE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:pause",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.pause"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "pause_pipeline",
+    summary: "Start no more runs, and cancel the one that waits. The run under way goes to its end",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The paused pipeline.",
+        schema::<Pipeline>,
+    )],
+});
+
+pub(crate) static RESUME: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.resume"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "resume_pipeline",
+    summary: "Let a paused pipeline run again. It starts no run by itself",
+    request: None,
+    answers: &[Answer::json(200, "The pipeline.", schema::<Pipeline>)],
+});
+
 pub(crate) static UPDATES: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/pipelines/{pipeline}/updates",
@@ -376,6 +408,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &PLAN,
         &RUN,
         &STOP,
+        &PAUSE,
+        &RESUME,
         &UPDATES,
         &UPDATE,
         &EVENTS,
@@ -418,6 +452,7 @@ where
         pipelines.clone(),
     );
     let (events, graph) = (pipelines.clone(), pipelines.clone());
+    let (pause, unpause) = (pipelines.clone(), pipelines.clone());
     let (validate, deploy, resume, plan) = (
         pipelines.clone(),
         pipelines.clone(),
@@ -609,6 +644,34 @@ where
                 let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 stop.stop(by, ws, &pipeline, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &PAUSE,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                pause
+                    .set_paused(by, ws, &pipeline, true, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &RESUME,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                unpause
+                    .set_paused(by, ws, &pipeline, false, reservation)
                     .await
                     .map_err(HttpError)
             },

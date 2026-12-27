@@ -33,6 +33,7 @@ use crate::{
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
+    pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
     record::By,
@@ -182,6 +183,7 @@ impl Pipelines {
         }
         let working = self.working()?;
         let (version, plan) = live_plan(tx, row.id).await?;
+        may_start(&row)?;
         let mut wanted = Asked {
             datasets: asked.datasets,
             include_downstream: asked.include_downstream,
@@ -356,22 +358,7 @@ impl Pipelines {
             let job_run: Uuid = run.try_get("job_run_id").map_err(sql_error)?;
             let text = PipelineUpdateId::from_uuid(id).to_string();
             if matches!(state.as_str(), "queued" | "waiting") {
-                sqlx::query(
-                    "UPDATE updates SET state = 'cancelled', wait_reason = NULL, cancel_requested_at = now(), \
-                     ended_at = now() WHERE id = $1",
-                )
-                .bind(id)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-                event(
-                    tx,
-                    (by.caller.org_id, ws, id),
-                    "ended",
-                    None,
-                    &json!({"state": "cancelled"}),
-                )
-                .await?;
+                cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
                 stopped.cancelled = Some(text);
             } else {
                 sqlx::query(
@@ -570,6 +557,29 @@ impl Pipelines {
         };
         Ok(Sight { datasets, messages })
     }
+}
+
+/// Cancels a run that has not started. The caller cancels its job run.
+pub(crate) async fn cancel_waiting(
+    tx: &mut TenantTx,
+    (org, ws, id): (Uuid, Uuid, Uuid),
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE updates SET state = 'cancelled', wait_reason = NULL, cancel_requested_at = now(), \
+         ended_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    event(
+        tx,
+        (org, ws, id),
+        "ended",
+        None,
+        &json!({"state": "cancelled"}),
+    )
+    .await
 }
 
 /// The live version of a pipeline and its plan; a conflict where nothing is deployed.

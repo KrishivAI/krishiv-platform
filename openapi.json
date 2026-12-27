@@ -7718,6 +7718,50 @@
         "description": "A warning the server attaches to an object's grants; an open value.",
         "x-krishiv-open": true
       },
+      "GraphDataset": {
+        "description": "One dataset of a graph.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DatasetKind",
+            "description": "What it is."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "reads": {
+            "description": "What it reads.",
+            "items": {
+              "$ref": "#/components/schemas/GraphRead"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "reads"
+        ],
+        "type": "object"
+      },
+      "GraphRead": {
+        "description": "Something that a dataset reads.",
+        "properties": {
+          "dataset": {
+            "description": "Whether it is a dataset of the same pipeline.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataset",
+          "name"
+        ],
+        "type": "object"
+      },
       "GridPos": {
         "additionalProperties": false,
         "description": "A panel's place on the grid, in grid columns and rows.",
@@ -12228,6 +12272,10 @@
             "$ref": "#/components/schemas/PipelinePrincipal",
             "description": "Whose rights it reads and writes with: always the owner."
           },
+          "state": {
+            "description": "Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a\npipeline that was deployed.",
+            "type": "string"
+          },
           "storage": {
             "description": "The folder of its state. It is the pipeline's identity and never changes.",
             "type": "string"
@@ -12291,6 +12339,49 @@
         ],
         "type": "object"
       },
+      "PipelineEvent": {
+        "description": "Something that happened in a run.",
+        "properties": {
+          "at": {
+            "description": "When it happened.",
+            "type": "string"
+          },
+          "dataset": {
+            "description": "The dataset it is about.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "More about it, by its kind.",
+            "type": "object"
+          },
+          "kind": {
+            "description": "What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come.",
+            "type": "string"
+          },
+          "run": {
+            "description": "The run.",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Its number in the run, from 1.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "source": {
+            "description": "Who says so: `platform` or `engine`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "detail",
+          "kind",
+          "run",
+          "seq",
+          "source"
+        ],
+        "type": "object"
+      },
       "PipelineFile": {
         "additionalProperties": false,
         "description": "One file of a pipeline.",
@@ -12307,6 +12398,34 @@
         "required": [
           "path",
           "content"
+        ],
+        "type": "object"
+      },
+      "PipelineGraph": {
+        "description": "The graph of the deployed version.",
+        "properties": {
+          "datasets": {
+            "description": "Its datasets.",
+            "items": {
+              "$ref": "#/components/schemas/GraphDataset"
+            },
+            "type": "array"
+          },
+          "hidden": {
+            "description": "Whether something was left out because the caller may not see it.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The number of the deployed version.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasets",
+          "hidden",
+          "version"
         ],
         "type": "object"
       },
@@ -42651,6 +42770,185 @@
         }
       }
     },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/events": {
+      "get": {
+        "operationId": "list_pipeline_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/PipelineEvent"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List what happened in the runs of a pipeline in the last 30 days",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/graph": {
+      "get": {
+        "operationId": "get_pipeline_graph",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineGraph"
+                }
+              }
+            },
+            "description": "The graph.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Read the graph of the deployed version",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
       "get": {
         "operationId": "get_pipeline_plan",
@@ -43195,6 +43493,190 @@
           }
         },
         "summary": "Deploy the newest version of a pipeline",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:pause": {
+      "post": {
+        "operationId": "pause_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            },
+            "description": "The paused pipeline.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Start no more runs, and cancel the one that waits. The run under way goes to its end",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume": {
+      "post": {
+        "operationId": "resume_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            },
+            "description": "The pipeline.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Let a paused pipeline run again. It starts no run by itself",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

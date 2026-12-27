@@ -65,6 +65,7 @@ const MAX_DESCRIPTION: usize = 1_024;
 
 const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.storage_uri, p.owner_principal, \
      o.kind AS owner_kind, o.name AS owner_name, p.current_version_id, v.number, p.version, \
+     p.engine_state, \
      (extract(epoch FROM p.created_at) * 1000000)::bigint AS created_us, \
      (extract(epoch FROM p.updated_at) * 1000000)::bigint AS updated_us, \
      (extract(epoch FROM p.deleted_at) * 1000000)::bigint AS deleted_us \
@@ -122,6 +123,8 @@ pub(crate) struct Row {
     pub(crate) current: Uuid,
     pub(crate) number: i32,
     pub(crate) version: i64,
+    /// `active`, `paused`, `stopped` or `awaiting_owner`; none before the first deploy.
+    pub(crate) engine_state: Option<String>,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
     pub(crate) deleted_us: Option<i64>,
@@ -141,13 +144,14 @@ impl Row {
             current: row.try_get("current_version_id")?,
             number: row.try_get("number")?,
             version: row.try_get("version")?,
+            engine_state: row.try_get("engine_state")?,
             created_us: row.try_get("created_us")?,
             updated_us: row.try_get("updated_us")?,
             deleted_us: row.try_get("deleted_us")?,
         })
     }
 
-    fn answer(self) -> Result<Pipeline, ApiError> {
+    pub(crate) fn answer(self) -> Result<Pipeline, ApiError> {
         let owner = principal(self.owner, self.owner_kind.as_deref(), self.owner_name);
         Ok(Pipeline {
             id: PipelineId::from_uuid(self.id).to_string(),
@@ -156,6 +160,7 @@ impl Row {
             storage: self.storage,
             managed_by: self.managed_by,
             current_version: number_of(self.number)?,
+            state: self.engine_state,
             run_as: owner.clone(),
             owner,
             created_at: time_text(self.created_us)?,
@@ -1267,7 +1272,7 @@ fn record_version(version: i64) -> Result<u64, ApiError> {
 }
 
 /// The answer of a `POST`, kept for a retry under its key.
-fn stored(
+pub(crate) fn stored(
     status: StatusCode,
     pipeline: &Pipeline,
     ws: Uuid,

@@ -3356,6 +3356,40 @@ export interface paths {
         patch: operations["update_pipeline"];
         trace?: never;
     };
+    "/api/v1/w/{ws}/pipelines/{pipeline}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what happened in the runs of a pipeline in the last 30 days */
+        get: operations["list_pipeline_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/pipelines/{pipeline}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the graph of the deployed version */
+        get: operations["get_pipeline_graph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
         parameters: {
             query?: never;
@@ -3452,6 +3486,40 @@ export interface paths {
         put?: never;
         /** Deploy the newest version of a pipeline */
         post: operations["deploy_pipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/pipelines/{pipeline}:pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start no more runs, and cancel the one that waits. The run under way goes to its end */
+        post: operations["pause_pipeline"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/pipelines/{pipeline}:resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let a paused pipeline run again. It starts no run by itself */
+        post: operations["resume_pipeline"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8074,6 +8142,22 @@ export interface components {
         };
         /** @description A warning the server attaches to an object's grants; an open value. */
         GrantWarningCode: ("parent_not_visible" | "already_inherited") | string;
+        /** @description One dataset of a graph. */
+        GraphDataset: {
+            /** @description What it is. */
+            kind: components["schemas"]["DatasetKind"];
+            /** @description Its name. */
+            name: string;
+            /** @description What it reads. */
+            reads: components["schemas"]["GraphRead"][];
+        };
+        /** @description Something that a dataset reads. */
+        GraphRead: {
+            /** @description Whether it is a dataset of the same pipeline. */
+            dataset: boolean;
+            /** @description Its name. */
+            name: string;
+        };
         /** @description A panel's place on the grid, in grid columns and rows. */
         GridPos: {
             /**
@@ -9688,6 +9772,11 @@ export interface components {
             owner: components["schemas"]["PipelinePrincipal"];
             /** @description Whose rights it reads and writes with: always the owner. */
             run_as: components["schemas"]["PipelinePrincipal"];
+            /**
+             * @description Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a
+             *     pipeline that was deployed.
+             */
+            state?: string;
             /** @description The folder of its state. It is the pipeline's identity and never changes. */
             storage: string;
             /** @description When it last changed, RFC 3339 in UTC. */
@@ -9712,6 +9801,26 @@ export interface components {
              */
             version: number;
         };
+        /** @description Something that happened in a run. */
+        PipelineEvent: {
+            /** @description When it happened. */
+            at: string;
+            /** @description The dataset it is about. */
+            dataset?: string;
+            /** @description More about it, by its kind. */
+            detail: Record<string, never>;
+            /** @description What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come. */
+            kind: string;
+            /** @description The run. */
+            run: string;
+            /**
+             * Format: int64
+             * @description Its number in the run, from 1.
+             */
+            seq: number;
+            /** @description Who says so: `platform` or `engine`. */
+            source: string;
+        };
         /** @description One file of a pipeline. */
         PipelineFile: {
             /** @description Its text. */
@@ -9721,6 +9830,18 @@ export interface components {
              *     `.yaml`.
              */
             path: string;
+        };
+        /** @description The graph of the deployed version. */
+        PipelineGraph: {
+            /** @description Its datasets. */
+            datasets: components["schemas"]["GraphDataset"][];
+            /** @description Whether something was left out because the caller may not see it. */
+            hidden: boolean;
+            /**
+             * Format: int32
+             * @description The number of the deployed version.
+             */
+            version: number;
         };
         /** @description What a deploy of the newest version would do. */
         PipelinePlan: {
@@ -24589,6 +24710,92 @@ export interface operations {
             };
         };
     };
+    list_pipeline_events: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order at, newest first, run, seq. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of events. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["PipelineEvent"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_pipeline_graph: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The graph. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineGraph"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_pipeline_plan: {
         parameters: {
             query?: never;
@@ -24835,6 +25042,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PipelineVersion"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pause_pipeline: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The paused pipeline. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pipeline"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resume_pipeline: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                pipeline: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pipeline. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Pipeline"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

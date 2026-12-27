@@ -594,6 +594,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "pipeline.deploy",
         &["deploy_pipeline", "resume_pipeline_deploy"],
     ),
+    action("pipeline.pause", &["pause_pipeline"]),
+    action("pipeline.resume", &["resume_pipeline"]),
     action("pipeline.run", &["run_pipeline"]),
     action("pipeline.stop", &["stop_pipeline"]),
     action("pipeline.undelete", &["undelete_pipeline"]),

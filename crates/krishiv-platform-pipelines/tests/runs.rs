@@ -31,7 +31,8 @@ use krishiv_platform_pipelines::seams::{
     DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject, UsedName,
 };
 use krishiv_platform_pipelines::{
-    COMPUTE_LOST, Left, NOT_DEPLOYED, Pipelines, Progress, RUN_FAILED, RUN_LOST, RUN_STALE,
+    AWAITING_OWNER, COMPUTE_LOST, Left, NOT_DEPLOYED, PAUSED, Pipelines, Progress, RUN_FAILED,
+    RUN_LOST, RUN_STALE,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -243,6 +244,11 @@ impl Running {
 
     async fn stop(&self) -> Fallible<Answer> {
         send(&self.owner, "POST", &self.case.at(":stop"), None).await
+    }
+
+    /// Calls a verb without a body as the owner.
+    async fn call(&self, verb: &str) -> Fallible<Answer> {
+        send(&self.owner, "POST", &self.case.at(verb), None).await
     }
 
     /// Asks for a run, and gives the job run it is for.
@@ -545,6 +551,76 @@ async fn a_run_that_did_not_start_is_cancelled_at_once() -> Fallible {
     assert_eq!(it.work.shop().cancelled, [job_run]);
     assert_eq!(it.step(job_run).await?, CANCELLED);
     assert!(it.work.shop().asks.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_paused_pipeline_starts_nothing_until_it_is_resumed() -> Fallible {
+    let it = Running::new().await?;
+    let under_way = it.started().await?;
+    let waits = it.queued().await?;
+    let answer = it.call(":pause").await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(answer.body["state"], "paused");
+    assert_eq!(it.work.shop().cancelled, [waits], "not {under_way}");
+    assert_eq!(it.last("state").await?, "cancelled");
+    assert_eq!(it.step(under_way).await?, Progress::Running);
+
+    let refused = it.run(&json!({})).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(refused.class(), PAUSED);
+    let again = it.call(":pause").await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+
+    let answer = it.call(":resume").await?;
+    assert_eq!(answer.body["state"], "active", "{}", answer.body);
+    assert_eq!(it.work.shop().queued.len(), 2, "a resume starts no run");
+    it.queued().await?;
+    let records = it
+        .texts(
+            "SELECT action FROM audit_records WHERE action IN ('pipeline.pause', 'pipeline.resume') \
+             ORDER BY action",
+        )
+        .await?;
+    assert_eq!(records, ["pipeline.pause", "pipeline.resume"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_owner_starts_a_pipeline_that_awaits_its_owner() -> Fallible {
+    let it = Running::new().await?;
+    let place = &it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    sqlx::query("UPDATE pipelines SET engine_state = 'awaiting_owner'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let refused = it.run(&json!({})).await?;
+    assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+    let refused = it.call(":pause").await?;
+    assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+    let manager = it.other(ALL)?;
+    let refused = send(&manager, "POST", &it.case.at(":resume"), None).await?;
+    assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+    let answer = it.call(":resume").await?;
+    assert_eq!(answer.body["state"], "active", "{}", answer.body);
+    it.queued().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pause_needs_write_and_a_deployed_pipeline() -> Fallible {
+    let it = Running::over(Case::new().await?)?;
+    for call in [":pause", ":resume"] {
+        let answer = it.call(call).await?;
+        assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+        assert_eq!(answer.class(), NOT_DEPLOYED);
+        let reader = it.other(&["read"])?;
+        let refused = send(&reader, "POST", &it.case.at(call), None).await?;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        let unseen = send(&it.other(&[])?, "POST", &it.case.at(call), None).await?;
+        assert_eq!(unseen.status, StatusCode::NOT_FOUND, "{}", unseen.body);
+    }
     Ok(())
 }
 

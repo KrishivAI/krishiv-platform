@@ -80,6 +80,11 @@ pub struct Pipeline {
     pub managed_by: String,
     /// The number of its newest saved version.
     pub current_version: u32,
+    /// Whether it may run: `active`, `paused`, `stopped`, or `awaiting_owner` until its new owner starts it. Only on a
+    /// pipeline that was deployed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub state: Option<String>,
     /// Who owns it.
     pub owner: PipelinePrincipal,
     /// Whose rights it reads and writes with: always the owner.

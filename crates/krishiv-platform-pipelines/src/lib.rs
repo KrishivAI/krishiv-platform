@@ -13,6 +13,7 @@ mod deploy;
 mod events;
 mod graph;
 mod left;
+mod pause;
 pub mod pipelines;
 mod plan;
 pub mod project;
@@ -32,6 +33,7 @@ pub use advance::{COMPUTE_LOST, Progress, RUN_FAILED, RUN_LOST, RUN_STALE};
 pub use checks::NOT_FOUND;
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
 pub use left::Left;
+pub use pause::{AWAITING_OWNER, PAUSED};
 pub use pipelines::Pipelines;
 pub use plan::{
     CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, FLOW_UNSUPPORTED, PLAN_STALE, TARGET_EXISTS,
