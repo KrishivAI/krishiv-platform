@@ -78,7 +78,7 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
         &'a self,
         caller: &'a Caller,
         workspace: Uuid,
-        file: Uuid,
+        file: &'a FileFacts,
         seconds: u32,
         recorder: &'a Recorder,
     ) -> SeamFuture<'a, String> {
@@ -88,20 +88,21 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
                 .workspace(caller.org_id, workspace)
                 .await
                 .map_err(|e| failure(&e))?;
-            let found: Option<(Uuid, String)> = sqlx::query_as(
-                "SELECT volume_id, path FROM volume_files WHERE org_id = $1 AND workspace_id = $2 \
-                 AND id = $3 AND version_seq > 0 AND deleted_at IS NULL",
+            let found: Option<String> = sqlx::query_scalar(
+                "SELECT path FROM volume_files WHERE org_id = $1 AND workspace_id = $2 \
+                 AND id = $3 AND volume_id = $4 AND version_seq > 0 AND deleted_at IS NULL",
             )
             .bind(caller.org_id)
             .bind(workspace)
-            .bind(file)
+            .bind(file.id)
+            .bind(file.volume)
             .fetch_optional(&mut *tx)
             .await
             .map_err(database)?;
             tx.commit().await.map_err(|e| failure(&e))?;
-            let (volume, path) = found.ok_or_else(ApiError::not_found)?;
+            let path = found.ok_or_else(ApiError::not_found)?;
             self.files
-                .download(*caller, workspace, volume, &path, seconds, recorder)
+                .download(*caller, workspace, file.volume, &path, seconds, recorder)
                 .await
                 .map(|read| read.url)
         })
@@ -219,6 +220,7 @@ impl Files for GrantedFiles {
                 if may_read {
                     facts.push(FileFacts {
                         id: row.id,
+                        volume: row.volume_id,
                         path: row.full_path(),
                         may_write,
                     });
@@ -413,7 +415,66 @@ impl TicketMint for SignerMint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use krishiv_platform_notebooks::shapes::TicketRight;
     use krishiv_platform_types::log::Cause;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn a_minted_ticket_verifies_until_it_ends() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let keys = |name: &str| -> Result<SignerMint, Box<dyn std::error::Error>> {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+            let (signer, _) = Signer::load_or_create(&path, SystemTime::now())?;
+            let slot = SignerSlot::default();
+            slot.put(Arc::new(signer));
+            Ok(SignerMint(slot))
+        };
+        let (mint, other) = (keys("ours")?, keys("other")?);
+        let now = Timestamp::now();
+        let issued_at = now.as_second();
+        let claims = TicketClaims {
+            org: Uuid::new_v4(),
+            workspace: Uuid::new_v4(),
+            file: Uuid::new_v4(),
+            person: Uuid::new_v4(),
+            right: TicketRight::Read,
+            kernel: None,
+            generation: None,
+            token: false,
+            issued_at,
+            expires_at: issued_at + 60,
+        };
+        let ticket = mint.mint(&claims)?;
+
+        assert_eq!(
+            mint.verify(&ticket, now)?,
+            Presented {
+                org: claims.org,
+                workspace: claims.workspace,
+                file: claims.file,
+                person: claims.person,
+            }
+        );
+        let refused = |result: Result<Presented, ApiError>| {
+            result.err().map(|error| error.code()) == Some(ErrorCode::PermissionDenied)
+        };
+        let later = Timestamp::from_second(issued_at + 3600)?;
+        assert!(refused(mint.verify(&ticket, later)), "ended");
+        assert!(refused(other.verify(&ticket, now)), "another key");
+        let kernel = mint.mint(&TicketClaims {
+            right: TicketRight::Run,
+            kernel: Some(Uuid::new_v4()),
+            ..claims
+        })?;
+        assert_eq!(
+            mint.verify(&kernel, now)?.file,
+            claims.file,
+            "every right reads"
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_failure_says_what_to_do_and_keeps_its_cause() {

@@ -15,7 +15,9 @@ use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
 
 use crate::Notebooks;
 use crate::common::file_field;
-use crate::shapes::{AuthorizeNotebookFile, NotebookFileRead, NotebookTicketKeys};
+use crate::shapes::{
+    AuthorizeNotebookFile, NotebookFileRead, NotebookFileVerb, NotebookTicketKeys,
+};
 
 /// The relay: the data plane's `relay` role over the TLS listener, and, when it runs beside `platformd` as
 /// `platformd`'s own user, over the Unix socket, whose peers carry `platformd`'s `platform-mcp` role. No other role of
@@ -86,6 +88,8 @@ impl Notebooks {
         request: &AuthorizeNotebookFile,
         recorder: Recorder,
     ) -> Result<NotebookFileRead, ApiError> {
+        // Reading is the only verb; another one stops compiling here until it has its own check.
+        let NotebookFileVerb::Read = request.verb;
         let file = file_field(&request.file_id)?;
         let presented = self.mint.verify(&request.ticket, self.clock.now())?;
         if presented.file != file {
@@ -111,11 +115,17 @@ impl Notebooks {
             return Err(ApiError::not_found());
         }
         let mut tx = self.tx(&caller, workspace).await?;
-        self.file(&mut tx, &caller, workspace, file).await?;
+        let facts = self.file(&mut tx, &caller, workspace, file).await?;
         tx.commit().await.map_err(store_error)?;
         let url = self
             .contents
-            .read_url(&caller, workspace, file, URL_SECONDS, &recorder.by(caller))
+            .read_url(
+                &caller,
+                workspace,
+                &facts,
+                URL_SECONDS,
+                &recorder.by(caller),
+            )
             .await?;
         Ok(NotebookFileRead { url })
     }

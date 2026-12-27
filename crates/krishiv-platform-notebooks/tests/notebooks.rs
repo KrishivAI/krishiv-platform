@@ -78,6 +78,7 @@ impl Files for Fakes {
                 .filter_map(|id| {
                     around.paths.get(id).map(|path| FileFacts {
                         id: *id,
+                        volume: Uuid::nil(),
                         path: path.clone(),
                         may_write: !around.readers.contains(&who),
                     })
@@ -154,11 +155,11 @@ impl Contents for Fakes {
         &'a self,
         caller: &'a Caller,
         _workspace: Uuid,
-        file: Uuid,
+        file: &'a FileFacts,
         seconds: u32,
         _recorder: &'a Recorder,
     ) -> SeamFuture<'a, String> {
-        self.with(|around| around.read.push((caller.principal_id, file, seconds)));
+        self.with(|around| around.read.push((caller.principal_id, file.id, seconds)));
         Box::pin(async { Ok("https://bucket.example/notebook".to_owned()) })
     }
 }

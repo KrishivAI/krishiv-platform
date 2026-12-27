@@ -42,9 +42,10 @@ fn every_program_role_a_route_admits_can_be_bootstrapped() -> Result<(), String>
     Ok(())
 }
 
-/// The relay is the part of the data plane that browsers talk to: its role reads the ticket keys and nothing else.
+/// The relay is the part of the data plane that browsers talk to: its role reads the ticket keys and a notebook for the person
+/// whose ticket it holds, and nothing else.
 #[test]
-fn the_relay_role_reaches_the_ticket_keys_only() -> Result<(), String> {
+fn the_relay_role_reaches_its_two_notebook_routes_only() -> Result<(), String> {
     let table = platformd::route_table().map_err(|p| format!("{p:?}"))?;
     let relay = every_caller(Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil())
         .into_iter()
@@ -58,7 +59,13 @@ fn the_relay_role_reaches_the_ticket_keys_only() -> Result<(), String> {
         .filter(|e| e.callers.iter().any(|kind| kind.admits(&relay)))
         .map(|e| e.path)
         .collect();
-    assert_eq!(admitted, ["/internal/v1/notebook-ticket-keys"]);
+    assert_eq!(
+        admitted,
+        [
+            "/internal/v1/notebook-ticket-keys",
+            "/internal/v1/notebook-files:authorize"
+        ]
+    );
     Ok(())
 }
 

@@ -23,6 +23,8 @@ pub type SeamFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + 
 pub struct FileFacts {
     /// The file.
     pub id: Uuid,
+    /// The volume that holds it. Rights are decided per volume.
+    pub volume: Uuid,
     /// Its path, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     pub path: String,
     /// Whether the caller may also write it.
@@ -61,12 +63,12 @@ pub trait Files: Send + Sync + 'static {
 /// A file's bytes, as the storage holds them.
 pub trait Contents: Send + Sync + 'static {
     /// A URL that reads the file's current bytes for `seconds`, recorded as a download by `caller`. The caller of
-    /// this has already checked that `caller` may read the file.
+    /// this has already checked that `caller` may read `file`; a file that has left `file.volume` since is not found.
     fn read_url<'a>(
         &'a self,
         caller: &'a Caller,
         workspace: Uuid,
-        file: Uuid,
+        file: &'a FileFacts,
         seconds: u32,
         recorder: &'a Recorder,
     ) -> SeamFuture<'a, String>;
@@ -81,7 +83,7 @@ impl Contents for NoContents {
         &'a self,
         _caller: &'a Caller,
         _workspace: Uuid,
-        _file: Uuid,
+        _file: &'a FileFacts,
         _seconds: u32,
         _recorder: &'a Recorder,
     ) -> SeamFuture<'a, String> {
