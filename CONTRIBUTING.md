@@ -1,7 +1,7 @@
-# Contributing to Krishiv Platform
+# Contributing to Krishiv Data Platform
 
-This repository holds the Krishiv platform: the server (`platformd`), its modules and the console, around the
-[Krishiv engine](https://github.com/KrishivAI/krishiv-engine). It is early work, so expect change. Please read the
+This repository holds Krishiv Data Platform: the server (`platformd`), its modules and the console, around the
+[Krishiv Data Engine](https://github.com/KrishivAI/krishiv-engine). It is early work, so expect change. Please read the
 [Code of Conduct](CODE_OF_CONDUCT.md) first. **Report security problems as [SECURITY.md](SECURITY.md) describes,
 never in a public issue.**
 
@@ -72,12 +72,13 @@ export KRISHIV_PLATFORM_TEST_KEYCLOAK_URL=http://127.0.0.1:8080
 export KRISHIV_PLATFORM_TEST_KEYCLOAK_PASSWORD=dev
 ```
 
-CI on a pull request runs clippy (over every target) and the unit tests only (`--lib --bins`); the integration tests,
-the tenant-isolation and row-security ones among them, run in the merge queue and nightly
-(`.github/workflows/ci.yml`, job `rust`). A release pull request also runs the integration tests, without the slow
-database and compute binaries. CI also skips the console's Playwright run (policy, page gates, screenshots), the rustdoc
-build and the Kubernetes tests (the kind smoke test and the chart install, when a path they depend on changed). They run
-in the merge queue, nightly, and on a ready pull request into `release/*`. A failure there takes your pull request out
+CI on a pull request runs clippy (over every target), the unit tests (`--lib --bins`) and the `openapi` test, which fails
+when `openapi.json` is stale; the integration tests, the tenant-isolation and row-security ones among them, run in the
+merge queue and nightly, in four shards (`.github/workflows/ci.yml`, job `rust-tests`). A release pull request also runs the integration tests, without the slow
+database and compute binaries. CI also skips the console's Playwright run (policy, page gates, screenshots) and the rustdoc
+build. They run in the merge queue, nightly, and on a ready pull request into `release/*`. The Kubernetes tests (the kind
+smoke test and the chart install) run on a ready pull request that changes a chart or operator path, on every push to
+`main` and nightly, not in the merge queue. A failure in the queue takes your pull request out
 of the queue, so when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready, and
 when you change public Rust items or their doc comments, run `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`.
 That run loads every page at every screen size we support, from 360 to 5120 px wide, light and dark; put its result in

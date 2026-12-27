@@ -56,7 +56,7 @@ export const figureDelay = (): string => msg("system", "figureDelay", "Delay");
 export const figureTasks = (): string => msg("system", "figureTasks", "Tasks");
 export const figureMembers = (): string => msg("system", "figureMembers", "Members");
 export const versionTitle = (): string => msg("system", "versionTitle", "Version");
-export const versionPlatform = (): string => msg("system", "versionPlatform", "Krishiv platform");
+export const versionPlatform = (): string => msg("system", "versionPlatform", "Krishiv Data Platform");
 export const versionRelease = (): string => msg("system", "versionRelease", "Release");
 export const versionSchema = (): string => msg("system", "versionSchema", "Database schema made by");
 export const versionOldest = (): string => msg("system", "versionOldest", "Oldest release the schema serves");

@@ -1101,6 +1101,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "child_run_id": {
+            "description": "The run that a `run_job` task started.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended_at": {
             "description": "When it ended.",
             "type": [
@@ -2848,6 +2855,24 @@
           "verbs",
           "pages",
           "closed"
+        ],
+        "type": "object"
+      },
+      "CapturedColumn": {
+        "description": "One column of a kept result.",
+        "properties": {
+          "name": {
+            "description": "The column's name.",
+            "type": "string"
+          },
+          "type": {
+            "description": "The Spark SQL type name (`bigint`, `decimal(10,2)`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type"
         ],
         "type": "object"
       },
@@ -11633,6 +11658,23 @@
         ],
         "type": "object"
       },
+      "OutputState": {
+        "anyOf": [
+          {
+            "enum": [
+              "captured",
+              "not_requested",
+              "unavailable"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Whether an output is there.",
+        "x-krishiv-open": true
+      },
       "OwnedObject": {
         "description": "One object a person owns.",
         "properties": {
@@ -16676,6 +16718,82 @@
         "description": "What a tag's policy does.",
         "x-krishiv-open": true
       },
+      "TaskOutput": {
+        "description": "The output of one attempt of a task.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "The size of the kept rows.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "columns": {
+            "description": "The result's columns; not given with `rows=false`.",
+            "items": {
+              "$ref": "#/components/schemas/CapturedColumn"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "Why there is none, when `state` is `unavailable`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repair_pass": {
+            "description": "The repair pass of the attempt that is answered.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "row_count": {
+            "description": "How many rows the result has, those left out included.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.",
+            "items": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/OutputState",
+            "description": "Whether an output is there."
+          },
+          "truncated": {
+            "description": "The result had more rows than were kept.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "row_count",
+          "bytes",
+          "truncated",
+          "repair_pass",
+          "attempt"
+        ],
+        "type": "object"
+      },
       "TasksOfRun": {
         "description": "The tasks of one run.",
         "properties": {
@@ -18527,7 +18645,7 @@
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
     },
-    "title": "Krishiv Platform API",
+    "title": "Krishiv Data Platform API",
     "version": "v1"
   },
   "openapi": "3.1.0",
@@ -38141,6 +38259,15 @@
             }
           },
           {
+            "description": "Only jobs whose current definition names exactly this compute, for example `shared:<name>`.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Only jobs whose latest ended run, skipped ones aside, ended in this state.",
             "in": "query",
             "name": "last_result",
@@ -38214,7 +38341,7 @@
             }
           }
         },
-        "summary": "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused` and `shared` narrow the list further.",
+        "summary": "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out; `q` searches by the start of the name; `last_result`, `paused`, `shared` and `compute` narrow the list further.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -45904,6 +46031,112 @@
           }
         },
         "summary": "A run's task attempts by repair pass, task and attempt.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output": {
+      "get": {
+        "operationId": "get_task_output",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The repair pass; the newest that fits without it.",
+            "in": "query",
+            "name": "pass",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The attempt in the pass; the newest that fits without it.",
+            "in": "query",
+            "name": "attempt",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`false` leaves out the columns and rows. They are given only to the principal the attempt ran as.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskOutput"
+                }
+              }
+            },
+            "description": "The attempt's output.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What was kept of the last result of a `sql` task with `capture_result`: at most 100 rows and 1 MiB. Rows are read only by the principal the attempt ran as; anyone else who may read the run passes `rows=false`.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

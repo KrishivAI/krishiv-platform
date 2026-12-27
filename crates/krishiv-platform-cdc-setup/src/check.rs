@@ -545,6 +545,38 @@ mod tests {
     }
 
     #[test]
+    fn the_right_to_replicate_is_named_as_the_service_names_it() -> Result<(), Box<dyn Error>> {
+        let cannot = (Code::RoleCannotReplicate, Severity::Refuse);
+        let not_tested = (Code::ServiceNotTested, Severity::Warn);
+        for (service, right, findings) in [
+            (Service::SelfManaged, "REPLICATION attribute", vec![cannot]),
+            (
+                Service::AmazonRds,
+                "rds_replication",
+                vec![cannot, not_tested],
+            ),
+            (
+                Service::Other,
+                "the right that the service has in its place",
+                vec![cannot, not_tested],
+            ),
+        ] {
+            let mut setup = setup()?;
+            setup.service = service;
+            let mut facts = good();
+            facts.can_replicate = false;
+            let report = check(&setup, &facts);
+            assert_eq!(found(&report), findings, "{service:?}");
+            let fix = report.findings.first().and_then(|f| f.fix.as_deref());
+            assert!(fix.is_some_and(|f| f.contains(right)), "{fix:?}");
+
+            facts.can_replicate = true;
+            assert!(check(&setup, &facts).passes(), "{service:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn each_fact_of_a_table_has_its_verdict() -> Result<(), Box<dyn Error>> {
         let cases: [(TableFacts, Code, bool); 6] = [
             (
