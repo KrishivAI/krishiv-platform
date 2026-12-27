@@ -12,9 +12,9 @@
 //! on the run, so a key reused after the middleware's answer expired answers the
 //! run it made, not a second one.
 //!
-//! Who sees a run: the job's owner, or a caller who holds READ on the workspace's jobs (runs outlive their job, so
-//! the runs of a deleted job are seen through the workspace grant only). A hidden run answers `404` like a missing
-//! one. A manual run and a cancel need RUN (the owner holds it); pause and resume need MANAGE.
+//! Who sees a run: the job's owner, a caller with a grant of READ on the job, or one who holds READ on the workspace's
+//! jobs (runs outlive their job, so the runs of a deleted job are seen through the workspace's jobs only). A hidden
+//! run answers `404` like a missing one. A manual run and a cancel need RUN (the owner holds it); pause and resume need MANAGE.
 
 use std::collections::BTreeMap;
 
@@ -41,10 +41,11 @@ use krishiv_platform_types::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::Row as _;
+use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
-use crate::definition::key_ok;
+use crate::definition::{JobDefinition, key_ok};
 use crate::jobs::{
     JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
     internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
@@ -276,8 +277,43 @@ const RUN_SELECT: &str = "\
     LEFT JOIN job_versions v ON v.org_id = r.org_id AND v.workspace_id = r.workspace_id AND v.id = r.job_version_id \
     LEFT JOIN principals p ON p.org_id = r.org_id AND p.id = r.actor_principal";
 
-/// The condition that keeps only the runs of jobs `$1` owns.
-const OWN_RUNS: &str = "r.job_id IN (SELECT id FROM jobs WHERE owner_principal = $1)";
+/// The condition that keeps only the runs of jobs `$1` owns and of the jobs `$2` lists.
+pub(crate) const OWN_RUNS: &str =
+    "r.job_id IN (SELECT id FROM jobs WHERE owner_principal = $1 OR id = ANY($2))";
+
+/// The columns [`attempt_of`] reads.
+pub(crate) const ATTEMPT_COLUMNS: &str = "task_key, task_kind, repair_pass, attempt, state, query_ids, error_class, \
+     CASE task_kind WHEN 'run_job' THEN executor_ref END AS child_ref, \
+     (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
+     (extract(epoch FROM ended_at) * 1000000)::bigint AS ended_us";
+
+/// A task attempt from a row of [`ATTEMPT_COLUMNS`].
+pub(crate) fn attempt_of(r: &PgRow) -> Result<Attempt, ApiError> {
+    let get = |e: sqlx::Error| sql_error(e);
+    let number = |n: i32| u32::try_from(n).map_err(|_| internal("a stored number is out of range"));
+    let task_key: String = r.try_get("task_key").map_err(get)?;
+    let repair_pass: i32 = r.try_get("repair_pass").map_err(get)?;
+    let attempt: i32 = r.try_get("attempt").map_err(get)?;
+    let state: String = r.try_get("state").map_err(get)?;
+    let child: Option<String> = r.try_get("child_ref").map_err(get)?;
+    Ok(Attempt {
+        id: format!("{repair_pass}.{attempt}.{task_key}"),
+        task_key,
+        task_kind: known(&r.try_get::<String, _>("task_kind").map_err(get)?, |t| {
+            TaskKind::parse(t).map(TaskKind::as_str)
+        }),
+        repair_pass: number(repair_pass)?,
+        attempt: number(attempt)?,
+        state: attempt_state_text(&state).to_owned(),
+        query_ids: r.try_get("query_ids").map_err(get)?,
+        child_run_id: child
+            .and_then(|c| c.parse().ok())
+            .map(|id| RunId::from_uuid(id).to_string()),
+        error_class: r.try_get("error_class").map_err(get)?,
+        started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
+        ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
+    })
+}
 
 fn optional_time(micros: Option<i64>) -> Result<Option<String>, ApiError> {
     micros.map(time_text).transpose()
@@ -374,8 +410,91 @@ fn idempotency_key(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A manual run to insert.
+pub(crate) struct NewRun<'a> {
+    /// The job's organization and workspace.
+    pub(crate) holder: Holder,
+    /// Who the run's first event names.
+    pub(crate) actor: Actor,
+    pub(crate) job_id: Uuid,
+    pub(crate) job_name: &'a str,
+    pub(crate) version_id: Uuid,
+    pub(crate) actor_principal: Uuid,
+    pub(crate) run_as: Uuid,
+    pub(crate) parameters: BTreeMap<String, String>,
+    pub(crate) key: Option<&'a str>,
+}
+
+/// Admits and inserts a manual run of `definition`, with its first event and its root attempts.
+pub(crate) async fn create_run(
+    tx: &mut TenantTx,
+    new: NewRun<'_>,
+    definition: &JobDefinition,
+) -> Result<Uuid, ApiError> {
+    let (org, ws) = (new.holder.org_id, new.holder.workspace_id);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock({ADMISSION})"
+    )))
+    .bind(new.job_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
+         RETURNING id",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(Uuid::now_v7())
+    .bind(new.job_id)
+    .bind(new.job_name)
+    .bind(new.version_id)
+    .bind(RunState::Queued.as_str())
+    .bind(TriggerKind::Manual.as_str())
+    .bind(new.actor_principal)
+    .bind(new.run_as)
+    .bind(
+        serde_json::to_value(&new.parameters)
+            .map_err(|_| internal("run parameters do not serialize"))?,
+    )
+    .bind(new.key)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
+    let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
+         AND trigger_kind <> 'backfill'"
+    )))
+    .bind(new.job_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    if active > MAX_ACTIVE_RUNS {
+        return Err(ApiError::new(
+            ErrorCode::QuotaExceeded,
+            "A job has at most 50 active runs.",
+        )
+        .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
+        .with_hint("Wait for a run to end, or cancel one."));
+    }
+    let detail = json!({
+        "state": RunState::Queued.as_str(),
+        "trigger_kind": TriggerKind::Manual.as_str(),
+    });
+    event(tx, &new.holder, new.actor, id, "run.state", detail)
+        .await
+        .map_err(store_error)?;
+    insert_root_attempts(tx, org, ws, id, new.version_id, definition)
+        .await
+        .map_err(sql_error)?;
+    Ok(id)
+}
+
 /// The parameters of a run: the definition's defaults with `overrides`; an unknown name is refused.
-fn parameters_of(
+pub(crate) fn parameters_of(
     defaults: &BTreeMap<String, String>,
     overrides: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, ApiError> {
@@ -427,11 +546,6 @@ fn room(size: u32) -> usize {
 }
 
 impl Jobs {
-    /// Whether `caller` sees every run of the workspace, or only the runs of their own jobs.
-    async fn sees_all_runs(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
-        self.holds(caller, "read", ws).await
-    }
-
     async fn run_job(
         &self,
         by: By,
@@ -482,7 +596,7 @@ impl Jobs {
     ) -> Result<StoredAnswer, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
-        if !self.may(caller, "run", ws, row.owner).await? {
+        if !self.may(caller, "run", ws, row.owner, row.id).await? {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
                 "Running this job needs RUN on it.",
@@ -503,69 +617,18 @@ impl Jobs {
         } else {
             let definition = stored_definition(&row.definition)?;
             let parameters = parameters_of(&definition.parameters, body.parameters)?;
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "SELECT pg_advisory_xact_lock({ADMISSION})"
-            )))
-            .bind(row.id)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            let id = Uuid::now_v7();
-            let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                               actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
-             RETURNING id",
-        )
-        .bind(caller.org_id)
-        .bind(ws)
-        .bind(id)
-        .bind(row.id)
-        .bind(&row.name)
-        .bind(row.version_id)
-        .bind(RunState::Queued.as_str())
-        .bind(TriggerKind::Manual.as_str())
-        .bind(caller.principal_id)
-        .bind(row.run_as)
-        .bind(serde_json::to_value(&parameters).map_err(|_| internal("run parameters do not serialize"))?)
-        .bind(key)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-            // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
-            let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
-                 AND trigger_kind <> 'backfill'"
-            )))
-            .bind(row.id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            if active > MAX_ACTIVE_RUNS {
-                return Err(ApiError::new(
-                    ErrorCode::QuotaExceeded,
-                    "A job has at most 50 active runs.",
-                )
-                .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
-                .with_hint("Wait for a run to end, or cancel one."));
-            }
-            let detail = json!({
-                "state": RunState::Queued.as_str(),
-                "trigger_kind": TriggerKind::Manual.as_str(),
-            });
-            event(
-                tx,
-                &holder(caller, ws),
-                actor(caller),
-                id,
-                "run.state",
-                detail,
-            )
-            .await
-            .map_err(store_error)?;
-            insert_root_attempts(tx, caller.org_id, ws, id, row.version_id, &definition)
-                .await
-                .map_err(sql_error)?;
+            let new = NewRun {
+                holder: holder(caller, ws),
+                actor: actor(caller),
+                job_id: row.id,
+                job_name: &row.name,
+                version_id: row.version_id,
+                actor_principal: caller.principal_id,
+                run_as: row.run_as,
+                parameters,
+                key,
+            };
+            let id = create_run(tx, new, &definition).await?;
             let run = RunId::from_uuid(id).to_string();
             let trigger = TriggerKind::Manual.as_str();
             let details = [("run_id", run.as_str()), ("trigger", trigger)];
@@ -644,7 +707,7 @@ impl Jobs {
     ) -> Result<Job, ApiError> {
         let caller = &by.caller;
         let row = self.readable(tx, caller, ws, job, true).await?;
-        if !self.may(caller, "manage", ws, row.owner).await? {
+        if !self.may(caller, "manage", ws, row.owner, row.id).await? {
             let verb = if paused { "Pausing" } else { "Resuming" };
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
@@ -789,11 +852,7 @@ impl Jobs {
                 Some(after_of(&key).ok_or_else(|| bad_field("page_token", "is not valid"))?)
             }
         };
-        let only = if self.sees_all_runs(&caller, ws).await? {
-            None
-        } else {
-            Some(caller.principal_id)
-        };
+        let only = self.reach(&caller, "read", ws).await?;
         let mut text = format!("{RUN_SELECT} WHERE true");
         let mut n = 0;
         let mut next = || {
@@ -801,6 +860,8 @@ impl Jobs {
             n
         };
         if only.is_some() {
+            // `OWN_RUNS` reads `$1` and `$2`.
+            next();
             next();
             text.push_str(&format!(" AND {OWN_RUNS}"));
         }
@@ -830,8 +891,8 @@ impl Jobs {
             u64::from(size) + 1
         ));
         let mut sql = sqlx::query(sqlx::AssertSqlSafe(text));
-        if let Some(only) = only {
-            sql = sql.bind(only);
+        if let Some((me, granted)) = only {
+            sql = sql.bind(me).bind(granted);
         }
         if let Some(job) = job {
             sql = sql.bind(job.id).bind(job.name_key);
@@ -881,19 +942,23 @@ impl Jobs {
         ws: Uuid,
         id: Uuid,
     ) -> Result<bool, ApiError> {
-        let own: bool = sqlx::query_scalar(
+        let Some((me, granted)) = self.reach(caller, "run", ws).await? else {
+            return Ok(true);
+        };
+        sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs r \
                             JOIN jobs j ON j.org_id = r.org_id AND j.workspace_id = r.workspace_id AND j.id = r.job_id \
-                            WHERE r.org_id = $3 AND r.workspace_id = $4 AND r.id = $1 AND j.owner_principal = $2)",
+                            WHERE r.org_id = $3 AND r.workspace_id = $4 AND r.id = $1 \
+                              AND (j.owner_principal = $2 OR j.id = ANY($5)))",
         )
         .bind(id)
-        .bind(caller.principal_id)
+        .bind(me)
         .bind(caller.org_id)
         .bind(ws)
+        .bind(granted)
         .fetch_one(&mut **tx)
         .await
-        .map_err(sql_error)?;
-        Ok(own || self.holds(caller, "run", ws).await?)
+        .map_err(sql_error)
     }
 
     /// The run `{run}` names, if the caller may read it, in `tx`.
@@ -905,14 +970,17 @@ impl Jobs {
         run: &str,
     ) -> Result<Run, ApiError> {
         let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
-        let all = self.sees_all_runs(caller, ws).await?;
-        let text = if all {
-            format!("{RUN_SELECT} WHERE r.id = $2 AND $1::uuid IS NOT NULL")
+        let only = self.reach(caller, "read", ws).await?;
+        let text = if only.is_some() {
+            format!("{RUN_SELECT} WHERE {OWN_RUNS} AND r.id = $3")
         } else {
-            format!("{RUN_SELECT} WHERE r.id = $2 AND {OWN_RUNS}")
+            format!("{RUN_SELECT} WHERE r.id = $1")
         };
-        let found = sqlx::query(sqlx::AssertSqlSafe(text))
-            .bind(caller.principal_id)
+        let mut sql = sqlx::query(sqlx::AssertSqlSafe(text));
+        if let Some((me, granted)) = only {
+            sql = sql.bind(me).bind(granted);
+        }
+        let found = sql
             .bind(id.as_uuid())
             .fetch_optional(&mut **tx)
             .await
@@ -1007,13 +1075,11 @@ impl Jobs {
             .map_err(|_| internal("a run id does not parse"))?
             .as_uuid();
         let (pass, task, attempt) = after.unwrap_or((-1, String::new(), -1));
-        let rows = sqlx::query(
-            "SELECT task_key, task_kind, repair_pass, attempt, state, query_ids, error_class, \
-                    (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
-                    (extract(epoch FROM ended_at) * 1000000)::bigint AS ended_us \
-             FROM task_attempts WHERE run_id = $1 AND (repair_pass, task_key, attempt) > ($2, $3, $4) \
-             ORDER BY repair_pass, task_key, attempt LIMIT $5",
-        )
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {ATTEMPT_COLUMNS} FROM task_attempts \
+                 WHERE run_id = $1 AND (repair_pass, task_key, attempt) > ($2, $3, $4) \
+                 ORDER BY repair_pass, task_key, attempt LIMIT $5"
+        )))
         .bind(id)
         .bind(pass)
         .bind(task)
@@ -1023,30 +1089,7 @@ impl Jobs {
         .await
         .map_err(sql_error)?;
         tx.rollback().await.map_err(store_error)?;
-        let mut items = Vec::with_capacity(rows.len());
-        for r in &rows {
-            let get = |e: sqlx::Error| sql_error(e);
-            let task_key: String = r.try_get("task_key").map_err(get)?;
-            let repair_pass: i32 = r.try_get("repair_pass").map_err(get)?;
-            let attempt: i32 = r.try_get("attempt").map_err(get)?;
-            let state: String = r.try_get("state").map_err(get)?;
-            items.push(Attempt {
-                id: format!("{repair_pass}.{attempt}.{task_key}"),
-                task_key,
-                task_kind: known(&r.try_get::<String, _>("task_kind").map_err(get)?, |t| {
-                    TaskKind::parse(t).map(TaskKind::as_str)
-                }),
-                repair_pass: u32::try_from(repair_pass)
-                    .map_err(|_| internal("a stored number is out of range"))?,
-                attempt: u32::try_from(attempt)
-                    .map_err(|_| internal("a stored number is out of range"))?,
-                state: attempt_state_text(&state).to_owned(),
-                query_ids: r.try_get("query_ids").map_err(get)?,
-                error_class: r.try_get("error_class").map_err(get)?,
-                started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
-                ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
-            });
-        }
+        let mut items = rows.iter().map(attempt_of).collect::<Result<Vec<_>, _>>()?;
         let more = items.len() > room(size);
         items.truncate(room(size));
         let token = items.last().filter(|_| more).map(|last| {

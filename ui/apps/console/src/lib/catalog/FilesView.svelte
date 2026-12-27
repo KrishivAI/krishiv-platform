@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A volume's Files tab on the files API's shapes: the files by folder
-     (`?prefix=` in the address), and up to 100 uploads at once, each planned, sent part by part to its own URL with
+     (`?prefix=` in the address; in a long one, those whose name starts with `?starts=`),
+     and up to 100 uploads at once, each planned, sent part by part to its own URL with
      no cookie, then completed; a failed one was aborted and offers "Upload again". Each file downloads from a link
      asked for at its click (`read_file`); renaming, moving, deleting and restoring are `FileChanges`. Loaded only when
      the tab opens, so the object page's chunk stays inside its budget. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
+  import { untrack } from "svelte";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
@@ -19,6 +21,9 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import { loadableName } from "./newtable.ts";
   import { TABLE_LOADS_SERVED } from "./served.ts";
   import {
@@ -27,10 +32,12 @@
     DownloadFailed,
     downloadUrl,
     filesQuery,
+    folderOf,
     levelOf,
     MAX_FILES_AT_ONCE,
     UploadFailed,
     uploadFile,
+    volumePath,
   } from "./files.ts";
   import FileChanges from "./FileChanges.svelte";
 
@@ -44,7 +51,7 @@
     ws: string;
     vol: string;
     name: string;
-    /** The volume's dotted name, which Table from a file takes. */
+    /** The volume's dotted name, which Load data takes. */
     fullName: string;
     /** Whether the volume keeps versions of its files. */
     versioned: boolean;
@@ -54,17 +61,51 @@
   const tablePage = (path: string) =>
     `/w/${encodeURIComponent(ws)}/catalog/__new-table?${new URLSearchParams({ volume: fullName, path }).toString()}`;
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
-  const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
-  const level = $derived(levelOf(list.data?.pages ?? [], prefix));
+  /** Fewer entries than this are read at a glance. */
+  const LONG = 10;
+  /** What is typed, and what the server was asked for: a folder may hold more than the pages read so far. */
+  let search = $state(page.url.searchParams.get("starts") ?? "");
+  let starts = $state(untrack(() => search));
+  const list = createInfiniteQuery(() => ({
+    ...filesQuery(ws, vol, prefix + starts),
+    // The folder's rows stay while others of the same folder are read.
+    placeholderData: (before, query) =>
+      query?.queryKey[4] === vol && folderOf(query.queryKey[5]) === prefix ? before : undefined,
+  }));
+  const level = $derived(levelOf(list.data?.pages ?? [], prefix, search));
+  const rows = $derived(level.folders.length + level.files.length);
+  const filtered = $derived(search !== "" || starts !== "");
+  const findable = $derived(filtered || list.isPlaceholderData || list.hasNextPage || rows >= LONG);
+  $effect(() => {
+    const next = search;
+    if (next === untrack(() => starts)) return;
+    const wait = setTimeout(() => {
+      starts = next;
+      address();
+    }, 250);
+    return () => clearTimeout(wait);
+  });
 
   let changes = $state<FileChanges>();
 
   /** Opens a folder of the volume; the Files page opens the root again with it. */
   export function open(next: string) {
     prefix = next;
+    search = "";
+    starts = "";
+    address();
+  }
+
+  /** Puts the folder and the start of the names looked for in the address. */
+  function address() {
     const url = new URL(page.url.href);
-    if (next === "") url.searchParams.delete("prefix");
-    else url.searchParams.set("prefix", next);
+    for (const [key, value] of [
+      ["prefix", prefix],
+      ["starts", starts],
+    ] as const) {
+      if (value === "") url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    }
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
     void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
   }
@@ -215,6 +256,22 @@
     }
   }
 
+  /** The path copied last, for the tick and the words a screen reader says; `refused` when the browser did not allow it. */
+  let copied = $state<string | undefined>();
+  let refused = $state<string | undefined>();
+  async function copyPath(path: string) {
+    const text = volumePath(fullName, path);
+    if (text === undefined) return;
+    copied = refused = undefined;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => copied === text && (copied = undefined), 2000);
+    } catch {
+      refused = text;
+    }
+  }
+
   const percent = (u: Upload) => (u.file.size === 0 ? 100 : Math.floor((u.at / u.file.size) * 100));
 </script>
 
@@ -227,25 +284,37 @@
   ondragleave={left}
   ondrop={dropped}
 >
-  <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
-    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
-    {#each crumbs(prefix) as c (c.prefix)}
-      <span aria-hidden="true">/</span>
-      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(c.prefix)}>{c.name}</button>
-    {/each}
-  </nav>
-
-  <div class="f-actions">
-    <label class="k-btn k-btn--sm">
-      {m.filesUpload()}
-      <input class="f-input" type="file" multiple onchange={chosen} />
-    </label>
-    <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
-    <span class="f-muted f-drop">{m.filesDrop()}</span>
-    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
-      {m.filesDeletedOpen()}
-    </button>
+  <div class="f-bar">
+    <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
+      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
+      {#each crumbs(prefix) as c (c.prefix)}
+        <span aria-hidden="true">/</span>
+        <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(c.prefix)}>{c.name}</button>
+      {/each}
+      {#if volumePath(fullName, prefix) !== undefined}
+        <button
+          class="k-btn k-btn--sm k-btn--ghost"
+          type="button"
+          aria-label={m.filesCopyFolderPath()}
+          title={m.filesCopyFolderPath()}
+          onclick={() => copyPath(prefix)}
+        >
+          <Icon name={copied === undefined ? "copy" : "check"} small />
+        </button>
+      {/if}
+      <span class="sr-only" role="status">{copied === undefined ? "" : m.filesPathCopied()}</span>
+    </nav>
+    <div class="f-actions">
+      <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
+        {m.filesDeletedOpen()}
+      </button>
+      <label class="k-btn k-btn--sm k-btn--primary" title={m.filesDrop()}>
+        {m.filesUpload()}
+        <input class="f-input" type="file" multiple onchange={chosen} />
+      </label>
+    </div>
   </div>
+  {#if over}<p class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</p>{/if}
   {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
   {#if folders}<p role="alert">{m.filesNoFolders()}</p>{/if}
 
@@ -273,44 +342,69 @@
 
   <FileChanges bind:this={changes} {ws} {vol} {prefix} {versioned} files={level.files} {dateText} />
 
+  {#if refused}<p role="alert">{m.filesPathNotCopied({ path: refused })}</p>{/if}
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 
-  {#if list.isPending}
+  {#if findable}<FilterRow label={m.filesFilter()} bind:search searchLabel={m.filesStarts()} />{/if}
+
+  {#if list.isPending || (rows === 0 && list.isPlaceholderData)}
     <Loading />
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-  {:else if level.folders.length === 0 && level.files.length === 0 && !list.hasNextPage}
+  {:else if rows === 0 && filtered && !list.hasNextPage}
+    <Empty title={m.filesNoMatch()} body={m.filesNoMatchBody()} icon="search">
+      {#snippet actions()}
+        <button class="k-btn" type="button" onclick={() => (search = "")}>{m.filesClear()}</button>
+      {/snippet}
+    </Empty>
+  {:else if rows === 0 && !list.hasNextPage}
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
-      <table class="k-grid k-grid--cards" aria-label={tabFiles()}>
+      <table class="k-grid k-grid--rows f-table" aria-label={tabFiles()}>
         <thead>
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
               {m.filesModified()}
-            </th><th scope="col"><span class="f-sr">{m.filesActions()}</span></th>
+            </th><th scope="col"><span class="sr-only">{m.filesActions()}</span></th>
           </tr>
         </thead>
         <tbody>
           {#each level.folders as f (f)}
             <tr>
               <td class="lead">
-                <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open(`${prefix}${f}/`)}>
-                  {f}/
-                </button>
+                <button class="f-folder" type="button" onclick={() => open(`${prefix}${f}/`)}>{f}/</button>
               </td>
-              <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
-              <td class="f-none"></td>
-              <td>
+              <td class="f-muted">{m.filesFolder()}</td>
+              <td></td>
+              <td class="acts">
                 <div class="f-row">
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesRenameOf({ name: f })}
-                    onclick={() => changes?.move(`${prefix}${f}/`)}
-                  >
-                    {m.filesRename()}
-                  </button>
+                  <MoreMenu name={f}>
+                    {#snippet items(close)}
+                      {#if volumePath(fullName, "") !== undefined}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            void copyPath(`${prefix}${f}/`);
+                          }}
+                        >
+                          {m.filesCopyPath()}
+                        </button>
+                      {/if}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          changes?.move(`${prefix}${f}/`);
+                        }}
+                      >
+                        {m.filesRename()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </div>
               </td>
             </tr>
@@ -319,9 +413,9 @@
             {@const name = f.path.slice(prefix.length)}
             <tr>
               <td class="lead">{name}</td>
-              <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
-              <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
-              <td>
+              <td>{dataBytes(f.size, locale())}</td>
+              <td>{dateText(f.modified_at)}</td>
+              <td class="acts">
                 <div class="f-row">
                   <button
                     class="k-btn k-btn--sm k-btn--ghost"
@@ -332,41 +426,57 @@
                   >
                     {m.filesDownloadShort()}
                   </button>
-                  {#if TABLE_LOADS_SERVED && loadableName(name)}
-                    <!-- eslint-disable svelte/no-navigation-without-resolve -- the page's address, built above -->
-                    <a
-                      class="k-btn k-btn--sm k-btn--ghost"
-                      href={tablePage(f.path)}
-                      aria-label={m.filesToTableOf({ name })}
-                    >
-                      {m.filesToTable()}
-                    </a>
-                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
-                  {/if}
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesRenameOf({ name })}
-                    onclick={() => changes?.move(f.path, f)}
-                  >
-                    {m.filesRename()}
-                  </button>
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesVersionsShow({ name })}
-                    onclick={() => changes?.versions(f)}
-                  >
-                    {m.filesVersions()}
-                  </button>
-                  <button
-                    class="k-btn k-btn--sm k-btn--ghost"
-                    type="button"
-                    aria-label={m.filesDeleteOf({ name })}
-                    onclick={() => changes?.remove(f)}
-                  >
-                    {m.filesDelete()}
-                  </button>
+                  <MoreMenu {name}>
+                    {#snippet items(close)}
+                      {#if TABLE_LOADS_SERVED && loadableName(name)}
+                        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page's address, built above -->
+                        <a role="menuitem" href={tablePage(f.path)}>{m.filesToTable()}</a>
+                      {/if}
+                      {#if volumePath(fullName, "") !== undefined}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onclick={() => {
+                            close();
+                            void copyPath(f.path);
+                          }}
+                        >
+                          {m.filesCopyPath()}
+                        </button>
+                      {/if}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          changes?.move(f.path, f);
+                        }}
+                      >
+                        {m.filesRename()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                          close();
+                          changes?.versions(f);
+                        }}
+                      >
+                        {m.filesVersions()}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          changes?.remove(f);
+                        }}
+                      >
+                        {m.filesDelete()}
+                      </button>
+                    {/snippet}
+                  </MoreMenu>
                 </div>
               </td>
             </tr>
@@ -387,18 +497,16 @@
     outline: 2px dashed var(--focus);
     outline-offset: var(--space-2);
   }
-  /* Nothing can be dragged into the page with a finger. */
-  @media not all and (any-hover: hover) {
-    .f-drop {
-      display: none;
-    }
-  }
+  .f-bar,
   .f-crumbs,
   .f-actions {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
+  }
+  .f-actions {
+    margin-left: auto;
   }
   .f-input {
     position: absolute;
@@ -428,24 +536,33 @@
   .f-muted {
     color: var(--muted);
   }
-  /* A row's actions take a second line when they do not fit: nothing runs off the side. */
   .f-row {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
   }
-  /* A folder has no time: no empty line on its card on a phone. */
-  @media (max-width: 767px) {
-    .k-grid--cards td.f-none {
-      display: none;
-    }
+  .f-folder {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
   }
-  .f-sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .f-folder:hover {
+    text-decoration: underline;
+  }
+  @media (max-width: 767px) {
+    /* Download and the menu stand at the end of the row. */
+    .f-table tbody tr {
+      padding-right: 144px;
+    }
+    .f-folder {
+      min-width: 40px;
+      min-height: 40px;
+    }
   }
 </style>

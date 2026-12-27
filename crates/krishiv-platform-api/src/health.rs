@@ -138,6 +138,10 @@ pub enum PartReason {
     Low,
     /// System health, `disk`: less free space than the failing limits.
     VeryLow,
+    /// System health, `backup`: two scheduled backups were missed since the newest good one.
+    Overdue,
+    /// System health, `backup`: the install authority has changed since the backup kit was made.
+    KitOutdated,
 }
 
 /// An error class and how many failed queries had it.

@@ -7,8 +7,6 @@ import {
   definitionOf,
   emptyJobForm,
   emptyTask,
-  jobForm,
-  patchOf,
   problemsUnder,
   removeTask,
   serverProblems,
@@ -16,6 +14,7 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
+import { jobForm, patchOf } from "./saved.ts";
 import type { Job } from "./model";
 
 const JOB: Job = {
@@ -270,9 +269,46 @@ describe("task list edits", () => {
     v.tasks[1]!.after = [];
     expect(definitionOf(v).tasks[1]).not.toHaveProperty("run_if");
   });
+  it("send back a SQL task's capture_result, which the form does not show", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[0]!.capture_result = true;
+    const v = jobForm(saved);
+    v.tasks[0]!.retries = "2";
+    expect(patchOf(v, saved).definition?.tasks[0]?.capture_result).toBe(true);
+    v.tasks[0]!.kind = "python";
+    expect(definitionOf(v).tasks[0]).not.toHaveProperty("capture_result");
+  });
   it("drop a removed task from every after list", () => {
     const v = form();
     removeTask(v, 0);
     expect(v.tasks.map((t) => [t.key, t.after])).toEqual([["aggregate", []]]);
+  });
+});
+
+describe("a condition task and a task on its branch", () => {
+  const form = (): JobFormValues => ({
+    ...emptyJobForm(),
+    name: "n",
+    tasks: [
+      emptyTask("load"),
+      { ...emptyTask("check"), kind: "condition", expression: "params.a == 'b'", after: ["load"] },
+      { ...emptyTask("full"), statements: ["SELECT 1"], after: ["check"], when: { check: true } },
+    ],
+  });
+
+  it("are sent back with the expression and `when`", () => {
+    const [, check, full] = definitionOf(form()).tasks;
+    expect(check).toMatchObject({ kind: "condition", expression: "params.a == 'b'" });
+    expect(check).not.toHaveProperty("statements");
+    expect(full?.when).toEqual({ check: true });
+  });
+
+  it("keep `when` on a renamed condition and drop it with the dependency", () => {
+    const v = form();
+    v.tasks[1]!.key = "gate";
+    settleKeys(v);
+    expect(definitionOf(v).tasks[2]?.when).toEqual({ gate: true });
+    v.tasks[2]!.after = [];
+    expect(definitionOf(v).tasks[2]).not.toHaveProperty("when");
   });
 });

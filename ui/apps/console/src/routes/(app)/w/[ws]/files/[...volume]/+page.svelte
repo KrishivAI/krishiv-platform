@@ -8,7 +8,8 @@
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { addressName, addressParts, keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
+  import { addressName, addressParts } from "#lib/catalog/address.ts";
+  import { keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { objectQuery } from "#lib/catalog/queries.ts";
   import { placesOf, placesQuery } from "#lib/files/places.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";

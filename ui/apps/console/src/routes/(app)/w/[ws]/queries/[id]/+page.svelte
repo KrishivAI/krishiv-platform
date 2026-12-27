@@ -22,6 +22,7 @@
   import { keys } from "#lib/query.ts";
   import { ownPath } from "#lib/nav.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
+  import { errorHint } from "#lib/sql/hint.ts";
   import { planLines } from "#lib/sql/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
@@ -108,12 +109,13 @@
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" heading={1}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/queries", { ws })}>{m.backToList()}</a>
       {/snippet}
     </Empty>
   {:else if record.isError}
+    <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read error={record.error} onRetry={() => record.refetch()} />
   {:else if q}
     {@const view = stateView(q.state as QueryState)}
@@ -143,9 +145,11 @@
     {/if}
 
     {#if q.error}
+      {@const hint = errorHint(q.error.error_class)}
       <section class="qy-error-panel" aria-labelledby="qy-error-title">
         <h2 id="qy-error-title">{m.errorTitle()}</h2>
         {#if q.error.message}<p>{q.error.message}</p>{/if}
+        {#if hint}<p>{hint}</p>{/if}
         <dl class="qy-dl">
           <dt>{m.errorClass()}</dt>
           <dd><code>{q.error.error_class}</code></dd>

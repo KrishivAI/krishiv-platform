@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
+use platformd::purge_release::{Asked, NOTHING, ReleaseError, run};
 use platformd::trash::{trash, trash_purge};
 use uuid::Uuid;
 
@@ -237,7 +238,7 @@ async fn a_dropped_foreign_catalog_takes_the_grants_of_its_names() -> TestResult
     Ok(())
 }
 
-/// Nothing deletes files yet, so a due table is held: the log tells it once, not every run, and tells when it ends.
+/// Without a folder purge a due table is held: the log tells it once, not every run, and tells when it ends.
 #[tokio::test]
 async fn the_purge_logs_what_it_holds_when_that_changes() -> TestResult {
     let w = world().await?;
@@ -263,7 +264,7 @@ async fn the_purge_logs_what_it_holds_when_that_changes() -> TestResult {
 
     let lines: Arc<Mutex<Vec<String>>> = Arc::default();
     let logged = Arc::clone(&lines);
-    let work = trash_purge(move |line| {
+    let work = trash_purge(None, move |line| {
         if let Ok(mut logged) = logged.lock() {
             logged.push(line.to_owned());
         }
@@ -286,5 +287,74 @@ async fn the_purge_logs_what_it_holds_when_that_changes() -> TestResult {
     let line =
         |n: u8| format!("{n} dropped objects past their time wait for their files to be deleted");
     assert_eq!(*lines.lock().map_err(|_| "poisoned")?, [line(1), line(0)]);
+    Ok(())
+}
+
+/// `platformd purge`: `held` shows what the safety stop holds and the time to release, `release` records and allows
+/// exactly that, and the binary answers a wrong command line with 2.
+#[tokio::test]
+async fn an_operator_releases_what_the_safety_stop_holds() -> TestResult {
+    let w = world().await?;
+    let store = &w.db.store;
+    assert_eq!(run(store, Asked::Held).await?, format!("{NOTHING}\n"));
+    let past = Timestamp::now().checked_sub(SignedDuration::from_hours(2))?;
+    assert!(matches!(
+        run(store, Asked::Release(past)).await,
+        Err(ReleaseError::NothingHeld(_))
+    ));
+
+    let (_, schema) = w.catalog("managed").await?;
+    let dropped = Timestamp::now().checked_sub(SignedDuration::from_hours(48))?;
+    for i in 0..51 {
+        let table = w.view(schema, &format!("t{i}")).await?;
+        let mut tx = store.workspace(w.org, w.ws).await?;
+        sqlx::query("UPDATE objects SET kind = 'table' WHERE id = $1")
+            .bind(table)
+            .execute(&mut *tx)
+            .await?;
+        trash()
+            .drop_object(
+                &mut tx,
+                table,
+                w.owner,
+                dropped,
+                SignedDuration::from_hours(24),
+            )
+            .await?;
+        tx.commit().await?;
+    }
+
+    let text = run(store, Asked::Held).await?;
+    assert!(text.contains("holds 51 dropped tables"), "{text}");
+    let at: Timestamp = text
+        .trim_end()
+        .rsplit(' ')
+        .next()
+        .ok_or("no time")?
+        .parse()?;
+    let ahead = Timestamp::now().checked_add(SignedDuration::from_hours(1))?;
+    assert!(matches!(
+        run(store, Asked::Release(ahead)).await,
+        Err(ReleaseError::TooLate(_))
+    ));
+    let text = run(store, Asked::Release(at)).await?;
+    assert!(text.starts_with("released 51 dropped tables"), "{text}");
+    assert_eq!(run(store, Asked::Held).await?, format!("{NOTHING}\n"));
+
+    // One record: the refused releases wrote none.
+    let mut admin = w.db.connect_admin().await?;
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT outcome, details->>'objects', details->>'through' FROM install_audit_records \
+         WHERE action = 'purge.release'",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(rows, [("allowed".into(), "51".into(), at.to_string())]);
+
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_platformd"))
+        .args(["purge", "release"])
+        .output()?;
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8(out.stderr)?.contains("purge held"));
     Ok(())
 }

@@ -19,43 +19,6 @@ type Page<T> = { items: T[]; next_page_token?: string | null };
 const next = <T>(last: Page<T>) => last.next_page_token ?? undefined;
 
 /**
- * The console's own pages under `/w/{ws}/catalog/` start with this (`__deleted`, `__new-table`): the catalog reserves
- * `__` at every level, so no name a person can create is taken.
- */
-export const PAGE_PREFIX = "__";
-
-/**
- * The address segments after `/catalog/` as a dotted name for the lookup, each part quoted as SQL quotes it;
- * undefined for the explorer's root, a console page (`__...`) or more than three parts.
- */
-export function addressName(segments: readonly string[]): string | undefined {
-  if (segments.length === 0 || segments.length > 3) return undefined;
-  if ((segments[0] ?? "").startsWith(PAGE_PREFIX)) return undefined;
-  if (segments.some((s) => s === "")) return undefined;
-  return segments.map((s) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(s) ? s : "`" + s.replaceAll("`", "``") + "`")).join(".");
-}
-
-/**
- * The name parts in a page's address, `/w/{ws}/catalog/{part}[/{part}…]`, each decoded on its own: a name may hold a
- * `/` (`%2F`), which the router's rest parameter decodes before anyone can split it. The Files page writes a volume's
- * name the same way under `/files/`.
- */
-export function addressParts(pathname: string, under: "catalog" | "files" = "catalog"): string[] {
-  const [, at, rest = ""] = /\/w\/[^/]+\/(catalog|files)\/(.*)$/.exec(pathname) ?? [];
-  if (at !== under) return [""];
-  try {
-    return rest.split("/").map(decodeURIComponent);
-  } catch {
-    return [];
-  }
-}
-
-/** The address of an object's page from its name parts (each one URL-encoded, never joined with dots). */
-export function addressOf(ws: string, ...parts: string[]): string {
-  return `/w/${encodeURIComponent(ws)}/catalog/${parts.map(encodeURIComponent).join("/")}`;
-}
-
-/**
  * Every visible securable of a dotted name, relations first: a table and a function may share one.
  * `kind` leaves at most one. None visible is a 404, never an empty list.
  */
@@ -300,35 +263,6 @@ export async function purge(ws: string, item: Pick<DroppedObject, "id" | "kind">
 export type ObjectItem = components["schemas"]["ObjectItem"];
 export type CatalogColumn = components["schemas"]["CatalogColumn"];
 
-/** One line of an object's Details tab: the field as the catalog API names it, its value as text. */
-export type DetailRow = { key: string; value: string };
-
-/** Fields a table page shows first, in this order (`details`); any other field follows by name. */
-const DETAIL_ORDER = ["format", "managed", "location", "size_bytes", "snapshots", "time_travel_days"];
-
-/**
- * The Details tab's lines from an object's `details` (each kind's own fields): known fields first, then the rest
- * by name; a byte count through `bytes`, a nested value as JSON, an absent or null value left out.
- */
-export function detailRows(details: Record<string, unknown>, bytes: (n: number) => string): DetailRow[] {
-  const rank = (k: string) => {
-    const at = DETAIL_ORDER.indexOf(k);
-    return at < 0 ? DETAIL_ORDER.length : at;
-  };
-  return Object.entries(details)
-    .filter(([, v]) => v !== null && v !== undefined)
-    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
-    .map(([key, v]) => ({
-      key,
-      value:
-        typeof v === "number" && key.endsWith("_bytes")
-          ? bytes(v)
-          : typeof v === "object"
-            ? JSON.stringify(v)
-            : String(v),
-    }));
-}
-
 /** Whether a table can be branched: a managed one (Iceberg). One whose details do not say is left to the server. */
 export const branchable = (details: Record<string, unknown> | undefined): boolean => details?.managed !== false;
 
@@ -337,20 +271,6 @@ export const keepsVersions = (details: Record<string, unknown> | undefined): boo
 
 /** Kinds whose page has Columns (`columns` in `GET /objects/{id}` for these only). */
 export const HAS_COLUMNS: readonly string[] = ["table", "view", "metric_view"];
-
-/** Kinds whose grants (and so the owner's name) `GET /grants` answers for; it refuses the others. */
-export const HAS_GRANTS: readonly string[] = [
-  "catalog",
-  "schema",
-  "table",
-  "view",
-  "metric_view",
-  "materialized_view",
-  "streaming_table",
-  "function",
-  "volume",
-  "secret",
-];
 
 /** Kinds with a Sample tab: a metric view is read through its measures, not `SELECT *`. */
 export const SAMPLED: readonly string[] = ["table", "view"];

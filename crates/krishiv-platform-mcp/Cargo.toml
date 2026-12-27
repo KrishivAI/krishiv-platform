@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-mcp"
-description = "Krishiv Platform MCP role: streamable HTTP with OAuth sign-in, the 0.x tool vocabulary, server_status, run_query through platformd's internal statement route (layer 3)"
+description = "Krishiv Data Platform MCP role: streamable HTTP with OAuth sign-in, the 0.x tool vocabulary, server_status, run_query through platformd's internal statement route (layer 3)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,13 +12,17 @@ publish = false
 
 [dependencies]
 axum = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-agent = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-mcp-vocabulary = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
@@ -26,8 +30,8 @@ uuid = { workspace = true, features = ["v4"] }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tempfile = { workspace = true }
 tower = { workspace = true, features = ["util"] }
-tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [lints]

@@ -6,15 +6,16 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("health", { "en-XA": () => import("./health.en-XA.json") });
 
-export const title = (): string => msg("health", "title", "Monitoring");
-export const intro = (values: { ws: string | number }): string => msg("health", "intro", "Whether {ws} is healthy, part by part. Every member sees the same figures.", values);
+export const title = (): string => msg("health", "title", "Health");
+export const intro = (values: { ws: string | number }): string => msg("health", "intro", "Whether {ws} is healthy, part by part.", values);
+export const rules = (): string => msg("health", "rules", "Every member of the workspace sees the same figures.");
 export const overallOk = (): string => msg("health", "overallOk", "Everything checked is working.");
 export const overallAttention = (): string => msg("health", "overallAttention", "Something needs attention.");
 export const overallFailing = (): string => msg("health", "overallFailing", "Something has failed.");
 export const overallUnavailable = (): string => msg("health", "overallUnavailable", "Nothing could be read, so the state is not known.");
 export const overallOther = (values: { state: string | number }): string => msg("health", "overallOther", "State: {state}", values);
 export const overallPartial = (): string => msg("health", "overallPartial", "Not every part could be read.");
-export const checkedAt = (values: { time: string | number }): string => msg("health", "checkedAt", "Checked at {time}. The page reads this again every 30 seconds.", values);
+export const checkedAt = (values: { time: string | number }): string => msg("health", "checkedAt", "Checked at {time}.", values);
 export const stale = (): string => msg("health", "stale", "The last check could not be read, so these figures may be old.");
 export const noParts = (): string => msg("health", "noParts", "The server reports no parts for this workspace.");
 export const stateOk = (): string => msg("health", "stateOk", "OK");

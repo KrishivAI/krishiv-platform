@@ -21,17 +21,21 @@
   cursor: pointer;
 }
 /* Cells wrap, so the five columns fit a tablet. */
-.au-grid td {
+.au-list td {
   white-space: normal;
 }
-@media (min-width: 768px) {
-  .au-grid td {
-    padding-block: 6px;
-  }
+/* Not `anywhere`: the column stays as wide as the longest part between two dots. */
+.au-list .k-row-link {
+  font: var(--t-data);
+  overflow-wrap: break-word;
 }
 @media (max-width: 767px) {
   .au-more summary {
     padding: 12px 0;
+  }
+  /* A record is two lines; what it was done to is in the opened record. */
+  .au-list tbody td:nth-child(4) {
+    display: none;
   }
 }
 .au-buttons {
@@ -39,22 +43,6 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
-}
-.au-open {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: var(--t-data);
-  text-align: start;
-  text-decoration: underline;
-  text-decoration-color: var(--btn-border);
-  /* Not `anywhere`: the column stays as wide as the longest part between two dots. */
-  overflow-wrap: break-word;
-  cursor: pointer;
-}
-.au-open:hover {
-  text-decoration-color: var(--gold);
 }
 .au-wrap {
   overflow-wrap: anywhere;
@@ -71,7 +59,8 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  margin-left: auto;
+  justify-content: flex-end;
+  margin-top: 8px;
 }
 .au-dialog {
   width: min(760px, 100%);

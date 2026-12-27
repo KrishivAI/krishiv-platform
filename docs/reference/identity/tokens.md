@@ -1,5 +1,5 @@
 ---
-description: "Tokens of the Krishiv Platform: which kind for what, how long each lives, how revocation works and its bounds, and how BI tools and drivers connect."
+description: "Tokens of the Krishiv Data Platform: which kind for what, how long each lives, how revocation works and its bounds, and how BI tools and drivers connect."
 ---
 
 # Tokens and drivers
@@ -29,7 +29,7 @@ A token's `scope` limits what it may do. It never gives more than its holder has
 
 | Scope | Allows |
 |---|---|
-| `read` (the default) | Reads, and statements in a read-only session |
+| `read` (the default) | Reads (the API's `GET` routes), and running and cancelling the holder's statements in a [session that only reads](access.md#what-a-statement-may-do). Cancelling an open statement that may write needs `write` |
 | `run` | `read`, and starting and cancelling job runs (not repairing them) |
 | `write` | Everything the holder may do |
 

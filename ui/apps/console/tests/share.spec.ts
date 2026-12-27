@@ -93,8 +93,8 @@ async function open(
   await page.route(
     (url) => url.pathname === `${W}/access:explain`,
     async (route, request) => {
-      const { object } = request.postDataJSON() as { object: string };
-      await route.fulfill({ json: { allowed: manages(object), chain: [] } });
+      const { object, verb } = request.postDataJSON() as { object: string; verb: string };
+      await route.fulfill({ json: { allowed: verb === "READ" || manages(object), chain: [] } });
     },
   );
   await page.route(
@@ -401,6 +401,20 @@ test("Shared by me filters by kind and names who has it", async ({ page }) => {
   expect(asked(stubs)).toEqual(["?direction=by_me", "?direction=by_me&kind=volume"]);
 });
 
+test("on a phone a share is two lines, and the kind filter opens with one button", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await list(page, "by", { json: { items: [given("g1", TABLE, "main.sales.order", "READ", ASHA)] } }, "?kind=table");
+  const row = page.getByRole("region", { name: "Shared by me" }).locator("tbody tr");
+  await expect(row).toContainText("data-eng");
+  expect((await row.boundingBox())?.height).toBeLessThan(90);
+  const kind = page.getByRole("combobox", { name: "Kind" });
+  await expect(kind).toBeHidden();
+  await page.getByRole("button", { name: "Filters (1)" }).click();
+  await expect(kind).toHaveValue("table");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
 test("a list in parts says so of an access without a level; a share that ends leaves the list", async ({ page }) => {
   const soon = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
   await list(page, "with", {
@@ -417,6 +431,26 @@ test("a list in parts says so of an access without a level; a share that ends le
   await page.clock.fastForward("06:00");
   await expect(page.getByRole("row", { name: "main.sales.order" })).toHaveCount(0);
   await expect(page.getByRole("row", { name: "main.sales.refund" })).toBeVisible();
+});
+
+test("the shared lists are tabs of one page, with its help and the way back to Files", async ({ page }) => {
+  await list(page, "with", { json: { items: [] } });
+  await expect(page.getByRole("heading", { level: 1, name: "Shared", exact: true })).toBeVisible();
+  const withMe = page.getByRole("link", { name: "Shared with me" });
+  const byMe = page.getByRole("link", { name: "Shared by me" });
+  await expect(withMe).toHaveAttribute("aria-current", "page");
+  await expect(byMe).not.toHaveAttribute("aria-current");
+  await byMe.click();
+  await expect(page).toHaveURL(/\/files\/shared-by-me$/);
+  await expect(byMe).toHaveAttribute("aria-current", "page");
+  await expect(withMe).not.toHaveAttribute("aria-current");
+  await expect(page).toHaveTitle(/^Shared by me/);
+  await page.getByRole("button", { name: "Help: Shared" }).click();
+  await expect(page.getByText("Everything in this workspace that you shared")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Files", exact: true })).toHaveAttribute(
+    "href",
+    "/w/acme/files",
+  );
 });
 
 test("an empty list says what will be there", async ({ page }) => {

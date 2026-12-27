@@ -6,7 +6,7 @@
 // opens their version or saves theirs as a copy. File tabs hold the open files, are remembered per workspace, and a
 // closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { stubApi } from "./stubs";
+import { followLink, stubApi } from "./stubs";
 
 type Json = Record<string, unknown>;
 type Stored = { text: string; token: string };
@@ -161,6 +161,26 @@ test("an untouched new query is never saved; a typed one becomes the first free 
   await expect(fileName(page)).toHaveText("Untitled 2.sql");
   expect(fs.reads).toEqual([]); // the address followed the save; nothing was opened again
   await expect(fs.editor).toContainText("SELECT 42");
+});
+
+test("a table's Query opens a new query with the table, past the remembered tab, saved only once edited", async ({
+  page,
+}) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 0", token: "t0" } });
+  await expect(fs.editor).toContainText("SELECT 0");
+  await page.goto("/w/acme/sql?from=main.sales.order");
+  await expect(page).toHaveURL(/\/w\/acme\/sql\/?$/);
+  await expect(tabNames(page)).toHaveText(["a.sql", "New query"]);
+  await expect(fileName(page)).toHaveText("New query");
+  await expect(fs.editor).toContainText("FROM main.sales.`order`");
+  await expect(fs.editor).not.toContainText("current_date");
+  await page.waitForTimeout(2_500);
+  expect(fs.puts).toEqual([]);
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("0");
+  await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled\.sql$/, { timeout: 5_000 });
+  expect(fs.puts.map((p) => p.text)).toEqual(["SELECT *\nFROM main.sales.`order`\nLIMIT 1000"]);
 });
 
 test("a file saved by someone else since stops the saving; Save mine as a copy keeps both", async ({ page }) => {
@@ -538,11 +558,9 @@ test("another workspace while a new query's first save is on its way, and back: 
   await fs.editor.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT 42");
-  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
-  await page.getByRole("menuitemradio", { name: "beta" }).click(); // the new query's first save starts now
+  await followLink(page, "/w/beta"); // the new query's first save starts now
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await page.getByRole("button", { name: "beta. Change workspace or organization" }).click();
-  await page.getByRole("menuitemradio", { name: "acme" }).click();
+  await followLink(page, "/w/acme");
   await expect(page).toHaveURL(/\/w\/acme$/);
   await nav(page).getByRole("link", { name: "SQL" }).click();
   // The SQL page waits for that save and opens the file it made.

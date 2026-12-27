@@ -30,6 +30,18 @@ export const proposalsQuery = (ws: string) => ({
     ),
 });
 
+/** How many proposals wait for an answer: open and not past their time, as far as the first page goes. */
+export const waitingQuery = (ws: string) => ({
+  queryKey: [...proposalsKey(ws), "waiting"] as const,
+  queryFn: async () => {
+    const { items } = body(
+      await api.GET("/api/v1/w/{ws}/proposals", { params: { path: { ws }, query: { page_size: PAGE } } }),
+    );
+    const now = Date.now();
+    return items.filter((p) => p.state === "open" && Date.parse(p.expires_at) > now).length;
+  },
+});
+
 export const proposalQuery = (ws: string, proposal: string) => ({
   queryKey: [...proposalsKey(ws), "one", proposal] as const,
   queryFn: async () =>

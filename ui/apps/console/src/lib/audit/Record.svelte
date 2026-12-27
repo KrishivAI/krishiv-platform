@@ -19,8 +19,20 @@
     type AuditFilters,
   } from "./model.ts";
 
-  let { entry = $bindable(), onsearch }: { entry: AuditEntry | undefined; onsearch: (next: AuditFilters) => void } =
-    $props();
+  let {
+    entry,
+    onclose,
+    onsearch,
+    personHref,
+  }: {
+    /** The open record: the address names it, so only the address opens and closes the dialog. */
+    entry: AuditEntry | undefined;
+    /** The person closed the dialog. */
+    onclose: () => void;
+    onsearch: (next: AuditFilters) => void;
+    /** The page of a person, if there is one the reader may open. */
+    personHref?: ((id: string) => string | undefined) | undefined;
+  } = $props();
 
   const id = $props.id();
   let dialog: HTMLDialogElement | undefined = $state();
@@ -55,22 +67,18 @@
     ];
     return all.filter((f): f is [string, string] => Boolean(f[1]));
   });
+  const person = $derived(entry?.principal && personHref?.(entry.principal.id));
   const chain = $derived(jsonText(entry?.chain));
   const details = $derived(jsonText(entry?.details));
-
-  function go(next: AuditFilters) {
-    entry = undefined;
-    onsearch(next);
-  }
 </script>
 
 <dialog
   bind:this={dialog}
   class="k-dialog au-dialog"
   aria-labelledby="{id}-h"
-  oncancel={() => (entry = undefined)}
   onclose={() => {
-    if (!dialog?.open) entry = undefined;
+    // Without an entry the address closed it, and there is nothing left to tell.
+    if (entry && !dialog?.open) onclose();
   }}
 >
   {#if entry}
@@ -82,7 +90,12 @@
     <div class="body">
       <dl class="au-dl">
         {#each facts as [name, value] (name)}<dt>{name}</dt>
-          <dd>{value}</dd>{/each}
+          <dd>
+            {#if person && name === m.colPerson()}
+              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it -->
+              <a href={person}>{value}</a>
+            {:else}{value}{/if}
+          </dd>{/each}
       </dl>
       {#if e.changes.length > 0}
         <h3>{m.changes()}</h3>
@@ -110,7 +123,7 @@
     <footer>
       {#if e.object?.id}
         {@const o = e.object}
-        <button type="button" class="k-btn k-btn--sm" onclick={() => go(objectHistory(o.kind, o.id ?? ""))}>
+        <button type="button" class="k-btn k-btn--sm" onclick={() => onsearch(objectHistory(o.kind, o.id ?? ""))}>
           {m.objectHistory()}
         </button>
       {/if}
@@ -120,15 +133,19 @@
           type="button"
           class="k-btn k-btn--sm"
           title={partyName(p)}
-          onclick={() => go({ ...NO_FILTERS, principal: p.id, time: "7d" })}
+          onclick={() => onsearch({ ...NO_FILTERS, principal: p.id, time: "7d" })}
         >
           {m.onlyPerson()}
         </button>
       {/if}
-      <button type="button" class="k-btn k-btn--sm" onclick={() => go({ ...NO_FILTERS, action: e.action, time: "7d" })}>
+      <button
+        type="button"
+        class="k-btn k-btn--sm"
+        onclick={() => onsearch({ ...NO_FILTERS, action: e.action, time: "7d" })}
+      >
         {m.onlyAction()}
       </button>
-      <button type="button" class="k-btn k-btn--primary k-btn--sm" onclick={() => (entry = undefined)}>
+      <button type="button" class="k-btn k-btn--primary k-btn--sm" onclick={() => dialog?.close()}>
         {m.close()}
       </button>
     </footer>

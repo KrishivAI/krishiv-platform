@@ -284,6 +284,33 @@ async fn static_lists_every_page_under_the_root() {
     assert!(sent[0].header("x-amz-content-sha256").is_some());
 }
 
+/// A page may hold folder markers only, which are not objects: it does not end the listing.
+#[tokio::test]
+async fn static_lists_some_objects_and_stops() {
+    const MARKERS: &str = r"<ListBucketResult><IsTruncated>true</IsTruncated>
+<NextContinuationToken>tok0</NextContinuationToken>
+<Contents><Key>root/t/</Key><Size>0</Size></Contents></ListBucketResult>";
+    let folder = Prefix::folder("t").unwrap();
+    let script = Script::new(vec![(200, MARKERS), (200, PAGE_1), (200, PAGE_2)]);
+    let backend = StaticBackend::new(store(&script));
+    let listed = backend.list_some(&folder, 2).await.unwrap();
+    let keys: Vec<_> = listed.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys, vec!["t/a", "t/b+c d"]);
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    for request in &sent {
+        assert_eq!(query(request, "max-keys").as_deref(), Some("2"));
+    }
+
+    let script = Script::new(vec![(200, PAGE_1), (200, PAGE_2)]);
+    let backend = StaticBackend::new(store(&script));
+    assert_eq!(backend.list_some(&folder, 5000).await.unwrap().len(), 3);
+    assert_eq!(
+        query(&script.sent()[0], "max-keys").as_deref(),
+        Some("1000")
+    );
+}
+
 #[tokio::test]
 async fn an_exact_key_lists_only_itself() {
     let body = r#"<ListBucketResult><IsTruncated>false</IsTruncated>
@@ -1610,6 +1637,21 @@ async fn client_keys_stay_out_of_volume_reserved_folders() {
             refused(&at(&version, AccessMode::Write, Caller::Client)),
             "{version}"
         );
+    }
+    // The installation's backups: no client key, not even a read of one file.
+    for mode in [
+        AccessMode::Read,
+        AccessMode::Write,
+        AccessMode::WriteFiles,
+        AccessMode::DeleteFiles,
+    ] {
+        for path in [
+            "_krishiv_backups/",
+            "_krishiv_backups/i/b/",
+            "_krishiv_backups/i/b/manifest.json",
+        ] {
+            assert!(refused(&at(path, mode, Caller::Client)), "{mode:?} {path}");
+        }
     }
     // Housekeeping's `maintain` on the reserved folder passes the layout.
     assert!(

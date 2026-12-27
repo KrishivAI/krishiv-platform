@@ -15,7 +15,7 @@ const IDP = "https://idp.example.test/authorize?state=s1";
 
 async function signIn(page: import("@playwright/test").Page) {
   await page.getByLabel("Email").fill("asha@example.com");
-  await page.getByLabel("Password").fill("correct horse battery");
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
@@ -24,18 +24,19 @@ test("shows the provider first, then email and password, and no person's name", 
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
   await expect(page.getByRole("button")).toHaveText(["Continue with Okta", "Sign in"]);
-  await expect(page.getByText("Forgot your password? Ask an admin of your organization to reset it.")).toBeVisible();
-  await expect(page.getByText("Signing in on a terminal?")).toBeVisible();
+  // Who resets a password is on the page, and in the field's description.
+  const forgot = "Forgot it? Ask your organization's admin.";
+  await expect(page.getByText(forgot)).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(forgot);
 });
 
-test("no device sign-in hides the terminal line; no password hides the form", async ({ page }) => {
+test("no password sign-in hides the form", async ({ page }) => {
   await stubApi(page, {
-    "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, password: false, device: false } },
+    "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, password: false } },
   });
   await page.goto("/login");
   await expect(page.getByRole("button")).toHaveText(["Continue with Okta"]);
-  await expect(page.getByLabel("Password")).toHaveCount(0);
-  await expect(page.getByText("Signing in on a terminal?")).toHaveCount(0);
+  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
 });
 
 test("SSO sends the browser to the provider's https address", async ({ page }) => {
@@ -283,7 +284,7 @@ test("a closed passkey prompt says so and leaves the other ways", async ({ page 
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("alert")).toHaveText("The passkey prompt was closed. Try again, or use another way.");
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 
 test("a session with no second step enrols one first, then shows the recovery codes once", async ({ page }) => {
@@ -332,7 +333,7 @@ test("a session that ends during enrolment goes back to the form, which says to 
     "You did not finish adding a second step. Sign in again to finish it.",
   );
   // The password is not kept after its call: the form starts empty.
-  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
 });
 
 test("passkey only: the enrolment offers only a passkey", async ({ page }) => {
@@ -384,7 +385,7 @@ test("the methods' error says to try again, with the support id and a button tha
   await expect(alert).not.toContainText("—");
   delete overrides["GET /api/v1/auth/methods"];
   await alert.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 
 test.describe("pseudo-locale", () => {

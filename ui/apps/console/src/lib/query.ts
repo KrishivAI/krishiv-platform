@@ -66,6 +66,8 @@ export const keys = {
   grants: (ws: string, object: string, grantee: string) => ["w", ws, "grant", object, grantee] as const,
   /** Whether the caller holds MANAGE on an object (its own `access:explain`): under `grant`, so a change reads it again. */
   manages: (ws: string, object: string) => ["w", ws, "grant", object, "~manage"] as const,
+  /** Whether the caller may read an object's rows, asked and kept the same way. */
+  reads: (ws: string, object: string) => ["w", ws, "grant", object, "~read"] as const,
   // `workspace_setting` and `workspace`: the subject types of `workspace_setting.set` and
   // `workspace.renamed`, for the settings page.
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,

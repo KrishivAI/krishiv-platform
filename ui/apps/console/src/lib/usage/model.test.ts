@@ -2,7 +2,15 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import {
+  chartUnit,
+  columnPath,
+  daysOf,
+  figureOf,
   hourColumns,
+  measureOf,
+  measuresOf,
+  measureText,
+  parseMeasure,
   parseView,
   rangeOf,
   rangeText,
@@ -167,5 +175,81 @@ describe("the rows", () => {
     });
     const tags = rowsOf([group({ kind: "none", tag: null }), group({ queries: 3, tag: "cc-7" })], "tag:cost_center");
     expect(tags.map((r) => r.name)).toEqual(["cc-7", "No value"]);
+  });
+});
+
+describe("the measure", () => {
+  const answer = (over: Partial<UsageBody>): UsageBody =>
+    ({
+      from: "2026-01-10T10:30:00Z",
+      to: "2026-01-13T10:30:00Z",
+      basis: "queries",
+      totals: { queries: 3, wall_ns: 0, cpu_ns: 0, bytes_scanned: 0 },
+      groups: [],
+      ...over,
+    }) as unknown as UsageBody;
+  const metered = answer({
+    basis: "hours",
+    totals: { queries: 3, wall_ns: 0, cpu_ns: 0, bytes_scanned: 0, compute_hours: 2, core_hours: 8, cost: 40 },
+  } as Partial<UsageBody>);
+
+  it("stands in the address only when it was chosen", () => {
+    expect(viewSearch({ period: "30d", by: "person" }, "read")).toBe("?measure=read");
+    expect(parseMeasure("read")).toBe("read");
+    expect(parseMeasure("rows")).toBeUndefined();
+    expect(parseMeasure(null)).toBeUndefined();
+  });
+
+  it("offers only what the answer has, and falls back when the chosen one is missing", () => {
+    expect(measuresOf(answer({}))).toEqual(["queries", "time", "cpu", "read"]);
+    expect(measureOf("cost", answer({}))).toBe("queries");
+    expect(measuresOf(metered)).toContain("cost");
+    expect(measureOf(undefined, metered)).toBe("core");
+    expect(measureOf("time", metered)).toBe("time");
+  });
+
+  it("tells a figure of 0 from one that is not known", () => {
+    expect(figureOf(group({ core_hours: 0 }), "core")).toBe(0);
+    expect(figureOf(group({}), "core")).toBeNull();
+  });
+
+  it("has every UTC day of the range: 0 when the answer leaves it out, not known when it has no figure", () => {
+    const groups = [
+      group({ day: "2026-01-11", queries: 7, core_hours: null }),
+      group({ day: "2026-01-13", queries: 2, core_hours: 1.5 }),
+      group({ kind: "idle", queries: 0, core_hours: 9 }),
+    ];
+    expect(daysOf(answer({ groups }), "queries")).toEqual([
+      { day: "2026-01-10", value: 0 },
+      { day: "2026-01-11", value: 7 },
+      { day: "2026-01-12", value: 0 },
+      { day: "2026-01-13", value: 2 },
+    ]);
+    expect(daysOf(answer({ groups }), "core").map((d) => d.value)).toEqual([0, null, 0, 1.5]);
+  });
+
+  it("ends before a range that ends at midnight", () => {
+    const u = answer({ from: "2026-01-10T00:00:00Z", to: "2026-01-12T00:00:00Z" });
+    expect(daysOf(u, "queries").map((d) => d.day)).toEqual(["2026-01-10", "2026-01-11"]);
+  });
+
+  it("counts the axis in the unit that fits the largest day", () => {
+    expect(chartUnit("time", 7.2e12)).toEqual({ per: 3.6e12, unit: "h" });
+    expect(chartUnit("cpu", 9e10).unit).toBe("min");
+    expect(chartUnit("time", 5e9).unit).toBe("s");
+    expect(chartUnit("read", 3 * 1024 ** 3)).toEqual({ per: 1024 ** 3, unit: "GiB" });
+    expect(chartUnit("read", 0)).toEqual({ per: 1, unit: "bytes" });
+    expect(chartUnit("core", 1e6)).toEqual({ per: 1, unit: "" });
+  });
+
+  it("writes figures in full", () => {
+    expect(measureText(412.456, "core", "en")).toBe("412.46");
+    expect(measureText(18240, "queries", "en")).toBe("18,240");
+    expect(measureText(2048, "read", "en")).toBe("2 KiB");
+  });
+
+  it("draws a column with a square foot and never rounds more than its height", () => {
+    expect(columnPath(10, 100, 50, 10)).toBe("M5,100V54Q5,50 9,50H11Q15,50 15,54V100Z");
+    expect(columnPath(10, 100, 99, 10)).toContain("V100Q5,99 6,99");
   });
 });

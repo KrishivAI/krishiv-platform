@@ -14,6 +14,7 @@
 //! - [`CollectorPart`]: `unavailable`, `not_running`: this release starts no one-machine collector, and a part that
 //!   said `ok` while nothing collects would be the zero OP-1 forbids.
 //! - [`DiskPart`]: the space available to this process under the storage root and the authority folder.
+//! - [`BackupPart`](crate::backup::health::BackupPart): in its own module, beside the backup routes.
 //!
 //! No path, address or error text reaches a report: a `fix` names a setting, a command or a log word.
 
@@ -66,7 +67,7 @@ const FIX_STORAGE_REPLACED: &str = "the folder `KRISHIV_STORAGE_ROOT` names is n
 const FIX_DISK_UNSET: &str =
     "neither `KRISHIV_STORAGE_ROOT` nor `KRISHIV_AUTHORITY_DIR` is set: no folder to read";
 
-fn report(
+pub(crate) fn report(
     name: &str,
     state: HealthState,
     reason: Option<PartReason>,
@@ -333,6 +334,13 @@ const fn errno_dquot() -> i32 {
 /// Checks the kept root on this thread (call it on the blocking pool): identity, owner and mode, then the probe.
 #[must_use]
 pub fn check_storage(root: &KeptRoot) -> Option<StorageFault> {
+    check_identity(root).or_else(|| probe(&root.folder).err().map(|e| write_fault(&e)))
+}
+
+/// The part of [`check_storage`] that writes nothing: whether the root is still the folder `serve` started with,
+/// with its owner and mode. It passes on a full disk.
+#[must_use]
+pub fn check_identity(root: &KeptRoot) -> Option<StorageFault> {
     let meta = match std::fs::symlink_metadata(&root.folder) {
         Ok(meta) => meta,
         // Gone: a lost mount whose mount point went too, or a moved folder.
@@ -348,7 +356,7 @@ pub fn check_storage(root: &KeptRoot) -> Option<StorageFault> {
     if meta.uid() != root.uid || meta.mode() & 0o777 != 0o700 {
         return Some(StorageFault::NotWritable);
     }
-    probe(&root.folder).err().map(|e| write_fault(&e))
+    None
 }
 
 /// Makes `<folder>/.health/probe-<uuid>` (create-new), writes and syncs one byte, removes it; removes leftovers

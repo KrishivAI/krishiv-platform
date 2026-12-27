@@ -5,3 +5,7 @@
 
 # A made-up value in a test that checks a refused parameter value is not repeated in the error (#87).
 bbf243b1d366d3b3449a6ce10c21fc7e0e44825c:crates/krishiv-platform-computes/src/statement_api/params.rs:generic-api-key:716
+
+# The public key in a test's backup kit. The kit's keys were made by the test `make_the_fixture`, protect nothing and
+# open only the sample backup beside it. Without a commit, so that it also holds for the squashed commit on main.
+crates/krishiv-platform-backup/tests/fixtures/backup-v1/kit:generic-api-key:6

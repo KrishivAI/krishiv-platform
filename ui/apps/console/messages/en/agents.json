@@ -32,7 +32,6 @@
   "creating": "Creating…",
   "createFailed": "The agent was not created. {reason}",
   "createNote": "A new agent has no credential and is in no workspace.",
-  "cancel": "Cancel",
   "search": "Find an agent",
   "searchPlaceholder": "Name, purpose or owner",
   "stateLabel": "State",
@@ -55,7 +54,6 @@
   "missingTitle": "No such agent",
   "missingBody": "It may have been deleted, or the link is wrong.",
   "all": "All agents",
-  "crumbs": "Breadcrumb",
   "made": "Created {date}",
   "change": "Change",
   "changeTitle": "Change the agent",
@@ -100,8 +98,6 @@
   "suspendedReason": "Reason: {reason}",
   "tokensEnd": "A compute may still take a token it holds until {time}.",
   "history": "History",
-  "historyBody": "Who created, changed, suspended or resumed this agent in the last 30 days.",
-  "historyOpen": "Open in the audit log",
   "credentials": "Credentials",
   "credentialsIntro": "The agent trades a credential for short tokens. Two can live at once, so you can replace one without a gap.",
   "credentialsLabel": "Credentials of {name}",
@@ -136,5 +132,6 @@
   "credentialDeleted": "The credential {id} is deleted.",
   "credentialDeleteFailed": "The credential was not deleted. {reason}",
   "noCredentials": "No credentials",
-  "noCredentialsBody": "Create one when the agent is ready to sign in."
+  "noCredentialsBody": "Create one when the agent is ready to sign in.",
+  "views": "Views of the agent"
 }

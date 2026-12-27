@@ -1,0 +1,2 @@
+- Internal: the store can write the rows of agent tool calls (`agent_activity`), each batch safe to send twice.
+- Upgrade: a migration adds the `agent_activity` table (audit retention class, partitioned by day); nothing to do.

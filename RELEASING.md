@@ -1,4 +1,4 @@
-# Releasing the Krishiv platform
+# Releasing Krishiv Data Platform
 
 Phase-0 and TA6.24 in practice. **Nothing is published yet.** Two workflows: `release-bundle.yml`, the dry run, is
 inert: started by hand, it builds the release files from one commit and keeps them as a workflow artifact.
@@ -61,7 +61,7 @@ and `changelog-fold` alike): fold them into the section and delete them. A relea
 | `changelog` | No `[VERSION]` section in `CHANGELOG.md` and no fragment; both a section and fragments; a fragment it cannot read; migrations changed since `previous_minor` without upgrade notes (an `Upgrade` fragment, or text under the section's `### Upgrade notes`) |
 | `workflow` | `release-bundle.yml` breaks the structural rule: another trigger than `workflow_dispatch`, no top-level `permissions: {}`, a permission other than `read`/`none`, a runner other than the release runner `ubuntu-latest` (`${{ matrix.runner }}` only with listed `runner:` values), an action outside the list or not pinned by a full commit SHA, a secret, the job token anywhere but `GH_TOKEN: ${{ github.token }}`, the whole `github` context in an expression, or a YAML form the rule does not read (a tab, a flow `{...}`/`[...]` other than `{}` and `on: [...]`, an anchor, alias, tag or merge key, a line that is not `key: value` or a list item); or it or the bundle script has a publishing, tagging or signing command on a line that is not a comment |
 | `uat` | A journey of `release/uat.toml` has no result (`pass`, or a dated exception of the owner); the file names another release, misses a journey or cannot be read. A pre-release VERSION needs no results: the journeys are walked on it |
-| `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a push's run has the light checks only; its check run, a `pull_request` run's and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
+| `gates` | Of HEAD's `gates-ready` check runs made by GitHub Actions, only those of a `.github/workflows/ci.yml` run on HEAD from the default branch's merge queue count (a `pull_request` run's check run and another workflow's are skipped: it neither passes nor fails the check); it fails when none counts, when the newest that counts has not completed with success, or when it is not that run's passing `gates-ready` job of the run's current attempt (a check run's id is its job's id). Read again after the jobs: a newer counting check run, a newer attempt of the run or a newer counting `ci.yml` run on HEAD (a rerun whose `gates-ready` has no check run yet) fails it with "run release-check again". Every list is read a page at a time. With `gh api`; the workflow passes the read-only job token with `checks: read` and `actions: read` |
 | `tag` | `v<VERSION>` exists already |
 
 ## The dry run
@@ -138,7 +138,9 @@ operator and the router:
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
   digest, no compiler, no Docker daemon; until distroless publishes a base with them, the Debian security updates in
-  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
+  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); a layer with `pg_dump` for the backup worker, from the
+  postgres image and the packages `deploy/images/pg-dump-packages.txt` names, of the major version our postgres image has
+  (`deploy/images/pg-dump-layer.sh`; move both when postgres moves); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
   container ships in it at `/usr/share/krishiv/samples`: `deploy/samples/check.sh` checks it and only its listed
   files are copied; the binary archives carry no samples yet), pushes `<version>-amd64`, `<version>-arm64` and the
   index `<version>`, and `sign` signs the index digest with cosign keyless and pushes a build-provenance
@@ -220,7 +222,7 @@ draft's notes as "Known issues in third-party images" (`.github/scripts/third-pa
 
 Released Linux binaries use no glibc symbol newer than **2.36**, so they run on a host with glibc 2.36 or newer
 (Debian 12, Ubuntu 24.04, RHEL 10 and later). The
-build container is `rust:1.99.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
+build container is `rust:1.100.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
 binary names a `GLIBC_` symbol version above the floor. Raising the floor is a reviewed change to this line, the
 image and the two calls.
 

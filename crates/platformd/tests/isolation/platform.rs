@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Operations, home, health, usage, webhooks and feature flags.
+//! Operations, home, health, usage, webhooks, feature flags and backups.
 
 use axum::http::StatusCode;
 use krishiv_platform_types::{OperationId, PlatformId, WorkspaceId};
@@ -45,6 +45,16 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         // An organization admin's page of the install's own state (no object of any organization), mounted by
         // `serve` only; its refusals are in `tests/system_health.rs`.
         Class::NotInSuite("system health, OP1-c2: the install's state, no organization's object"),
+    ),
+    (
+        "/api/v1/org/system/backup-schedule",
+        // As the health page: one schedule and one list for the install, for organization admins only; the refusals
+        // are in `tests/backup_routes.rs`.
+        Class::NotInSuite("backups: the install's state, no organization's object"),
+    ),
+    (
+        "/api/v1/org/system/backups",
+        Class::NotInSuite("backups: the install's state, no organization's object"),
     ),
     (
         "/api/v1/w/{ws}/secrets",

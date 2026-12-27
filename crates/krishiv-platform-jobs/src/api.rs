@@ -97,6 +97,8 @@ pub struct Job {
     pub updated_at: String,
     /// Its last runs, newest first, at most 10. A new run does not change the job's `version`.
     pub recent_runs: Vec<RunBrief>,
+    /// When its next scheduled run is due (RFC 3339, UTC); null when it is paused or has no schedule.
+    pub next_run_at: Option<String>,
     /// The row's version, also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.
     pub version: i64,
 }
@@ -252,6 +254,9 @@ pub struct Attempt {
     pub state: String,
     /// The engine's query ids of a SQL task, in order.
     pub query_ids: Vec<String>,
+    /// The run that a `run_job` task started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_run_id: Option<String>,
     /// The error class of a failed attempt.
     pub error_class: Option<String>,
     /// When it started.

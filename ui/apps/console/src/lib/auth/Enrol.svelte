@@ -15,7 +15,9 @@
   import { api, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import AuthHead from "./AuthHead.svelte";
   import { begin, enrolPasskey, otpauthUri, SessionEnded } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
@@ -48,6 +50,7 @@
   let copied = $state(false);
   let error: unknown = $state(undefined);
   let failedWith: Credential = $state("passkey");
+  const second = $derived(steps ? (ONE_TIME_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()) : undefined);
   // The app's address, only when it is an otpauth: one (anything else is not shown as a link).
   const appUri = $derived.by(() => {
     try {
@@ -111,11 +114,7 @@
 </script>
 
 {#if stage === "codes"}
-  <div>
-    {#if steps}<p class="auth-step">{m.stepCodes()}</p>{/if}
-    <h1>{m.codesTitle()}</h1>
-    <p class="muted">{m.codesBody()}</p>
-  </div>
+  <AuthHead title={m.codesTitle()} step={steps ? m.stepCodes() : undefined} lead={m.codesBody()} />
   <ul class="auth-codes mono" aria-label={m.codesTitle()}>
     {#each codes as c (c)}<li>{c}</li>{/each}
   </ul>
@@ -124,11 +123,7 @@
   </button>
   <button class="k-btn k-btn--primary" type="button" onclick={onDone}>{m.codesDone()}</button>
 {:else if stage === "code" && enrolment}
-  <div>
-    {#if steps}<p class="auth-step">{m.stepSecond()}</p>{/if}
-    <h1>{m.enrolTitle()}</h1>
-    <p class="muted">{m.totpBody()}</p>
-  </div>
+  <AuthHead title={m.enrolTitle()} step={second} lead={m.totpBody()} />
   <div class="k-field">
     <span class="k-label">{m.totpKey()}</span>
     <code class="k-code auth-secret">{enrolment.secret}</code>
@@ -138,32 +133,26 @@
     <a class="k-btn" href={appUri}>{m.totpOpen()}</a>
   {/if}
   <form class="stack" onsubmit={submitCode}>
-    <div class="k-field">
-      <label for="enrol-code">{m.codeLabel()}</label>
-      <input
-        id="enrol-code"
-        class="k-input"
-        bind:value={code}
-        inputmode="numeric"
-        autocomplete="one-time-code"
-        required
-      />
-    </div>
+    <Field label={m.codeLabel()} id="enrol-code">
+      {#snippet control(at)}<input
+          {...at}
+          class="k-input"
+          bind:value={code}
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          required
+        />{/snippet}
+    </Field>
     <button class="k-btn k-btn--primary" disabled={busy}>{m.next()}</button>
   </form>
 {:else if passkeyNeeded}
-  <div>
-    {#if steps}<p class="auth-step">{ONE_TIME_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()}</p>{/if}
-    <h1>{m.enrolTitle()}</h1>
+  <AuthHead title={m.enrolTitle()} step={second}>
     <p role="alert">{ONE_TIME_CODES_SERVED ? m.passkeyNeeded() : m.passkeyRequired()}</p>
-  </div>
+  </AuthHead>
 {:else}
-  <div>
-    {#if steps}<p class="auth-step">{ONE_TIME_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()}</p>{/if}
-    <h1>{m.enrolTitle()}</h1>
-    <p class="muted">{ONE_TIME_CODES_SERVED ? m.enrolBody() : m.enrolPasskeyBody()}</p>
+  <AuthHead title={m.enrolTitle()} step={second} lead={ONE_TIME_CODES_SERVED ? m.enrolBody() : m.enrolPasskeyBody()}>
     {#if !ONE_TIME_CODES_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
-  </div>
+  </AuthHead>
   <form class="stack" onsubmit={start}>
     {#if !chosen && canPasskey && ONE_TIME_CODES_SERVED}
       <fieldset class="auth-choice">

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What the palette offers beyond its commands, in a workspace: the person's own latest queries, and the
-// objects this tab has already read (the catalog tree, the lists of dashboards, alerts and computes). The server
-// has no search, so nothing is asked for an object, and only what it already showed the person can be found.
+// What the palette offers beyond its commands, in a workspace: the person's own latest queries, the catalog's names
+// that hold what is typed (the server's search), and what this tab has already read (the lists of dashboards, alerts
+// and computes, an external database's tables), which that search does not cover.
 // `Palette.svelte` loads it when the palette opens.
 import { type QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { api, body } from "#lib/api/client.ts";
 import { readAlert } from "#lib/alerts/document.ts";
 import { catalogKeys } from "#lib/catalog/keys.ts";
-import { addressOf, nameParts } from "#lib/catalog/objects.ts";
+import { addressOf } from "#lib/catalog/address.ts";
+import { type Found, type Item, kindWord } from "#lib/catalog/namesearch.ts";
+import { nameParts } from "#lib/catalog/objects.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/palette.ts";
+export { REST_MS, watchFound } from "#lib/catalog/namesearch.ts";
 export { consolePath } from "#lib/nav.ts";
 import { firstLine, type QueryRecord } from "#lib/queries/model.ts";
 import { type Command, workspaceBase } from "./menu.ts";
@@ -19,8 +22,7 @@ import { type Command, workspaceBase } from "./menu.ts";
 export type Group = "recent" | "pages" | "objects" | "commands";
 /** A row of the palette; `kind` is what the thing is, said beside its name. */
 export type Entry = Command & { group: Group; kind?: string };
-/** Something with a page: `path` is a console path without the base. */
-export type Item = { id: string; label: string; kind: string; path: string };
+export type { Found, Item };
 
 export const placeholder = m.palettePlaceholder;
 export const groupLabel: Readonly<Record<Group, () => string>> = {
@@ -73,24 +75,6 @@ export function recentItems(ws: string, records: readonly QueryRecord[]): Item[]
   }
   return items;
 }
-
-const KINDS: Readonly<Record<string, () => string>> = {
-  table: m.paletteKindTable,
-  view: m.paletteKindView,
-  metric_view: m.paletteKindMetricView,
-  materialized_view: m.paletteKindMaterializedView,
-  streaming_table: m.paletteKindStreamingTable,
-  function: m.paletteKindFunction,
-  volume: m.paletteKindVolume,
-  registered_model: m.paletteKindModel,
-  model: m.paletteKindModel,
-  index: m.paletteKindIndex,
-  mcp_service: m.paletteKindMcpService,
-  space: m.paletteKindSpace,
-  secret: m.paletteKindSecret,
-};
-/** An object's kind in words; a kind this console does not know, as the server writes it. */
-const kindWord = (kind: string) => (Object.hasOwn(KINDS, kind) ? KINDS[kind]?.() : undefined) ?? kind;
 
 type CatalogItem = components["schemas"]["CatalogItem"];
 type SchemaItem = components["schemas"]["SchemaItem"];
@@ -200,15 +184,48 @@ function rank(label: string, needle: string): number {
   return l.startsWith(needle) ? 1 : 2;
 }
 
+type From = {
+  commands: readonly Command[];
+  recent: readonly Item[];
+  /** What this tab has read. */
+  objects: readonly Item[];
+  /** What the server's search last said, for this text or an earlier one. */
+  found?: Found | undefined;
+};
+
+/**
+ * The objects for what is typed, each once and the closest names first. The server matches the parts of a dotted
+ * name one by one, so its answer to this very text stands as it is; an earlier answer is narrowed until the next one.
+ */
+function objectsFor(typed: string, { objects, found }: From): Item[] {
+  const text = typed.trim();
+  const needle = text.toLowerCase();
+  if (!needle) return [];
+  const holds = (i: Item) => i.label.toLowerCase().includes(needle);
+  const byId = new Map<string, Item>();
+  if (found) for (const i of found.items) if (found.q === text || holds(i)) byId.set(i.id, i);
+  // A row this tab has read knows more: an external database has its own address.
+  for (const i of objects) if (holds(i) || byId.has(i.id)) byId.set(i.id, i);
+  return [...byId.values()].sort(
+    (a, b) => rank(a.label, needle) - rank(b.label, needle) || a.label.localeCompare(b.label),
+  );
+}
+
+/** The line under the rows, when there is something to say of the search: it runs, it failed, or more names match. */
+export function noteFor(typed: string, from: From): string | undefined {
+  const text = typed.trim();
+  if (!text) return undefined;
+  const { found } = from;
+  if (found && (found.q !== text || found.state === "asking")) return m.paletteSearching();
+  if (found?.state === "failed") return m.paletteSearchFailed();
+  return found?.more || objectsFor(typed, from).length > OBJECTS_SHOWN ? m.paletteMore() : undefined;
+}
+
 /**
  * The palette's rows for what is typed, group by group: recent, pages, objects, commands. Objects show only once
  * something is typed, the closest names first and at most `OBJECTS_SHOWN`.
  */
-export function entriesFor(
-  typed: string,
-  from: { commands: readonly Command[]; recent: readonly Item[]; objects: readonly Item[] },
-  openItem: (path: string) => void,
-): Entry[] {
+export function entriesFor(typed: string, from: From, openItem: (path: string) => void): Entry[] {
   const needle = typed.trim().toLowerCase();
   const matches = <T extends { label: string }>(all: readonly T[]) =>
     all.filter((e) => e.label.toLowerCase().includes(needle));
@@ -221,11 +238,7 @@ export function entriesFor(
   });
   const commands = matches(from.commands);
   const isPage = (c: Command) => c.id.startsWith("go:");
-  const objects = needle
-    ? matches(from.objects)
-        .sort((a, b) => rank(a.label, needle) - rank(b.label, needle) || a.label.localeCompare(b.label))
-        .slice(0, OBJECTS_SHOWN)
-    : [];
+  const objects = objectsFor(typed, from).slice(0, OBJECTS_SHOWN);
   return [
     ...matches(from.recent).map(entry("recent")),
     ...commands.filter(isPage).map((c) => ({ ...c, group: "pages" as const })),

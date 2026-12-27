@@ -18,6 +18,18 @@ is in [SQL tasks](../reference/jobs/sql-tasks.md).
 **Last run failed** keeps only the jobs whose last run failed. A job made by a project's deploy is marked **Managed by a
 project**: change it in the project's files and deploy again, not here.
 
+The API's list, `GET /api/v1/w/{ws}/jobs`, narrows further than the page does:
+
+| Parameter | Keeps |
+|---|---|
+| `q` | The jobs whose name starts with this text, in any case. |
+| `paused` | `true`: only paused jobs. `false`: only the others. |
+| `last_result` | The jobs whose latest ended run is `succeeded`, `failed`, `cancelled` or `timed_out`. Skipped runs do not count. |
+| `shared=with_me` | The jobs of other owners that a grant lets you read. |
+| `compute` | The jobs whose current version names exactly this compute, for example `shared:analytics`. |
+
+Each job carries `next_run_at`, which is null when the job is paused or has no schedule.
+
 **Schedule** shows the scheduled runs of the next seven days by day and hour, in the time zone the page names. A day on
 which the clocks change is marked, and so is a paused job.
 
@@ -42,6 +54,10 @@ Choose **New job**. A job has a name, which no other job of the workspace has, a
   pasted into the text.
 
 **Create job** saves version 1. The runs use your permissions.
+
+To check a definition without saving it, send `{"definition": {…}}` to `POST /api/v1/w/{ws}/job-definitions/check`. The
+answer lists the definition's problems, and is empty when there are none. The jobs and volumes it names are not looked
+up: a save checks those.
 
 ## Put it on a schedule
 
@@ -91,6 +107,19 @@ page does not show logs yet.
 **Cancel run** stops a run that is queued, waiting or running. Its running tasks are stopped first, so the state is
 **Cancelling** until they have.
 
+## Keep a query's result
+
+A SQL task with `"capture_result": true` in its definition keeps the result of its last statement: the columns and
+the first rows, at most 100 rows and 1 MiB. It is off by default, and only a definition sent to the API sets it.
+
+`GET /api/v1/w/{ws}/runs/{run}/tasks/{task_key}/output` answers it, for the latest attempt or the one named by `pass`
+and `attempt`. `state` is `captured`, `not_requested` or `unavailable`, with a `reason`. A result that was cut says
+`truncated`.
+
+The rows were read with the permissions the run had, so only the person the run runs as reads them, and each read is
+recorded in the audit log. Anybody else who may read the run asks with `rows=false`, which answers the row count, the
+size and `truncated`, without column names or rows. An output is removed with the task's log.
+
 ## Repair a failed run
 
 **Repair** runs the unfinished part of a finished run again, in the same run. The dialog lists the tasks that will run:
@@ -104,6 +133,9 @@ page then shows the new attempts as the next repair pass.
   and then the earlier statement may still finish next to the repaired task. Use it only if running both does no harm.
 - A run of a deleted job cannot be repaired.
 
+For programs, `GET /api/v1/w/{ws}/runs/tasks?runs=<id>,<id>` answers the latest attempt of each task of up to 25 runs in
+one call, in the order asked. Runs you may not read are left out.
+
 ## Who may do what
 
 | To | You need, on the job |
@@ -111,6 +143,22 @@ page then shows the new attempts as the next repair pass.
 | Run it, cancel a run, repair a run | `RUN` |
 | Edit it | `WRITE` |
 | Pause, resume or delete it | `MANAGE` |
+
+A workspace `operator` or `admin` holds `RUN` on every job of the workspace, and so does anybody granted `RUN` on the
+workspace itself. It opens nothing alone: they still need `READ` on the job. An `operator` cannot edit, pause or delete
+a job without a grant.
+
+`READ` opens the job, its runs, their tasks and logs. The job's backfills follow the same verbs. Each verb is granted by
+itself: without `READ` the job does not exist for you, even if you hold `RUN` or `WRITE` on it. The job's owner needs no
+grant.
+
+To share one job, somebody with `MANAGE` on it sends `POST /api/v1/w/{ws}/grants`:
+
+```json
+{"object": "job/<job id>", "grantee": "<principal or team id>", "verbs": ["READ", "RUN"]}
+```
+
+The console's **Access** page does not make grants on a job yet. Deleting a job removes its grants.
 
 Deleting a job has no button yet. The API does it with `DELETE /api/v1/w/{ws}/jobs/{job}`, which refuses while a run is
 active unless you add `cancel_runs=true`. The runs stay as history.

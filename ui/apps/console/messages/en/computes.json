@@ -37,7 +37,6 @@
   "stop": "Stop",
   "startName": "Start {name}",
   "stopName": "Stop {name}",
-  "edit": "Edit",
   "deleteAction": "Delete",
   "connect": "Connect",
   "startFailed": "{name} did not start. {reason}",

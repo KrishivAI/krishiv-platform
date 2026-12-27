@@ -15,6 +15,11 @@ export class TreeState {
   /** Lines with a button on the page (TreeNote): they take the tabindex too, so they are watched like rows. */
   notes = $state(0);
 
+  /** The names of the page being shown, when the rows are links to pages (the explorer); unset in the SQL editor. */
+  at = $state<readonly string[] | undefined>(undefined);
+  /** The kind in the page's address: a table and a function may share a name. */
+  kind = $state<string | undefined>(undefined);
+
   toggle(key: string): void {
     if (!this.expanded.delete(key)) this.expanded.add(key);
   }

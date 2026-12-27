@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Usage, `/w/{ws}/usage` (the served `GET …/usage`): the totals of a period and one table grouped by person,
-     agent, job, compute, team, cost tag or day; both choices live in the address. The server decides whose queries
-     count and its `scope` says which. Compute hours, core hours and cost show where the answer has them, and a line
-     says what is missing from them and why. -->
+<!-- Usage, `/w/{ws}/usage` (the served `GET …/usage`): the totals of a period, one figure for each day as a chart,
+     and one table grouped by person, agent, job, compute, team, cost tag or day. Period, group, figure and sort live in
+     the address. The server decides whose queries count and its `scope` says which. Compute hours, core hours and cost
+     show where the answer has them, and a line says what is missing from them and why. Above it all: this month
+     against its budgets, and what grew most in the last week. -->
 <script lang="ts">
   import "#lib/usage/usage.css";
   import { goto } from "$app/navigation";
@@ -15,15 +16,29 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import { usageKeys as keys } from "#lib/usage/keys.ts";
+  import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
+  import LazyTable from "#lib/ui/LazyTable.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
   import {
+    daysOf,
+    figureOf,
     GROUPS,
     groupWord,
     hourColumns,
+    measureOf,
+    measuresOf,
+    measureText,
+    measureWord,
     parseGroup,
+    parseMeasure,
     parseView,
     PERIODS,
     periodWord,
@@ -34,13 +49,21 @@
     timeText,
     tooOld,
     viewSearch,
+    type GroupKey,
+    type Measure,
+    type Row,
+    type UsageBody,
     type View,
   } from "#lib/usage/model.ts";
+  import { csvName, csvOf, highest, shareOf } from "#lib/usage/trend.ts";
 
   const PAGE = 50;
+  // With these two in its own code the page would weigh too much. They load beside it, together with its reads.
+  const loadOverview = () => import("#lib/usage/Overview.svelte");
+  const loadChart = () => import("#lib/usage/DayChart.svelte");
 
   const ws = $derived(page.params.ws ?? "");
-  const view = $derived(parseView(page.url.searchParams));
+  const view = $derived(parseView(shownUrl().searchParams));
   const loc = $derived(locale());
   const nf = $derived(new Intl.NumberFormat(loc));
   const hf = $derived(new Intl.NumberFormat(loc, { maximumFractionDigits: 2 }));
@@ -49,22 +72,36 @@
   // to the closed note: the server answers no team or tag view that starts more than 35 days back.
   let closedAt = $state(0);
   const old = $derived(tooOld(view, Math.max(closedAt, Date.now())));
-  const usage = createQuery(() => ({
-    queryKey: keys.usage(ws, view),
+  const read = (of: View) => ({
+    queryKey: keys.usage(ws, of),
     enabled: !old,
     queryFn: async () => {
       const at = Date.now();
-      if (tooOld(view, at)) {
+      if (tooOld(of, at)) {
         closedAt = at;
         throw new Error("the window has closed");
       }
       return body(
         await api.GET("/api/v1/w/{ws}/usage", {
-          params: { path: { ws }, query: { group_by: view.by, ...rangeOf(view.period, at) } },
+          params: { path: { ws }, query: { group_by: of.by, ...rangeOf(of.period, at) } },
         }),
       );
     },
-  }));
+  });
+  const usage = createQuery(() => {
+    const of = view;
+    const space = ws;
+    return {
+      ...read(of),
+      // Another period keeps the old rows until its own are here; another group's rows would be read wrongly.
+      placeholderData: (before: UsageBody | undefined, query?: { queryKey: readonly unknown[] }) =>
+        query?.queryKey[1] === space && (query.queryKey[3] as View).by === of.by ? before : undefined,
+    };
+  });
+  // The chart's figures. Grouped by day this is the same read, and it is sent once.
+  const perDay = createQuery(() => read({ period: view.period, by: "day" }));
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   // The tags to group by. Without them the page still works, so a failure here says nothing.
   const tags = createQuery(() => ({
     queryKey: keys.costTags(),
@@ -76,50 +113,200 @@
     return [...GROUPS, ...[...new Set(chosen ? [...declared, chosen] : declared)].map((k) => `tag:${k}` as const)];
   });
   const rows = $derived(rowsOf(usage.data?.groups ?? [], view.by, loc));
+  const chosen = $derived(parseMeasure(shownUrl().searchParams.get("measure")));
+  const measure = $derived(usage.data ? measureOf(chosen, usage.data) : (chosen ?? "queries"));
+  const measures = $derived(usage.data ? measuresOf(usage.data) : [measure]);
+  const unmetered = $derived(new Set(usage.data?.not_metered_computes.map((c) => c.id)));
+
+  /** "Other", free compute time and use that belongs to nobody have no place in an order: they stay last. */
+  const special = (r: Row) => r.figures.kind !== "value";
+  function figureText(r: Row, x: Measure): string | undefined {
+    if (x === "compute" && view.by === "compute" && unmetered.has(r.figures.compute ?? "")) return m.notMetered();
+    const value = figureOf(r.figures, x);
+    return value === null ? undefined : measureText(value, x, loc);
+  }
+  function hrefOf(r: Row, by: GroupKey = view.by): string | undefined {
+    if (!r.known || special(r)) return undefined;
+    if (by === "person" && r.figures.person && mayOpenAccess)
+      return resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: r.figures.person });
+    if (by === "job" && r.figures.job) return resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.figures.job });
+    if (by === "compute" && r.figures.compute)
+      return resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: r.figures.compute });
+    return undefined;
+  }
+  const max = $derived(highest(rows, measure));
+  const percent = $derived(new Intl.NumberFormat(loc, { style: "percent" }));
+  const columns = $derived<TableColumn<Row>[]>([
+    {
+      id: "name",
+      name: groupWord(view.by),
+      kind: "lead",
+      show: "always",
+      highFirst: view.by === "day",
+      value: (r) => (special(r) ? undefined : view.by === "day" ? r.figures.day : r.name),
+      cell: lead,
+    },
+    ...measures.map((x): TableColumn<Row> => ({
+      id: x,
+      name: measureWord(x),
+      kind: "num",
+      highFirst: true,
+      wide: x !== measure && (x === "time" || x === "cpu"),
+      value: (r) => (special(r) ? undefined : figureOf(r.figures, x)),
+      text: (r) => figureText(r, x),
+    })),
+    // The chart already compares days.
+    ...(view.by === "day" ? [] : [{ id: "share", name: m.share(), kind: "data", wide: true, cell: share } as const]),
+  ]);
+  // The page sorts all rows and then shows the first of them; the table alone would sort only the rows it is given.
+  const complete = $derived(!usage.data?.truncated);
+  const first = $derived<Sort>({
+    id:
+      view.by === "day"
+        ? "name"
+        : (view.by === "team" || tagOf(view.by)) && measures.includes("core")
+          ? "core"
+          : "queries",
+    desc: true,
+  });
+  const sort = $derived(parseSort(shownUrl().searchParams, columns, { complete, server: false }) ?? first);
+  // The search is over the rows that are here, and another view starts without it.
+  let typed = $state({ of: "", text: "" });
+  const search = $derived(typed.of === `${ws} ${view.by}` ? typed.text : "");
+  const found = $derived.by(() => {
+    const wanted = search.trim().toLocaleLowerCase(loc);
+    return wanted ? rows.filter((r) => `${r.name} ${r.note}`.toLocaleLowerCase(loc).includes(wanted)) : rows;
+  });
+  const inOrder = (these: Row[]) =>
+    complete
+      ? sortRows(
+          these,
+          columns.find((c) => c.id === sort.id),
+          sort.desc,
+          loc,
+        )
+      : these;
+  const sorted = $derived(inOrder(found));
   // Back to the first rows whenever the view changes.
   let more = $state({ of: "", pages: 1 });
-  const viewKey = $derived(`${ws} ${view.period} ${view.by}`);
-  const shown = $derived(rows.slice(0, PAGE * (more.of === viewKey ? more.pages : 1)));
+  const viewKey = $derived(`${ws} ${view.period} ${view.by} ${search}`);
+  const pages = $derived(more.of === viewKey ? more.pages : 1);
+  const shown = $derived(sorted.slice(0, PAGE * pages));
 
-  /** A figure the server has no value for is a dash, never a zero. */
-  const hoursText = (value: number | null | undefined) => (value == null ? "–" : hf.format(value));
+  /** Every row of the answer, whatever the search shows: the file says nothing about a search. */
+  function download() {
+    if (!usage.data) return;
+    const url = URL.createObjectURL(
+      new Blob([csvOf(inOrder(rows), groupWord(view.by), usage.data)], { type: "text/csv;charset=utf-8" }),
+    );
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = csvName(ws, view.by, usage.data);
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
-  function choose(change: Partial<View>) {
+  /** Another group has other columns to sort by, so its order starts afresh; the period and the figure keep it. */
+  function choose(change: Partial<View>, figure = chosen) {
+    const next = { ...view, ...change };
+    const order = next.by === view.by ? shownUrl().searchParams.get("sort") : null;
+    let search = viewSearch(next, figure);
+    if (order) search += `${search ? "&" : "?"}sort=${encodeURIComponent(order)}`;
     // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved; the rule does not see through `+`
-    void goto(resolve("/(app)/w/[ws]/usage", { ws }) + viewSearch({ ...view, ...change }), {
-      replace: true,
-      reset: false,
-    });
+    void goto(resolve("/(app)/w/[ws]/usage", { ws }) + search, { replace: true, reset: false });
   }
 </script>
+
+{#snippet lead(r: Row)}
+  {@const to = hrefOf(r)}
+  {#if to}
+    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved in `hrefOf` -->
+    <a class="k-row-link" href={to}>{r.name}</a>
+  {:else}
+    <span class={r.known ? undefined : "muted"}>{r.name}</span>
+  {/if}
+  {#if r.note}<div class="muted">{r.note}</div>{/if}
+{/snippet}
+
+{#snippet share(r: Row)}
+  {@const part = shareOf(r, measure, max)}
+  {#if part !== undefined}
+    {@const text = percent.format(part / 100)}
+    <span class="us-share">
+      <progress
+        class="k-bar"
+        max="100"
+        value={part}
+        aria-label={m.shareOf({ name: r.name, percent: text, measure: measureWord(measure) })}
+      ></progress>
+      <span>{text}</span>
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet filters()}
+  <FilterRow
+    label={m.filterRows()}
+    searchLabel={m.searchName()}
+    bind:search={() => search, (text) => (typed = { of: `${ws} ${view.by}`, text })}
+  />
+{/snippet}
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro({ ws })}</p>
-    </div>
+    <h1>{m.title()}</h1>
     <div class="actions">
       <a class="k-btn" href={resolve("/(app)/w/[ws]/usage/budgets", { ws })}>{m.budgets()}</a>
+      <button
+        class="k-btn"
+        type="button"
+        title={m.downloadHelp()}
+        disabled={old || !usage.data || usage.isPlaceholderData || rows.length === 0}
+        onclick={download}
+      >
+        {m.download()}
+      </button>
+      <details class="k-help">
+        <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
+        <p>{m.help()}</p>
+      </details>
     </div>
   </div>
+  <Lazy load={loadOverview} loading={Loading}>
+    {#snippet children(Overview)}<Overview {ws} by={view.by} {hrefOf} />{/snippet}
+  </Lazy>
   <div class="us-filters">
     <label class="us-filter">
       <span>{m.period()}</span>
-      <select
-        class="k-select"
-        value={view.period}
-        onchange={(e) => choose({ period: PERIODS.find((p) => p === e.currentTarget.value) ?? "30d" })}
-      >
-        {#each PERIODS as p (p)}<option value={p}>{periodWord(p)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select
+          class="k-select"
+          value={view.period}
+          onchange={(e) => choose({ period: PERIODS.find((p) => p === e.currentTarget.value) ?? "30d" })}
+        >
+          {#each PERIODS as p (p)}<option value={p}>{periodWord(p)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
     <label class="us-filter">
       <span>{m.groupBy()}</span>
-      <select class="k-select" value={view.by} onchange={(e) => choose({ by: parseGroup(e.currentTarget.value) })}>
-        {#each groups as g (g)}<option value={g}>{groupWord(g)}</option>{/each}
-      </select>
+      <span class="k-select-wrap">
+        <select class="k-select" value={view.by} onchange={(e) => choose({ by: parseGroup(e.currentTarget.value) })}>
+          {#each groups as g (g)}<option value={g}>{groupWord(g)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    </label>
+    <label class="us-filter">
+      <span>{m.measure()}</span>
+      <span class="k-select-wrap">
+        <select class="k-select" value={measure} onchange={(e) => choose({}, parseMeasure(e.currentTarget.value))}>
+          {#each measures as x (x)}<option value={x}>{measureWord(x)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
     </label>
   </div>
 
@@ -132,7 +319,6 @@
   {:else}
     {@const u = usage.data}
     {@const has = hourColumns(u)}
-    {@const unmetered = new Set(u.not_metered_computes.map((c) => c.id))}
     <p class="us-line">
       {rangeText(u.from, u.to, loc)}. {u.scope === "workspace" ? m.scopeWorkspace() : m.scopeOwn()}
     </p>
@@ -199,62 +385,38 @@
           {/if}
         </ul>
       {/if}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tableLabel({ group: groupWord(view.by) })}>
-        <table class={["k-grid k-grid--cards", has.compute && "us-wide"]}>
-          <thead>
-            <tr>
-              <th>{groupWord(view.by)}</th>
-              <th class="num">{m.queries()}</th>
-              <th class="num">{m.time()}</th>
-              <th class="num">{m.cpuTime()}</th>
-              <th class="num">{m.dataRead()}</th>
-              {#if has.compute}<th class="num">{m.computeHours()}</th>{/if}
-              {#if has.core}<th class="num">{m.coreHours()}</th>{/if}
-              {#if has.cost}<th class="num">{m.cost()}</th>{/if}
-            </tr>
-          </thead>
-          <tbody>
-            {#each shown as r (r.key)}
-              <tr>
-                <td class="lead" data-label={groupWord(view.by)}>
-                  <span class={r.known ? undefined : "muted"}>{r.name}</span>
-                  {#if r.note}<br /><span class="muted">{r.note}</span>{/if}
-                </td>
-                <td class="num" data-label={m.queries()}>{nf.format(r.figures.queries)}</td>
-                <td class="num" data-label={m.time()}>{timeText(r.figures.wall_ns, loc)}</td>
-                <td class="num" data-label={m.cpuTime()}>{timeText(r.figures.cpu_ns, loc)}</td>
-                <td class="num" data-label={m.dataRead()}>{dataBytes(r.figures.bytes_scanned, loc)}</td>
-                {#if view.by === "compute" && has.compute && unmetered.has(r.figures.compute ?? "")}
-                  <td class="num muted" colspan={1 + Number(has.core) + Number(has.cost)} data-label={m.computeHours()}>
-                    {m.notMetered()}
-                  </td>
-                {:else}
-                  {#if has.compute}
-                    <td class="num" data-label={m.computeHours()}>{hoursText(r.figures.compute_hours)}</td>
-                  {/if}
-                  {#if has.core}
-                    <td class="num" data-label={m.coreHours()}>{hoursText(r.figures.core_hours)}</td>
-                  {/if}
-                  {#if has.cost}
-                    <td class="num" data-label={m.cost()}>{hoursText(r.figures.cost)}</td>
-                  {/if}
-                {/if}
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-        <div class="k-grid-foot">
-          <span>{m.shownLine({ shown: nf.format(shown.length), total: nf.format(rows.length) })}</span>
-          {#if shown.length < rows.length}
-            <button
-              class="k-btn k-btn--sm"
-              onclick={() => (more = { of: viewKey, pages: (more.of === viewKey ? more.pages : 1) + 1 })}
-            >
-              {m.showMore()}
-            </button>
-          {/if}
-        </div>
+      <div class="us-days">
+        <Lazy load={loadChart} loading={Loading}>
+          {#snippet children(DayChart)}
+            {#if perDay.data}
+              <DayChart days={daysOf(perDay.data, measure)} {measure} />
+            {:else if perDay.isError}
+              <div class="us-day" role="group" aria-label={m.chartError()}>
+                <ErrorState read error={perDay.error} onRetry={() => perDay.refetch()} />
+              </div>
+            {:else}
+              <Loading lines={3} />
+            {/if}
+          {/snippet}
+        </Lazy>
+      </div>
+      <div class="us-table" data-at={measures.indexOf(measure) + 2}>
+        <LazyTable
+          label={m.tableLabel({ group: groupWord(view.by) })}
+          list={{
+            rows: shown,
+            complete,
+            loading: usage.isPlaceholderData,
+            more: shown.length < sorted.length ? () => (more = { of: viewKey, pages: pages + 1 }) : undefined,
+          }}
+          key={(r) => r.key}
+          {columns}
+          {first}
+          filters={view.by === "day" ? undefined : filters}
+          clearFilters={search ? () => (typed = { of: "", text: "" }) : undefined}
+        >
+          {#snippet empty()}<Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />{/snippet}
+        </LazyTable>
       </div>
       {#if u.truncated}<p class="us-line">{m.truncated({ shown: nf.format(u.groups.length) })}</p>{/if}
     {/if}

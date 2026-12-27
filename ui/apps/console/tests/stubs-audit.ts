@@ -99,7 +99,7 @@ export const AUDIT_FIRST: Entry[] = [
   },
 ];
 
-const AUDIT_SECOND: Entry[] = [
+export const AUDIT_SECOND: Entry[] = [
   {
     id: "aud_01jf0a0000000000000000000g",
     at: "2026-11-28T09:15:00.000Z",
@@ -196,6 +196,8 @@ const ACTIONS = {
 export function auditAnswer(path: string, params: URLSearchParams): unknown {
   if (path === "/api/v1/audit/actions") return ACTIONS;
   if (path === "/api/v1/org/audit") return { items: ORG_AUDIT, next_page_token: null };
+  const record = /^\/api\/v1\/(?:org|w\/ws_01jde6x3rgf8xsrbaebxn7q37a)\/audit\/(aud_\w+)$/.exec(path)?.[1];
+  if (record) return [...AUDIT_FIRST, ...AUDIT_SECOND, ...ORG_AUDIT].find((e) => e.id === record);
   if (path !== "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/audit") return undefined;
   if (params.get("page_token") === "more") return { items: AUDIT_SECOND, next_page_token: null };
   const object = params.get("object_id");

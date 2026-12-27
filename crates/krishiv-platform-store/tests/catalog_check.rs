@@ -109,7 +109,7 @@ fn fixtures() -> Vec<(By, String, String)> {
             "GRANT INSERT ON outbox_floor TO krishiv_platform_app",
             "outbox_floor: grants",
         ),
-        // install_audit_records (AU-T4): exactly its five policies, a positioned table's grants, and the migration
+        // install_audit_records (AU-T4): exactly its six policies, a positioned table's grants, and the migration
         // owner's insert-only policy is the one owner policy the list allows.
         owner(
             "CREATE POLICY app_read ON install_audit_records FOR SELECT TO krishiv_platform_app USING (true)",

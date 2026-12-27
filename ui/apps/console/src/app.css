@@ -52,17 +52,12 @@
 }
 .k-dd-menu {
   position: absolute;
+  right: 0;
   top: calc(100% + 4px);
   z-index: var(--z-pop, 50);
   max-width: min(320px, calc(100vw - 16px));
 }
-.k-dd-menu.end {
-  right: 0;
-}
-.k-dd-menu.start {
-  left: 0;
-}
-.k-menu [role="menuitemradio"] {
+.k-menu :is([role="menuitemradio"], [role="menuitemcheckbox"]) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -85,11 +80,11 @@
   background: var(--surface-2);
   color: var(--text);
 }
-.k-menu [role="menuitemradio"][aria-checked="true"] {
+.k-menu :is([role="menuitemradio"], [role="menuitemcheckbox"])[aria-checked="true"] {
   color: var(--text);
   font-weight: 600;
 }
-.k-menu [role="menuitemradio"][aria-checked="true"]::after {
+.k-menu :is([role="menuitemradio"], [role="menuitemcheckbox"])[aria-checked="true"]::after {
   content: "✓";
   margin-left: auto;
 }
@@ -233,7 +228,20 @@ dialog.k-palette::backdrop {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-.auth-list {
+/* What a program or a terminal asks for, one fact a row. */
+.auth-asked {
+  display: grid;
+  gap: 12px;
   margin: 0;
+}
+.auth-asked dt {
+  font-weight: 600;
+}
+.auth-asked dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.auth-list {
+  margin: var(--space-1) 0 0;
   padding-left: 20px;
 }

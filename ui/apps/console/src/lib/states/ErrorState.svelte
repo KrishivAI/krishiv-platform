@@ -18,9 +18,10 @@
     retryLabel,
     read = false,
     detail,
+    hint,
   }: {
     error: unknown;
-    onRetry?: () => void;
+    onRetry?: (() => void) | undefined;
     title?: string;
     /** What the button does, when it is not a retry. */
     retryLabel?: string;
@@ -29,6 +30,8 @@
     read?: boolean;
     /** One more line about the error, above its support id. */
     detail?: string | undefined;
+    /** What to do, when the server's answer has no hint of its own. */
+    hint?: string | undefined;
   } = $props();
 
   const api = $derived(error instanceof ApiError ? error : undefined);
@@ -70,7 +73,7 @@
 <div class="k-error" role="alert">
   <h3><Icon name="err" />{heading()}</h3>
   {#if text()}<p>{text()}</p>{/if}
-  {#if api?.body?.hint}<p class="muted">{api.body.hint}</p>{/if}
+  {#if api?.body?.hint || hint}<p class="muted">{api?.body?.hint || hint}</p>{/if}
   {#if detail}<p class="cls">{detail}</p>{/if}
   {#if api?.supportId}<SupportId id={api.supportId} />{/if}
   {#if later}

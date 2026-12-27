@@ -189,12 +189,12 @@ async fn held(tx: &mut TenantTx, principal: Uuid) -> Result<Standing, RunAsRefus
     Ok(Standing { kind, state })
 }
 
-/// Whether `user`, or a team of it, holds `USE` or `MANAGE` on the service principal.
+/// Whether `user`, or an active team of it, holds `USE` or `MANAGE` on the service principal.
 async fn holds_use(tx: &mut TenantTx, user: Uuid, principal: Uuid) -> Result<bool, StoreError> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM org_grants WHERE object_type = 'service_principal' AND object_id = $2 \
            AND verb IN ('USE', 'MANAGE') AND kind = '' AND (grantee_id = $1 OR grantee_id IN \
-             (SELECT team_id FROM team_members WHERE principal_id = $1)))",
+             (SELECT team_id FROM active_teams_of($1))))",
     )
     .bind(user)
     .bind(principal.to_string())
@@ -203,14 +203,14 @@ async fn holds_use(tx: &mut TenantTx, user: Uuid, principal: Uuid) -> Result<boo
     .map_err(StoreError::Database)
 }
 
-/// The transaction's workspace, when it is live and `principal` is active there: a person is a member of it. A service
-/// principal has no membership; what it may do in the workspace is its grants.
+/// The transaction's workspace, when it is live and `principal` is active there: a person is a member of it, itself or
+/// through an active team. A service principal has no membership; what it may do in the workspace is its grants.
 async fn in_workspace(tx: &mut TenantTx, principal: Uuid) -> Result<Uuid, RunAsRefused> {
     let kind = held(tx, principal).await?.kind()?;
     let (workspace, live, member): (Option<Uuid>, bool, bool) = sqlx::query_as(
         "SELECT at.id, \
            EXISTS (SELECT 1 FROM workspaces w WHERE w.id = at.id AND w.deleted_at IS NULL), \
-           EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = at.id AND m.principal_id = $1) \
+           EXISTS (SELECT 1 FROM workspace_memberships_of(at.id, $1)) \
          FROM (SELECT nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS id) at",
     )
     .bind(principal)

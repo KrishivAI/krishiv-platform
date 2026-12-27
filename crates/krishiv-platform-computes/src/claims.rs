@@ -32,7 +32,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::CLOCK_SLACK;
-use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError, session_grants};
 use krishiv_platform_types::AdminTrust;
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -281,10 +281,11 @@ pub struct MemberRow {
     /// [`local_uid_freed_at`](Self::local_uid_freed_at) is set. Written by that call alone.
     pub local_uid: Option<u32>,
     /// `local_uid_freed_at`: when the member's user was freed (its object deleted, or it never had one). Written by
-    /// [`Fenced::free_local_uid`] alone.
+    /// [`Fenced::free_local_uid`], and by the orphan sweep for a user held back.
     pub local_uid_freed_at: Option<Timestamp>,
-    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held:
-    /// nothing frees it yet. Written by [`Fenced::hold_back_local_uid`] alone.
+    /// `local_uid_held_back`: the member's object did not delete within the bound, so its user stays held until
+    /// the orphan sweep ([`crate::orphans`]) finds nothing of the member left. Set by
+    /// [`Fenced::hold_back_local_uid`], cleared by the sweep.
     pub local_uid_held_back: bool,
     /// `created_at`.
     pub created_at: Timestamp,
@@ -567,7 +568,7 @@ async fn read_users(tx: &mut CrossOrgTx) -> Result<UsersRead, StoreError> {
     Ok((held, last_holder, waiters))
 }
 
-async fn hold(tx: &mut CrossOrgTx, key: Option<&ComputeKey>) -> Result<(), StoreError> {
+pub(crate) async fn hold(tx: &mut CrossOrgTx, key: Option<&ComputeKey>) -> Result<(), StoreError> {
     let org = key.map(|k| k.org_id.to_string()).unwrap_or_default();
     let ws = key.map(|k| k.workspace_id.to_string()).unwrap_or_default();
     sqlx::query!(
@@ -1039,7 +1040,7 @@ impl Fenced {
     }
 
     /// Holds back the final member's user: its object did not delete within the bound, so its processes may still
-    /// run as it; the user stays held, and nothing frees it yet. `false` when the
+    /// run as it; the user stays held until the orphan sweep ([`crate::orphans`]) frees it. `false` when the
     /// member holds no user to hold back.
     ///
     /// # Errors
@@ -1302,7 +1303,7 @@ impl Fenced {
 
     /// Writes the loop's columns of a member as `m` holds them and bumps its generation; `updated_at` is `at`, the
     /// pass's clock (the drain grace, the delete bound and the crash backoff compare it with that clock, never with
-    /// the database's `now()`). `false` when the row is not there.
+    /// the database's `now()`). A final state ends the member's open sessions. `false` when the row is not there.
     ///
     /// # Errors
     /// The database.
@@ -1344,6 +1345,9 @@ impl Fenced {
         )
         .execute(&mut *self.tx)
         .await?;
+        if m.state.is_final() {
+            session_grants::close_member(&mut self.tx, (k.org_id, k.workspace_id, m.id)).await?;
+        }
         Ok(done.rows_affected() == 1)
     }
 

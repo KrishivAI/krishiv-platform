@@ -5,7 +5,7 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/teams.ts";
-import { roleWord } from "#lib/people/model.ts";
+import { roleWord } from "#lib/people/state.ts";
 import type { Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 

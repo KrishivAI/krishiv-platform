@@ -171,7 +171,7 @@ impl ObjectStoreConfig {
             None => DEFAULT_REGION.to_owned(),
         };
         let keys = keys(&var, &endpoint)?;
-        let (access_key_id, secret_access_key) = credentials(&file)?;
+        let (access_key_id, secret_access_key) = credentials(CREDENTIALS_FILE, &file)?;
         Ok(Some(Self {
             endpoint,
             public_endpoint,
@@ -332,7 +332,7 @@ fn private_name(host: &str) -> bool {
 }
 
 /// `http(s)://host[:port]` with an optional final `/` removed, or `None`.
-fn endpoint(url: &str) -> Option<String> {
+pub(crate) fn endpoint(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     let host = rest.strip_suffix('/').unwrap_or(rest);
     let ok = matches!(scheme, "http" | "https")
@@ -345,14 +345,14 @@ fn endpoint(url: &str) -> Option<String> {
 }
 
 /// The key in the file at `path`: a JSON object with exactly the non-empty strings `access_key_id` and
-/// `secret_access_key`.
-fn credentials(path: &str) -> Result<(String, String), ServeError> {
+/// `secret_access_key`. `setting` is what named the file, for the error.
+pub(crate) fn credentials(setting: &str, path: &str) -> Result<(String, String), ServeError> {
     let text = std::fs::read_to_string(Path::new(path))
-        .map_err(|e| ServeError::Config(format!("{CREDENTIALS_FILE}: cannot read {path}: {e}")))?;
-    // A parse error may quote the secret: only the variable and the path are named.
+        .map_err(|e| ServeError::Config(format!("{setting}: cannot read {path}: {e}")))?;
+    // A parse error may quote the secret: only the setting and the path are named.
     let malformed = || {
         ServeError::Config(format!(
-            "{CREDENTIALS_FILE}: {path} is not a JSON object of exactly `access_key_id` and \
+            "{setting}: {path} is not a JSON object of exactly `access_key_id` and \
              `secret_access_key`, both non-empty strings"
         ))
     };

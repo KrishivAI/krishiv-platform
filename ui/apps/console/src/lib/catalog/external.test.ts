@@ -6,6 +6,7 @@ import {
   catalogNameOk,
   connectionBody,
   connectionProblems,
+  nameTaken,
   needsCompute,
   schemaNames,
   testConnection,
@@ -28,7 +29,7 @@ describe("the connection form", () => {
       name: "crm_pg",
       kind: "postgres",
       options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
-      secret_ref: "main.app.crm_pw",
+      secret_refs: { password: "main.app.crm_pw" },
     });
   });
 
@@ -67,6 +68,15 @@ it("offers a compute only when the server says none answered", () => {
   expect(needsCompute(error(409, "not_ready"))).toBe(true);
   expect(needsCompute(error(409, "conflict"))).toBe(false);
   expect(needsCompute(new Error("not_ready"))).toBe(false);
+});
+
+it("says a name is taken only for that refusal", () => {
+  const error = (status: number, code: string) =>
+    new ApiError(status, { code, message: code, support_id: "s" } as never);
+  expect(nameTaken(error(409, "conflict"))).toBe(true);
+  expect(nameTaken(error(409, "not_ready"))).toBe(false);
+  expect(nameTaken(error(400, "conflict"))).toBe(false);
+  expect(nameTaken(null)).toBe(false);
 });
 
 describe("waiting for a test", () => {
