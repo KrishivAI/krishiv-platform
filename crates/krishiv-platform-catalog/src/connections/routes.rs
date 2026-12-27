@@ -823,6 +823,15 @@ impl Connections {
         if !catalogs.is_empty() {
             return Err(HttpError(in_use(&catalogs, view.as_ref())));
         }
+        if store::has_slots(tx, asked.tenant(), id)
+            .await
+            .map_err(|e| HttpError(db_failed(e)))?
+        {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::Conflict,
+                "A replication slot is recorded on this connection. Stop watching or drop it first.",
+            )));
+        }
         self.rights
             .purge(tx, asked.caller.org_id, asked.workspace_id, id)
             .await

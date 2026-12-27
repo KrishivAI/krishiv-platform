@@ -261,6 +261,25 @@ pub async fn delete(conn: &mut PgConnection, tenant: Tenant, id: Uuid) -> Result
     Ok(())
 }
 
+/// Whether a replication slot is recorded on the connection (`cdc_slots`).
+///
+/// # Errors
+/// The store failed.
+pub async fn has_slots(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM cdc_slots WHERE connection_id = $1 AND org_id = $2 AND workspace_id = $3)",
+    )
+    .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// A foreign catalog.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ForeignCatalog {
