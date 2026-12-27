@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What ends shared results (`result_shares`) from outside the share service: the workspace's switch going off, a
-//! sharer being deactivated or removed, and the workspace closing. The service itself is
-//! `krishiv_platform_catalog::result_shares`.
+//! membership ending (of the sharer, or of the last person a result is shared with), and the workspace closing. The
+//! service itself is `krishiv_platform_catalog::result_shares`.
+//!
+//! What ended stays ended: someone who comes back to the workspace, or a workspace that is restored, finds no share
+//! of before.
 //!
 //! **Locks**, always in this order: the `workspaces` row, `workspace_settings`, `workspace_permission_versions`,
 //! `result_shares`. A copy becomes `ready` under [`share_workspace`]; whatever ends shares takes [`hold_workspace`]
@@ -141,4 +144,59 @@ pub async fn end_live(
     .execute(conn)
     .await?;
     Ok(ended.rows_affected())
+}
+
+/// Settles the workspace's live shares after memberships ended: those whose sharer is no active member any more end,
+/// people who are none leave the lists of the others, and a share with nobody left on its list ends too. The lists of
+/// shares that are over stay as they were. The rule is the one the share service asks when a result is shared: a
+/// person, active, and a member of the workspace directly or through a team.
+///
+/// `gone` counts as no member whatever its rows still say: a removal settles before it deletes the principal. The
+/// caller has written the change, holds the workspace ([`hold_workspace`]) and has it as the transaction's.
+///
+/// # Errors
+/// The database failed.
+pub async fn end_left(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    gone: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    const SHARERS: &str = "UPDATE result_shares s \
+         SET state = 'ended', end_reason = $4, ended_at = clock_timestamp() \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('copying', 'ready') AND NOT EXISTS ( \
+           SELECT 1 FROM principals p WHERE p.org_id = s.org_id AND p.id = s.sharer AND p.id IS DISTINCT FROM $3 \
+             AND p.kind = 'person' AND p.state = 'active' \
+             AND EXISTS (SELECT 1 FROM workspace_memberships_of(s.workspace_id, p.id)))";
+    const PEOPLE: &str = "DELETE FROM result_share_people r USING result_shares s \
+         WHERE r.org_id = $1 AND r.workspace_id = $2 \
+           AND (s.org_id, s.workspace_id, s.id) = (r.org_id, r.workspace_id, r.share_id) \
+           AND s.state IN ('copying', 'ready') AND NOT EXISTS ( \
+             SELECT 1 FROM principals p WHERE p.org_id = r.org_id AND p.id = r.principal \
+               AND p.id IS DISTINCT FROM $3 AND p.kind = 'person' AND p.state = 'active' \
+               AND EXISTS (SELECT 1 FROM workspace_memberships_of(r.workspace_id, p.id)))";
+    const EMPTY: &str = "UPDATE result_shares s \
+         SET state = 'ended', end_reason = $3, ended_at = clock_timestamp() \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state IN ('copying', 'ready') AND NOT EXISTS ( \
+           SELECT 1 FROM result_share_people r \
+           WHERE (r.org_id, r.workspace_id, r.share_id) = (s.org_id, s.workspace_id, s.id))";
+    sqlx::query(SHARERS)
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(gone)
+        .bind(EndReason::SharerGone.word())
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(PEOPLE)
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(gone)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query(EMPTY)
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(EndReason::NobodyLeft.word())
+        .execute(conn)
+        .await?;
+    Ok(())
 }

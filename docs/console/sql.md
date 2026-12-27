@@ -97,10 +97,15 @@ Before you share, know what the people get:
 
 A result over a limit is refused, never cut short: add a filter or a `LIMIT`, and run the query again.
 
+A result is read from its start to its end once. If you scrolled past its first pages, sharing it may fail with
+`KRISHIV_RESULT_SHARE_START_GONE`, and once it is shared, the grid may no longer load further rows
+(`KRISHIV_STATEMENT_PAGE_GONE`). Run the query again in both cases.
+
 The people find the rows in **Files**, **Shared with me**. Yours are in **Shared by me**, where **End now** ends one. A
 share also ends when its time is over, when you leave the workspace, when nobody it is shared with is left, when the
 workspace is closed or restored from a backup, and when an admin ends it or switches result sharing off. An admin can
-see that a share exists, with its title and people, but not its rows.
+see that a share exists, with its title and people, but not its rows. A share that ended stays ended, also when you
+come back to the workspace or the workspace is restored.
 
 Workspace admins switch result sharing off in the workspace's **Settings**. That ends every share there is, and
 switching it on again brings none back.

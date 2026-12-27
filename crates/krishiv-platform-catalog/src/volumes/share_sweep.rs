@@ -166,9 +166,10 @@ impl<B: StorageBackend> ShareSweep<B> {
         let volumes: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
             "SELECT v.org_id, v.workspace_id, v.object_id FROM volumes v JOIN objects o \
              ON (o.org_id, o.workspace_id, o.id) = (v.org_id, v.workspace_id, v.object_id) \
-             WHERE v.kind <> 'external' AND o.deleted_at IS NULL \
+             WHERE o.name = $1 AND v.kind <> 'external' AND o.deleted_at IS NULL \
              ORDER BY v.org_id, v.workspace_id, v.object_id",
         )
+        .bind(VOLUME)
         .fetch_all(&mut *tx)
         .await?;
         let mut held = self.lease.held(tx, claim).await?;

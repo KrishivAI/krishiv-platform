@@ -20,11 +20,12 @@
 //! that setting to each workspace in turn, appends the event with it cleared (the event is the organization's),
 //! and puts it back as it was.
 //!
-//! Deactivating or removing a person also ends the results they shared, in every workspace, under that workspace's
-//! row, taken before its version row.
+//! Deactivating or removing a principal, and taking one out of a team, also settles the shared results of every
+//! workspace (`krishiv_platform_store::result_shares::end_left`): what the people who are gone shared ends, and what was
+//! shared with nobody else. That runs under the workspace's row, taken before its version row.
 
 use krishiv_platform_store::outbox::{self, NewEvent};
-use krishiv_platform_store::result_shares::{self, EndReason};
+use krishiv_platform_store::result_shares;
 use krishiv_platform_store::{StoreError, TenantTx};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -65,9 +66,14 @@ pub(crate) async fn announce(
     actor: Uuid,
     change: Change,
 ) -> Result<(), StoreError> {
-    // A person who cannot sign in any more shares nothing: their results end with the change.
-    let gone = matches!(change, Change::Deactivated | Change::Removed).then_some(principal);
-    raise(tx, org_id, gone).await?;
+    // Who cannot sign in any more shares nothing and reads nothing shared; a removed team takes its members along.
+    let members = match change {
+        Change::Deactivated | Change::Removed => Memberships::Ended {
+            gone: Some(principal),
+        },
+        Change::Reactivated | Change::Pending => Memberships::Kept,
+    };
+    raise(tx, org_id, members).await?;
     let data = serde_json::json!({ "principal_id": principal.to_string(), "state": change.word() });
     org_event(
         tx,
@@ -86,16 +92,34 @@ pub(crate) async fn announce(
 /// # Errors
 /// The database.
 pub(crate) async fn raise_versions(tx: &mut TenantTx, org_id: Uuid) -> Result<(), StoreError> {
-    raise(tx, org_id, None).await
+    raise(tx, org_id, Memberships::Kept).await
 }
 
-/// [`raise_versions`], and in each workspace the end of the results `gone` shared there. The workspace's row is held
-/// before its version row, the order of `krishiv_platform_store::result_shares`.
-async fn raise(tx: &mut TenantTx, org_id: Uuid, gone: Option<Uuid>) -> Result<(), StoreError> {
+/// [`raise_versions`] after someone left a team, and with it perhaps workspaces: their shared results are settled
+/// (see the module doc). The caller has deleted the team's member row.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn raise_versions_left(tx: &mut TenantTx, org_id: Uuid) -> Result<(), StoreError> {
+    raise(tx, org_id, Memberships::Ended { gone: None }).await
+}
+
+/// What a change did to the memberships of the workspaces.
+#[derive(Debug, Clone, Copy)]
+enum Memberships {
+    /// None ended.
+    Kept,
+    /// Some may have, and all of `gone`'s have, whose rows may still be there.
+    Ended { gone: Option<Uuid> },
+}
+
+/// [`raise_versions`], and in each workspace the settling of shared results when memberships ended. The workspace's
+/// row is held before its version row, the order of `krishiv_platform_store::result_shares`.
+async fn raise(tx: &mut TenantTx, org_id: Uuid, members: Memberships) -> Result<(), StoreError> {
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        if gone.is_some() {
+        if let Memberships::Ended { .. } = members {
             result_shares::hold_workspace(tx, org_id, workspace).await?;
         }
         sqlx::query(
@@ -107,8 +131,8 @@ async fn raise(tx: &mut TenantTx, org_id: Uuid, gone: Option<Uuid>) -> Result<()
         .bind(workspace)
         .execute(&mut **tx)
         .await?;
-        if gone.is_some() {
-            result_shares::end_live(tx, (org_id, workspace), gone, EndReason::SharerGone).await?;
+        if let Memberships::Ended { gone } = members {
+            result_shares::end_left(tx, (org_id, workspace), gone).await?;
         }
     }
     set_workspace(tx, &saved).await?;

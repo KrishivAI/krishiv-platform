@@ -26,7 +26,7 @@ use krishiv_platform_catalog::table_loads::runner::Answer;
 use krishiv_platform_catalog::volumes::share_sweep::{COPY_KEPT, ENDED_KEPT, PERIOD, ShareSweep};
 use krishiv_platform_ext::storage::StorageError;
 use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_store::result_shares::{EndReason, end_live, hold_workspace};
+use krishiv_platform_store::result_shares::{EndReason, end_left, end_live, hold_workspace};
 use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{
@@ -940,6 +940,53 @@ async fn an_ended_share_answers_gone_whatever_ended_it() -> TestResult {
             .await?,
         404
     );
+    Ok(())
+}
+
+/// The rows stay refused when the person who left is a member again: 410 to who still is on the share, 404 to a
+/// reader who was taken off it. The removals themselves are the identity crate's route tests.
+#[tokio::test]
+async fn coming_back_to_the_workspace_opens_no_share_of_before() -> TestResult {
+    for (leaves, reason, sharer_gets, reader_gets) in [
+        ("ana", EndReason::SharerGone, 410, 410),
+        ("ben", EndReason::NobodyLeft, 410, 404),
+    ] {
+        let s = Shares::new().await?;
+        let source = Arc::new(Pages::of(&[(1, 10, false)]));
+        let ana = s.app(&source)?;
+        let ben = s.app_as(&source, s.reader)?;
+        let (id, share) = s.ready(&ana, "k").await?;
+        let rows = format!("{share}/rows");
+        assert_eq!(s.status(&ben, "GET", &rows, None).await?, 200, "{leaves}");
+
+        let (org, ws) = (s.v.org, s.v.ws);
+        let who = if leaves == "ana" {
+            s.v.person
+        } else {
+            s.reader
+        };
+        let mut tx = s.v.db.store.workspace(org, ws).await?;
+        hold_workspace(&mut tx, org, ws).await?;
+        sqlx::query("DELETE FROM workspace_members WHERE principal_id = $1")
+            .bind(who)
+            .execute(&mut *tx)
+            .await?;
+        end_left(&mut tx, (org, ws), None).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+             VALUES ($1, $2, $3, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(who)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        assert_eq!(s.row(id).await?.end(), ("ended", Some(reason.word())));
+        assert_eq!(s.status(&ana, "GET", &rows, None).await?, sharer_gets);
+        assert_eq!(s.status(&ben, "GET", &rows, None).await?, reader_gets);
+    }
     Ok(())
 }
 

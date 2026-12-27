@@ -1246,6 +1246,12 @@ async fn act(w: &World, write: &str, person: &str, verb: &str) -> Result<Answer,
 /// A shared result of `$3` in the workspace `$2`.
 const SHARE: &str = "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
      VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')";
+/// `$3` on the list of every share in the workspace `$2`.
+const SHARED_WITH: &str = "INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+     SELECT org_id, workspace_id, id, $3 FROM result_shares WHERE org_id = $1 AND workspace_id = $2";
+/// `$3` as a member of the workspace `$2`, added by `$4`.
+const JOIN: &str = "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING";
 const LIVE_SHARES: &str = "SELECT count(*) FROM result_shares \
      WHERE org_id = $1 AND sharer = $2 AND state IN ('copying', 'ready')";
 const GONE_SHARES: &str = "SELECT count(*) FROM result_shares \
@@ -1258,10 +1264,15 @@ async fn a_deactivate_ends_the_persons_shared_results_in_every_workspace_for_goo
     let spaces = [w.workspace("sales").await?, w.workspace("ops").await?];
     let bo = active_bo(&w, &write, spaces[0]).await?;
     let other = principal(&w, "person", "active", "cy").await?;
+    let reader = principal(&w, "person", "active", "di").await?;
     for ws in spaces {
+        for member in [bo, other, reader] {
+            w.exec(Some(ws), JOIN, &[w.org, ws, member, reader]).await?;
+        }
         for sharer in [bo, other] {
             w.exec(Some(ws), SHARE, &[w.org, ws, sharer]).await?;
         }
+        w.exec(Some(ws), SHARED_WITH, &[w.org, ws, reader]).await?;
     }
     let id = PersonId::from_uuid(bo).to_string();
     for verb in ["deactivate", "reactivate"] {

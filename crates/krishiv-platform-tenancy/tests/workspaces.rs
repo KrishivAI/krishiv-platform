@@ -990,6 +990,46 @@ async fn share(f: &Fixture, ws: Uuid) -> Result<(String, Option<String>), Box<dy
     )
 }
 
+/// A shared result of the admin in the workspace.
+async fn insert_share(f: &Fixture, ws: Uuid) -> TestResult {
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+         VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.admin.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A deleted workspace's shares end, another's do not, and a restore brings none back.
+#[tokio::test]
+async fn deleting_a_workspace_ends_its_shared_results_for_good() -> TestResult {
+    let f = fixture().await?;
+    let (sales, ops) = (
+        f.create_active("sales").await?,
+        f.create_active("ops").await?,
+    );
+    for ws in [sales, ops] {
+        insert_share(&f, ws).await?;
+    }
+    let ended = ("ended".to_owned(), Some("workspace_closed".to_owned()));
+    let deleted = f.call(f.admin, "DELETE", &path(sales), None, None).await?;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    assert_eq!(share(&f, sales).await?, ended);
+    let restore = format!("{}:restore", path(sales));
+    let restored = f.call(f.admin, "POST", &restore, None, None).await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(restored.body["state"], "active");
+    assert_eq!(share(&f, sales).await?, ended);
+    assert_eq!(share(&f, ops).await?, ("copying".to_owned(), None));
+    Ok(())
+}
+
 #[tokio::test]
 async fn switching_sharing_off_ends_the_workspaces_shared_results_for_good() -> TestResult {
     let f = fixture().await?;
@@ -998,17 +1038,7 @@ async fn switching_sharing_off_ends_the_workspaces_shared_results_for_good() -> 
         f.create_active("ops").await?,
     );
     for ws in [sales, ops] {
-        let mut tx = f.db.store.workspace(f.org, ws).await?;
-        sqlx::query(
-            "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
-             VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')",
-        )
-        .bind(f.org)
-        .bind(ws)
-        .bind(f.admin.principal_id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
+        insert_share(&f, ws).await?;
     }
     // On: nothing ends. Off: this workspace's share, not the other's. On again: it stays ended.
     let copying = ("copying".to_owned(), None);
