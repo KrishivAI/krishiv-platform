@@ -58,9 +58,21 @@ describe("shareText", () => {
 });
 
 describe("titleOf", () => {
-  it("is the first comment line, else the id", () => {
+  it("is the title, else the first comment line, else the statement's first words, else the id", () => {
     expect(titleOf({ id: "q_7", title: "Late devices" })).toBe("Late devices");
     expect(titleOf({ id: "q_7", text: "-- Which devices?\nSELECT 1" })).toBe("Which devices?");
-    expect(titleOf({ id: "q_7", text: "SELECT 1" })).toBe("q_7");
+    expect(titleOf({ id: "q_7", text: "--\n-- Which devices?\nSELECT 1" })).toBe("Which devices?");
+    expect(titleOf({ id: "q_7", text: "SELECT 1" })).toBe("SELECT 1");
+    expect(titleOf({ id: "q_7", text: "--\n\n  SELECT id,\n         name\n  FROM devices" })).toBe(
+      "SELECT id, name FROM devices",
+    );
+    expect(titleOf({ id: "q_7", text: "  \n--\n" })).toBe("q_7");
+    expect(titleOf({ id: "q_7", text: null })).toBe("q_7");
+  });
+  it("cuts a long statement at a word, and one long word at the limit", () => {
+    expect(titleOf({ id: "q_7", text: `SELECT ${"abcdefghi, ".repeat(20)}` })).toBe(
+      `SELECT ${"abcdefghi, ".repeat(6).trim()}…`,
+    );
+    expect(titleOf({ id: "q_7", text: "é".repeat(200) })).toBe(`${"é".repeat(80)}…`);
   });
 });

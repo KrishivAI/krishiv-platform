@@ -1527,6 +1527,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-panel--flush .k-panel-body {
   padding: 0;
 }
+/* Words, a loading state or an error in a flush panel: only a table touches the card's edge. */
+.k-panel--flush .k-panel-body--text {
+  padding: 16px;
+}
 .k-callout {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1638,6 +1642,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.num,
 .k-grid th.num {
   text-align: right;
+}
+/* A header is words, so it keeps the text font over a column of figures. */
+.k-grid th.num {
+  font-family: inherit;
 }
 .k-grid td.data,
 .k-grid td.num {

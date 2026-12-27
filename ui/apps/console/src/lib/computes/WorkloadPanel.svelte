@@ -51,27 +51,27 @@
 
 <section class="k-panel k-panel--flush" aria-labelledby="workload-h">
   <div class="k-panel-head"><h2 id="workload-h">{wm.workloadLabel()}</h2></div>
-  {#if view && !view.available}
-    <div class="k-panel-body">
-      <p>
-        {view.since
-          ? m.viewTooOld({ view: m.tabWorkload(), version: view.since })
-          : m.viewMissing({ view: m.tabWorkload() })}
-      </p>
-    </div>
-  {:else if !running || (q.error instanceof ApiError && q.error.code === "KRISHIV_COMPUTE_NOT_RUNNING")}
+  {#if !running || (q.error instanceof ApiError && q.error.code === "KRISHIV_COMPUTE_NOT_RUNNING")}
     <!-- 409 KRISHIV_COMPUTE_NOT_RUNNING: it stopped between the page's read and this one. -->
-    <div class="k-panel-body">
+    <div class="k-panel-body k-panel-body--text">
       <p>
         {computeState === "stopped" || running
           ? wm.workloadStopped()
           : m.viewNotRunning({ state: stateView(computeState).word })}
       </p>
     </div>
+  {:else if view && !view.available}
+    <div class="k-panel-body k-panel-body--text">
+      <p>
+        {view.since
+          ? m.viewTooOld({ view: m.tabWorkload(), version: view.since })
+          : m.viewMissing({ view: m.tabWorkload() })}
+      </p>
+    </div>
   {:else if q.isPending}
-    <div class="k-panel-body"><Loading lines={3} /></div>
+    <div class="k-panel-body k-panel-body--text"><Loading lines={3} /></div>
   {:else if q.isError}
-    <div class="k-panel-body"><ErrorState read error={q.error} onRetry={() => q.refetch()} /></div>
+    <div class="k-panel-body k-panel-body--text"><ErrorState read error={q.error} onRetry={() => q.refetch()} /></div>
   {:else if groups.length === 0}
     <Empty title={wm.workloadEmptyTitle()} body={wm.workloadEmptyBody()} icon="sliders" />
   {:else}

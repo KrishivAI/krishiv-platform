@@ -490,6 +490,48 @@ test("an engine too old for the sessions view says which version adds it", async
   await expect(page.getByText("This compute's engine has no Sessions view; engine 0.5.0 adds it.")).toBeVisible();
 });
 
+test("a stopped compute says it is stopped, also when its engine is too old for the view", async ({ page }) => {
+  notYet("sessions");
+  const old = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi/capabilities": {
+      json: {
+        views: { sessions: { available: false, since: "0.5.0" }, workload: { available: false, since: "0.5.0" } },
+      },
+    },
+  };
+  await open(page, "/w/acme/computes/bi?tab=sessions", old);
+  const said = page.getByText("It is stopped, so it has no sessions.");
+  await expect(said).toBeVisible();
+  await expect(page.getByText("engine 0.5.0 adds it", { exact: false })).toHaveCount(0);
+  // The words keep the card's padding: only a table touches its edge.
+  await expect(page.locator(".k-panel-body", { has: said })).toHaveCSS("padding-left", "16px");
+  if (!SERVED.workload) return;
+  await open(page, "/w/acme/computes/bi?tab=workload", old);
+  await expect(page.getByText("It is stopped, so no queries are admitted.")).toBeVisible();
+});
+
+test("Overview leaves the Sessions card out when the engine does not serve the view", async ({ page }) => {
+  notYet("sessions");
+  const capabilities = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/capabilities";
+  const card = page.getByRole("heading", { level: 2, name: "Sessions" });
+  await open(page, "/w/acme/computes/etl-m", {
+    [capabilities]: { json: { views: { sessions: { available: true } } } },
+  });
+  await expect(card).toBeVisible();
+  await open(page, "/w/acme/computes/etl-m", {
+    [capabilities]: { json: { views: { sessions: { available: false, since: "0.5.0" } } } },
+  });
+  await expect(page.getByRole("heading", { level: 1, name: "etl-m" })).toBeVisible();
+  await expect(card).toHaveCount(0);
+});
+
+test("the list's load header is in the text font", async ({ page }) => {
+  await open(page, "/w/acme/computes");
+  const font = (name: string) =>
+    page.getByRole("columnheader", { name }).evaluate((th) => getComputedStyle(th).fontFamily);
+  expect(await font("Running, queued")).toBe(await font("Compute"));
+});
+
 test("events list what happened", async ({ page }) => {
   notYet("events");
   await open(page, "/w/acme/computes/etl-m");
