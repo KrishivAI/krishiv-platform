@@ -164,6 +164,7 @@ mod sizes;
 mod storage;
 mod workspace;
 
+use crate::job_container::SandboxSlot;
 use catalog::{branch_work, end_stopped_installs};
 pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
@@ -259,6 +260,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The sandbox manager's settings and clock; `run` starts it only with an authority.
     sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    /// Where the started sandbox manager is put, for the job loops.
+    sandbox_slot: SandboxSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -507,6 +510,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
     let router = workspace_routes(router, &store, &queries, &signer, statements)?;
     let task_logs = VolumeLogs::open(&store, volumes.as_ref());
     let log_retention = LogRetention::new(&store, volumes.as_ref(), config.jobs.log_retention_days);
+    let sandbox_slot = SandboxSlot::default();
     let job_loops = job_loops(
         config,
         &store,
@@ -515,6 +519,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         &clock,
         &metrics,
         task_logs.clone(),
+        &sandbox_slot,
     );
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
     let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());
@@ -726,6 +731,7 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         purge_files,
         signer,
         sandbox_manager,
+        sandbox_slot,
         ingest,
         admission: config.admission,
         job_loops,

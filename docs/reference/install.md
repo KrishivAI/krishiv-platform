@@ -73,6 +73,14 @@ log_retention_days = 30       # the days a run's logs are kept after it ended (1
 Older logs are deleted within about an hour; the run itself stays in the job's history. The logs of an organization with
 a legal hold stay while the hold does.
 
+A job's `container` task runs only an image the same section lists, by digest, and only with sandboxes configured. The
+list is empty by default, which runs none. The image must already be in the container engine of the sandboxes.
+
+```toml
+[jobs]
+container_images = ["registry.example/etl@sha256:<digest>"]
+```
+
 The same file can limit how fast the API is called. The limits are off by default:
 
 ```toml

@@ -29,17 +29,20 @@ pub struct Settings {
 }
 
 /// `[jobs]`: what is kept of the jobs' runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct JobSettings {
     /// The days a run's logs are kept after it ended.
     pub log_retention_days: u32,
+    /// The images a `container` task may run, each `name@sha256:digest`; empty runs none.
+    pub container_images: Vec<String>,
 }
 
 impl Default for JobSettings {
     fn default() -> Self {
         Self {
             log_retention_days: 30,
+            container_images: Vec::new(),
         }
     }
 }
