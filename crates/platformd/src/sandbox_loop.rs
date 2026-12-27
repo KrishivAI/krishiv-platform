@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The sandbox manager in `platformd`: its settings ([`SandboxSettings`]), over the `local-process` backend or the
-//! `docker` one ([`crate::sandbox_docker`]), and its run ([`run`]).
+//! `docker` one ([`crate::sandbox_docker`]), and its run (`run`).
 //!
 //! **`local-process` is only for an install of one person.** A `local-process` sandbox runs as the user `platformd` runs as, with no wall
 //! between the sandboxes of two people. So the settings are refused until [`SINGLE_PERSON`] says `true`: whoever
