@@ -43,6 +43,9 @@ use crate::{
 
 /// The class of a refusal where no engine can run a pipeline.
 pub const RUN_UNAVAILABLE: &str = "KRISHIV_PIPELINE_RUN_UNAVAILABLE";
+
+/// The class of a refusal because the pipeline has a run that is not over.
+pub const RUN_ACTIVE: &str = "KRISHIV_PIPELINE_RUN_ACTIVE";
 /// The class of a refusal of a run of a pipeline that was never deployed.
 pub const NOT_DEPLOYED: &str = "KRISHIV_PIPELINE_NOT_DEPLOYED";
 

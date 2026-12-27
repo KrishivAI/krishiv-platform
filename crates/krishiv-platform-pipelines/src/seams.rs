@@ -448,9 +448,13 @@ pub trait Runs: Send + Sync + 'static {
     /// Asks the run to stop between two datasets. It is over only when [`Self::read`] says so.
     fn stop<'a>(&'a self, subject: &'a Subject, run_id: &'a str) -> SeamFuture<'a, ()>;
 
-    /// Whether placement has confirmed that `generation` is stopped, so nothing of it can commit any more. A
+    /// Whether placement has confirmed that `generation`, which ran `subject`, is stopped, so nothing of it can commit any more. A
     /// generation that only cannot be reached is not stopped.
-    fn is_stopped(&self, generation: Generation) -> SeamFuture<'_, bool>;
+    fn is_stopped<'a>(
+        &'a self,
+        subject: &'a Subject,
+        generation: Generation,
+    ) -> SeamFuture<'a, bool>;
 }
 
 /// The job runs that pipelines run in.

@@ -392,7 +392,7 @@ impl Pipelines {
             return false;
         };
         if let Some(generation) = run.generation
-            && matches!(working.runs.is_stopped(generation).await, Ok(true))
+            && matches!(working.runs.is_stopped(subject, generation).await, Ok(true))
         {
             return true;
         }
@@ -561,7 +561,7 @@ impl Pipelines {
             .ok_or_else(|| internal("a run under way has no run of the engine"))?;
         // A compute that stopped answers nothing, and what its record last said is not what happened.
         let lost = match run.generation {
-            Some(generation) => working.runs.is_stopped(generation).await?,
+            Some(generation) => working.runs.is_stopped(subject, generation).await?,
             None => false,
         };
         let engine = if lost {
