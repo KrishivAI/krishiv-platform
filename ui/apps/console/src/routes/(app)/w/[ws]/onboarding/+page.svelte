@@ -216,7 +216,7 @@
         <p>{m.allDone()}</p>
       </div>
     {:else}
-      <p class="muted" role="status">{m.progress({ done: String(doneCount), total: String(steps.length) })}</p>
+      <p class="muted ob-count" role="status">{m.progress({ done: String(doneCount), total: String(steps.length) })}</p>
     {/if}
 
     <ol class="ob-steps">
@@ -344,6 +344,9 @@
     margin-top: 16px;
     max-width: 88ch;
   }
+  .ob-count {
+    margin-top: 16px;
+  }
   .ob-steps {
     list-style: none;
     margin: 24px 0;
@@ -419,6 +422,11 @@
   .ob-head button {
     all: unset;
     cursor: pointer;
+    border-radius: var(--radius-sm);
+  }
+  .ob-head button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
   }
   /* The whole line opens the step, not only its words. */
   .ob-head button::after {
@@ -427,13 +435,16 @@
     inset: 0;
     border-radius: var(--radius-md);
   }
-  .ob-head button:focus-visible::after {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-  }
   /* A finger's height for the name itself; the margin keeps the line as it is. The state is under the name in every
      step, whatever the name's length. */
   @media (pointer: coarse), (max-width: 767px) {
+    /* The help button stays beside the title, also where the title takes two lines. */
+    .k-page > :global(.k-page-head) {
+      gap: 0;
+    }
+    .k-page > :global(.k-page-head .k-title-row) {
+      flex-wrap: nowrap;
+    }
     .ob-head {
       flex-direction: column;
       align-items: flex-start;
