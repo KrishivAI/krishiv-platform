@@ -1,0 +1,1 @@
+- Internal: the SQL page loads the stopped-compute panel only when a query meets a stopped compute, so the page is within its size budget again.
