@@ -111,7 +111,7 @@ jobs:
           # build.rs refuses a binary without the console's files.
           KRISHIV_CONSOLE_REQUIRE: "1"
           # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         # The workspace is mounted read-only; the trap gives /rel back to the runner user (`runner set-up`). CARGO_HOME
         # and the target folder are in the job's temp folder: nothing from the runner user's cargo or a PR job's
         # build, and nothing the source SBOM below would catalog. Both architectures in one container, as
@@ -297,7 +297,7 @@ jobs:
         # loading the samples needs no network. tpchgen-cli is built in the pinned Rust container (the version ci-tool.sh
         # pins), not by the runner user's toolchain; the dry run builds it the same way.
         env:
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
       - id: engine
         name: the engine image (the pinned engine release, with its provenance)
@@ -448,7 +448,7 @@ jobs:
       REPO: ${{ github.repository }}
       PLATFORMD: ${{ needs.images.outputs.platformd }}
       POSTGRES: ${{ needs.images.outputs.postgres }}
-      IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+      IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
     steps:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).

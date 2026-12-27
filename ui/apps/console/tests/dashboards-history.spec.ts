@@ -3,6 +3,7 @@
 // DB2-3: a dashboard's History: its versions, what each changed, the comparison with the current one, and a restore,
 // also when somebody else saved first.
 import { expect, test, type Page } from "@playwright/test";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { HISTORY_PAGE, historyPage, SALES, SALES_PAGE, VERSIONS, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 
@@ -39,6 +40,26 @@ test("the button opens the panel, the address keeps it, and closing gives the bu
   await expect(panel(page)).toHaveCount(0);
   await expect(button).toBeFocused();
   await expect(page).toHaveURL(SALES_PAGE);
+});
+
+test("the panel's code does not load: the dashboard stays, and a reload opens the panel", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  await open(page, SALES_PAGE);
+  await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
+  const tile = page.getByRole("region", { name: "Orders by day", exact: true });
+  await expect(tile).toBeVisible();
+  // The panels' own code has come before anything is refused.
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+  chunks.failing = true;
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport();
+  expect(chunks.refused).toBeGreaterThan(0);
+  await expect(tile).toBeVisible();
+  await expect(page).toHaveURL(HISTORY_PAGE);
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(versions(page)).toHaveCount(5);
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
 });
 
 test("the newest version shows what the last save changed, in the dashboard's words", async ({ page }) => {

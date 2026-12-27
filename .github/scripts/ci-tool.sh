@@ -10,7 +10,7 @@
 # What this does not do: a PR job on vps2 runs as the same user as every other job and can still change the runner install itself, or a later
 # job's files while it runs. That is the trust boundary accepted for the private phase (only the two authors' PRs run on vps2); the check stops a
 # poisoned cache, not a hostile job. Usage: ci-tool.sh
-# <gitleaks|typos|osv-scanner|scorecard|trivy|hadolint|kube-linter|syft|cosign|crane|cargo-machete|cargo-nextest|uv|shellcheck|taplo|tpchgen-cli>
+# <gitleaks|typos|osv-scanner|scorecard|trivy|hadolint|kube-linter|syft|cosign|crane|cargo-machete|cargo-deny|cargo-nextest|uv|shellcheck|taplo|tpchgen-cli>
 set -euo pipefail
 
 tool="${1:?usage: ci-tool.sh <tool>}"
@@ -74,6 +74,10 @@ release() {
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       v=0.12.0
       echo "$v https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.gz 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e" ;;
+    cargo-deny)
+      # renovate: datasource=crate depName=cargo-deny
+      v=0.22.3
+      echo "$v https://github.com/EmbarkStudios/cargo-deny/releases/download/$v/cargo-deny-$v-x86_64-unknown-linux-musl.tar.gz f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c" ;;
     cargo-nextest)
       # renovate: datasource=crate depName=cargo-nextest
       v=0.9.154

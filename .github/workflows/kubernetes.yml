@@ -6,44 +6,16 @@
 # never starts on vps2's shared runners, and a fork's pull request runs here like ours.
 # `chart-install` installs both charts with platformd and the operator built from this commit
 # (.github/scripts/k8s-install.sh).
-# Not a required check yet: it joins `gates-ready` with J20's journeys.
-# A draft pull request skips the job; marking it ready for review starts it.
+# kubernetes-main.yml calls it on a push to main, and ci.yml (job `kubernetes`) nightly and on a ready pull
+# request that changes a path of .github/scripts/k8s-paths.sh; `gates-ready` requires it there. The merge queue does not
+# run it (owner, 2026-12-27), so a change elsewhere that breaks the install shows on main, not before.
 name: kubernetes
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-    paths:
-      - charts/**
-      - crates/krishiv-operator/**
-      - crates/krishiv-platform-compute-kubernetes/**
-      - crates/krishiv-platform-store/migrations/**
-      - crates/krishiv-platform-store/src/bootstrap_roles.sql
-      - crates/platformd/**
-      - .github/scripts/k8s-install.sh
-      - deploy/images/postgres-packages.txt
-      - .github/scripts/k8s-smoke.sh
-      - .github/workflows/kubernetes.yml
-  push:
-    branches: [main]
-    paths:
-      - charts/**
-      - crates/krishiv-operator/**
-      - crates/krishiv-platform-compute-kubernetes/**
-      - crates/krishiv-platform-store/migrations/**
-      - crates/krishiv-platform-store/src/bootstrap_roles.sql
-      - crates/platformd/**
-      - .github/scripts/k8s-install.sh
-      - deploy/images/postgres-packages.txt
-      - .github/scripts/k8s-smoke.sh
-      - .github/workflows/kubernetes.yml
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: kubernetes-${{ github.ref }}
-  cancel-in-progress: true
 
 env:
   # Pinned with their sha256; a bump changes both lines here.
@@ -55,7 +27,6 @@ env:
 
 jobs:
   kind-smoke:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -110,7 +81,7 @@ jobs:
       # In the release's build image: the images' base is Debian 12 (glibc 2.36), older than the runner's.
       - name: platformd and the operator (pinned container)
         env:
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: |
           mkdir -p "$RUNNER_TEMP/build" "$RUNNER_TEMP/programs"
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/build:/build" -w /src \
