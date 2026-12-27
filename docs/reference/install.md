@@ -74,7 +74,10 @@ Older logs are deleted within about an hour; the run itself stays in the job's h
 a legal hold stay while the hold does.
 
 A job's `container` task runs only an image the same section lists, by digest, and only with sandboxes configured. The
-list is empty by default, which runs none. The image must already be in the container engine of the sandboxes.
+list is empty by default, which runs none. The image must already be in the container engine of the sandboxes. The entry must match the job's image exactly.
+
+A listed image gets what any sandbox gets: a token of the run's run-as identity in the workspace, with its rights, the
+platform's addresses and trust roots, and the workspace's network egress. List only images you trust with those.
 
 ```toml
 [jobs]
