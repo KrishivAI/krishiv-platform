@@ -836,15 +836,13 @@ impl Connections {
     }
 }
 
-/// The refusal to delete a connection that these catalogs read through. The ones that the caller does not see are
-/// told as "others", without their number.
+/// The most users of a connection that the refusal to delete it names.
+const MAX_NAMED_USERS: usize = 20;
+
+/// The refusal to delete a connection that these catalogs read through. It names at most [`MAX_NAMED_USERS`] of
+/// those the caller sees. The rest are told as "others", without their number.
 fn in_use(catalogs: &[store::ForeignCatalog], view: &dyn RightsView) -> ApiError {
-    let seen: Vec<serde_json::Value> = catalogs
-        .iter()
-        .filter(|c| view.sees_catalog(c.id, c.owner_id))
-        .map(|c| c.name.clone().into())
-        .collect();
-    let others = seen.len() < catalogs.len();
+    let (seen, others) = named_users(catalogs, |c| view.sees_catalog(c.id, c.owner_id));
     let facts = serde_json::Map::from_iter([
         ("catalogs".to_owned(), seen.into()),
         ("others".to_owned(), others.into()),
@@ -855,6 +853,21 @@ fn in_use(catalogs: &[store::ForeignCatalog], view: &dyn RightsView) -> ApiError
     )
     .with_class(FOREIGN_CATALOG_IN_USE, None)
     .with_facts(facts)
+}
+
+/// The names to list, and whether any user is left out.
+fn named_users(
+    catalogs: &[store::ForeignCatalog],
+    sees: impl Fn(&store::ForeignCatalog) -> bool,
+) -> (Vec<serde_json::Value>, bool) {
+    let seen: Vec<serde_json::Value> = catalogs
+        .iter()
+        .filter(|c| sees(c))
+        .take(MAX_NAMED_USERS)
+        .map(|c| c.name.clone().into())
+        .collect();
+    let others = seen.len() < catalogs.len();
+    (seen, others)
 }
 
 /// Mounts the routes.
@@ -965,4 +978,33 @@ where
                 shown.map(ApiJson).map_err(HttpError)
             },
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalogs(count: usize) -> Vec<store::ForeignCatalog> {
+        (0..count)
+            .map(|i| store::ForeignCatalog {
+                id: Uuid::from_u128(i as u128),
+                owner_id: Uuid::nil(),
+                name: format!("c{i}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_refusal_names_at_most_twenty_users() {
+        let (seen, others) = named_users(&catalogs(MAX_NAMED_USERS), |_| true);
+        assert_eq!((seen.len(), others), (MAX_NAMED_USERS, false));
+        let (seen, others) = named_users(&catalogs(MAX_NAMED_USERS + 1), |_| true);
+        assert_eq!((seen.len(), others), (MAX_NAMED_USERS, true));
+    }
+
+    #[test]
+    fn a_hidden_user_is_only_told_as_others() {
+        let (seen, others) = named_users(&catalogs(2), |c| c.name != "c1");
+        assert_eq!((seen, others), (vec!["c0".into()], true));
+    }
 }

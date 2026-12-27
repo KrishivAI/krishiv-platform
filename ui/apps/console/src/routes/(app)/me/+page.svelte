@@ -547,7 +547,7 @@
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.sessionsLabel()}>
-        <table class="k-grid k-grid--rows k-grid--btn">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th>{m.colClient()}</th>
@@ -569,14 +569,20 @@
                 <td data-label={m.colLastSeen()}>{when(s.last_seen_at)}</td>
                 <td class="acts">
                   {#if !s.current}
-                    <button
-                      class="k-btn k-btn--sm"
-                      aria-label={m.signOutName({ client: s.client, address: s.address })}
-                      disabled={signOutOne.isPending}
-                      onclick={() => signOutOne.mutate(s)}
-                    >
-                      {m.signOut()}
-                    </button>
+                    <MoreMenu name={m.sessionName({ client: s.client, address: s.address })}>
+                      {#snippet items(close)}
+                        <button
+                          role="menuitem"
+                          disabled={signOutOne.isPending}
+                          onclick={() => {
+                            close();
+                            signOutOne.mutate(s);
+                          }}
+                        >
+                          {m.signOut()}
+                        </button>
+                      {/snippet}
+                    </MoreMenu>
                   {/if}
                 </td>
               </tr>
