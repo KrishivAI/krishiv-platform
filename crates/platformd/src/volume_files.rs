@@ -370,6 +370,8 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
             Arc::clone(&backend),
             Uuid::new_v4(),
         );
+        // No Git module is built into this process yet. The one that is must pass it with `with_git`, or the trim
+        // removes the versions it holds.
         let trim = VersionTrim::new(
             store.clone(),
             Arc::new(SystemClock),

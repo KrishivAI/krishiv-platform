@@ -625,3 +625,57 @@ async fn members_that_ask_without_a_listener_refuse_the_start()
     );
     Ok(())
 }
+
+#[test]
+fn the_router_settings_come_from_the_environment() -> Result<(), Box<dyn std::error::Error>> {
+    let own = rustix::process::geteuid().as_raw();
+    let other = own.wrapping_add(1).to_string();
+    let (other, own) = (other.as_str(), own.to_string());
+    let unset = config_with(&[(ROUTER_DOMAIN, "")])??;
+    assert_eq!(unset.router, None);
+    let tls_only = config_with(&[(ROUTER_DOMAIN, "krishiv.test")])??;
+    assert_eq!(
+        tls_only.router,
+        Some(RouterSettings {
+            domain: "krishiv.test".to_owned(),
+            socket_uid: None,
+        })
+    );
+    let both = config_with(&[
+        (ROUTER_DOMAIN, "krishiv.test"),
+        (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+        (PROGRAMS_ROUTER_UID, other),
+    ])??;
+    assert_eq!(both.router.and_then(|r| r.socket_uid), other.parse().ok());
+    for refused in [
+        &[(PROGRAMS_ROUTER_UID, "router")][..],
+        &[
+            (ROUTER_DOMAIN, "krishiv.test"),
+            (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+            (PROGRAMS_ROUTER_UID, own.as_str()),
+        ],
+        &[(PROGRAMS_ROUTER_UID, other)],
+        &[
+            (ROUTER_DOMAIN, "krishiv.test"),
+            (PROGRAMS_ROUTER_UID, other),
+        ],
+        &[
+            (LISTEN_PROGRAMS, "/run/krishiv/internal.sock"),
+            (PROGRAMS_ROUTER_UID, other),
+        ],
+    ] {
+        let config = config_with(refused)?;
+        assert!(
+            matches!(&config, Err(ServeError::Config(text)) if text.contains(PROGRAMS_ROUTER_UID)),
+            "{refused:?}: {config:?}"
+        );
+    }
+    for domain in ["Krishiv.test", "krishiv.test.", " krishiv.test"] {
+        let config = config_with(&[(ROUTER_DOMAIN, domain)])?;
+        assert!(
+            matches!(&config, Err(ServeError::Config(text)) if text.contains(ROUTER_DOMAIN)),
+            "{domain:?}: {config:?}"
+        );
+    }
+    Ok(())
+}

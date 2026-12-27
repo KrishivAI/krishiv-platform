@@ -4,7 +4,8 @@
 //! versions past the volume's retention, and then the deleted files that have no version left.
 //!
 //! - A version in `.versions/` is removed when it is not among the file's newest `versions_keep`, by recorded time,
-//!   or was recorded more than `versions_keep_days` ago.
+//!   or was replaced more than `versions_keep_days` ago: when the next version of the file was recorded (a version
+//!   with none after it counts from its own record).
 //! - A live file's head is never removed. A deleted file's head stays 30 days from the delete.
 //! - The object goes first, then the row, so a pass that stops between them is done again by the next. A row whose
 //!   version the bucket may still list is not removed here: it gives up its `.versions/` key and stays decided, so
@@ -38,6 +39,10 @@ pub const PERIOD: SignedDuration = SignedDuration::from_hours(24);
 const REMOVABLE: &str = concat!(
     "SELECT r.id, r.versions_key, r.store_version_id IS NOT NULL, r.file_id, r.version_seq \
      FROM (SELECT n.id, n.file_id, n.version_seq, n.versions_key, n.store_version_id, n.state, n.created_at, f.deleted_at, \
+                  coalesce(min(n.created_at) FILTER (WHERE n.state <> 'pending') \
+                               OVER (PARTITION BY n.file_id ORDER BY n.created_at, n.id \
+                                     ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING), \
+                           n.created_at) AS replaced_at, \
                   v.versions_keep, v.versions_keep_days, \
                   coalesce(",
     held!(),
@@ -53,7 +58,7 @@ const REMOVABLE: &str = concat!(
            WHERE f.volume_id = $1) r \
      WHERE r.versions_key IS NOT NULL AND r.state <> 'pending' \
        AND ((r.held AND r.rank > r.versions_keep) \
-            OR r.created_at <= $2::timestamptz - make_interval(hours => 24 * r.versions_keep_days)) \
+            OR r.replaced_at <= $2::timestamptz - make_interval(hours => 24 * r.versions_keep_days)) \
        AND NOT (r.head AND (r.deleted_at IS NULL OR r.deleted_at > $2::timestamptz - interval '720 hours')) \
        AND NOT EXISTS (SELECT 1 FROM volume_files g WHERE g.head_object = r.versions_key) \
      ORDER BY r.id"

@@ -15,8 +15,11 @@
 //! answer_timeout_ms = 120000                      # until the client has taken the answer
 //! stop_timeout_ms = 25000                         # what is running at a stop
 //! ```
+//!
+//! Both listeners speak plain HTTP, so both addresses must be loopback ones (`127.0.0.0/8`, `::1`): any other is
+//! refused at start, a wildcard address too.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,6 +43,38 @@ pub enum ConfigError {
     /// A value is out of its range.
     #[error("dataplane config: {0}")]
     Invalid(&'static str),
+    /// A listener's address is not a loopback one: a ticket or a notebook would cross a network in clear text.
+    #[error(
+        "dataplane config: {key}: `{address}` is not a loopback address (127.0.0.0/8, ::1), and this listener speaks \
+         plain HTTP"
+    )]
+    NotLoopback {
+        /// The key.
+        key: &'static str,
+        /// Its value.
+        address: SocketAddr,
+    },
+    /// A listener's address is an IPv4 address written as an IPv6 one.
+    #[error(
+        "dataplane config: {key}: `{address}` is an IPv4-mapped address; give the IPv4 address itself"
+    )]
+    MappedAddress {
+        /// The key.
+        key: &'static str,
+        /// Its value.
+        address: SocketAddr,
+    },
+}
+
+/// Refuses a listener's address that is not loopback, as `platformd` does for its plain listeners.
+fn check_loopback(key: &'static str, address: SocketAddr) -> Result<(), ConfigError> {
+    match address.ip() {
+        IpAddr::V6(ip) if ip.to_ipv4_mapped().is_some() => {
+            Err(ConfigError::MappedAddress { key, address })
+        }
+        ip if ip.is_loopback() => Ok(()),
+        _ => Err(ConfigError::NotLoopback { key, address }),
+    }
 }
 
 #[derive(Deserialize)]
@@ -52,9 +87,9 @@ struct File {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DataplaneConfig {
-    /// Where the TLS terminator connects.
+    /// Where the TLS terminator connects: a loopback address.
     pub listen: SocketAddr,
-    /// Where `/livez`, `/readyz` and `/metrics` are served.
+    /// Where `/livez`, `/readyz` and `/metrics` are served: a loopback address.
     pub ops_listen: SocketAddr,
     /// `platformd`'s program-internal Unix socket.
     pub platformd_socket: PathBuf,
@@ -109,9 +144,12 @@ impl DataplaneConfig {
     /// Parses the text of a config file.
     ///
     /// # Errors
-    /// Not TOML, an unknown or missing key, a number out of its range, or a console origin that no browser sends.
+    /// Not TOML, an unknown or missing key, a listener that is not on loopback, a number out of its range, or a console
+    /// origin that no browser sends.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let config = toml::from_str::<File>(text)?.dataplane;
+        check_loopback("listen", config.listen)?;
+        check_loopback("ops_listen", config.ops_listen)?;
         if !(1..=MAX_CONNECTIONS).contains(&config.max_connections) {
             return Err(ConfigError::Invalid("max_connections is 1 to 65536"));
         }
@@ -234,6 +272,36 @@ mod tests {
                 DataplaneConfig::parse(&format!("{LEAST}{line}\n")).is_err(),
                 "{line}"
             );
+        }
+    }
+
+    #[test]
+    fn a_plain_listener_is_on_loopback_only() {
+        for (key, least) in [("listen", "127.0.0.1:1"), ("ops_listen", "127.0.0.1:2")] {
+            let with = |address: &str| DataplaneConfig::parse(&LEAST.replace(least, address));
+            for address in ["127.0.0.1:0", "127.8.9.10:9460", "[::1]:9460"] {
+                assert!(with(address).is_ok(), "{key} {address}");
+            }
+            for address in [
+                "0.0.0.0:9460",
+                "[::]:9460",
+                "10.0.0.5:9460",
+                "[fd00::5]:9460",
+            ] {
+                let e = with(address).expect_err(address);
+                assert!(
+                    matches!(&e, ConfigError::NotLoopback { key: k, .. } if *k == key),
+                    "{key} {address}: {e}"
+                );
+                assert!(e.to_string().contains(address), "{e}");
+            }
+            for address in ["[::ffff:127.0.0.1]:9460", "[::ffff:10.0.0.5]:9460"] {
+                let e = with(address).expect_err(address);
+                assert!(
+                    matches!(&e, ConfigError::MappedAddress { key: k, .. } if *k == key),
+                    "{key} {address}: {e}"
+                );
+            }
         }
     }
 

@@ -258,7 +258,7 @@ test("Test says each check's outcome", async ({ page }) => {
   await expect(page.getByText("Okta: every check passed.")).toBeVisible();
   await act(page, "Google", "Test");
   await expect(page.getByText("Google: a check did not pass.")).toBeVisible();
-  await expect(page.getByText("Provider's keys: unreachable")).toBeVisible();
+  await expect(page.getByText("Provider's keys: the provider could not be reached.")).toBeVisible();
 });
 
 test("Turn off asks first, and a refusal that keeps an admin's way in is said", async ({ page }) => {

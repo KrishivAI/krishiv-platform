@@ -657,6 +657,12 @@ class ChangedDataset(TypedDict):
     name: Required[str]
 
 
+class CheckDefinition(TypedDict):
+    """`POST /job-definitions/check`."""
+
+    definition: Required[dict[str, Any]]
+
+
 class ClientConsent(TypedDict):
     """What the consent page shows before the person answers."""
 
@@ -1016,7 +1022,7 @@ class Connection(TypedDict):
     name: Required[str]
     options: Required["ConnectionOptions"]
     owner: Required[str]
-    secret_ref: NotRequired[Union[str, None]]
+    secret_refs: Required[dict[str, Union[str, None]]]
     version: Required[int]
 
 
@@ -1038,6 +1044,47 @@ ConnectionOptions = TypedDict(
         "user": "NotRequired[Union[str, None]]",
     },
 )
+
+
+class Connector(TypedDict):
+    """A kind of connection."""
+
+    kind: Required[str]
+    manifest_version: Required[int]
+    modes: Required[list[str]]
+
+
+class ConnectorField(TypedDict):
+    """One option of a kind."""
+
+    choices: NotRequired[Union[list[str], None]]
+    default: NotRequired[Any]
+    fixed: Required[bool]
+    max_length: NotRequired[Union[int, None]]
+    maximum: NotRequired[Union[int, None]]
+    minimum: NotRequired[Union[int, None]]
+    moves_secrets: Required[bool]
+    name: Required[str]
+    required: Required[bool]
+    type: Required["ConnectorFieldType"]
+
+
+class ConnectorManifest(TypedDict):
+    """What a connection of one kind takes."""
+
+    checks: Required[list[str]]
+    fields: Required[list["ConnectorField"]]
+    kind: Required[str]
+    manifest_version: Required[int]
+    modes: Required[list[str]]
+    secrets: Required[list["ConnectorSecret"]]
+
+
+class ConnectorSecret(TypedDict):
+    """A place for one secret of a kind."""
+
+    name: Required[str]
+    required: Required[bool]
 
 
 class ContextItem(TypedDict):
@@ -1111,7 +1158,7 @@ class CreateConnection(TypedDict):
     kind: Required[str]
     name: Required[str]
     options: Required["ConnectionOptions"]
-    secret_ref: Required[str]
+    secret_refs: Required[dict[str, str]]
 
 
 class CreateCredential(TypedDict):
@@ -1295,6 +1342,12 @@ class Deactivate(TypedDict):
     `reassign_to`)."""
 
     reassign_to: NotRequired[str]
+
+
+class DefinitionProblems(TypedDict):
+    """The answer of [`CHECK_JOB_DEFINITION`]."""
+
+    problems: Required[list["FieldProblem"]]
 
 
 class DeleteAnswer(TypedDict):
@@ -1777,6 +1830,7 @@ class Job(TypedDict):
     id: Required[str]
     managed_by: Required[str]
     name: Required[str]
+    next_run_at: NotRequired[Union[str, None]]
     owner: Required["JobPrincipal"]
     paused: Required[bool]
     recent_runs: Required[list["RunBrief"]]
@@ -3637,6 +3691,19 @@ class TagPolicy(TypedDict):
     value: NotRequired[str]
 
 
+class TasksOfRun(TypedDict):
+    """The tasks of one run."""
+
+    run_id: Required[str]
+    tasks: Required[list["Attempt"]]
+
+
+class TasksOfRuns(TypedDict):
+    """The answer of [`LIST_TASKS_OF_RUNS`]."""
+
+    items: Required[list["TasksOfRun"]]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -3754,7 +3821,7 @@ class UpdateConnection(TypedDict):
 
     name: NotRequired[Union[str, None]]
     options: NotRequired[Union["ConnectionOptions", None]]
-    secret_ref: NotRequired[Union[str, None]]
+    secret_refs: NotRequired[Union[dict[str, Union[str, None]], None]]
 
 
 class UpdateDashboard(TypedDict):
@@ -4054,6 +4121,8 @@ Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
 
 ConnectionId: TypeAlias = str
 
+ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean"], str]
+
 ContextDocument: TypeAlias = dict[str, Any]
 
 ContextItemId: TypeAlias = str
@@ -4340,6 +4409,7 @@ __all__ = [
     "ChangeAgent",
     "ChangeKind",
     "ChangedDataset",
+    "CheckDefinition",
     "ClientConsent",
     "ClientDecided",
     "ClientDecision",
@@ -4381,6 +4451,11 @@ __all__ = [
     "Connection",
     "ConnectionId",
     "ConnectionOptions",
+    "Connector",
+    "ConnectorField",
+    "ConnectorFieldType",
+    "ConnectorManifest",
+    "ConnectorSecret",
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
@@ -4418,6 +4493,7 @@ __all__ = [
     "DatasetKind",
     "Deactivate",
     "Decision",
+    "DefinitionProblems",
     "DeleteAnswer",
     "DeletedFile",
     "DeployPipeline",
@@ -4742,6 +4818,8 @@ __all__ = [
     "TagPolicy",
     "TagPolicyId",
     "TagPolicyKind",
+    "TasksOfRun",
+    "TasksOfRuns",
     "Team",
     "TeamId",
     "TeamRef",
@@ -4825,6 +4903,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
+    "check_job_definition": ("POST", "/api/v1/w/{ws}/job-definitions/check"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
     "create_agent": ("POST", "/api/v1/org/agents"),
@@ -4930,6 +5009,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_compute_policy": ("GET", "/api/v1/w/{ws}/compute-policies/{policy}"),
     "get_compute_workload": ("GET", "/api/v1/w/{ws}/computes/{compute}/workload"),
     "get_connection": ("GET", "/api/v1/w/{ws}/connections/{con}"),
+    "get_connector_manifest": ("GET", "/api/v1/w/{ws}/connectors/{kind}/manifest"),
     "get_cost_tags": ("GET", "/api/v1/org/cost-tags"),
     "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
@@ -5018,6 +5098,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_connections": ("GET", "/api/v1/w/{ws}/connections"),
+    "list_connectors": ("GET", "/api/v1/w/{ws}/connectors"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
     "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
     "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
@@ -5063,6 +5144,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_tag_assignments": ("GET", "/api/v1/w/{ws}/tags/{tag}/assignments"),
     "list_tag_policies": ("GET", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "list_tags": ("GET", "/api/v1/w/{ws}/tags"),
+    "list_tasks_of_runs": ("GET", "/api/v1/w/{ws}/runs/tasks"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_trust_rules": ("GET", "/api/v1/org/service-principals/{service_principal}/trust-rules"),

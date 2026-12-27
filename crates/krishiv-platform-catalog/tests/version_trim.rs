@@ -197,6 +197,21 @@ async fn a_version_past_either_limit_goes_and_the_live_head_stays() -> TestResul
 }
 
 #[tokio::test]
+async fn a_version_ages_from_when_it_was_replaced() -> TestResult {
+    let vol = volume().await?;
+    let folder = Folder::new();
+    vol.keep(30, 30).await?;
+    let file = vol.file("f", 3, None).await?;
+    for (seq, days) in [(1, 90), (2, 40), (3, 1)] {
+        vol.version(&folder, file, seq, days, None).await?;
+    }
+
+    assert_eq!(vol.trim(&folder).await?.versions, 1);
+    assert_eq!(vol.held(file).await?, [2, 3]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_deleted_file_keeps_its_last_version_for_30_days() -> TestResult {
     let vol = volume().await?;
     let folder = Folder::new();
