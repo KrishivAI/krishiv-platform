@@ -4,6 +4,8 @@
   "kindPython": "[Pýthöñ ·]",
   "kindCondition": "[Çöñdîtîöñ ··]",
   "kindRunJob": "[Rüñ á jöb ··]",
+  "kindForEach": "[För éáçh ··]",
+  "formForEachHelp": "[Thé îtémš, thé ñümbér át öñçé áñd thé tášk rüñ för éáçh áré šét thröügh thé ÅPÎ. Šávîñg héré kéépš thém. ········································]",
   "kindSql": "[ŠQL ·]",
   "notFoundBody": "[Ît wáš délétéd, ör ýöü çáññöt réád ît. ··············]",
   "notFoundTitle": "[Ñö šüçh jöb ···]",

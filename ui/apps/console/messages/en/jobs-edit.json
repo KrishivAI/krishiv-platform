@@ -4,6 +4,8 @@
   "kindPython": "Python",
   "kindCondition": "Condition",
   "kindRunJob": "Run a job",
+  "kindForEach": "For each",
+  "formForEachHelp": "The items, the number at once and the task run for each are set through the API. Saving here keeps them.",
   "kindSql": "SQL",
   "notFoundBody": "It was deleted, or you cannot read it.",
   "notFoundTitle": "No such job",

@@ -19,11 +19,11 @@ use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 pub const MAX_TASKS: usize = 100;
 /// Most retries of one task.
 pub const MAX_RETRIES: u32 = 10;
-/// The longest list of a `for_each`, and the most items of it at once.
 /// The parameter a `for_each` item has in its attempt.
 pub(crate) const ITEM_PARAMETER: &str = "item";
-
+/// The longest list of a `for_each`.
 pub(crate) const MAX_ITEMS: usize = 1000;
+/// The most items of a `for_each` at once.
 const MAX_CONCURRENCY: u32 = 100;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
@@ -301,8 +301,6 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
         }
         return;
     }
-    // Refused until a run can expand it: a save refuses a kind this release cannot run.
-    at("kind", String::from("`for_each` tasks are not run yet"));
     // Items start when a task before it ends.
     if task.after.is_empty() {
         at(
@@ -880,12 +878,10 @@ mod tests {
                 task.extend(extra);
             }
             let each = serde_json::from_value(task)?;
-            // Every `for_each` is refused until a run can expand it.
             Ok(job(vec![sql("load", &[]), each])
                 .check()
                 .into_iter()
                 .map(|p| p.pointer)
-                .filter(|p| p != "/tasks/1/kind")
                 .collect())
         };
         assert!(each(json!({}))?.is_empty());

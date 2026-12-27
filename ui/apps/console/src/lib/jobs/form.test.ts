@@ -304,3 +304,22 @@ describe("a condition task and a task on its branch", () => {
     expect(definitionOf(v).tasks[2]).not.toHaveProperty("when");
   });
 });
+
+describe("a saved for_each task", () => {
+  it("is sent back with its items, concurrency and nested task", () => {
+    const each = {
+      key: "each",
+      kind: "for_each",
+      after: ["load"],
+      items: { task: "load", value: "days" },
+      concurrency: 4,
+      task: {},
+    };
+    const tasks = [{ key: "load", kind: "sql", statements: ["SELECT 1"] }, each];
+    const job = { ...JOB, definition: { tasks } } as unknown as typeof JOB;
+    const v = jobForm(job);
+    expect(definitionOf(v).tasks[1]).toMatchObject(each);
+    expect(definitionOf(v).tasks[1]).not.toHaveProperty("statements");
+    expect(check(v)).toEqual({});
+  });
+});
