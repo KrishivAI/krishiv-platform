@@ -104,12 +104,10 @@
   const running = $derived(c !== undefined && takesSessions(c.state));
   const registered = $derived(c?.backend === "registered");
   const sessionsView = $derived(caps.data?.views.sessions);
+  // The Overview leaves out a card the engine cannot fill; the Sessions tab says why.
+  const sessionsServed = $derived(sessionsView?.available ?? true);
   const sessionsOn = $derived(
-    SERVED.sessions &&
-      running &&
-      !registered &&
-      (sessionsView?.available ?? true) &&
-      (tab === "overview" || tab === "sessions"),
+    SERVED.sessions && running && !registered && sessionsServed && (tab === "overview" || tab === "sessions"),
   );
   const sessions = createQuery(() => computeSessionsQuery(ws, name, compute.isSuccess && sessionsOn));
   const events = createQuery(() => computeEventsQuery(ws, name, compute.isSuccess && tab === "events"));
@@ -407,32 +405,32 @@
         {/if}
       {/if}
 
-      {#if SERVED.sessions && (tab === "overview" || tab === "sessions")}
+      {#if SERVED.sessions && (tab === "sessions" || (tab === "overview" && sessionsServed))}
         <section class="k-panel k-panel--flush" aria-labelledby="sessions-h">
           <div class="k-panel-head">
             <h2 id="sessions-h">{m.sessionsLabel()}</h2>
             {#if sessions.data}<span class="muted">{sessions.data.items.length}</span>{/if}
           </div>
           {#if registered}
-            <div class="k-panel-body"><p>{m.viewRegistered({ view: m.tabSessions() })}</p></div>
+            <div class="k-panel-body k-panel-body--text"><p>{m.viewRegistered({ view: m.tabSessions() })}</p></div>
+          {:else if !running}
+            <div class="k-panel-body k-panel-body--text">
+              <p>
+                {c.state === "stopped" ? m.sessionsStopped() : m.viewNotRunning({ state: stateView(c.state).word })}
+              </p>
+            </div>
           {:else if sessionsView && !sessionsView.available}
-            <div class="k-panel-body">
+            <div class="k-panel-body k-panel-body--text">
               <p>
                 {sessionsView.since
                   ? m.viewTooOld({ view: m.tabSessions(), version: sessionsView.since })
                   : m.viewMissing({ view: m.tabSessions() })}
               </p>
             </div>
-          {:else if !running}
-            <div class="k-panel-body">
-              <p>
-                {c.state === "stopped" ? m.sessionsStopped() : m.viewNotRunning({ state: stateView(c.state).word })}
-              </p>
-            </div>
           {:else if sessions.isPending}
-            <div class="k-panel-body"><Loading lines={3} /></div>
+            <div class="k-panel-body k-panel-body--text"><Loading lines={3} /></div>
           {:else if sessions.isError}
-            <div class="k-panel-body">
+            <div class="k-panel-body k-panel-body--text">
               <ErrorState read error={sessions.error} onRetry={() => sessions.refetch()} />
             </div>
           {:else if sessions.data.items.length === 0}
@@ -498,9 +496,11 @@
         <section class="k-panel k-panel--flush" aria-labelledby="events-h">
           <div class="k-panel-head"><h2 id="events-h">{m.eventsLabel()}</h2></div>
           {#if events.isPending}
-            <div class="k-panel-body"><Loading lines={3} /></div>
+            <div class="k-panel-body k-panel-body--text"><Loading lines={3} /></div>
           {:else if events.isError}
-            <div class="k-panel-body"><ErrorState read error={events.error} onRetry={() => events.refetch()} /></div>
+            <div class="k-panel-body k-panel-body--text">
+              <ErrorState read error={events.error} onRetry={() => events.refetch()} />
+            </div>
           {:else if events.data.items.length === 0}
             <Empty title={m.eventsEmptyTitle()} body={m.eventsEmptyBody()} icon="hist" />
           {:else}

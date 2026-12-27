@@ -1527,6 +1527,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-panel--flush .k-panel-body {
   padding: 0;
 }
+/* A line of text, a loading or an error state in place of the panel's table. */
+.k-panel--flush .k-panel-body--text {
+  padding: 16px;
+}
 .k-callout {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1638,6 +1642,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.num,
 .k-grid th.num {
   text-align: right;
+}
+/* The digits are monospace, their header is not. */
+.k-grid th.num {
+  font-family: inherit;
 }
 .k-grid td.data,
 .k-grid td.num {

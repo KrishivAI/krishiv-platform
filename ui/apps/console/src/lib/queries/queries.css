@@ -146,6 +146,12 @@
 .qy-side {
   align-self: start;
 }
+.qy-side .k-rows > li {
+  padding-inline: 16px;
+}
+.qy-side .k-rows > li:last-child {
+  border-bottom: 0;
+}
 .qy-reader {
   margin: 0 0 var(--space-3);
 }

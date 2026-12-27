@@ -488,6 +488,23 @@ test("an engine too old for the sessions view says which version adds it", async
     },
   });
   await expect(page.getByText("This compute's engine has no Sessions view; engine 0.5.0 adds it.")).toBeVisible();
+  // The Overview has no card for it.
+  await tabOf(page, /^Overview/).click();
+  await expect(page.getByRole("heading", { name: "Connect" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Sessions" })).toHaveCount(0);
+});
+
+test("a stopped compute says it is stopped, not that its engine is too old", async ({ page }) => {
+  notYet("sessions");
+  await open(page, "/w/acme/computes/bi?tab=sessions", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi/capabilities": {
+      json: {
+        views: { sessions: { available: false, since: "0.5.0" }, workload: { available: false, since: "0.5.0" } },
+      },
+    },
+  });
+  await expect(page.getByText("It is stopped, so it has no sessions.")).toBeVisible();
+  await expect(page.getByText("engine 0.5.0 adds it", { exact: false })).toHaveCount(0);
 });
 
 test("events list what happened", async ({ page }) => {
