@@ -7,15 +7,23 @@ use uuid::Uuid;
 
 use crate::context::store::{Author, Position, Tenant};
 
-/// The columns of a [`SlotRow`], for a `SELECT` from `cdc_slots s` joined to its connection `c`.
-const COLUMNS: &str = "s.id, s.connection_id, c.owner_id AS connection_owner_id, s.slot_name, s.origin, s.state, \
-     s.publication, s.active, s.retained_wal_bytes, s.safe_wal_size, s.wal_bound, s.wal_rate, s.wal_status, \
-     to_char(s.checked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS checked_at, \
-     s.last_check_error, \
-     to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
-
-const JOINED: &str = "FROM cdc_slots s JOIN connections c \
-     ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.connection_id";
+/// A `SELECT` of the columns of a [`SlotRow`] from `cdc_slots s` joined to its connection `c`, followed by
+/// `$rest`, as one fixed statement.
+macro_rules! select_slots {
+    ($rest:literal) => {
+        concat!(
+            "SELECT s.id, s.connection_id, c.owner_id AS connection_owner_id, s.slot_name, s.origin, s.state, \
+             s.publication, s.active, s.retained_wal_bytes, s.safe_wal_size, s.wal_bound, s.wal_rate, \
+             s.wal_status, \
+             to_char(s.checked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS checked_at, \
+             s.last_check_error, \
+             to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at \
+             FROM cdc_slots s JOIN connections c \
+             ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.connection_id ",
+            $rest
+        )
+    };
+}
 
 /// A recorded slot.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -55,11 +63,10 @@ pub(crate) async fn list(
     after: Option<&Position>,
     limit: i64,
 ) -> Result<Vec<SlotRow>, sqlx::Error> {
-    let sql = format!(
-        "SELECT {COLUMNS} {JOINED} WHERE s.org_id = $1 AND s.workspace_id = $2 \
+    sqlx::query_as(select_slots!(
+        "WHERE s.org_id = $1 AND s.workspace_id = $2 \
          AND ($3::text IS NULL OR (s.slot_name, s.id) > ($3, $4)) ORDER BY s.slot_name, s.id LIMIT $5"
-    );
-    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    ))
         .bind(tenant.org_id)
         .bind(tenant.workspace_id)
         .bind(after.map(|p| p.name_key.as_str()))
@@ -75,15 +82,14 @@ pub(crate) async fn get(
     tenant: Tenant,
     id: Uuid,
 ) -> Result<Option<SlotRow>, sqlx::Error> {
-    let sql = format!(
-        "SELECT {COLUMNS} {JOINED} WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = $3"
-    );
-    sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(tenant.org_id)
-        .bind(tenant.workspace_id)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
+    sqlx::query_as(select_slots!(
+        "WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = $3"
+    ))
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
 }
 
 /// Records a slot that someone else made, for the platform to watch. Answers its id.
