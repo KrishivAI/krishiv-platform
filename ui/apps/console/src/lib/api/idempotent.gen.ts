@@ -102,6 +102,8 @@ export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
   "POST /api/v1/w/{ws}/pipelines",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:deploy",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy",
+  "POST /api/v1/w/{ws}/pipelines/{pipeline}:run",
+  "POST /api/v1/w/{ws}/pipelines/{pipeline}:stop",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:undelete",
   "POST /api/v1/w/{ws}/pipelines/{pipeline}:validate",
   "POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",

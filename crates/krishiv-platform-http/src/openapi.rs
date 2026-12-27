@@ -589,6 +589,7 @@ fn id_pattern(name: &str) -> Option<&'static str> {
         "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "pipeline" => Some("^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "saved_query" => Some("^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "update" => Some("^plu_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         _ => None,
     }
 }

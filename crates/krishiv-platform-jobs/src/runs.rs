@@ -51,6 +51,7 @@ use crate::jobs::{
     internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
     stored_definition, with_etag, workspace_of,
 };
+use crate::managed::RUN_OF_THE_USER;
 use crate::metrics::RunEnd;
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
 use crate::new_run::{self, Start};
@@ -849,7 +850,7 @@ impl Jobs {
             }
         };
         let only = self.reach(&caller, "read", ws).await?;
-        let mut text = format!("{RUN_SELECT} WHERE true");
+        let mut text = format!("{RUN_SELECT} WHERE {RUN_OF_THE_USER}");
         let mut n = 0;
         let mut next = || {
             n += 1;
@@ -970,9 +971,9 @@ impl Jobs {
         let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
         let only = self.reach(caller, "read", ws).await?;
         let text = if only.is_some() {
-            format!("{RUN_SELECT} WHERE {OWN_RUNS} AND r.id = $3")
+            format!("{RUN_SELECT} WHERE {OWN_RUNS} AND {RUN_OF_THE_USER} AND r.id = $3")
         } else {
-            format!("{RUN_SELECT} WHERE r.id = $1")
+            format!("{RUN_SELECT} WHERE {RUN_OF_THE_USER} AND r.id = $1")
         };
         let mut sql = sqlx::query(sqlx::AssertSqlSafe(text));
         if let Some((me, granted)) = only {
