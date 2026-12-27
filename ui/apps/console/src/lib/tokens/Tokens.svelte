@@ -258,7 +258,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={texts.listLabel}>
-    <table class="k-grid k-grid--rows k-grid--btn">
+    <table class="k-grid k-grid--rows">
       <thead>
         <tr>
           <th>{m.colName()}</th>
