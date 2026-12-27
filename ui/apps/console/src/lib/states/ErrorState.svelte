@@ -19,6 +19,7 @@
     read = false,
     detail,
     heading = 3,
+    hint,
   }: {
     error: unknown;
     onRetry?: (() => void) | undefined;
@@ -32,6 +33,8 @@
     detail?: string | undefined;
     /** 2 straight under the page's title. */
     heading?: 2 | 3;
+    /** What to do, when the server's answer has no hint of its own. */
+    hint?: string | undefined;
   } = $props();
 
   const api = $derived(error instanceof ApiError ? error : undefined);
@@ -73,7 +76,7 @@
 <div class="k-error" role="alert">
   <svelte:element this={`h${heading}`}><Icon name="err" />{words()}</svelte:element>
   {#if text()}<p>{text()}</p>{/if}
-  {#if api?.body?.hint}<p class="muted">{api.body.hint}</p>{/if}
+  {#if api?.body?.hint || hint}<p class="muted">{api?.body?.hint || hint}</p>{/if}
   {#if detail}<p class="cls">{detail}</p>{/if}
   {#if api?.supportId}<SupportId id={api.supportId} />{/if}
   {#if later}
