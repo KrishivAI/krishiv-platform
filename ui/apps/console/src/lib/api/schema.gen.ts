@@ -6894,6 +6894,8 @@ export interface components {
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
+      capture_result?: boolean;
       /** @description A condition task's expression. */
       expression?: string | null;
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
