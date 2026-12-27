@@ -4,8 +4,8 @@ The code in this repository is licensed under the GNU Affero General Public Lice
 Apache-2.0 paths listed in `licensing.toml` (see `LICENSE`, `LICENSE-APACHE` and `NOTICE`). Neither licence covers
 the names and logos. This policy says how you may use them.
 
-**The marks**: the name "Krishiv", the Krishiv logo, and the names of the project's products ("Krishiv Engine",
-"Krishiv Platform" and "Krishiv Catalog"). Krishiv AI owns them; `NOTICE` names it as the copyright holder too.
+**The marks**: the name "Krishiv", the Krishiv logo, and the names of the project's products ("Krishiv Data Engine",
+"Krishiv Data Platform" and "Krishiv Catalog"). Krishiv AI owns them; `NOTICE` names it as the copyright holder too.
 
 ## What you may do without asking
 
