@@ -82,7 +82,7 @@ describe("a period whose hours are no longer kept", () => {
 
 describe("the columns from compute hours", () => {
   const answer = (totals: object, groups: UsageGroup[] = []) =>
-    ({ totals: group(totals), groups }) as unknown as UsageBody;
+    ({ totals: group(totals), groups, currency: "EUR" }) as unknown as UsageBody;
   it("are there only when the answer has a value, zero included", () => {
     expect(hourColumns(answer({ compute_hours: null }))).toEqual({ compute: false, core: false, cost: false });
     expect(hourColumns(answer({ compute_hours: 0, core_hours: 0 }))).toEqual({
@@ -91,6 +91,9 @@ describe("the columns from compute hours", () => {
       cost: false,
     });
     expect(hourColumns(answer({}, [group({ cost: 12 })])).cost).toBe(true);
+  });
+  it("leaves cost out when the server names no currency", () => {
+    expect(hourColumns({ totals: group({ cost: 12 }), groups: [] } as unknown as UsageBody).cost).toBe(false);
   });
 });
 
@@ -190,6 +193,7 @@ describe("the measure", () => {
     }) as unknown as UsageBody;
   const metered = answer({
     basis: "hours",
+    currency: "EUR",
     totals: { queries: 3, wall_ns: 0, cpu_ns: 0, bytes_scanned: 0, compute_hours: 2, core_hours: 8, cost: 40 },
   } as Partial<UsageBody>);
 
@@ -240,10 +244,13 @@ describe("the measure", () => {
     expect(chartUnit("read", 3 * 1024 ** 3)).toEqual({ per: 1024 ** 3, unit: "GiB" });
     expect(chartUnit("read", 0)).toEqual({ per: 1, unit: "bytes" });
     expect(chartUnit("core", 1e6)).toEqual({ per: 1, unit: "" });
+    expect(chartUnit("cost", 5000, "EUR")).toEqual({ per: 100, unit: "" });
+    expect(chartUnit("cost", 5000, "JPY")).toEqual({ per: 1, unit: "" });
   });
 
   it("writes figures in full", () => {
     expect(measureText(412.456, "core", "en")).toBe("412.46");
+    expect(measureText(1234, "cost", "en", "EUR")).toBe("€12.34");
     expect(measureText(18240, "queries", "en")).toBe("18,240");
     expect(measureText(2048, "read", "en")).toBe("2 KiB");
   });

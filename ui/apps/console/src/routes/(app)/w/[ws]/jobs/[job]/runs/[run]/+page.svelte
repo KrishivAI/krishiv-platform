@@ -4,6 +4,7 @@
      chosen task's attempts, errors and queries beside them. Cancel while it moves, Repair and Replay once it is over.
      Both reads repeat while the run moves. -->
 <script lang="ts">
+  import { moneyText } from "#lib/money.ts";
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
@@ -78,10 +79,10 @@
       { label: m.colVersion(), value: r.job_version == null ? m.factJobDeleted() : String(r.job_version) },
       { label: m.factStarted(), value: time(r.started_at) },
       { label: m.colTook(), value: took === undefined ? m.noValue() : durationText(took, loc) },
-      // The server does not send a run's cost yet; null means a size that ran has no rate.
-      ...(r.cost == null
+      // Null cost means a size that ran has no rate.
+      ...(r.cost == null || !r.currency
         ? []
-        : [{ label: m.factCost(), value: new Intl.NumberFormat(loc).format(r.cost), help: m.factCostHelp() }]),
+        : [{ label: m.factCost(), value: moneyText(r.cost, r.currency, loc), help: m.factCostHelp() }]),
     ];
   }
 

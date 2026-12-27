@@ -75,7 +75,7 @@ test("a size with no rate leaves the use unknown, with no figure and no bar", as
   await open(page);
   const etl = row(page, "etl-m in money");
   await expect(etl.locator(".k-badge")).toHaveText("Not known");
-  await expect(etl).toContainText("Amount for a month: 500,000 (cost)");
+  await expect(etl).toContainText("Amount for a month: €5,000.00");
   await expect(etl).toContainText("The use cannot be worked out: no rate for the sizes M.");
   await expect(etl.getByRole("progressbar")).toHaveCount(0);
 });

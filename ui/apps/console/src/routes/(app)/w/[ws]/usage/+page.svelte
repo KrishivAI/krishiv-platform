@@ -113,7 +113,7 @@
   function figureText(r: Row, x: Measure): string | undefined {
     if (x === "compute" && view.by === "compute" && unmetered.has(r.figures.compute ?? "")) return m.notMetered();
     const value = figureOf(r.figures, x);
-    return value === null ? undefined : measureText(value, x, loc);
+    return value === null ? undefined : measureText(value, x, loc, usage.data?.currency);
   }
   function hrefOf(r: Row): string | undefined {
     if (!r.known || special(r)) return undefined;
@@ -282,10 +282,10 @@
             <dd>{hf.format(u.totals.core_hours)}</dd>
           </div>
         {/if}
-        {#if u.totals.cost != null}
+        {#if u.totals.cost != null && u.currency}
           <div>
             <dt>{m.cost()}</dt>
-            <dd>{nf.format(u.totals.cost)}</dd>
+            <dd>{measureText(u.totals.cost, "cost", loc, u.currency)}</dd>
           </div>
         {/if}
       </dl>
@@ -323,7 +323,7 @@
         </ul>
       {/if}
       {#if perDay.data}
-        <DayChart days={daysOf(perDay.data, measure)} {measure} />
+        <DayChart days={daysOf(perDay.data, measure)} {measure} currency={perDay.data.currency} />
       {:else if perDay.isError}
         <div class="us-day" role="group" aria-label={m.chartError()}>
           <ErrorState read error={perDay.error} onRetry={() => perDay.refetch()} />

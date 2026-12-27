@@ -93,6 +93,7 @@ use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
 use krishiv_platform_computes::router_stream::Relay as RouterRelay;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::WakeApi;
 use krishiv_platform_ext::EventSink;
@@ -263,6 +264,8 @@ pub struct Started {
     sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
+    /// The size list, with the rates: what the compute loop sizes members by.
+    sizes: SizeList,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
     job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.
@@ -348,6 +351,7 @@ struct Prepared {
     frame: FrameConfig,
     events: Option<events::ProductEvents>,
     auto_work: Vec<Arc<dyn Work>>,
+    sizes: SizeList,
 }
 
 /// The mounted routes and what [`finish`] still needs from mounting them.
@@ -442,7 +446,12 @@ async fn prepare(
         )
         .listen()
         .await;
-    let rules = computes_mount::install_rules(backend, config.admission)
+    // The one size list of the process, with the settings file's rates on it.
+    let sizes = config
+        .compute
+        .size_list()
+        .map_err(|e| ServeError::Config(format!("[compute] {e}")))?;
+    let rules = computes_mount::install_rules(backend, config.admission, sizes.clone())
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     // Auto's loop (RT2-a1): a step a minute per compute in mode `auto`, under the install's idle maximum, with the pass
     // policy's start timeout as the cold-start allowance.
@@ -498,6 +507,7 @@ async fn prepare(
         frame,
         events,
         auto_work,
+        sizes,
     });
     Ok((prepared, public_table, auth, sandboxes))
 }
@@ -522,6 +532,7 @@ fn routes(
         computes,
         events,
         records,
+        sizes,
         ..
     } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
@@ -566,7 +577,7 @@ fn routes(
     let router = mount_report(router, &ingest)?;
     // The views' lineage asks the engine for plans the same way ([`view_lineage`]).
     let view_lineage = ViewLineage::over(store, &statements, clock);
-    let router = workspace_routes(router, store, &queries, signer, statements)?;
+    let router = workspace_routes(router, store, &queries, signer, statements, sizes)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
     let job_loops = job_loops(
@@ -578,7 +589,7 @@ fn routes(
         metrics,
         task_logs.clone(),
     );
-    let (router, run_logs) = job_routes(router, store, metrics, task_logs)?;
+    let (router, run_logs) = job_routes(router, store, metrics, task_logs, sizes)?;
     let pipelines = crate::pipelines_mount::pipelines(store, config.storage_root.as_ref());
     let router = krishiv_platform_pipelines::mount(router, &pipelines)?;
     let ManagedStorage {
@@ -635,6 +646,7 @@ async fn finish(
         frame,
         events,
         auto_work,
+        sizes,
     } = *prepared;
     let Routed {
         router,
@@ -774,6 +786,7 @@ async fn finish(
         sandbox_manager,
         ingest,
         admission: config.admission,
+        sizes,
         job_loops,
         view_lineage,
         pipelines,

@@ -20,6 +20,7 @@
 
 mod cost;
 
+use krishiv_platform_types::Currency;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -355,6 +356,9 @@ pub struct UsageBody {
     /// Cost of the range, as in `totals`. The groups' costs add up to it, those that were left out included.
     #[schema(value_type = Option<i64>)]
     pub cost: Option<i64>,
+    /// What `cost` is in, as three capital letters; null when the operator set no currency.
+    #[schema(value_type = Option<String>)]
+    pub currency: Option<Currency>,
     /// Whether no hour of the range changes any more. A late record is then counted in a later hour.
     pub is_final: bool,
     /// How idle time is known.
@@ -495,6 +499,7 @@ pub struct Usage {
     clock: Arc<dyn Clock>,
     admin: Arc<dyn HoldsCheck>,
     rates: Arc<BTreeMap<String, u64>>,
+    currency: Option<Currency>,
 }
 
 impl std::fmt::Debug for Usage {
@@ -512,6 +517,7 @@ impl Usage {
             clock,
             admin,
             rates: Arc::default(),
+            currency: None,
         }
     }
 
@@ -520,6 +526,13 @@ impl Usage {
     #[must_use]
     pub fn rates(mut self, rates: BTreeMap<String, u64>) -> Self {
         self.rates = Arc::new(rates);
+        self
+    }
+
+    /// With the currency those costs are in, which the answer names.
+    #[must_use]
+    pub fn currency(mut self, currency: Option<Currency>) -> Self {
+        self.currency = currency;
         self
     }
 
@@ -616,6 +629,7 @@ impl Usage {
             compute_hours: totals.compute_hours,
             core_hours: totals.core_hours,
             cost: totals.cost,
+            currency: self.currency,
             is_final: ended && !read.is_open,
             idle_basis: IdleBasis::Inferred,
             wall_share: (read.attributed_us > 0)

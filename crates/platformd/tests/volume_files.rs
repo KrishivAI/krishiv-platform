@@ -195,6 +195,7 @@ impl World {
             backup: platformd::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
+            compute: Default::default(),
         })
     }
 

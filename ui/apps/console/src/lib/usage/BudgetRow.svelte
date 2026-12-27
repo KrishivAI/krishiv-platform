@@ -16,6 +16,7 @@
   import {
     alertText,
     amountText,
+    figureText,
     type Budget,
     budgetStatusQuery,
     deleteBudget,
@@ -115,7 +116,7 @@
         <td class="bu-used" data-label={m.used()}>
           <div>
             {#if at === "incomplete" || s.spent == null}
-              <span>{m.amountIs({ amount: amountText(b.amount, b.unit, nf) })}</span>
+              <span>{m.amountIs({ amount: amountText(b.amount, b.unit, nf, s.currency) })}</span>
               <span class="bu-quiet">
                 {#if s.cores_missing_sizes.length > 0}
                   {m.noCores({ sizes: list.format(s.cores_missing_sizes) })}
@@ -137,7 +138,10 @@
                 <span>{m.percent({ n: nf.format(percent) })}</span>
               </span>
               <span class="bu-quiet">
-                {m.spentOf({ spent: nf.format(s.spent), amount: amountText(b.amount, b.unit, nf) })}
+                {m.spentOf({
+                  spent: figureText(s.spent, b.unit, nf, s.currency),
+                  amount: amountText(b.amount, b.unit, nf, s.currency),
+                })}
               </span>
             {/if}
             {#if s.month !== thisMonth()}<span class="bu-quiet">{monthOf(s.month)}</span>{/if}
@@ -150,7 +154,7 @@
             {:else if s.forecast == null}
               <span class="bu-quiet">{m.forecastNone()}</span>
             {:else}
-              <span>{amountText(s.forecast, b.unit, nf)}</span>
+              <span>{amountText(s.forecast, b.unit, nf, s.currency)}</span>
               {#if s.forecast_date}
                 <span class="bu-quiet">{m.forecastDate({ day: day.format(new Date(s.forecast_date)) })}</span>
               {/if}

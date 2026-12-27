@@ -18,17 +18,24 @@ use crate::jobs::{Jobs, database_now};
 const WHOLE_MICROS: i64 = (HOURS_KEPT_DAYS * 24 - 1) * 3_600_000_000;
 
 impl Jobs {
-    /// Fills [`Run::cost`] of each run, given with when it was queued (microseconds).
+    /// Fills [`Run::cost`] and [`Run::currency`] of each run, given with when it was queued (microseconds).
     pub(crate) async fn add_costs<'a>(
         &self,
         tx: &mut TenantTx,
         runs: impl Iterator<Item = (&'a mut Run, i64)>,
     ) -> Result<(), ApiError> {
+        let runs: Vec<_> = runs
+            .map(|(run, queued)| {
+                run.currency = self.currency;
+                (run, queued)
+            })
+            .collect();
         if self.rates.is_empty() {
             return Ok(());
         }
         let since = database_now(tx).await?.as_microsecond() - WHOLE_MICROS;
         let mut wanted: Vec<_> = runs
+            .into_iter()
             .filter(|(_, queued)| *queued > since)
             .filter_map(|(run, _)| Some((run.id.parse::<RunId>().ok()?.as_uuid(), run)))
             .collect();

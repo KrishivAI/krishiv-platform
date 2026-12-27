@@ -119,8 +119,11 @@ to 10, with `PUT /api/v1/org/cost-tags`.
   group them by team or cost tag.
 - The figures of the last hours can still change.
 
-> **Draft.** Cost needs a rate for each compute size, and `platformd` has no setting for rates yet. Until then the
-> pages show hours and no cost, and a budget can only be in core hours.
+The operator sets the currency and the cost of one hour of each compute size
+([cost rates](../reference/settings.md#cost-rates)). The console shows cost in that currency, at the rates set now, so
+changing a rate changes past figures too. A figure that used a size with no rate has no cost. Without rates the pages
+show hours only, and a budget can only be in core hours. In a budget's form, a cost amount is in the currency's smallest
+unit (cents for euros).
 
 ## Budgets
 

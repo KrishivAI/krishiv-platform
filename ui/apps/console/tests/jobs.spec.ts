@@ -219,16 +219,17 @@ test("a run's cost: shown with its unit once the server sends one, 0 included, a
   const RUN = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212";
   const url = "/w/acme/jobs/daily_device_stats/runs/run_212";
   const cost = page.locator(".k-facts > div").filter({ hasText: /^\s*Cost/ });
-  const overrides: Overrides = { [RUN]: { json: fullRun(212, "failed", { cost: 12_345 }) } };
+  const overrides: Overrides = { [RUN]: { json: fullRun(212, "failed", { cost: 12_345, currency: "EUR" }) } };
   await open(page, url, overrides);
-  await expect(cost).toContainText("12,345");
+  await expect(cost).toContainText("€123.45");
+  await fitsEverywhere(page, page.locator(".k-page"));
   await page.getByRole("button", { name: "Help: Cost" }).click();
-  await expect(page.getByRole("dialog")).toContainText("in the smallest unit of your operator's currency");
-  overrides[RUN] = { json: fullRun(212, "failed", { cost: 0 }) };
+  await expect(page.getByRole("dialog")).toContainText("At the rates set now.");
+  overrides[RUN] = { json: fullRun(212, "failed", { cost: 0, currency: "EUR" }) };
   await page.reload();
-  await expect(cost.locator("dd")).toHaveText("0");
-  // A size without a rate (null), and a server that has no such field: no figure rather than a wrong one.
-  for (const none of [{ cost: null }, {}]) {
+  await expect(cost.locator("dd")).toHaveText("€0.00");
+  // A size without a rate (null), no currency, and a server that has no such field: no figure rather than a wrong one.
+  for (const none of [{ cost: null, currency: "EUR" }, { cost: 5 }, {}]) {
     overrides[RUN] = { json: fullRun(212, "failed", none) };
     await page.reload();
     await expect(page.locator(".k-facts")).toContainText("Took");

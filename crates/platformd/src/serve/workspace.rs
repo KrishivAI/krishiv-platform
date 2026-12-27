@@ -12,6 +12,7 @@ use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_computes::health::ComputesHealth;
 use krishiv_platform_computes::home::ComputesHome;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
@@ -37,6 +38,7 @@ pub(super) fn workspace_routes(
     queries: &Queries,
     signer: &TokenSignerSlot,
     statements: Arc<StatementApi>,
+    sizes: &SizeList,
 ) -> Result<ApiRouter<mounts::PublicState>, ServeError> {
     // The frame's `GET /api/v1/w/{ws}/home` (API1-6), with the compute manager's section.
     let home = Home::new(store.clone()).section(Arc::new(ComputesHome));
@@ -66,7 +68,8 @@ pub(super) fn workspace_routes(
         Arc::new(SystemClock),
         Arc::new(RoleCheck::new(store.clone())),
     )
-    .rates(size_rates());
+    .rates(size_rates(sizes))
+    .currency(sizes.currency());
     let router = mount_usage(router, &usage)?;
     // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
     let budgets = Budgets::new(
@@ -74,10 +77,11 @@ pub(super) fn workspace_routes(
         Arc::new(SystemClock),
         Arc::new(RoleCheck::new(store.clone())),
         Sizes {
-            cores: size_cores(),
-            rates: size_rates(),
+            cores: size_cores(sizes),
+            rates: size_rates(sizes),
         },
-    );
+    )
+    .currency(sizes.currency());
     let router = krishiv_platform_cost::mount(router, &budgets)?;
     // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
     let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(

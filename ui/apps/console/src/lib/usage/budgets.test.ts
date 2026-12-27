@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import {
   alertText,
+  amountText,
   amountOf,
   createOf,
   draftOf,
+  figureText,
   patchOf,
   percentOf,
   problems,
@@ -149,5 +151,13 @@ describe("a refused save", () => {
   it("leaves any other failure to the page", () => {
     expect(refusal(error(503), "a")).toBeUndefined();
     expect(refusal(new Error("offline"), "a")).toBeUndefined();
+  });
+});
+
+describe("amounts", () => {
+  const nf = new Intl.NumberFormat("en");
+  it("writes a cost as money in the server's currency", () => {
+    expect(amountText(1234, "cost", nf, "EUR")).toBe("€12.34");
+    expect(figureText(1234, "core_hours", nf, "EUR")).toBe("1,234");
   });
 });

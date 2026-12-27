@@ -5,6 +5,7 @@
 //! The route entries of the job routes are in [`crate::jobs`], with their handlers; the run routes (`:run`,
 //! `:pause`, `:resume`, `/runs…`) are in [`crate::runs`]. Ids cross as `job_…` and `run_…`; a version is named by its number.
 
+use krishiv_platform_types::Currency;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -257,6 +258,9 @@ pub struct Run {
     /// are gone (35 days after it was queued), and in the answer of a change (only `GET /runs` and `GET /runs/{run}`
     /// work it out).
     pub cost: Option<i64>,
+    /// What `cost` is in, as three capital letters; null when the operator set no currency.
+    #[schema(value_type = Option<String>)]
+    pub currency: Option<Currency>,
 }
 
 #[expect(

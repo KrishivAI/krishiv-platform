@@ -4833,6 +4833,8 @@ export interface components {
     UsageBasis: "queries" | "hours";
     /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
     UsageBody: {
+      /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+      currency?: string | null;
       /** @description What the figures count. */
       basis: components["schemas"]["UsageBasis"];
       /**
@@ -7144,6 +7146,8 @@ export interface components {
      *     `unknown` (TA4a.1).
      */
     Run: {
+      /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+      currency?: string | null;
       actor?: components["schemas"]["JobPrincipal"] | null;
       /**
        * Format: int64
@@ -8718,6 +8722,8 @@ export interface components {
     BudgetState: "ok" | "incomplete";
     /** @description Where a budget stands in the present month. */
     BudgetStatus: {
+      /** @description What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency. */
+      currency?: string | null;
       /** @description The alerts of this month and the one before, the newest first. */
       alerts: components["schemas"]["BudgetAlert"][];
       /** @description The budget's id. */

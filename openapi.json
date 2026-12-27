@@ -2733,6 +2733,13 @@
             },
             "type": "array"
           },
+          "currency": {
+            "description": "What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "forecast": {
             "description": "The spending at the month's end at the pace of the last days; null before day 4 and with too few days.",
             "format": "int64",
@@ -14622,6 +14629,13 @@
               "null"
             ]
           },
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ended_at": {
             "description": "When it ended.",
             "type": [
@@ -17787,6 +17801,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "from": {
             "description": "The range's start (RFC 3339), inclusive.",

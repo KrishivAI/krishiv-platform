@@ -5,6 +5,7 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import { BYTE_UNITS, dataBytes, durationText } from "#lib/format.ts";
 import * as m from "#lib/i18n/gen/usage.ts";
+import { currencyDecimals, moneyText } from "#lib/money.ts";
 
 export type UsageBody = components["schemas"]["UsageBody"];
 export type UsageGroup = components["schemas"]["Group"];
@@ -131,7 +132,8 @@ export function timeText(ns: number, locale?: string): string {
 export function hourColumns(u: UsageBody): { compute: boolean; core: boolean; cost: boolean } {
   const any = (key: "compute_hours" | "core_hours" | "cost") =>
     u.totals[key] != null || u.groups.some((g) => g[key] != null);
-  return { compute: any("compute_hours"), core: any("core_hours"), cost: any("cost") };
+  // With no currency there is no cost to show.
+  return { compute: any("compute_hours"), core: any("core_hours"), cost: u.currency != null && any("cost") };
 }
 
 /** A row of the table. `id` shows under a name (or alone, when the answer has no name for it). `key` is unique in
@@ -256,7 +258,7 @@ export function measureWord(measure: Measure): string {
 }
 
 /** A figure in full, as the totals and the table show it. */
-export function measureText(value: number, measure: Measure, locale?: string): string {
+export function measureText(value: number, measure: Measure, locale?: string, currency?: string | null): string {
   switch (measure) {
     case "time":
     case "cpu":
@@ -266,6 +268,8 @@ export function measureText(value: number, measure: Measure, locale?: string): s
     case "compute":
     case "core":
       return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+    case "cost":
+      return currency ? moneyText(value, currency, locale) : new Intl.NumberFormat(locale).format(value);
     default:
       return new Intl.NumberFormat(locale).format(value);
   }
@@ -288,7 +292,8 @@ export function daysOf(u: UsageBody, measure: Measure): Day[] {
 }
 
 /** What the chart's axis counts in, so its numbers stay short: `per` of the measure's own unit make one. */
-export function chartUnit(measure: Measure, max: number): { per: number; unit: string } {
+export function chartUnit(measure: Measure, max: number, currency?: string | null): { per: number; unit: string } {
+  if (measure === "cost" && currency) return { per: 10 ** currencyDecimals(currency), unit: "" };
   if (measure === "time" || measure === "cpu") {
     if (max >= 3.6e12) return { per: 3.6e12, unit: m.unitHours() };
     if (max >= 6e10) return { per: 6e10, unit: m.unitMinutes() };

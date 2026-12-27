@@ -12,6 +12,7 @@
 //! **Refused until it can work:** a job as scope (no job's time is metered yet) and `destination_ids` (there are no
 //! notification destinations yet).
 
+use krishiv_platform_types::Currency;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -391,6 +392,9 @@ pub struct BudgetStatus {
     pub cores_missing_sizes: Vec<String>,
     /// The sizes that ran and have no rate.
     pub cost_missing_sizes: Vec<String>,
+    /// What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency.
+    #[schema(value_type = Option<String>)]
+    pub currency: Option<Currency>,
     /// The alerts of this month and the one before, the newest first.
     pub alerts: Vec<BudgetAlert>,
 }
@@ -506,6 +510,7 @@ pub struct Budgets {
     clock: Arc<dyn Clock>,
     admin: Arc<dyn HoldsCheck>,
     sizes: Arc<Sizes>,
+    currency: Option<Currency>,
 }
 
 impl std::fmt::Debug for Budgets {
@@ -929,7 +934,15 @@ impl Budgets {
             clock,
             admin,
             sizes: Arc::new(sizes),
+            currency: None,
         }
+    }
+
+    /// With the currency the operator's rates are in, which a budget's status names.
+    #[must_use]
+    pub fn currency(mut self, currency: Option<Currency>) -> Self {
+        self.currency = currency;
+        self
     }
 
     pub(crate) const fn store(&self) -> &Store {
@@ -1286,6 +1299,7 @@ impl Budgets {
             forecast_date: forecast.and_then(|f| f.reached_on).map(|d| d.to_string()),
             cores_missing_sizes,
             cost_missing_sizes,
+            currency: self.currency,
             alerts,
         })
         .into_response())

@@ -20,7 +20,7 @@
     type Measure,
   } from "./model.ts";
 
-  let { days, measure }: { days: readonly Day[]; measure: Measure } = $props();
+  let { days, measure, currency }: { days: readonly Day[]; measure: Measure; currency?: string | null } = $props();
   let width = $state(0);
   let height = $state(0);
   let tip = $state(0);
@@ -33,7 +33,7 @@
   const count = $derived(days.length);
   const at = $derived(read === null || count === 0 ? null : Math.min(read, count - 1));
   const values = $derived(days.flatMap((d) => (d.value === null ? [] : [d.value])));
-  const unit = $derived(chartUnit(measure, Math.max(0, ...values)));
+  const unit = $derived(chartUnit(measure, Math.max(0, ...values), currency));
   const scale = $derived(
     valueScale(
       values.map((v) => v / unit.per),
@@ -53,7 +53,7 @@
   const thick = $derived(Math.min(40, Math.max(1, step - 2)));
   const each = $derived(Math.max(1, Math.ceil(count / Math.max(1, Math.floor((right - left) / 72)))));
   const title = $derived(m.chartTitle({ measure: measureWord(measure) }));
-  const valueText = (d: Day) => (d.value === null ? m.notKnown() : measureText(d.value, measure, loc));
+  const valueText = (d: Day) => (d.value === null ? m.notKnown() : measureText(d.value, measure, loc, currency));
   const now = $derived(at === null ? undefined : days[at]);
   const tipLeft = $derived.by(() => {
     const x = at === null ? 0 : xOf(at);

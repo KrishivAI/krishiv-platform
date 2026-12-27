@@ -57,7 +57,7 @@ export const notMetered = (): string => msg("usage", "notMetered", "Not metered"
 export const notMeteredLine = (values: { names: string | number }): string => msg("usage", "notMeteredLine", "Not metered, so in no hours and no cost here: {names}.", values);
 export const reportedLine = (values: { names: string | number }): string => msg("usage", "reportedLine", "Reported by computes the platform does not run, so not checked and in no total here: {names}.", values);
 export const reportedOne = (values: { name: string | number; count: number }): string => plural("usage", "reportedOne", {"one":"{name} ({count} query)","other":"{name} ({count} queries)"} as { other: string }, values);
-export const costLine = (): string => msg("usage", "costLine", "Cost is at today's rates, in the smallest unit of your operator's currency.");
+export const costLine = (): string => msg("usage", "costLine", "At the rates set now.");
 export const notFinal = (): string => msg("usage", "notFinal", "The last hours of this period can still change.");
 export const coresMissing = (values: { sizes: string | number }): string => msg("usage", "coresMissing", "Some core hours are missing, because the cores of these sizes are not known: {sizes}.", values);
 export const costMissing = (values: { sizes: string | number }): string => msg("usage", "costMissing", "Some cost is missing, because these sizes have no rate: {sizes}.", values);
@@ -66,7 +66,7 @@ export const jobNoHours = (): string => msg("usage", "jobNoHours", "Compute time
 export const tooOldTitle = (values: { group: string | number }): string => msg("usage", "tooOldTitle", "This period is too old to group by {group}", values);
 export const tooOldBody = (): string => msg("usage", "tooOldBody", "Teams and tags are known for periods that start in the last 35 days. Choose a shorter period or another group.");
 export const helpLabel = (): string => msg("usage", "helpLabel", "About these figures");
-export const help = (): string => msg("usage", "help", "A query counts when it ends. Hours count while a compute runs, also with no query on it. Cost is in the smallest unit of your operator's currency. The last hours can still change. Admins of the workspace see everyone's use; others see their own.");
+export const help = (): string => msg("usage", "help", "A query counts when it ends. Hours count while a compute runs, also with no query on it. Cost is at the rates set now. The last hours can still change. Admins of the workspace see everyone's use; others see their own.");
 export const measure = (): string => msg("usage", "measure", "Figure");
 export const chartTitle = (values: { measure: string | number }): string => msg("usage", "chartTitle", "{measure} per day", values);
 export const chartHelp = (values: { measure: string | number }): string => msg("usage", "chartHelp", "{measure} per day. Use the left and right arrow keys to read each day.", values);

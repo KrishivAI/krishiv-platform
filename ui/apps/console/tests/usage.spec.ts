@@ -79,7 +79,7 @@ test("no query in the period", async ({ page }) => {
 test("compute hours, core hours and cost, with the time no query used last", async ({ page }) => {
   await stubApi(page);
   await page.goto("/w/acme/usage");
-  await expect(page.locator(".k-stats dd")).toHaveText([/18,240/, /./, /./, /./, "412.5", "6,600", "825,000"]);
+  await expect(page.locator(".k-stats dd")).toHaveText([/18,240/, /./, /./, /./, "412.5", "6,600", "€8,250.00"]);
   const table = page.getByRole("region", { name: "Usage by Person" });
   await expect(table.getByRole("columnheader")).toHaveText([
     "Person",
@@ -94,9 +94,9 @@ test("compute hours, core hours and cost, with the time no query used last", asy
   const idle = table.locator("tbody tr").last();
   await expect(idle).toContainText("Free compute time");
   await expect(idle).toContainText("Computes ran with no query on them");
-  await expect(idle.getByRole("cell").last()).toHaveText("229,000");
+  await expect(idle.getByRole("cell").last()).toHaveText("€2,290.00");
   await expect(page.locator(".us-notes li")).toHaveText([
-    "Cost is at today's rates, in the smallest unit of your operator's currency.",
+    "At the rates set now.",
     "The last hours of this period can still change.",
   ]);
 });
@@ -264,7 +264,7 @@ test("on a phone a row is the name and the chosen figure", async ({ page }) => {
   await page.goto("/w/acme/usage?measure=cost");
   const row = page.getByRole("region", { name: "Usage by Person" }).locator("tbody tr").first();
   await expect(row.locator("td:visible")).toHaveCount(2);
-  await expect(row).toContainText("167,400");
+  await expect(row).toContainText("€1,674.00");
   expect((await row.boundingBox())?.height).toBeLessThanOrEqual(80);
 });
 

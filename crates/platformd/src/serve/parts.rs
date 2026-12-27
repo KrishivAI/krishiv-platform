@@ -37,6 +37,7 @@ use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
 use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::compute_api::ComputeApi;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::credential::passkey::Party;
@@ -177,13 +178,15 @@ pub(super) fn job_routes(
     store: &Store,
     metrics: &Arc<Metrics>,
     task_logs: Option<Arc<dyn LogStore>>,
+    sizes: &SizeList,
 ) -> Result<(ApiRouter<PublicState>, RunLogs), ServeError> {
     let jobs = Jobs::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
         Arc::clone(metrics),
     )
-    .rates(size_rates())
+    .rates(size_rates(sizes))
+    .currency(sizes.currency())
     .with_volumes(Arc::new(crate::JobVolumes::new(store.clone())))
     .with_grants(Arc::new(HeldOnJobs(store.clone())));
     let run_logs = RunLogs::new(jobs.clone(), task_logs, FollowLimits::default());

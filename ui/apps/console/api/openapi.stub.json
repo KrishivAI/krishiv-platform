@@ -25731,6 +25731,10 @@
       "UsageBody": {
         "description": "The answer of `GET /api/v1/w/{ws}/usage`.",
         "properties": {
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": ["string", "null"]
+          },
           "basis": {
             "$ref": "#/components/schemas/UsageBasis",
             "description": "What the figures count."
@@ -30301,6 +30305,10 @@
       "Run": {
         "description": "A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as\n`unknown` (TA4a.1).",
         "properties": {
+          "currency": {
+            "description": "What `cost` is in, as three capital letters; null when the operator set no currency.",
+            "type": ["string", "null"]
+          },
           "actor": {
             "oneOf": [
               {
@@ -33598,6 +33606,10 @@
       "BudgetStatus": {
         "description": "Where a budget stands in the present month.",
         "properties": {
+          "currency": {
+            "description": "What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency.",
+            "type": ["string", "null"]
+          },
           "alerts": {
             "description": "The alerts of this month and the one before, the newest first.",
             "items": {

@@ -6,6 +6,7 @@ import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/budgets.ts";
 import { usageKeys } from "./keys.ts";
+import { moneyText } from "#lib/money.ts";
 
 type Schemas = components["schemas"];
 export type Budget = Schemas["BudgetBody"];
@@ -182,9 +183,15 @@ export function scopeText(b: Budget): string {
   return m.scopeJobIs({ name });
 }
 
-/** An amount in its unit. The server sends no currency, so a cost is a plain number. */
-export function amountText(value: number, unit: string, nf: Intl.NumberFormat): string {
-  return unit === "cost" ? m.costAmount({ n: nf.format(value) }) : m.coreHoursAmount({ n: nf.format(value) });
+/** A number in a budget's unit: money once the server names a currency, else a plain number. */
+export function figureText(value: number, unit: string, nf: Intl.NumberFormat, currency?: string | null): string {
+  return unit === "cost" && currency ? moneyText(value, currency, nf.resolvedOptions().locale) : nf.format(value);
+}
+
+/** An amount with its unit. */
+export function amountText(value: number, unit: string, nf: Intl.NumberFormat, currency?: string | null): string {
+  if (unit !== "cost") return m.coreHoursAmount({ n: nf.format(value) });
+  return currency ? figureText(value, unit, nf, currency) : m.costAmount({ n: nf.format(value) });
 }
 
 export type Standing = "over" | "heading" | "under" | "incomplete";

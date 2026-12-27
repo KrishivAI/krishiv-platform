@@ -354,6 +354,7 @@ export const USAGE = {
   reported_by_computes: [] as { id: string; name: string; queries: number; cpu_ns: number }[],
   cores_missing_sizes: [] as string[],
   cost_missing_sizes: [] as string[],
+  currency: "EUR",
   totals: {
     queries: 18_240,
     wall_ns: 1.0728e15,
@@ -1008,6 +1009,7 @@ const budgetStatus = (budget_id: string, more: object) => ({
   state: "ok",
   cores_missing_sizes: [] as string[],
   cost_missing_sizes: [] as string[],
+  currency: "EUR",
   alerts: [] as object[],
   ...more,
 });

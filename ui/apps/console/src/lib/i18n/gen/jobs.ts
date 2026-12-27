@@ -60,7 +60,7 @@ export const factRunsAs = (): string => msg("jobs", "factRunsAs", "Runs as");
 export const factStartedBy = (): string => msg("jobs", "factStartedBy", "Started by");
 export const factStarted = (): string => msg("jobs", "factStarted", "Started");
 export const factCost = (): string => msg("jobs", "factCost", "Cost");
-export const factCostHelp = (): string => msg("jobs", "factCostHelp", "At today's rates, in the smallest unit of your operator's currency.");
+export const factCostHelp = (): string => msg("jobs", "factCostHelp", "At the rates set now.");
 export const factJobDeleted = (): string => msg("jobs", "factJobDeleted", "Job deleted");
 export const tabRuns = (): string => msg("jobs", "tabRuns", "Runs");
 export const tabTasks = (): string => msg("jobs", "tabTasks", "Tasks");
