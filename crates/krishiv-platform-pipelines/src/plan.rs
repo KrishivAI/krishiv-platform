@@ -546,6 +546,7 @@ mod tests {
             created_us: 0,
             updated_us: 0,
             deleted_us: None,
+            engine_state: None,
         };
         let by = |principal_id| Caller {
             org_id: Uuid::now_v7(),
