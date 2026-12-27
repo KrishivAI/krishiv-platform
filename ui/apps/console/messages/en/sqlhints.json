@@ -1,0 +1,14 @@
+{
+  "access": "Your access does not include something this statement needs. Request it from the object's catalog page, or ask a workspace admin.",
+  "catalogFailure": "A catalog could not answer. Check that the catalog and the schema in the name exist, then run the statement again.",
+  "computeLost": "The compute stopped or lost a machine while the statement ran. Start it if it is stopped, then run the statement again.",
+  "data": "A value in the data does not fit this statement. Filter out or convert such values, for example with try_cast or try_divide.",
+  "internal": "This is a fault in the engine, not in your statement. Report it to a workspace admin with the query id.",
+  "limit": "The statement reached a limit on time, data read or result size. Filter it to less data, or ask a workspace admin about the limit.",
+  "memory": "The statement needed more memory than the compute has. Filter it to less data, or run it on a larger compute.",
+  "namespace": "The name has more parts than expected. Write it as catalog.schema.table, with a catalog from the Catalog page as the first part.",
+  "network": "The machines of the compute could not reach each other. Run the statement again; if it fails again, tell a workspace admin.",
+  "notFound": "Nothing with this name exists, or you do not have access to it. Check the spelling, and write a table as catalog.schema.table.",
+  "statement": "Correct the statement: check the spelling of its keywords, columns and functions, and the types it compares.",
+  "storage": "The compute could not read or write its storage. Run the statement again; if it fails again, tell a workspace admin."
+}
