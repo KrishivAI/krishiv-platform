@@ -243,7 +243,8 @@ struct Side {
     /// A branch of that table.
     branch: Uuid,
     /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
-    /// the days its workspace keeps snapshots. The table keeps them one day more.
+    /// the days its workspace keeps snapshots. The table keeps them one day more. Its workspace ran as many hours
+    /// today.
     figure: i64,
     /// A connection of the workspace.
     connection: Uuid,
@@ -552,6 +553,16 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
     .bind(table)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+                                     quantity_us, final_us) \
+         VALUES ($1, $2, 'workspace', '', (now() AT TIME ZONE 'UTC')::date, 'small', 4, $3, $3)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(figure * 3_600_000_000)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
@@ -743,7 +754,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
         Sizes {
             cores: [("small".to_owned(), 4)].into(),
-            rates: [].into(),
+            // One unit an hour: a side's cost is the hours it is seeded with.
+            rates: [("small".to_owned(), 1)].into(),
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
@@ -990,6 +1002,7 @@ fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what:
             ]
         }
         "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        "/api/v1/w/{ws}/usage/forecast" => vec![(&answer["spent"], me.figure)],
         _ => Vec::new(),
     };
     for (number, own) in shown {
@@ -1103,7 +1116,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         }
     }
     assert_eq!(tested, 23, "the workspace GETs served");
-    assert_eq!(figures, 3, "the workspace GETs of figures served");
+    assert_eq!(figures, 4, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {

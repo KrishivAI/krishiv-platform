@@ -267,7 +267,7 @@ pub(crate) async fn look(
     today: Date,
 ) -> Result<Look, StoreError> {
     let in_cost = held.unit == "cost";
-    let rows = sums(tx, key, held, month).await?;
+    let rows = sums(tx, key, (&held.dimension, &held.value), month).await?;
     let sums = add_up(&rows, in_cost, sizes, month);
     let used = used(tx, key, month).await?;
     let gaps: BTreeSet<Gap> = (!sums.missing.is_empty())
@@ -305,6 +305,27 @@ pub(crate) async fn look(
         found,
         missing: sums.missing,
     })
+}
+
+/// The daily cost of a whole workspace in the month of `today` and the weeks before it, and the first day that is
+/// known from its start: what [`look`] works with for a budget of the workspace in cost.
+pub(crate) async fn workspace_cost(
+    tx: &mut TenantTx,
+    sizes: &Sizes,
+    org: Uuid,
+    workspace: Uuid,
+    today: Date,
+) -> Result<(Sums, Date), StoreError> {
+    let key = Key {
+        org,
+        workspace,
+        id: Uuid::nil(),
+    };
+    let month = today.first_of_month();
+    let rows = sums(tx, key, ("workspace", ""), month).await?;
+    let sums = add_up(&rows, true, sizes, month);
+    let known_from = known_from(tx, key, sums.unknown_until, today).await?;
+    Ok((sums, known_from))
 }
 
 impl Work for BudgetWatch {
@@ -420,7 +441,7 @@ async fn admit(tx: &mut TenantTx, key: Key, held: &Held, today: Date) -> Result<
 async fn sums(
     tx: &mut TenantTx,
     key: Key,
-    held: &Held,
+    (dimension, value): (&str, &str),
     month: Date,
 ) -> Result<Vec<SumRow>, StoreError> {
     let rows = sqlx::query(
@@ -430,8 +451,8 @@ async fn sums(
     )
     .bind(key.org)
     .bind(key.workspace)
-    .bind(&held.dimension)
-    .bind(&held.value)
+    .bind(dimension)
+    .bind(value)
     .bind(month.to_string())
     .bind(BACK_DAYS)
     .fetch_all(&mut **tx)

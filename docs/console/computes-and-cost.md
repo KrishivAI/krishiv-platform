@@ -119,6 +119,12 @@ to 10, with `PUT /api/v1/org/cost-tags`.
   group them by team or cost tag.
 - The figures of the last hours can still change.
 
+Workspace admins also see **Expected this month**, an estimate of what the workspace's computes will have cost when the
+month ends: the cost so far, plus the median daily cost of the last 7 days for each day left. It is the same rule as the
+forecast on **Budgets**. It appears once the month has enough days to work it out, and only when the install has a cost
+rate for every size that ran. If a rate is missing, the page names the sizes. The API gives the same figure with
+`GET /api/v1/w/{ws}/usage/forecast`.
+
 > **Draft.** Cost needs a rate for each compute size, and `platformd` has no setting for rates yet. Until then the
 > pages show hours and no cost, and a budget can only be in core hours.
 

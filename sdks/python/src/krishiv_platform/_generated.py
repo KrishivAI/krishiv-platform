@@ -3924,6 +3924,17 @@ UsageBody = TypedDict(
 )
 
 
+class UsageForecast(TypedDict):
+    """What the present month has cost and is expected to cost."""
+
+    cost_missing_sizes: Required[list[str]]
+    expected: NotRequired[Union[int, None]]
+    month: Required[str]
+    pace_days: NotRequired[Union[int, None]]
+    reason: NotRequired[Union["NoForecast", None]]
+    spent: NotRequired[Union[int, None]]
+
+
 class Variable(TypedDict):
     """A dashboard variable: a named value the panels' queries take as a parameter."""
 
@@ -4196,6 +4207,8 @@ MaintenanceSource: TypeAlias = Union[Literal["default", "workspace", "table"], s
 McpClientId: TypeAlias = str
 
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
+
+NoForecast: TypeAlias = Union[Literal["no_rate", "month_too_young", "too_little_history"], str]
 
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
@@ -4622,6 +4635,7 @@ __all__ = [
     "NewToken",
     "NewTrustRule",
     "NewWebhook",
+    "NoForecast",
     "NotMetered",
     "NotebookHandover",
     "NotebookPerson",
@@ -4843,6 +4857,7 @@ __all__ = [
     "UploadState",
     "UsageBasis",
     "UsageBody",
+    "UsageForecast",
     "UsageScope",
     "Variable",
     "VariableKind",
@@ -5056,6 +5071,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
+    "get_usage_forecast": ("GET", "/api/v1/w/{ws}/usage/forecast"),
     "get_version": ("GET", "/api/v1/version"),
     "get_volume_credentials": ("POST", "/api/v1/w/{ws}/volumes/{vol}:credentials"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),

@@ -24,6 +24,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
   import DayChart from "#lib/usage/DayChart.svelte";
+  import { aboutMoney, forecastQuery } from "#lib/usage/forecast.ts";
   import {
     daysOf,
     figureOf,
@@ -92,6 +93,8 @@
   });
   // The chart's figures. Grouped by day this is the same read, and it is sent once.
   const perDay = createQuery(() => read({ period: view.period, by: "day" }));
+  // The month's expected cost, which only an admin may read. The page works without it, so a failure says nothing.
+  const forecast = createQuery(() => ({ ...forecastQuery(ws), enabled: usage.data?.scope === "workspace" }));
   // The tags to group by. Without them the page still works, so a failure here says nothing.
   const tags = createQuery(() => ({
     queryKey: keys.costTags(),
@@ -312,6 +315,13 @@
             </li>
           {/if}
         </ul>
+      {/if}
+      {@const f = u.scope === "workspace" ? forecast.data : undefined}
+      {#if f?.expected != null && f.currency}
+        <p class="us-expected">{m.expected({ amount: aboutMoney(f.expected, f.currency, loc) })}</p>
+        <p class="us-line">{m.expectedHow({ days: nf.format(f.pace_days ?? 7) })}</p>
+      {:else if f?.reason === "no_rate"}
+        <p class="us-line">{m.expectedNoRate({ sizes: list.format(f.cost_missing_sizes) })}</p>
       {/if}
       {#if perDay.data}
         <DayChart days={daysOf(perDay.data, measure)} {measure} />

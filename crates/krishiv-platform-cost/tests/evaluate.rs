@@ -8,7 +8,7 @@ use std::num::NonZeroU64;
 use jiff::ToSpan;
 use jiff::civil::{Date, date};
 use krishiv_platform_cost::evaluate::{
-    Alert, Budget, Crossing, Day, Evaluation, Forecast, Gap, evaluate,
+    Alert, Budget, Crossing, Day, Evaluation, Expected, Forecast, Gap, TooEarly, evaluate, expected,
 };
 use proptest::prelude::*;
 
@@ -236,6 +236,77 @@ fn days_before_the_metering_are_not_taken_for_free_days() {
         forecast(&case.today(date(2026, 12, 11))).map(|f| f.spent),
         Some(30 + 10 * 20)
     );
+}
+
+#[test]
+fn what_is_expected_names_its_pace_and_the_days_it_is_of() {
+    let case = Case::new(&each(date(2026, 12, 8), 3, 10));
+    // Two free days, then three of 10: the days without usage count.
+    assert_eq!(
+        expected(&case.days, date(2026, 12, 6), 30, date(2026, 12, 11)),
+        Ok(Expected {
+            spent: 30 + 10 * 20,
+            pace: 10,
+            pace_days: 5,
+            days_left: 20,
+        })
+    );
+    // Four free days against three of 10.
+    assert_eq!(
+        expected(&case.days, date(2026, 1, 1), 30, date(2026, 12, 11)),
+        Ok(Expected {
+            spent: 30,
+            pace: 0,
+            pace_days: 7,
+            days_left: 20,
+        })
+    );
+}
+
+#[test]
+fn nothing_is_expected_on_day_three_or_of_two_known_days() {
+    let case = Case::new(&each(date(2026, 11, 20), 30, 10));
+    let on = |known_from, today| expected(&case.days, known_from, 0, today);
+    let long_ago = date(2026, 1, 1);
+    assert_eq!(
+        on(long_ago, date(2026, 12, 3)),
+        Err(TooEarly::MonthTooYoung)
+    );
+    assert!(on(long_ago, date(2026, 12, 4)).is_ok());
+    assert_eq!(
+        on(date(2026, 12, 9), date(2026, 12, 11)),
+        Err(TooEarly::TooLittleHistory)
+    );
+    assert_eq!(
+        on(date(2026, 12, 8), date(2026, 12, 11)).map(|e| e.pace_days),
+        Ok(3)
+    );
+}
+
+#[test]
+fn the_last_day_of_a_month_expects_what_is_spent() {
+    let case = Case::new(&each(date(2028, 2, 1), 29, 10));
+    let at =
+        |today| expected(&case.days, case.known_from, 290, today).map(|e| (e.days_left, e.spent));
+    assert_eq!(at(date(2028, 2, 28)), Ok((1, 300)));
+    assert_eq!(at(date(2028, 2, 29)), Ok((0, 290)));
+}
+
+#[test]
+fn a_budget_forecasts_what_is_expected() {
+    let case = Case::new(&each(date(2026, 11, 20), 30, 17));
+    for day in 1..=31 {
+        let today = date(2026, 12, day);
+        let evaluation = case.today(today);
+        let spent = evaluation.spending.map_or(0, |s| s.spent);
+        assert_eq!(
+            forecast(&evaluation).map(|f| f.spent),
+            expected(&case.days, case.known_from, spent, today)
+                .ok()
+                .map(|e| e.spent),
+            "on {today}"
+        );
+    }
 }
 
 /// Four Wednesdays of 10, 20, 30 and 90 have the median 25.
