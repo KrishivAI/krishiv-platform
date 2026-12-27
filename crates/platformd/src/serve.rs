@@ -176,7 +176,7 @@ pub use config::{
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
-use jobs::job_loops;
+use jobs::{TaskOutlets, job_loops};
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::{Ready, read_compat, read_fold_version};
@@ -518,8 +518,10 @@ async fn start_parts(config: &ServeConfig, ext: &Extensions) -> Result<Started, 
         &computes,
         &clock,
         &metrics,
-        task_logs.clone(),
-        &sandbox_slot,
+        TaskOutlets {
+            logs: task_logs.clone(),
+            sandboxes: &sandbox_slot,
+        },
     );
     let (router, run_logs) = job_routes(router, &store, &metrics, task_logs)?;
     let pipelines = crate::pipelines_mount::pipelines(&store, config.storage_root.as_ref());

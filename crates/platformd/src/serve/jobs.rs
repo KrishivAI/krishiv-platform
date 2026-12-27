@@ -16,6 +16,12 @@ use crate::install_authority::InstallAuthority;
 use crate::job_container::{ContainerLaunch, SandboxSlot};
 use crate::job_loops::{Containers, JobLoops};
 
+/// Where a run's tasks write their logs and open their sandboxes.
+pub(super) struct TaskOutlets<'a> {
+    pub logs: Option<Arc<dyn LogStore>>,
+    pub sandboxes: &'a SandboxSlot,
+}
+
 /// The loops that run the jobs, with the compute loop's settings and an authority; `None` without either.
 pub(super) fn job_loops(
     config: &ServeConfig,
@@ -24,8 +30,7 @@ pub(super) fn job_loops(
     computes: &ComputeApi,
     clock: &Arc<dyn Clock>,
     metrics: &Arc<Metrics>,
-    logs: Option<Arc<dyn LogStore>>,
-    sandboxes: &SandboxSlot,
+    outlets: TaskOutlets<'_>,
 ) -> Option<JobLoops> {
     // The jobs, their runs and their coming fires. `run` starts the loops that run them ([`job_loops`]).
     match (&config.computes, authority) {
@@ -35,9 +40,9 @@ pub(super) fn job_loops(
             computes: computes.clone(),
             clock: Arc::clone(clock),
             metrics: Arc::clone(metrics),
-            logs,
+            logs: outlets.logs,
             containers: config.sandboxes.is_some().then(|| Containers {
-                sandboxes: sandboxes.clone(),
+                sandboxes: outlets.sandboxes.clone(),
                 launch: ContainerLaunch::new(&config.jobs.container_images),
             }),
         }),
