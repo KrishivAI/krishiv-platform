@@ -307,5 +307,10 @@
     .fl-table td[data-label]::before {
       content: attr(data-label) ": ";
     }
+    /* A full touch target. */
+    .fl-views button {
+      height: auto;
+      min-height: 44px;
+    }
   }
 </style>
