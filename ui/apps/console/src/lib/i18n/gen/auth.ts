@@ -18,6 +18,7 @@ export const wrongCode = (): string => msg("auth", "wrongCode", "That code did n
 export const rateLimited = (values: { count: number }): string => plural("auth", "rateLimited", {"one":"Too many attempts. Try again in {count} minute.","other":"Too many attempts. Try again in {count} minutes."} as { other: string }, values);
 export const rateLimitedLater = (): string => msg("auth", "rateLimitedLater", "Too many attempts. Try again later.");
 export const failed = (): string => msg("auth", "failed", "That did not work. Try again.");
+export const failedServer = (): string => msg("auth", "failedServer", "This could not be done right now. Try again in a moment.");
 export const passkeyCancelled = (): string => msg("auth", "passkeyCancelled", "The passkey prompt was closed. Try again, or use another way.");
 export const secondTitle = (): string => msg("auth", "secondTitle", "Two-step sign-in");
 export const secondBody = (): string => msg("auth", "secondBody", "Confirm it is you with your second step.");

@@ -8,5 +8,5 @@ apiVersion: v2
 name: krishiv-crds
 description: The KrishivCompute custom resource definition (compute.krishiv.ai/v1alpha1).
 type: application
-version: 0.1.0-dev
+version: 0.1.0
 kubeVersion: ">=1.33.0-0"

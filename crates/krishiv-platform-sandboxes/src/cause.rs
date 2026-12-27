@@ -28,6 +28,9 @@ pub(crate) fn of_backend(error: &SandboxError) -> Cause {
         SandboxError::Unavailable { reason } => {
             Cause::new("backend: unavailable, ").length_of(reason)
         }
+        SandboxError::HostUnreachable { reason } => {
+            Cause::new("backend: a sandbox does not reach this machine, ").length_of(reason)
+        }
     }
 }
 

@@ -154,7 +154,7 @@ pub(super) async fn delete(tx: &mut TenantTx, id: Uuid) -> Result<(), StoreError
 }
 
 /// The kind of the principal `id`, when it is an active person or service principal that is a member of the
-/// workspace.
+/// workspace, itself or through an active team.
 pub(super) async fn member_kind(
     tx: &mut TenantTx,
     workspace_id: Uuid,
@@ -162,8 +162,8 @@ pub(super) async fn member_kind(
 ) -> Result<Option<String>, StoreError> {
     Ok(sqlx::query_scalar(
         "SELECT p.kind FROM principals p \
-         JOIN workspace_members m ON m.org_id = p.org_id AND m.principal_id = p.id \
-         WHERE m.workspace_id = $1 AND p.id = $2 AND p.state = 'active' AND p.kind <> 'agent'",
+         WHERE p.id = $2 AND p.state = 'active' AND p.kind IN ('person', 'service') \
+         AND EXISTS (SELECT 1 FROM workspace_memberships_of($1, $2))",
     )
     .bind(workspace_id)
     .bind(id)

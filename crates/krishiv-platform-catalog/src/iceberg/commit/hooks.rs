@@ -239,6 +239,46 @@ pub fn run(input: &HookInput<'_>) -> Result<Passed, HookRefusal> {
     tracking(input)
 }
 
+/// Hook (a) for a request that commits to several tables: what they add together against each scope's room. Each
+/// table is its schema, its bytes and its rooms. A table that lowers usage counts for nothing, so what it removes makes
+/// no room for another table: its files stay stored until they expire.
+///
+/// # Errors
+/// [`HookRefusal::QuotaExceeded`] for the first scope over.
+pub(crate) fn quota_of_all(
+    tables: &[(Uuid, CommitBytes, &[QuotaRoom])],
+) -> Result<(), HookRefusal> {
+    // Every table is in one catalog, so only a schema's rooms differ from table to table.
+    let mut scopes: Vec<(&QuotaRoom, Option<Uuid>, u64)> = Vec::new();
+    for &(schema, CommitBytes { added, removed }, rooms) in tables {
+        if added <= removed {
+            continue;
+        }
+        for room in rooms {
+            let schema = (room.scope == "schema").then_some(schema);
+            match scopes
+                .iter_mut()
+                .find(|(seen, of, _)| seen.scope == room.scope && *of == schema)
+            {
+                Some((_, _, sum)) => *sum = sum.saturating_add(added),
+                None => scopes.push((room, schema, added)),
+            }
+        }
+    }
+    for (q, _, adding) in scopes {
+        let room = q.limit.saturating_sub(q.used);
+        if adding > room {
+            return Err(HookRefusal::QuotaExceeded {
+                scope: q.scope,
+                limit: q.limit,
+                room,
+                adding,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn quota(input: &HookInput<'_>) -> Result<(), HookRefusal> {
     let CommitBytes { added, removed } = input.bytes;
     if added <= removed {

@@ -15,7 +15,7 @@ on:
 permissions: {{}}
 jobs:
   build:
-    runs-on: vps2-release # the release runner
+    runs-on: ubuntu-latest # the release runner
     permissions:
       contents: read
       checks: 'read'
@@ -33,7 +33,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: vps2-release
+          - runner: ubuntu-latest
     runs-on: ${{{{ matrix.runner }}}}
 "
     )
@@ -140,26 +140,26 @@ fn publishing_permissions_runners_uses_and_triggers_fail() {
             "top-level `permissions: {}`",
         ),
         (
-            inert().replace("runs-on: vps2-release #", "runs-on: vps2 #"),
+            inert().replace("runs-on: ubuntu-latest #", "runs-on: vps2 #"),
             "runs-on `vps2`",
         ),
         (
-            inert().replace("runs-on: vps2-release #", "runs-on: [self-hosted, vps2] #"),
+            inert().replace("runs-on: ubuntu-latest #", "runs-on: [self-hosted, vps2] #"),
             "runs-on `[self-hosted, vps2]`",
         ),
         (
             inert().replace(
-                "runs-on: vps2-release # the release runner",
+                "runs-on: ubuntu-latest # the release runner",
                 "runs-on:\n      group: big",
             ),
             "runs-on ``",
         ),
         (
-            inert().replace("runs-on: vps2-release # the release runner", "runs-on: { group: big }"),
+            inert().replace("runs-on: ubuntu-latest # the release runner", "runs-on: { group: big }"),
             "runs-on `{ group: big }`",
         ),
         (
-            inert().replace("- runner: vps2-release", "- runner: vps2"),
+            inert().replace("- runner: ubuntu-latest", "- runner: vps2"),
             "matrix runner `vps2`",
         ),
         (
@@ -189,18 +189,18 @@ fn publishing_permissions_runners_uses_and_triggers_fail() {
             "a flow mapping",
         ),
         (
-            inert().replace("          - runner: vps2-release\n", "          - { arch: x86_64, runner: vps2 }\n"),
+            inert().replace("          - runner: ubuntu-latest\n", "          - { arch: x86_64, runner: vps2 }\n"),
             "a flow mapping",
         ),
         (
             inert().replace(
-                "        include:\n          - runner: vps2-release\n",
+                "        include:\n          - runner: ubuntu-latest\n",
                 "        include: [ { arch: x86_64, runner: vps2 } ]\n",
             ),
             "a flow sequence",
         ),
         (
-            inert().replace("        include:\n          - runner: vps2-release\n", "        include: []\n"),
+            inert().replace("        include:\n          - runner: ubuntu-latest\n", "        include: []\n"),
             "no `runner:` line",
         ),
         (
@@ -209,18 +209,18 @@ fn publishing_permissions_runners_uses_and_triggers_fail() {
         ),
         (inert().replace("      checks: 'read'", "      checks:\t'read'"), "a tab"),
         (
-            inert().replace("    runs-on: vps2-release # the release runner\n", "    runs-on: &r vps2-release\n"),
+            inert().replace("    runs-on: ubuntu-latest # the release runner\n", "    runs-on: &r ubuntu-latest\n"),
             "an anchor",
         ),
-        (inert().replace("    runs-on: vps2-release # the release runner\n", "    runs-on: *r\n"), "an alias"),
-        (inert().replace("    runs-on: vps2-release # the release runner\n", "    runs-on: !!str vps2\n"), "a tag"),
-        (inert().replace("    runs-on: vps2-release # the release runner\n", "    <<: *base\n"), "merge key"),
+        (inert().replace("    runs-on: ubuntu-latest # the release runner\n", "    runs-on: *r\n"), "an alias"),
+        (inert().replace("    runs-on: ubuntu-latest # the release runner\n", "    runs-on: !!str vps2\n"), "a tag"),
+        (inert().replace("    runs-on: ubuntu-latest # the release runner\n", "    <<: *base\n"), "merge key"),
         (inert().replace("jobs:\n", "---\njobs:\n"), "is not `key: value`"),
         (step("echo '${{ toJSON(github) }}'"), "`github` context used whole"),
         (step("echo ${{ join(github.*, ',') }}"), "`github` context used whole"),
         (step("echo ${{ github }}"), "`github` context used whole"),
         (
-            inert().replace("    runs-on: vps2-release # the release runner\n", "    if: contains(toJSON(github), 'x')\n    runs-on: vps2-release\n"),
+            inert().replace("    runs-on: ubuntu-latest # the release runner\n", "    if: contains(toJSON(github), 'x')\n    runs-on: ubuntu-latest\n"),
             "`github` context used whole",
         ),
     ];
@@ -283,8 +283,8 @@ fn hidden_breaks_foreign_matrices_split_expressions_and_key_case_fail() {
         ),
         (
             inert().replace(
-                "    runs-on: vps2-release # the release runner\n",
-                "    env:\n      runner: vps2-release\n    runs-on: ${{ matrix.runner }}\n",
+                "    runs-on: ubuntu-latest # the release runner\n",
+                "    env:\n      runner: ubuntu-latest\n    runs-on: ${{ matrix.runner }}\n",
             ),
             "no `runner:` line in its job's matrix".to_owned(),
         ),
@@ -298,7 +298,7 @@ fn hidden_breaks_foreign_matrices_split_expressions_and_key_case_fail() {
         ),
         (
             inert().replace(
-                "    runs-on: vps2-release # the release runner\n",
+                "    runs-on: ubuntu-latest # the release runner\n",
                 "    Runs-On: vps2\n",
             ),
             "runs-on `vps2`".to_owned(),
@@ -313,8 +313,8 @@ fn hidden_breaks_foreign_matrices_split_expressions_and_key_case_fail() {
         ),
         (
             inert().replace(
-                "    runs-on: vps2-release # the release runner\n",
-                "    if: |\n      toJSON(github)\n    runs-on: vps2-release\n",
+                "    runs-on: ubuntu-latest # the release runner\n",
+                "    if: |\n      toJSON(github)\n    runs-on: ubuntu-latest\n",
             ),
             "an `if:` block scalar".to_owned(),
         ),
@@ -332,7 +332,7 @@ fn hidden_breaks_foreign_matrices_split_expressions_and_key_case_fail() {
         Vec::<String>::new()
     );
     let own = format!(
-        "{}  other:\n    strategy:\n      matrix:\n        runner: [vps2-release]\n    runs-on: ${{{{ matrix.runner }}}}\n",
+        "{}  other:\n    strategy:\n      matrix:\n        runner: [ubuntu-latest]\n    runs-on: ${{{{ matrix.runner }}}}\n",
         inert()
     );
     let own_errors = errors_of(&own);
@@ -345,8 +345,8 @@ fn hidden_breaks_foreign_matrices_split_expressions_and_key_case_fail() {
 #[test]
 fn named_github_fields_and_plain_text_pass() {
     let ok = inert().replace(
-        "    runs-on: vps2-release # the release runner\n",
-        "    if: github.repository == 'o/r' && github.ref == 'refs/heads/main'\n    runs-on: vps2-release # the release runner\n",
+        "    runs-on: ubuntu-latest # the release runner\n",
+        "    if: github.repository == 'o/r' && github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest # the release runner\n",
     );
     assert_eq!(errors_of(&ok), Vec::<String>::new());
     let text = step("echo \"runs on github hosted ${{ github.sha }} into $GITHUB_OUTPUT\"");

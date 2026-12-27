@@ -114,14 +114,14 @@ test("a start that the server refuses says why", async ({ page }) => {
       json: {
         error: {
           code: "KRISHIV_COMPUTE_STOPPED",
-          message: "the install's budget of 32 vCPU is used",
+          message: "The install's budget of 32 vCPU is used.",
           support_id: "req_1",
         },
       },
     },
   });
   await page.getByRole("button", { name: "Start bi" }).click();
-  await expect(page.getByRole("alert")).toContainText("bi did not start: the install's budget of 32 vCPU is used");
+  await expect(page.getByRole("alert")).toContainText("bi did not start. The install's budget of 32 vCPU is used.");
 });
 
 test("create XS with an idle stop: POST with an Idempotency-Key, then its page", async ({ page }) => {
@@ -134,12 +134,12 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
   await page.getByRole("link", { name: "New compute" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New compute");
   // The safe defaults: the first size, 30 minutes, stable, a local process.
-  await expect(page.getByLabel("Size")).toHaveValue("XS");
+  await expect(page.getByLabel("Size", { exact: true })).toHaveValue("XS");
   await expect(page.getByRole("radio", { name: "30 minutes" })).toBeChecked();
   await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page.getByText("Give it a name.")).toBeVisible();
-  await expect(page.getByLabel("Name")).toBeFocused();
-  await page.getByLabel("Name").fill("reports-s");
+  await expect(page.getByText("Enter a name.")).toBeVisible();
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+  await page.getByLabel("Name", { exact: true }).fill("reports-s");
   await page.getByRole("radio", { name: "15 minutes" }).check();
   await page.getByRole("button", { name: "Create compute" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/computes\/reports-s$/);
@@ -167,11 +167,38 @@ test("a taken name is shown on the name field", async ({ page }) => {
       json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
     },
   });
-  await page.getByLabel("Name").fill("etl-m");
+  await page.getByLabel("Name", { exact: true }).fill("etl-m");
   await page.getByRole("button", { name: "Create compute" }).click();
   await expect(page.getByText("A compute with this name exists in this workspace.")).toBeVisible();
-  await expect(page.getByLabel("Name")).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByLabel("Name")).toBeFocused(); // the save's answer takes focus, not the body
+  await expect(page.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused(); // the save's answer takes focus, not the body
+});
+
+test("a refusal of a field in the closed section opens it and takes the focus", async ({ page }) => {
+  await open(page, "/w/acme/computes/new", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
+      status: 422,
+      json: {
+        error: {
+          code: "KRISHIV_COMPUTE_ENGINE_VERSION_UNAVAILABLE",
+          message: "Version 0.3.9 is not available.",
+          support_id: "req_3",
+        },
+      },
+    },
+  });
+  await page.getByLabel("Name", { exact: true }).fill("reports-s");
+  const section = page.getByRole("heading", { name: "Engine, limits and where it runs" });
+  await section.click();
+  await page.getByRole("radio", { name: "Pin a version" }).check();
+  const version = page.getByLabel("Version", { exact: true });
+  await version.fill("0.3.9");
+  await section.click();
+  await expect(version).toBeHidden();
+  await page.getByRole("button", { name: "Create compute" }).click();
+  await expect(page.getByText("Version 0.3.9 is not available.")).toBeVisible();
+  await expect(version).toBeFocused();
 });
 
 test("a save sent with Enter in another field still moves focus to the field in error", async ({ page }) => {
@@ -182,16 +209,16 @@ test("a save sent with Enter in another field still moves focus to the field in 
       json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
     },
   });
-  await page.getByLabel("Name").fill("etl-m");
+  await page.getByLabel("Name", { exact: true }).fill("etl-m");
   // "Queries at once" is in the closed "Engine, limits and where it runs" panel: open it, so Enter is sent from
   // that field and not from Name, which the fill above focused.
   await page.getByRole("heading", { name: "Engine, limits and where it runs" }).click();
-  const other = page.getByLabel("Queries at once");
+  const other = page.getByLabel("Queries at once", { exact: true });
   await other.focus();
   await expect(other).toBeFocused();
   await other.press("Enter");
   await expect(page.getByText("A compute with this name exists in this workspace.")).toBeVisible();
-  await expect(page.getByLabel("Name")).toBeFocused();
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
 });
 
 test("without CREATE COMPUTE the form says so", async ({ page }) => {
@@ -494,7 +521,7 @@ test("edit sends only what changed, with If-Match", async ({ page }) => {
     },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit etl-m");
-  await expect(page.getByLabel("Size")).toBeDisabled();
+  await expect(page.getByLabel("Size", { exact: true })).toBeDisabled();
   await expect(page.getByRole("radio", { name: "15 minutes" })).toBeChecked();
   await page.getByRole("radio", { name: /^Never/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
@@ -607,13 +634,13 @@ test("a 412 from a change to a field this person did not touch shows it, and the
     CONFLICT,
     { json: { ...theirs, idle_timeout: null, generation: 10 } },
   ]);
-  await expect(page.getByLabel("Queries at once")).toHaveValue("8");
+  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("8");
   await page.getByRole("radio", { name: /^Never/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     "Someone else changed Queries at once since you opened the page: the form now shows their values, and your save leaves them as they are.",
   );
-  await expect(page.getByLabel("Queries at once")).toHaveValue("12");
+  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("12");
   await expect(page.getByRole("radio", { name: /^Never/ })).toBeChecked();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
@@ -740,7 +767,10 @@ test("the size list is the admin's (sizes not available are absent)", async ({ p
       json: { items: SIZES.items.map((s) => ({ ...s, available: s.name !== "M" })) },
     },
   });
-  await expect(page.getByLabel("Size").getByRole("option")).toHaveText(["XS, 4 vCPU, 16 GiB", "S, 8 vCPU, 32 GiB"]);
+  await expect(page.getByLabel("Size", { exact: true }).getByRole("option")).toHaveText([
+    "XS, 4 vCPU, 16 GiB",
+    "S, 8 vCPU, 32 GiB",
+  ]);
 });
 
 test("the frame's compute picker: default first, the choice kept per workspace, a link to the list", async ({
@@ -748,7 +778,7 @@ test("the frame's compute picker: default first, the choice kept per workspace, 
 }) => {
   const stubs = await open(page, "/w/acme");
   const picker = page.getByRole("button", { name: /Change compute$/ });
-  await expect(picker).toHaveAccessibleName("default XS, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: default, XS, Running. Change compute");
   expect(stubs.sent.some((s) => new URL(s.request.url()).searchParams.get("usable") === "1")).toBe(true);
   await picker.click();
   const menu = page.getByRole("menu", { name: /Change compute$/ });
@@ -757,11 +787,11 @@ test("the frame's compute picker: default first, the choice kept per workspace, 
   // Open edition: no price an hour.
   await expect(menu).not.toContainText("an hour");
   await menu.getByRole("menuitemradio", { name: /^etl-m/ }).click();
-  await expect(picker).toHaveAccessibleName("etl-m M, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: etl-m, M, Running. Change compute");
   await expect(picker).toBeFocused();
   await page.reload();
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
-    "etl-m M, Running. Change compute",
+    "Compute: etl-m, M, Running. Change compute",
   );
   await page.getByRole("button", { name: /Change compute$/ }).click();
   await page.getByRole("menuitem", { name: "Manage computes" }).click();
@@ -771,13 +801,13 @@ test("the frame's compute picker: default first, the choice kept per workspace, 
 test("a choice saved in another tab shows in this one without a reload", async ({ context, page }) => {
   await open(page, "/w/acme");
   const picker = page.getByRole("button", { name: /Change compute$/ });
-  await expect(picker).toHaveAccessibleName("default XS, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: default, XS, Running. Change compute");
   const other = await context.newPage();
   await stubApi(other);
   await other.goto("/w/acme");
   await other.getByRole("button", { name: /Change compute$/ }).click();
   await other.getByRole("menuitemradio", { name: /^bi/ }).click();
-  await expect(picker).toHaveAccessibleName(/^bi .*Change compute$/);
+  await expect(picker).toHaveAccessibleName(/^Compute: bi, .*Change compute$/);
 });
 
 const DEFAULT_SETTING = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/compute.default";
@@ -785,11 +815,13 @@ const DEFAULT_SETTING = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/co
 test("the picker starts on the workspace's default compute until the person chooses one", async ({ page }) => {
   await open(page, "/w/acme", { [DEFAULT_SETTING]: { json: { ...SETTINGS["compute.default"], value: "cmp-1" } } });
   const picker = page.getByRole("button", { name: /Change compute$/ });
-  await expect(picker).toHaveAccessibleName("etl-m M, Running. Change compute");
+  await expect(picker).toHaveAccessibleName("Compute: etl-m, M, Running. Change compute");
   await picker.click();
   await page.getByRole("menuitemradio", { name: /^bi/ }).click();
   await page.reload();
-  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(/^bi .*Change compute$/);
+  await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
+    /^Compute: bi, .*Change compute$/,
+  );
 });
 
 test("the picker shows no compute while the workspace's default is loading, then starts on it", async ({ page }) => {
@@ -808,7 +840,7 @@ test("the picker shows no compute while the workspace's default is loading, then
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveCount(0);
   answer();
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
-    "etl-m M, Running. Change compute",
+    "Compute: etl-m, M, Running. Change compute",
   );
 });
 
@@ -820,7 +852,7 @@ for (const [what, answer] of [
   test(`a workspace default that ${what} leaves the picker on the compute named default`, async ({ page }) => {
     await open(page, "/w/acme", { [DEFAULT_SETTING]: answer });
     await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveAccessibleName(
-      "default XS, Running. Change compute",
+      "Compute: default, XS, Running. Change compute",
     );
   });
 }
@@ -891,9 +923,12 @@ test.describe("the reports of a registered compute", () => {
 
     await panel.getByRole("button", { name: "New report token" }).click();
     await expect(panel.getByLabel("The new report token")).toHaveValue("krpt_test_only");
+    await expect(panel.getByLabel("The new report token")).toBeFocused();
     await expect(rows).toHaveCount(3);
+    await fitsEverywhere(page, panel);
     await panel.getByRole("button", { name: "Done" }).click();
     await expect(panel.getByLabel("The new report token")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: "New report token" })).toBeFocused();
 
     await panel.getByRole("button", { name: /^Revoke the token created .*(Nov 20|20 Nov)/ }).click();
     const dialog = page.getByRole("dialog", { name: "Revoke this report token?" });

@@ -22,6 +22,7 @@ jiff = { workspace = true }
 p256 = { workspace = true, features = ["pem"] }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-http = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }

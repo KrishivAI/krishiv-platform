@@ -8,7 +8,12 @@ register("invite", { "en-XA": () => import("./invite.en-XA.json") });
 
 export const title = (values: { organization: string | number }): string => msg("invite", "title", "You were added to {organization}", values);
 export const titleNoOrg = (): string => msg("invite", "titleNoOrg", "You were invited to Krishiv");
-export const by = (values: { inviter: string | number; email: string | number }): string => msg("invite", "by", "{inviter} added {email}.", values);
+export const by = (values: { inviter: string | number }): string => msg("invite", "by", "{inviter} invited you.", values);
+export const resetTitle = (): string => msg("invite", "resetTitle", "Set up your sign-in again");
+export const resetBy = (values: { inviter: string | number; organization: string | number }): string => msg("invite", "resetBy", "{inviter} reset your sign-in to {organization}. Your old password, passkeys and codes no longer work.", values);
+export const resetUntil = (values: { date: string | number }): string => msg("invite", "resetUntil", "This link works once, until {date}.", values);
+export const resetNotYou = (values: { inviter: string | number }): string => msg("invite", "resetNotYou", "Not expecting this? Close the page and ask {inviter}: nothing more changes until you continue.", values);
+export const taken = (): string => msg("invite", "taken", "An account with this email already exists. Sign in instead.");
 export const until = (values: { date: string | number }): string => msg("invite", "until", "This invitation expires on {date}.", values);
 export const submit = (): string => msg("invite", "submit", "Set password and continue");
 export const notFoundTitle = (): string => msg("invite", "notFoundTitle", "This invitation link does not work");
@@ -18,4 +23,4 @@ export const invalid = (): string => msg("invite", "invalid", "This invitation l
 export const loading = (): string => msg("invite", "loading", "Opening the invitation…");
 export const submitProvider = (): string => msg("invite", "submitProvider", "Continue with your organization's provider");
 export const submitPasskey = (): string => msg("invite", "submitPasskey", "Accept and add a passkey");
-export const timedOut = (): string => msg("invite", "timedOut", "The time to add a passkey ran out. Accept again to continue.");
+export const timedOut = (): string => msg("invite", "timedOut", "Adding a passkey was not finished. Accept again to continue.");

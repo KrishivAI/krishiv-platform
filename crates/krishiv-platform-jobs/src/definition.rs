@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
-use crate::model::{OverlapPolicy, RunIf, TaskKind};
+use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -20,6 +21,14 @@ pub const MAX_TASKS: usize = 100;
 pub const MAX_RETRIES: u32 = 10;
 /// Most triggers of one job.
 pub const MAX_TRIGGERS: usize = 10;
+/// The least `min_interval_seconds` of a file trigger, and its default.
+pub const MIN_INTERVAL_SECONDS: u32 = 60;
+/// The most: the events a trigger has not read are kept for a day.
+/// Half of what the outbox keeps an event, so a stop as long as the rest loses nothing.
+pub const MAX_INTERVAL_SECONDS: u32 =
+    (krishiv_platform_store::outbox::KEEP_AT_MOST.as_secs() / 2) as u32;
+/// Longest `glob`.
+pub const MAX_GLOB_CHARS: usize = 256;
 /// Failed scheduled runs in a row that pause a job whose definition names no number.
 pub const PAUSE_AFTER_FAILURES: u32 = 5;
 /// Most failed runs in a row a definition may name: the Sweeper reads that many runs on every pass.
@@ -76,6 +85,13 @@ pub struct TaskDefinition {
     /// A `python` task's file in the workspace (a volume or a Git folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// A `condition` task's expression ([`crate::condition`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    /// The branch this task is on: each key is a `condition` task of `after`, and the task is `excluded` unless that
+    /// condition was the given value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub when: BTreeMap<String, bool>,
     /// The keys of the tasks that end before this one starts.
     #[serde(default)]
     pub after: Vec<String>,
@@ -111,6 +127,47 @@ pub enum TriggerDefinition {
         #[serde(default = "skip")]
         overlap: OverlapPolicy,
     },
+    /// A run of another job of the workspace ended.
+    JobFinished {
+        /// The other job: its id (`job_…`) or its name. A name is looked up when the trigger is saved first; the
+        /// trigger then follows that job, also after a rename, until this field changes or the job is deleted.
+        job: String,
+        /// The final states that start a run.
+        #[serde(default = "succeeded")]
+        states: Vec<RunState>,
+    },
+    /// A file was written through the platform under a volume path. Writes made outside the platform are not seen.
+    FileArrived {
+        /// `/Volumes/<catalog>/<schema>/<volume>[/<folder>]` or `vol://<catalog>.<schema>.<volume>[/<folder>]`.
+        path: String,
+        /// Which files under the folder count: `*` and `?` stay within one folder, `**` crosses folders. Without it,
+        /// every file.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        glob: Option<String>,
+        /// The least time between two runs of this trigger; files that arrive sooner start one run later.
+        #[serde(default = "min_interval")]
+        min_interval_seconds: u32,
+    },
+}
+
+impl TriggerDefinition {
+    /// The `kind` as text.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Cron { .. } => "cron",
+            Self::JobFinished { .. } => "job_finished",
+            Self::FileArrived { .. } => "file_arrived",
+        }
+    }
+}
+
+const fn min_interval() -> u32 {
+    MIN_INTERVAL_SECONDS
+}
+
+fn succeeded() -> Vec<RunState> {
+    vec![RunState::Succeeded]
 }
 
 const fn skip() -> OverlapPolicy {
@@ -219,25 +276,23 @@ impl JobDefinition {
                     "`run_if` needs the tasks it reads in `after`",
                 ));
             }
-            let (wants, refuses) = match task.kind {
-                TaskKind::Sql => (task.statements.is_empty(), task.file.is_some()),
-                TaskKind::Python => (task.file.is_none(), !task.statements.is_empty()),
+            let needed = match task.kind {
+                TaskKind::Sql => "statements",
+                TaskKind::Python => "file",
+                TaskKind::Condition => "expression",
             };
-            let (needed, extra) = match task.kind {
-                TaskKind::Sql => ("statements", "file"),
-                TaskKind::Python => ("file", "statements"),
-            };
-            if wants {
-                problems.push(Problem::at(
-                    format!("/tasks/{i}/{needed}"),
-                    format!("a {} task needs `{needed}`", task.kind.as_str()),
-                ));
-            }
-            if refuses {
-                problems.push(Problem::at(
-                    format!("/tasks/{i}/{extra}"),
-                    format!("a {} task has no `{extra}`", task.kind.as_str()),
-                ));
+            for (field, given) in [
+                ("statements", !task.statements.is_empty()),
+                ("file", task.file.is_some()),
+                ("expression", task.expression.is_some()),
+            ] {
+                if given != (field == needed) {
+                    let verb = if given { "has no" } else { "needs" };
+                    problems.push(Problem::at(
+                        format!("/tasks/{i}/{field}"),
+                        format!("a {} task {verb} `{field}`", task.kind.as_str()),
+                    ));
+                }
             }
         }
         for (i, task) in self.tasks.iter().enumerate() {
@@ -258,18 +313,74 @@ impl JobDefinition {
                 }
             }
         }
+        for (i, task) in self.tasks.iter().enumerate() {
+            self.check_branches(i, task, &mut problems);
+        }
         for (i, trigger) in self.triggers.iter().enumerate() {
-            let TriggerDefinition::Cron {
-                expression,
-                time_zone,
-                ..
-            } = trigger;
-            if let Err(e) = Schedule::parse(expression, time_zone) {
-                let field = match e {
-                    CronError::Zone => "time_zone",
-                    _ => "expression",
-                };
-                problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+            match trigger {
+                TriggerDefinition::Cron {
+                    expression,
+                    time_zone,
+                    ..
+                } => {
+                    if let Err(e) = Schedule::parse(expression, time_zone) {
+                        let field = match e {
+                            CronError::Zone => "time_zone",
+                            _ => "expression",
+                        };
+                        problems.push(Problem::at(format!("/triggers/{i}/{field}"), e.to_string()));
+                    }
+                }
+                TriggerDefinition::FileArrived {
+                    path,
+                    glob,
+                    min_interval_seconds,
+                } => {
+                    if !path.starts_with("/Volumes/") && !path.starts_with("vol://") {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/path"),
+                            "a volume path (`/Volumes/…`); outside locations cannot be watched yet",
+                        ));
+                    }
+                    if glob
+                        .as_ref()
+                        .is_some_and(|g| g.is_empty() || g.chars().count() > MAX_GLOB_CHARS)
+                    {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/glob"),
+                            format!("1 to {MAX_GLOB_CHARS} characters"),
+                        ));
+                    }
+                    if !(MIN_INTERVAL_SECONDS..=MAX_INTERVAL_SECONDS).contains(min_interval_seconds)
+                    {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/min_interval_seconds"),
+                            format!("{MIN_INTERVAL_SECONDS} to {MAX_INTERVAL_SECONDS}"),
+                        ));
+                    }
+                }
+                TriggerDefinition::JobFinished { job, states } => {
+                    if job.trim().is_empty() {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/job"),
+                            "names the job to follow",
+                        ));
+                    }
+                    if states.is_empty() {
+                        problems.push(Problem::at(
+                            format!("/triggers/{i}/states"),
+                            "at least one state",
+                        ));
+                    }
+                    for (j, state) in states.iter().enumerate() {
+                        if !state.is_final() || *state == RunState::Skipped {
+                            problems.push(Problem::at(
+                                format!("/triggers/{i}/states/{j}"),
+                                format!("a run does not end `{}`", state.as_str()),
+                            ));
+                        }
+                    }
+                }
             }
         }
         if self
@@ -359,6 +470,67 @@ impl JobDefinition {
         }
         Some(at)
     }
+
+    /// The problems of a task's `when`, and of a `condition` task's own fields.
+    fn check_branches(&self, i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
+        for up in task.when.keys() {
+            let condition = self
+                .tasks
+                .iter()
+                .any(|t| t.key == *up && t.kind == TaskKind::Condition);
+            if !condition || !task.after.contains(up) {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/when/{up}"),
+                    "`when` names a `condition` task of `after`",
+                ));
+            }
+        }
+        if task.kind != TaskKind::Condition {
+            return;
+        }
+        // A root condition would have to be decided by the transaction that inserts the run.
+        if task.after.is_empty() {
+            problems.push(Problem::at(
+                format!("/tasks/{i}/after"),
+                "a condition task follows at least one task",
+            ));
+        }
+        if task.retries > 0 {
+            problems.push(Problem::at(
+                format!("/tasks/{i}/retries"),
+                "a condition task has no retries",
+            ));
+        }
+        if task.timeout_seconds.is_some() {
+            problems.push(Problem::at(
+                format!("/tasks/{i}/timeout_seconds"),
+                "a condition task has no timeout",
+            ));
+        }
+        let Some(text) = &task.expression else { return };
+        let pointer = format!("/tasks/{i}/expression");
+        let expression = match Expression::parse(text) {
+            Ok(expression) => expression,
+            Err(e) => {
+                problems.push(Problem::at(pointer, e.to_string()));
+                return;
+            }
+        };
+        for reference in expression.references() {
+            let wrong = match reference {
+                Reference::Parameter(name) if !self.parameters.contains_key(name.as_str()) => {
+                    format!("`params.{name}` is not a parameter of the job")
+                }
+                Reference::State(up) | Reference::Value { task: up, .. }
+                    if !task.after.iter().any(|a| a == up.as_str()) =>
+                {
+                    format!("`tasks.{up}` is not in `after`")
+                }
+                _ => continue,
+            };
+            problems.push(Problem::at(pointer.clone(), wrong));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -371,6 +543,8 @@ mod tests {
             kind: TaskKind::Sql,
             statements: vec![String::from("SELECT 1")],
             file: None,
+            expression: None,
+            when: BTreeMap::new(),
             after: after.iter().map(|s| String::from(*s)).collect(),
             run_if: RunIf::AllSucceeded,
             retries: 0,
@@ -413,6 +587,50 @@ mod tests {
         let problems = job(vec![alert]).check();
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].pointer, "/tasks/0/run_if");
+    }
+
+    #[test]
+    fn a_condition_and_when_are_checked_where_they_are_wrong() {
+        let condition = |expression: &str| {
+            let mut task = sql("gate", &["load"]);
+            task.kind = TaskKind::Condition;
+            task.statements.clear();
+            task.expression = Some(String::from(expression));
+            task
+        };
+        let branch = |on: &str, after: &[&str]| {
+            let mut task = sql("alert", after);
+            task.when = BTreeMap::from([(String::from(on), true)]);
+            task
+        };
+        let pointers = |tasks: Vec<TaskDefinition>| -> Vec<String> {
+            job(tasks).check().into_iter().map(|p| p.pointer).collect()
+        };
+        let good = condition("tasks.load.state == 'succeeded'");
+        let load = sql("load", &[]);
+        assert!(pointers(vec![load.clone(), good.clone(), branch("gate", &["gate"])]).is_empty());
+        // `when` names a condition task of `after`.
+        assert_eq!(
+            pointers(vec![load.clone(), good.clone(), branch("gate", &["load"])]),
+            ["/tasks/2/when/gate"]
+        );
+        assert_eq!(
+            pointers(vec![load.clone(), branch("load", &["load"])]),
+            ["/tasks/1/when/load"]
+        );
+        for expression in ["1 +", "params.nope == 'x'", "tasks.other.state == 'failed'"] {
+            assert_eq!(
+                pointers(vec![load.clone(), condition(expression)]),
+                ["/tasks/1/expression"],
+                "{expression}"
+            );
+        }
+        let mut retried = good.clone();
+        retried.retries = 1;
+        assert_eq!(pointers(vec![load.clone(), retried]), ["/tasks/1/retries"]);
+        let mut rootless = condition("true");
+        rootless.after.clear();
+        assert_eq!(pointers(vec![rootless]), ["/tasks/0/after"]);
     }
 
     #[test]
@@ -513,8 +731,8 @@ mod tests {
                 "/tasks/1/statements",
                 "/tasks/1/file",
                 "/tasks/2/kind",
-                "/tasks/2/file",
                 "/tasks/2/statements",
+                "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );
@@ -562,6 +780,67 @@ mod tests {
             ),
         ];
         assert_eq!(problems, want.map(|(p, m)| (p.to_owned(), m.to_owned())));
+        Ok(())
+    }
+
+    #[test]
+    fn a_job_finished_trigger_reads_with_its_default_and_refuses_what_no_run_ends_in()
+    -> Result<(), serde_json::Error> {
+        let def: JobDefinition = serde_json::from_str(
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}], "triggers": [
+            {"kind": "job_finished", "job": "nightly"},
+            {"kind": "job_finished", "job": " ", "states": []},
+            {"kind": "job_finished", "job": "x", "states": ["failed", "running", "skipped"]}]}"#,
+        )?;
+        assert_eq!(
+            def.triggers[0],
+            TriggerDefinition::JobFinished {
+                job: String::from("nightly"),
+                states: vec![RunState::Succeeded],
+            }
+        );
+        assert_eq!(def.triggers[0].kind(), "job_finished");
+        let found: Vec<_> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            found,
+            [
+                "/triggers/1/job",
+                "/triggers/1/states",
+                "/triggers/2/states/1",
+                "/triggers/2/states/2",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_trigger_reads_with_its_default_and_refuses_an_outside_location()
+    -> Result<(), serde_json::Error> {
+        let def: JobDefinition = serde_json::from_str(
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}], "triggers": [
+            {"kind": "file_arrived", "path": "/Volumes/main/shop/in"},
+            {"kind": "file_arrived", "path": "s3://bucket/in", "glob": "", "min_interval_seconds": 59},
+            {"kind": "file_arrived", "path": "vol://main.shop.in", "min_interval_seconds": 86401}]}"#,
+        )?;
+        assert_eq!(def.triggers[0].kind(), "file_arrived");
+        assert!(matches!(
+            def.triggers[0],
+            TriggerDefinition::FileArrived {
+                glob: None,
+                min_interval_seconds: 60,
+                ..
+            }
+        ));
+        let found: Vec<_> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            found,
+            [
+                "/triggers/1/path",
+                "/triggers/1/glob",
+                "/triggers/1/min_interval_seconds",
+                "/triggers/2/min_interval_seconds",
+            ]
+        );
         Ok(())
     }
 

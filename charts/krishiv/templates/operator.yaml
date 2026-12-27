@@ -74,9 +74,9 @@ data:
     [operator]
     install_id = {{ include "krishiv.installId" . | quote }}
     namespace = {{ include "krishiv.computeNamespace" . | quote }}
-    image_prefixes = [{{ range $i, $p := .Values.operator.imagePrefixes }}{{ if $i }}, {{ end }}{{ $p | quote }}{{ end }}]
-    operator_image = {{ .Values.operator.image | quote }}
-    collector_image = {{ .Values.operator.collectorImage | quote }}
+    image_prefixes = {{ include "krishiv.imagePrefixes" . }}
+    operator_image = {{ include "krishiv.operatorImage" . | quote }}
+    collector_image = {{ include "krishiv.collectorImage" . | quote }}
     engine_min_version = {{ .Values.operator.engineMinVersion | quote }}
     fetch_max_entries = {{ .Values.operator.fetchMaxEntries | int64 }}
 ---
@@ -103,7 +103,7 @@ spec:
         app.kubernetes.io/component: operator
       annotations:
         # Everything operator.toml is made of, so a change of any of it restarts the operator.
-        checksum/config: {{ list .Values.operator (include "krishiv.installId" .) (include "krishiv.computeNamespace" .) | toJson | sha256sum }}
+        checksum/config: {{ list .Values.operator .Values.images .Chart.AppVersion (include "krishiv.installId" .) (include "krishiv.computeNamespace" .) | toJson | sha256sum }}
     spec:
       serviceAccountName: {{ .Release.Name }}-operator
       securityContext:
@@ -112,7 +112,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: operator
-          image: {{ .Values.operator.image | quote }}
+          image: {{ include "krishiv.operatorImage" . | quote }}
           args: ["--config", "/etc/krishiv/operator.toml"]
           securityContext:
             allowPrivilegeEscalation: false

@@ -1,0 +1,14 @@
+{
+  "openingWorkspace": "[öpéñîñg ýöür wörkšpáçé ·······]",
+  "noWorkspaceTitle": "[Ñö wörkšpáçé ýét ·····]",
+  "noWorkspaceBody": "[Yöü áré ñöt á mémbér öf áñý wörkšpáçé. Åšk ýöür Krîšhîv ádmîñ tö ádd ýöü tö öñé. ······························]",
+  "noWorkspaceAdminBody": "[Thîš örgáñîzátîöñ háš ñö wörkšpáçé ýét. Çréáté thé fîršt öñé öñ thé Wörkšpáçéš págé. ································]",
+  "openWorkspaces": "[Öpéñ Wörkšpáçéš ····]",
+  "creatingTitle": "[{name} îš štîll béîñg çréátéd ··········]",
+  "creatingBody": "[Thîš págé öpéñš ît whéñ ît îš réádý, üšüállý wîthîñ á féw mîñütéš. ·························]",
+  "creatingStuck": "[Îf ît tákéš löñgér, štárt thé çréátîöñ ágáîñ. ················]",
+  "createAgain": "[Štárt ágáîñ ···]",
+  "createAgainSent": "[Štártéd ágáîñ. ····]",
+  "createAgainRunning": "[Thé çréátîöñ îš štîll rüññîñg. Wáît á lîttlé löñgér. ···················]",
+  "createAgainFailed": "[Thé çréátîöñ wáš ñöt štártéd ágáîñ: {reason} ················]"
+}

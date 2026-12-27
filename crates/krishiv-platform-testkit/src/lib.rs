@@ -12,6 +12,7 @@ mod clock;
 
 pub use clock::ManualClock;
 
+use jiff::Timestamp;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, Executor, PgConnection};
 use uuid::Uuid;
@@ -154,7 +155,8 @@ impl TestDb {
             position: role_options(&db_admin, Role::Position),
             housekeeping: role_options(&db_admin, Role::Housekeeping),
             app_max_connections: 4,
-            cross_org_max_connections: 2,
+            // The jobs loops hold two for their `LISTEN`s.
+            cross_org_max_connections: 4,
             acquire_timeout: std::time::Duration::from_secs(30),
         });
         Ok(Self {
@@ -191,6 +193,37 @@ impl TestDb {
     /// The database refused the connection.
     pub async fn connect_admin(&self) -> Result<PgConnection, TestkitError> {
         Ok(PgConnection::connect_with(&self.admin).await?)
+    }
+
+    /// Holds the install as a restore at `at` leaves it, without the changes a restore makes to the rows.
+    ///
+    /// # Errors
+    /// The database refused the row: the install is held already.
+    pub async fn hold(&self, at: Timestamp) -> Result<(), TestkitError> {
+        let mut admin = self.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO restore_epoch (restored_at, restored_to, kind) \
+             VALUES ($1::text::timestamptz, $1::text::timestamptz, 'restored')",
+        )
+        .bind(at.to_string())
+        .execute(&mut admin)
+        .await?;
+        Ok(admin.close().await?)
+    }
+
+    /// Ends the hold at `at`, which is not before its start.
+    ///
+    /// # Errors
+    /// The database refused the time.
+    pub async fn release(&self, at: Timestamp) -> Result<(), TestkitError> {
+        let mut admin = self.connect_admin().await?;
+        sqlx::query(
+            "UPDATE restore_epoch SET released_at = $1::text::timestamptz WHERE released_at IS NULL",
+        )
+        .bind(at.to_string())
+        .execute(&mut admin)
+        .await?;
+        Ok(admin.close().await?)
     }
 
     /// Fixes the minute denials are counted in (`records_denial_minute()`) to the database clock's current one, in
@@ -341,8 +374,12 @@ pub(crate) async fn reap_ended(
 
 async fn bootstrap(conn: &mut PgConnection) -> Result<(), TestkitError> {
     conn.execute(BOOTSTRAP_SQL).await?;
-    for role in Role::ALL {
-        let alter = format!("ALTER ROLE {} PASSWORD '{TEST_PASSWORD}'", role.name());
+    for role in Role::ALL.into_iter().chain([Role::Backup]) {
+        // The backup role is made without a login.
+        let alter = format!(
+            "ALTER ROLE {} LOGIN PASSWORD '{TEST_PASSWORD}'",
+            role.name()
+        );
         conn.execute(sqlx::AssertSqlSafe(alter)).await?;
     }
     Ok(())

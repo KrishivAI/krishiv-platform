@@ -149,7 +149,7 @@ impl Report {
             match parse_line(line) {
                 Ok(Parsed::V1(mut event)) => {
                     store_form(&mut event, compute_id, &stored);
-                    if let Some(named) = other_compute(&event, &stored) {
+                    if let Some(named) = other_compute(&event, &[stored.as_str()]) {
                         return Err(ReportError::OtherCompute(named.to_owned()));
                     }
                     report.events.push(*event);
@@ -523,6 +523,8 @@ async fn start_ring(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::panic, reason = "tests")]
+
     use super::*;
 
     fn at(segment: i64, offset: i64) -> At {

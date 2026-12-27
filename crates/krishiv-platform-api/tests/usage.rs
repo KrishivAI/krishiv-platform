@@ -757,7 +757,7 @@ async fn the_groups_hold_all_running_time_and_add_up_to_the_total() -> TestResul
     );
     assert_eq!(body["other_keys"], json!(["project"]));
     assert_eq!(body["idle_basis"], "inferred");
-    assert_eq!(body["job_attribution"], json!({"task_kinds": []}));
+    assert_eq!(body["job_attribution"], json!({"task_kinds": ["sql"]}));
 
     // The idle time of a compute counts for its tag and its team, as in a budget of them.
     let body = read("tag:project").await?;
@@ -822,7 +822,7 @@ async fn a_member_sees_their_own_time_and_the_idle_time_of_their_teams() -> Test
          principal_id, state, wall_ns, cpu_ns, seq, ended_by, reported_by) \
          SELECT $1, $2, $3::uuid::text, 's', 'claim' || i, now() - make_interval(hours => h), 'registered', \
                 $3::uuid::text, 'finished', 5, cpu, 1, 'engine', 'compute' \
-         FROM (VALUES (1, 1, 900::bigint), (2, 1, NULL), (3, 24 * 20, 900)) AS v (i, h, cpu)",
+         FROM (VALUES (1, 1, 900::bigint), (2, 1, NULL), (3, 24 * 5, 900)) AS v (i, h, cpu)",
     )
     .bind(f.caller.org_id)
     .bind(f.ws)

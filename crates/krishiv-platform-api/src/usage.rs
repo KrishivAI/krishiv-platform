@@ -16,7 +16,7 @@
 //! **Parameters:** `group_by` is a comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>`
 //! (none: totals only); `from` and `to` are RFC 3339 times, `[from, to)`, by default the 30 days before now; the
 //! range is at most [`MAX_RANGE_DAYS`] days. An admin's read of a whole year scans every daily partition of
-//! `query_history` in it: its point cost is set when PL3 assigns the costs.
+//! `query_history` in it, and costs one request point like every read ([`crate::limits`]).
 
 mod cost;
 
@@ -111,6 +111,13 @@ const USAGE_PARAMS: &[TextParam] = &[
 #[must_use]
 pub fn usage_entries() -> Vec<&'static RouteEntry> {
     vec![&GET_USAGE]
+}
+
+/// What the running time `sizes` (microseconds by compute size) costs at `rates`, rounded down as [`GET_USAGE`] rounds
+/// it; `None` without a rate for each size that ran.
+#[must_use]
+pub fn cost_of(rates: &BTreeMap<String, u64>, sizes: &BTreeMap<String, i64>) -> Option<i64> {
+    cost::price(rates, sizes, std::iter::empty()).total
 }
 
 /// The query parameters.
@@ -287,9 +294,8 @@ impl Group {
     }
 }
 
-/// The kinds of task whose queries carry their job. The platform writes that for an SQL task's queries already; `sql`
-/// comes into this list with the engine release that opens and closes a session by its id (E-q), since no SQL task reaches an engine before.
-const METERED_TASK_KINDS: &[&str] = &[];
+/// The kinds of task whose queries carry their job: the platform writes the job on an SQL task's statements.
+const METERED_TASK_KINDS: &[&str] = &["sql"];
 
 /// Which work has its job on its time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -384,7 +390,7 @@ fn rfc3339<S: Serializer>(at: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
 
 fn bad(field: &str, problem: impl Into<String>) -> ApiError {
     ApiError::invalid_fields(
-        "The request has a bad field.",
+        "A field of the request is not accepted; `details` says which.",
         vec![FieldProblem {
             field: field.to_owned(),
             problem: problem.into(),
@@ -656,7 +662,7 @@ fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
 fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
-        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue."))
 }
 
 /// Mounts [`GET_USAGE`] on `router`, answered from `usage`. The router needs the access check

@@ -27,8 +27,10 @@ use axum::extract::connect_info::ConnectInfo;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_api::{ApiForm, ApiJson, HttpError};
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::onboarding::{PersonStep, turns_done};
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable,
     write_record,
@@ -352,9 +354,17 @@ pub(crate) async fn issue(
         id: Some(&jti),
         name: None,
     });
+    let first = turns_done(&mut tx, &person, PersonStep::McpConnected)
+        .await
+        .map_err(|e| store_failure(&e))?;
     write_record(&mut tx, &record)
         .await
         .map_err(|e| store_failure(&e))?;
+    if first {
+        announce(&mut tx, workspace.as_uuid(), grant.principal_id)
+            .await
+            .map_err(|e| store_failure(&e))?;
+    }
     commit(tx).await?;
     // A good request is bounded by its code or its refresh token, and many people may share an address.
     api.limits().peer_refund(counted);

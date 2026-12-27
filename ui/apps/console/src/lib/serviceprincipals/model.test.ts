@@ -16,7 +16,7 @@ describe("filterByName", () => {
 
 describe("a name", () => {
   it("is required", () => {
-    expect(nameProblem("  ")).toBe("Give the service principal a name.");
+    expect(nameProblem("  ")).toBe("Enter a name.");
     expect(nameProblem("ci")).toBeUndefined();
   });
 

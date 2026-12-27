@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow};
+use crate::iceberg::views::ViewRow;
 
 /// The kinds a `CREATE` verb names on this surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +30,8 @@ pub enum Kind {
     Schema,
     /// `CREATE TABLE`, on a schema.
     Table,
+    /// `CREATE VIEW`, on a schema.
+    View,
 }
 
 /// A verb of the access model that a route asks for.
@@ -67,6 +70,15 @@ pub enum Object<'a> {
         /// The table.
         table: &'a TableRow,
     },
+    /// A view in its schema.
+    View {
+        /// The catalog.
+        catalog: &'a CatalogRow,
+        /// The schema.
+        schema: &'a SchemaRow,
+        /// The view.
+        view: &'a ViewRow,
+    },
 }
 
 /// Which rows a list below one object reads ([`View::children`]). It may be too wide, never too narrow: the list
@@ -79,8 +91,8 @@ pub enum Children {
     Only {
         /// The ids.
         ids: Vec<Uuid>,
-        /// The caller.
-        owner: Uuid,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
     },
     /// No row: the caller sees nothing below the object.
     None,
@@ -99,6 +111,11 @@ pub trait View: Send + Sync {
     /// tables of a hundred thousand is not answered from the first thousand names. It never leaves out a row the
     /// caller sees; an implementation that cannot tell answers [`Children::All`].
     fn children(&self, _parent: Object<'_>) -> Children {
+        Children::All
+    }
+
+    /// [`View::children`] for a list of a schema's views.
+    fn views(&self, _schema: Object<'_>) -> Children {
         Children::All
     }
 

@@ -13,6 +13,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import { tooLong, tooShort } from "#lib/auth/password.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
@@ -29,6 +30,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { sessionEndedHref } from "#lib/nav.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const code = $derived(page.params.code ?? "");
@@ -48,6 +50,8 @@
     return methods.passkey ? ("passkey" as const) : undefined;
   });
   const provider = $derived(inv?.methods.oidc[0]?.name);
+  // A reset of someone's sign-in uses the same link and is never worded as "you were added".
+  const reset = $derived(inv?.purpose === "reset");
   const until = $derived(
     inv?.expires_at
       ? new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }).format(
@@ -151,15 +155,14 @@
     <p>{m.notFoundBody()}</p>
   {:else if invitation.isError}
     <h1>{m.titleNoOrg()}</h1>
-    <ErrorState plain error={invitation.error} onRetry={() => invitation.refetch()} />
+    <ErrorState error={invitation.error} onRetry={() => invitation.refetch()} />
   {:else if inv && mode}
-    <div>
-      <h1>{m.title({ organization: inv.organization })}</h1>
+    <AuthHead title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}>
       <p class="muted">
-        {m.by({ inviter: inv.inviter, email: inv.email })}
-        {#if until}{m.until({ date: until })}{/if}
+        {reset ? m.resetBy({ inviter: inv.inviter, organization: inv.organization }) : m.by({ inviter: inv.inviter })}
+        {#if until}{reset ? m.resetUntil({ date: until }) : m.until({ date: until })}{/if}
       </p>
-    </div>
+    </AuthHead>
     {#if mode === "oidc"}
       <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
         <Icon name="key" />{provider ? auth.provider({ provider }) : m.submitProvider()}
@@ -176,28 +179,17 @@
       </button>
     {:else}
       <form class="stack" onsubmit={withPassword}>
-        <div class="k-field">
-          <label for="email">{auth.email()}</label>
-          <input id="email" class="k-input" type="email" autocomplete="username" value={inv.email} readonly />
-        </div>
-        <div class={["k-field", passwordMsg !== undefined && "k-field--error"]}>
-          <label for="password">{auth.newPassword()}</label>
-          <input
-            id="password"
-            class="k-input"
-            type="password"
-            autocomplete="new-password"
-            bind:value={password}
-            aria-describedby="password-help"
-            aria-invalid={passwordMsg !== undefined}
-            required
-          />
-          {#if passwordMsg !== undefined}
-            <p class="k-field-msg" id="password-help"><Icon name="err" small />{passwordMsg}</p>
-          {:else}
-            <p class="help" id="password-help">{auth.passwordHelp()}</p>
-          {/if}
-        </div>
+        <Field label={auth.email()} id="email">
+          {#snippet control(at)}
+            <!-- Masked, so not a user name for a password manager to save. -->
+            <input {...at} class="k-input" type="email" autocomplete="off" value={inv.email} readonly />
+          {/snippet}
+        </Field>
+        <Field label={auth.newPassword()} id="password" help={auth.passwordHelp()} error={passwordMsg}>
+          {#snippet control(at)}
+            <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
+          {/snippet}
+        </Field>
         <button class="k-btn k-btn--primary" disabled={busy}>{m.submit()}</button>
       </form>
     {/if}
@@ -207,10 +199,10 @@
         <p>{m.timedOut()}</p>
       </div>
     {/if}
-    {#if error !== undefined}<FormError {error} invalid={m.invalid()} />{/if}
+    {#if error !== undefined}<FormError {error} invalid={m.invalid()} taken={m.taken()} />{/if}
   {:else}
     <h1>{m.titleNoOrg()}</h1>
     <p role="alert">{auth.unknownStep()}</p>
   {/if}
-  {#snippet foot()}<p>{m.notYou()}</p>{/snippet}
+  {#snippet foot()}<p>{reset && inv ? m.resetNotYou({ inviter: inv.inviter }) : m.notYou()}</p>{/snippet}
 </AuthCard>

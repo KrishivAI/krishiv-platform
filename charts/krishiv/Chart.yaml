@@ -7,6 +7,7 @@ apiVersion: v2
 name: krishiv
 description: The Krishiv platform (platformd and the KrishivCompute operator).
 type: application
-version: 0.1.0-dev
-appVersion: 0.1.0-dev
+version: 0.1.0
+# The workspace version (`Cargo.toml`): the images' default tag, so it names the images the release of this commit pushes.
+appVersion: 0.1.0
 kubeVersion: ">=1.33.0-0"

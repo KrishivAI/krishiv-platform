@@ -30,3 +30,35 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 krishiv.ai/install: {{ include "krishiv.installId" . | quote }}
 {{- end }}
+
+{{/*
+One image of the release: `<images.registry>/<name>:<images.tag, or the chart's appVersion>`, or `override` when it is
+set. Called with a dict of `root` (the chart's top scope), `name` and `override`.
+*/}}
+{{- define "krishiv.image" -}}
+{{- if .override -}}
+{{- .override -}}
+{{- else -}}
+{{- $registry := required "images.registry is required: where the release's images are" .root.Values.images.registry -}}
+{{- printf "%s/%s:%s" (trimSuffix "/" $registry) .name (.root.Values.images.tag | default .root.Chart.AppVersion | toString) -}}
+{{- end -}}
+{{- end }}
+
+{{- define "krishiv.platformdImage" -}}
+{{- include "krishiv.image" (dict "root" . "name" "platformd" "override" .Values.platformd.image) -}}
+{{- end }}
+
+{{- define "krishiv.operatorImage" -}}
+{{- include "krishiv.image" (dict "root" . "name" "operator" "override" .Values.operator.image) -}}
+{{- end }}
+
+{{- define "krishiv.collectorImage" -}}
+{{- include "krishiv.image" (dict "root" . "name" "collector" "override" .Values.operator.collectorImage) -}}
+{{- end }}
+
+{{/*
+The registry prefixes a member's image must start with, as a JSON (and so TOML) array of strings.
+*/}}
+{{- define "krishiv.imagePrefixes" -}}
+{{- .Values.operator.imagePrefixes | default (list (printf "%s/" (trimSuffix "/" .Values.images.registry))) | toJson -}}
+{{- end }}

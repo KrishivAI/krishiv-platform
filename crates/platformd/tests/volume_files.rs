@@ -15,6 +15,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, Uri, header};
 use hyper_util::rt::TokioIo;
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::volumes::api::{
     FileEntry, FileList, FileRead, UploadAnswer, UploadState,
@@ -179,14 +180,19 @@ impl World {
             forwarded: None,
             console_url: "https://console.krishiv.test".to_owned(),
             programs_socket: None,
+            programs_tls: None,
             compute_internal: None,
+            sandboxes: None,
             authority_dir: None,
             computes: None,
             storage_root: None,
             samples_dir: None,
+            mcp_spool_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings::default(),
+            limits: RequestLimits::default(),
             jobs: JobSettings::default(),
         })
     }

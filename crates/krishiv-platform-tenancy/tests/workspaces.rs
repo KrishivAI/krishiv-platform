@@ -3,8 +3,10 @@
 //! The workspace lifecycle through the frame on a real Postgres (`tenancy.md` section 9: names, delete and
 //! restore, visibility). The caller is inserted as the authentication layer would insert it.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -19,8 +21,10 @@ use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
     WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
 };
+use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
+use krishiv_platform_tenancy::sandbox_settings::{SandboxSettings, sandbox_settings};
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, TeamId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -709,6 +713,71 @@ async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_sandbox_settings_are_read_together_with_their_defaults() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let unset = sandbox_settings(&f.db.store, f.org, ws).await?;
+    assert_eq!(
+        unset,
+        SandboxSettings {
+            internet: true,
+            hosts: BTreeSet::new(),
+            min_isolation: None,
+            session_idle: Duration::from_secs(3_600),
+        }
+    );
+    for (key, value) in [
+        ("kernel_internet", json!(false)),
+        (
+            "kernel_internet.hosts",
+            json!(["pypi.org", "db.example:5432"]),
+        ),
+        ("sandbox.min_isolation", json!("microvm")),
+        ("sandbox.idle_limits", json!({"session": 600})),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(ws, key),
+                Some(json!({ "value": value })),
+                None,
+            )
+            .await?;
+        assert_eq!(put.status, StatusCode::OK, "{key}");
+    }
+    let refused = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "kernel_internet.hosts"),
+            Some(json!({"value": ["10.0.0.1"]})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        sandbox_settings(&f.db.store, f.org, ws).await?,
+        SandboxSettings {
+            internet: false,
+            hosts: BTreeSet::from([
+                AllowedHost::web("pypi.org"),
+                AllowedHost {
+                    name: "db.example".to_owned(),
+                    port: Some(5432),
+                },
+            ]),
+            min_isolation: Some(Isolation::Microvm),
+            session_idle: Duration::from_secs(600),
+        }
+    );
+    // Another workspace has its own.
+    let other = f.create_active("other").await?;
+    assert_eq!(sandbox_settings(&f.db.store, f.org, other).await?, unset);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestResult {
     let f = fixture().await?;
     let ws = f.create_active("sales").await?;
@@ -853,6 +922,8 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
         ("results.download_max_rows", json!(1_000_000)),
         ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
+        ("owner_team.default", Value::Null),
+        ("owner_team.required", json!(false)),
     ] {
         let read = f
             .call(f.admin, "GET", &setting(ws, key), None, None)
@@ -886,6 +957,10 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             json!("10 GB"),
             StatusCode::BAD_REQUEST,
         ),
+        ("owner_team.required", json!(true), StatusCode::OK),
+        ("owner_team.required", json!("yes"), StatusCode::BAD_REQUEST),
+        ("owner_team.default", Value::Null, StatusCode::OK),
+        ("owner_team.default", json!("data"), StatusCode::BAD_REQUEST),
     ] {
         let put = f
             .call(
@@ -901,6 +976,39 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             assert_eq!(put.body["value"], value, "{key}");
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_default_owner_team_is_a_team_of_the_organization() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let team = Uuid::new_v4();
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'Data', 'data')",
+    )
+    .bind(f.org)
+    .bind(team)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let uri = setting(ws, "owner_team.default");
+    let given = json!({"value": TeamId::from_uuid(team).to_string()});
+    let set = f
+        .call(f.admin, "PUT", &uri, Some(given.clone()), None)
+        .await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(set.body["value"], given["value"]);
+    // A person's id and the id of nothing name no team; the setting stays as it was.
+    for id in [f.admin.principal_id, Uuid::new_v4()] {
+        let bad = json!({"value": TeamId::from_uuid(id).to_string()});
+        let refused = f.call(f.admin, "PUT", &uri, Some(bad), None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(refused.body["error"]["details"][0]["field"], "value");
+    }
+    let read = f.call(f.admin, "GET", &uri, None, None).await?;
+    assert_eq!(read.body["value"], given["value"]);
     Ok(())
 }
 
@@ -1257,8 +1365,22 @@ async fn the_workspace_admin_renames_it_but_does_not_delete_it() -> TestResult {
 #[tokio::test]
 async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestResult {
     let f = fixture().await?;
-    // A principal bound to the role without a `workspace_members` row (as the runner leaves a service creator).
-    let bound = f.member().await?;
+    // A service principal bound to the role has no `workspace_members` row (as the runner leaves a service creator).
+    // A person's role counts only with one: the next test.
+    let bound = Caller {
+        principal_id: Uuid::new_v4(),
+        ..f.admin
+    };
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         VALUES ($1, $2, 'service', 'runner', 'runner')",
+    )
+    .bind(f.org)
+    .bind(bound.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     let ws = f.create_active("ops").await?;
     f.bind_admin(bound, ws).await?;
     let read = f.call(bound, "GET", &path(ws), None, None).await?;
@@ -1289,6 +1411,72 @@ async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestR
     assert_eq!(set.status, StatusCode::OK, "{}", set.body);
     let deleted = f.call(bound, "DELETE", &path(ws), None, None).await?;
     assert_eq!(deleted.status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+/// A member team's people see the workspace without a row of their own, and rename it once the team is its `admin`; a
+/// role of the person's own does not count without its own membership. Neither gives an agent anything.
+#[tokio::test]
+async fn a_teams_admin_role_is_its_peoples_and_not_an_agents() -> TestResult {
+    let f = fixture().await?;
+    let person = f.member().await?;
+    let (team, agent) = (
+        Caller {
+            principal_id: Uuid::new_v4(),
+            ..person
+        },
+        Caller {
+            principal_id: Uuid::new_v4(),
+            ..person
+        },
+    );
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         VALUES ($1, $2, 'team', 'crew', 'crew'), ($1, $3, 'agent', 'bot', 'bot')",
+    )
+    .bind(f.org)
+    .bind(team.principal_id)
+    .bind(agent.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3), ($1, $2, $4)",
+    )
+    .bind(f.org)
+    .bind(team.principal_id)
+    .bind(person.principal_id)
+    .bind(agent.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let ws = f.create_active("ops").await?;
+    f.create_active("sales").await?;
+
+    let body = || Some(json!({"name": "ops2"}));
+    f.bind_admin(person, ws).await?;
+    let read = f.call(person, "GET", &path(ws), None, None).await?;
+    assert_eq!(read.status, StatusCode::NOT_FOUND, "{}", read.body);
+
+    f.join(team, ws).await?;
+    let read = f.call(person, "GET", &path(ws), None, None).await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let list = "/api/v1/org/workspaces";
+    let listed = f.call(person, "GET", list, None, None).await?;
+    assert_eq!(names(&listed.body)?, ["ops"]);
+    let renamed = f.call(person, "PATCH", &path(ws), body(), None).await?;
+    assert_eq!(renamed.status, StatusCode::FORBIDDEN, "{}", renamed.body);
+
+    f.bind_admin(team, ws).await?;
+    let renamed = f.call(person, "PATCH", &path(ws), body(), None).await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let deleted = f.call(person, "DELETE", &path(ws), None, None).await?;
+    assert_eq!(deleted.status, StatusCode::FORBIDDEN);
+
+    let hidden = f.call(agent, "GET", &path(ws), None, None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{}", hidden.body);
+    let listed = f.call(agent, "GET", list, None, None).await?;
+    assert!(names(&listed.body)?.is_empty());
     Ok(())
 }
 

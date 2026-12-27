@@ -13,6 +13,7 @@ pub mod org;
 pub mod purge;
 mod quotas;
 pub mod runner;
+pub mod sandbox_settings;
 pub mod settings;
 pub mod workspaces;
 

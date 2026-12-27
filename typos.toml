@@ -1,5 +1,5 @@
 [files]
-extend-exclude = ["*.lock", ".sqlx/", "openapi.json"]
+extend-exclude = ["*.lock", ".sqlx/", "openapi.json", "crates/krishiv-platform-backup/tests/fixtures/"]
 
 [default]
 # RFC 4648 section 10 test vector `(b"fo", "Zm8")` (base64 of "fo") in krishiv-platform-ext's root_key tests.

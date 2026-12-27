@@ -26,6 +26,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ),
     // The install's verification keys: the same public set for every organization.
     ("/api/v1/auth/keys", Class::PreAuth),
+    // Figures of the caller and of their organization; the answer names no id.
+    ("/api/v1/limits", Class::Me),
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),

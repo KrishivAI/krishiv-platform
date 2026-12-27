@@ -5,7 +5,7 @@
 //! **and the member's own name** ([`server_name`], the only DNS name of the certificate the start path issues it),
 //! so an address that answers with another member's certificate, or with none, is unreported.
 //!
-//! One probe is `GetReadiness` then `GetVersion`, each bounded by [`PROBE_BOUND`]. The readings:
+//! One probe is the member's TLS material, `GetReadiness` then `GetVersion`, each bounded by [`PROBE_BOUND`]. The readings:
 //! - not ready, no answer, a TLS failure (the server's name included), a refusal: `None` (unreported; the member
 //!   stays `starting`, or keeps its state);
 //! - `GetVersion` with a member id (`admin_v1_revision` 6 and up, CM-E1): that id; an empty or malformed one is a
@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use uuid::Uuid;
 
 use super::{Identity, MemberId, ReadyProbe};
@@ -33,10 +34,11 @@ pub fn server_name(member: MemberId) -> String {
     format!("m-{}", member.0)
 }
 
-/// Where the probe's TLS material comes from, asked at each probe so a renewed program certificate is presented:
-/// the install root as `ca_pem`, the program certificate and key; its `domain` is replaced by the member's
-/// [`server_name`]. `None` (no authority yet): every probe is unreported.
-pub type ProbeTls = Arc<dyn Fn() -> Option<TlsMaterial> + Send + Sync>;
+/// Where the probe's TLS material for a member comes from, asked at each probe so a renewed program certificate is
+/// presented: the install root as `ca_pem`, the program certificate that member takes and its key; its `domain` is
+/// replaced by the member's [`server_name`]. `None` (no authority yet, or which certificate the member takes is not
+/// known) or no answer within [`PROBE_BOUND`]: the probe is unreported.
+pub type ProbeTls = Arc<dyn Fn(MemberId) -> BoxFuture<'static, Option<TlsMaterial>> + Send + Sync>;
 
 /// The admin service probe (see the module doc).
 #[derive(Clone)]
@@ -70,7 +72,9 @@ impl ReadyProbe for AdminProbe {
     async fn probe(&self, admin: SocketAddr, member: MemberId) -> Option<Identity> {
         let tls = match &self.tls {
             Some(source) => {
-                let mut material = source()?;
+                let mut material = tokio::time::timeout(PROBE_BOUND, source(member))
+                    .await
+                    .ok()??;
                 material.domain = server_name(member);
                 Some(material)
             }

@@ -29,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use krishiv_platform_api::internal::Program;
 use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
@@ -36,6 +37,7 @@ use krishiv_platform_computes::statement_api::{
     ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target, TlsSource,
 };
 use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_identity::authority::{ROLE_STATEMENTS, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
@@ -241,7 +243,9 @@ impl ProgramEngine {
         Ok(self
             .engine
             .get_or_init(|| async {
-                let actor = certificate.authority().program_uri(ROLE_STATEMENTS);
+                let actor = certificate
+                    .authority()
+                    .program_uri(Program::Platformd, ROLE_STATEMENTS);
                 let tls = tls_source(certificate);
                 match &self.assertions {
                     Some(assertions) => {
@@ -268,6 +272,14 @@ impl StatementEngine for ProgramEngine {
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move { self.engine().await?.submit(submission).await })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        target: &'a Target,
+        plan: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.submit_load(target, plan).await })
     }
 
     fn progress<'a>(

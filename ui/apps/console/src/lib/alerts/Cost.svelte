@@ -34,5 +34,4 @@
       {/if}
     </p>
   {/if}
-  <p>{m.costRefused()}</p>
 </div>

@@ -126,10 +126,9 @@ async fn walk(run: &mut Run<'_>, home: &str) -> TestResult {
     let id = text(&token["token"], "id")?;
     run.made("revoke_compute_report_token", to(&format!("theirs/{id}")))
         .await?;
-    // It is revoked already.
-    run.fails("revoke_compute_report_token", to(&format!("theirs/{id}")))
+    // The platform reads its own computes' records itself, so they have no such token.
+    run.fails_with(409, "revoke_compute_report_token", to(&format!("etl/{id}")))
         .await?;
-    // The platform reads its own computes' records itself.
     run.fails_with(409, "create_compute_report_token", with("etl", json!({})))
         .await?;
     run.fails("start_compute", to("theirs")).await?;

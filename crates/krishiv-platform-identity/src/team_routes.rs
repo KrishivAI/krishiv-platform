@@ -132,6 +132,12 @@ fn answer(status: StatusCode, team: Team) -> Result<Response, HttpError> {
     Ok((status, tag, ApiJson(team)).into_response())
 }
 
+/// `1 job`, `2 jobs`.
+fn counted(count: i64, one: &str) -> String {
+    let end = if count == 1 { "" } else { "s" };
+    format!("{count} {one}{end}")
+}
+
 /// A refusal as its answer.
 fn refusal(refused: Refused) -> HttpError {
     HttpError(match refused {
@@ -156,6 +162,28 @@ fn refusal(refused: Refused) -> HttpError {
                 problem,
             }],
         ),
+        Refused::Charged(charged) => {
+            let mut facts = Map::new();
+            facts.insert("jobs".to_owned(), Value::from(charged.jobs));
+            facts.insert(
+                "workspace_defaults".to_owned(),
+                Value::from(charged.defaults),
+            );
+            ApiError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "Costs are charged to this team: {} and {}.",
+                    counted(charged.jobs, "job"),
+                    counted(charged.defaults, "workspace default"),
+                ),
+            )
+            .with_class(PRINCIPAL_IN_USE, None)
+            .with_hint(
+                "Give the jobs another owner team and change the workspaces' default owner team, then delete the \
+                 team. You may not see all of them: ask the workspaces' admins.",
+            )
+            .with_facts(facts)
+        }
         Refused::InUse(tables) => {
             let named = holdings_words(&tables);
             let mut facts = Map::new();
@@ -376,6 +404,8 @@ async fn delete(
             ("grants", removed.grants.to_string()),
             ("role_bindings", removed.role_bindings.to_string()),
             ("workspace_memberships", removed.memberships.to_string()),
+            ("workspace_defaults", removed.defaults.to_string()),
+            ("workspace_jobs", removed.jobs.to_string()),
         ];
         let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
         record(&context, tx, &org::TEAM_DELETE, &gone, &details).await?;

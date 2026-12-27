@@ -97,13 +97,13 @@ pub struct FieldProblem {
 }
 
 /// The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the
-/// facts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.
+/// facts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(untagged)]
 pub enum ErrorDetails {
     /// For `invalid_request`.
     Fields(Vec<FieldProblem>),
-    /// For `quota_exceeded`, `rate_limited` and `conflict`.
+    /// For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.
     Facts(serde_json::Map<String, serde_json::Value>),
 }
 
@@ -161,7 +161,7 @@ pub struct HiddenObject {
 }
 
 /// The fixed message of `not_found`, the same whether the object is missing or hidden.
-const NOT_FOUND_MESSAGE: &str = "The resource does not exist.";
+const NOT_FOUND_MESSAGE: &str = "This does not exist, or you cannot see it.";
 
 impl ApiError {
     /// An error with `code`, its default status, and `message` (one English sentence for a person: never a stack,
@@ -225,10 +225,10 @@ impl ApiError {
     pub fn stale_version() -> Self {
         let mut error = Self::new(
             ErrorCode::Conflict,
-            "The resource has changed since it was read.",
+            "Someone changed this after you opened it.",
         );
         error.0.status = 412;
-        error.0.hint = Some("Read it again and retry with its new version.".to_owned());
+        error.0.hint = Some("Reload to see the change, then make yours again.".to_owned());
         error
     }
 
@@ -281,13 +281,15 @@ impl ApiError {
     }
 
     /// `quota_exceeded` or `rate_limited` with PL5's facts, or a `conflict` with what it names (the admins of
-    /// `admins_would_lose_access`); any other code keeps no details.
+    /// `admins_would_lose_access`), or a `422` with what cannot be answered; any other error keeps no details.
     #[must_use]
     pub fn with_facts(mut self, facts: serde_json::Map<String, serde_json::Value>) -> Self {
-        if matches!(
-            self.0.code,
-            ErrorCode::QuotaExceeded | ErrorCode::RateLimited | ErrorCode::Conflict
-        ) {
+        if self.0.status == 422
+            || matches!(
+                self.0.code,
+                ErrorCode::QuotaExceeded | ErrorCode::RateLimited | ErrorCode::Conflict
+            )
+        {
             self.0.details = Some(ErrorDetails::Facts(facts));
         }
         self
@@ -573,7 +575,7 @@ mod tests {
             body,
             Some(json!({"error": {
                 "code": "not_found",
-                "message": "The resource does not exist.",
+                "message": "This does not exist, or you cannot see it.",
                 "support_id": "11111111111111111111111111111111",
             }}))
         );
@@ -585,9 +587,12 @@ mod tests {
             field: "name".into(),
             problem: "is longer than 63 characters".into(),
         }];
-        let error = ApiError::invalid_fields("The request has a bad field.", problems)
-            .with_class("KRISHIV_NAME_INVALID", Some("42602".into()))
-            .with_hint("Use at most 63 characters.");
+        let error = ApiError::invalid_fields(
+            "A field of the request is not accepted; `details` says which.",
+            problems,
+        )
+        .with_class("KRISHIV_NAME_INVALID", Some("42602".into()))
+        .with_hint("Use at most 63 characters.");
         let envelope = error.into_envelope(support());
         let text = serde_json::to_string(&envelope).unwrap_or_default();
         assert_eq!(
@@ -622,13 +627,18 @@ mod tests {
             quota.into_envelope(support()).error.details,
             Some(ErrorDetails::Facts(facts.clone()))
         );
+        let refused = ApiError::unprocessable("The files make no graph.").with_facts(facts.clone());
+        assert_eq!(
+            refused.into_envelope(support()).error.details,
+            Some(ErrorDetails::Facts(facts.clone()))
+        );
         let other = ApiError::new(ErrorCode::Internal, "Something failed.").with_facts(facts);
         assert_eq!(other.into_envelope(support()).error.details, None);
     }
 
     #[test]
     fn the_cause_stays_out_of_the_answer() {
-        let error = ApiError::new(ErrorCode::Internal, "The server failed to answer.")
+        let error = ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.")
             .with_cause("database: relation idempotency_keys violates policy");
         assert_eq!(
             error.cause().map(Cause::as_str),
@@ -636,6 +646,6 @@ mod tests {
         );
         let wire = serde_json::to_string(&error.into_envelope(support())).unwrap_or_default();
         assert!(!wire.contains("idempotency_keys"), "{wire}");
-        assert!(wire.contains("The server failed to answer."), "{wire}");
+        assert!(wire.contains("This did not finish. Try again. If it keeps happening, send the support id to your admin."), "{wire}");
     }
 }

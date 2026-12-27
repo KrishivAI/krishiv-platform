@@ -11,7 +11,8 @@ use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 /// The message of an answer the server could not give.
-const INTERNAL: &str = "The server failed to answer.";
+const INTERNAL: &str =
+    "This did not finish. Try again. If it keeps happening, send the support id to your admin.";
 
 pub(crate) fn store_error(error: StoreError) -> HttpError {
     HttpError(ApiError::new(ErrorCode::Internal, INTERNAL).with_cause(store_cause(&error)))

@@ -49,37 +49,10 @@
   white-space: pre;
 }
 
-.c-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: var(--space-4);
-  align-items: start;
-  max-width: 1040px;
-}
-@media (max-width: 1023px) {
-  .c-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.c-form fieldset {
-  border: 0;
-  margin: 0;
-  padding: 0;
-  min-width: 0;
-}
 .c-radios {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-}
-.c-more > summary {
-  cursor: pointer;
-  list-style: none;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.c-more > summary::-webkit-details-marker {
-  display: none;
 }
 .c-num {
   max-width: 160px;
@@ -130,9 +103,6 @@ dialog.k-confirm::backdrop {
     height: auto;
     min-height: 44px;
   }
-}
-.c-more > summary {
-  min-height: 44px;
 }
 /* Four tabs fit a phone in English; longer words wrap to a second row instead of scrolling out of sight. */
 @media (max-width: 767px) {

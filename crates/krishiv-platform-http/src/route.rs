@@ -24,6 +24,12 @@ pub const FILE_LITERALS: &[&str] = &["trust-roots.pem"];
 /// The default number of SQL statements an operation may run (`api.md` section 8).
 pub const DEFAULT_SQL_STATEMENTS: u32 = 10;
 
+/// The request points of a read (PL3).
+pub const READ_POINTS: u32 = 1;
+
+/// The request points of a change (PL3).
+pub const CHANGE_POINTS: u32 = 5;
+
 /// An HTTP method a route may have (`api.md` section 1 rule 2; no `HEAD` or `OPTIONS` entries).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Method {
@@ -177,8 +183,8 @@ pub struct RouteEntry {
     pub audit: Audit,
     /// Whether a repeat of the request is harmless without a key (every method but `POST`).
     pub idempotent: bool,
-    /// Request points one call costs (PL3). Carried for the limiter of row PL3, which is not this crate's: no
-    /// layer here reads it yet (see `api.md` section 1 item 10).
+    /// Request points one call costs (PL3): what the limiter of `krishiv-platform-api` takes from the caller's budget
+    /// before the handler runs, when the install limits requests.
     pub request_points: u32,
     /// The SQL statements one call may run (`api.md` section 8).
     pub sql_statements: u32,
@@ -188,6 +194,8 @@ pub struct RouteEntry {
     pub stability: Stability,
     /// The version field of a changeable resource, for its `GET`, `PATCH`, `PUT` and `DELETE`.
     pub version_field: Option<VersionField>,
+    /// Whether a change without `If-Match` is refused. The handler refuses it; this is what the document says.
+    pub version_required: bool,
     /// The release that deprecated the route.
     pub deprecated_since: Option<&'static str>,
     /// The day the deprecation was released (RFC 3339 date), the `Deprecation` header of every answer.
@@ -232,8 +240,9 @@ pub struct RouteEntry {
 }
 
 impl RouteEntry {
-    /// A stable phase-0 route on the public listener with the defaults: one request point,
-    /// [`DEFAULT_SQL_STATEMENTS`], idempotent unless `POST`, no version field, not deprecated.
+    /// A stable phase-0 route on the public listener with the defaults: [`READ_POINTS`] for a `GET` and
+    /// [`CHANGE_POINTS`] for the rest, [`DEFAULT_SQL_STATEMENTS`], idempotent unless `POST`, no version field, not
+    /// deprecated.
     #[must_use]
     pub const fn new(
         method: Method,
@@ -248,11 +257,16 @@ impl RouteEntry {
             credential,
             audit,
             idempotent: !matches!(method, Method::Post),
-            request_points: 1,
+            request_points: if method.is_write() {
+                CHANGE_POINTS
+            } else {
+                READ_POINTS
+            },
             sql_statements: DEFAULT_SQL_STATEMENTS,
             phase: 0,
             stability: Stability::Stable,
             version_field: None,
+            version_required: false,
             deprecated_since: None,
             deprecated_on: None,
             sunset_at: None,
@@ -386,6 +400,13 @@ impl RouteEntry {
     #[must_use]
     pub const fn versioned(mut self, field: VersionField) -> Self {
         self.version_field = Some(field);
+        self
+    }
+
+    /// Says that a change needs `If-Match`: the handler refuses one without it.
+    #[must_use]
+    pub const fn needs_version(mut self) -> Self {
+        self.version_required = true;
         self
     }
 

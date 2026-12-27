@@ -15,6 +15,7 @@ use krishiv_platform_computes::statement_api::{
     StatementEngine, Submission, Submitted, Target,
 };
 use krishiv_platform_computes::statements::{self, End, Owner};
+use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work as _};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_testkit::TestDb;
@@ -80,6 +81,14 @@ impl StatementEngine for Engine {
 
     fn submit<'a>(&'a self, _: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async { Err(NoAnswer("no submit here".into())) })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        _: &'a Target,
+        _: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("no load is sent here".into())) })
     }
 
     fn progress<'a>(

@@ -575,6 +575,37 @@ async fn the_wait_of_an_attempt_is_counted_from_when_it_was_due() -> TestResult 
 }
 
 #[tokio::test]
+async fn the_wait_of_a_backfill_run_is_not_counted_from_its_step() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, None, "a").await?;
+    let of = job(&db, w, "auto").await?;
+    run(&db, w, of, 0, None, &["root"]).await?;
+    for sql in [
+        "UPDATE runs SET trigger_kind = 'backfill', queued_at = clock_timestamp() - interval '1 second', \
+                         fire_time = clock_timestamp() - interval '2 hours'",
+        "UPDATE task_attempts SET not_before = (SELECT queued_at FROM runs)",
+    ] {
+        exec(&db, w, sql).await?;
+    }
+    let metrics = Metrics::new();
+    let counting = Dispatch {
+        metrics: &metrics,
+        ..copy(&db, 1, 100)
+    };
+    let pass = clean(counting.pass(Timestamp::now(), 10).await)?;
+    assert_eq!(pass.claimed.len(), 1, "{pass:?}");
+    let name = "krishiv_platform_jobs_dispatch_latency_seconds";
+    assert_counted(
+        &metrics,
+        &[
+            &format!("{name}_bucket{{le=\"300\"}} 1"),
+            &format!("{name}_count 1"),
+        ],
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_holders_live_work_is_claimed_before_a_backfill() -> TestResult {
     let db = TestDb::new().await?;
     let a = workspace(&db, None, "a").await?;

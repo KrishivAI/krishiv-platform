@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 #
-# Skeleton values. Images are pinned by digest in a release; the tags here are placeholders.
+# The images are named once, under `images`; `platformd.image`, `operator.image` and `operator.collectorImage`
+# replace one of them, for example to pin a digest.
 
 # This install's id (TA4.11). The operator watches only KrishivCompute objects labelled
 # `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects.
@@ -14,8 +15,16 @@ installId: ""
 # the release's).
 computeNamespace: krishiv-computes
 
+# Where the release's images are: `<registry>/platformd`, `<registry>/operator` and `<registry>/collector`, all at one
+# tag. The registry is the one the release workflow signs and pushes to; a mirror of it goes here.
+images:
+  registry: ghcr.io/krishivai
+  # Empty: the chart's appVersion.
+  tag: ""
+
 platformd:
-  image: ghcr.io/krishiv-ai/platformd:0.1.0-dev
+  # Empty: `<registry>/platformd:<tag>`.
+  image: ""
   # The Secret holding the database URL files (keys: database_app_url, database_xorg_url, database_position_url,
   # database_housekeeping_url, database_owner_url). Made by the operator of the cluster, never by the chart.
   databaseSecret: krishiv-database
@@ -34,19 +43,20 @@ platformd:
     storageClassName: ""
 
 operator:
-  image: ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev
+  # Empty: `<registry>/operator:<tag>`. It must be under imagePrefixes.
+  image: ""
   # Registry prefixes a KrishivCompute's `spec.image` must start with. An object naming another image gets
-  # `SpecAccepted=False`, phase `Refused`, and no Pod.
-  imagePrefixes:
-    - ghcr.io/krishiv-ai/
+  # `SpecAccepted=False`, phase `Refused`, and no Pod. Empty: `<registry>/`.
+  imagePrefixes: []
   # The first engine release whose `server` takes every setting platformd writes. A member whose image tag is an
   # older version, or that has no version tag, is refused with `EngineTooOld` and gets no Pod.
   engineMinVersion: "0.4.0"
   # The most entries (files, directories, links) the environment fetch unpacks (`krishiv-operator fetch`, run from
   # the operator's own image in each member Pod that has an environment).
   fetchMaxEntries: 500000
-  # The image of the collector sidecar in every member Pod; it must be under imagePrefixes.
-  collectorImage: ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev
+  # The image of the collector sidecar in every member Pod; it must be under imagePrefixes. Empty:
+  # `<registry>/collector:<tag>`.
+  collectorImage: ""
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 256Mi}

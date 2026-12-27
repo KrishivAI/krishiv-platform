@@ -120,6 +120,8 @@ pub struct SandboxCaps {
     pub ingress: bool,
     /// The sandbox's code cannot reach `platformd`'s files, keys and listeners.
     pub separates_customer_code: bool,
+    /// Why [`Self::separates_customer_code`] is false, with what restores it, for the person who has to do that.
+    pub separation_limit: Option<String>,
     /// The size is enforced.
     pub limits_enforced: bool,
     /// The longest a sandbox may live here; `None` without a bound.

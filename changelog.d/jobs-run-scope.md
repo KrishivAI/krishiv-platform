@@ -1,0 +1,1 @@
+- Fixed: a token with scope `run` can start and cancel job runs, which it was refused before.

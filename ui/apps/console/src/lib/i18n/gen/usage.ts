@@ -7,7 +7,6 @@ import { msg, plural, register } from "../runtime.svelte";
 register("usage", { "en-XA": () => import("./usage.en-XA.json") });
 
 export const title = (): string => msg("usage", "title", "Usage");
-export const intro = (values: { ws: string | number }): string => msg("usage", "intro", "What the queries of {ws} used. A query counts when it ends.", values);
 export const scopeWorkspace = (): string => msg("usage", "scopeWorkspace", "Everyone's queries, because you are an admin of this workspace.");
 export const scopeOwn = (): string => msg("usage", "scopeOwn", "Only your own queries. An admin of this workspace sees everyone's.");
 export const period = (): string => msg("usage", "period", "Period");
@@ -37,8 +36,6 @@ export const noneAgent = (): string => msg("usage", "noneAgent", "Not by an agen
 export const noneJob = (): string => msg("usage", "noneJob", "Not from a job");
 export const noneCompute = (): string => msg("usage", "noneCompute", "No compute");
 export const hours = (values: { hours: string | number; minutes: string | number }): string => msg("usage", "hours", "{hours} h {minutes} min", values);
-export const shownLine = (values: { shown: string | number; total: string | number }): string => msg("usage", "shownLine", "{shown} of {total}", values);
-export const showMore = (): string => msg("usage", "showMore", "Show more");
 export const truncated = (values: { shown: string | number }): string => msg("usage", "truncated", "Only {shown} groups are listed, and not always the largest. The totals count every query.", values);
 export const emptyTitle = (): string => msg("usage", "emptyTitle", "No queries ended in this period");
 export const emptyBody = (): string => msg("usage", "emptyBody", "Choose a longer period, or run a query: it counts here when it ends.");
@@ -68,3 +65,17 @@ export const jobHours = (values: { kinds: string | number }): string => msg("usa
 export const jobNoHours = (): string => msg("usage", "jobNoHours", "Compute time is not measured by job yet: all of it is under no job.");
 export const tooOldTitle = (values: { group: string | number }): string => msg("usage", "tooOldTitle", "This period is too old to group by {group}", values);
 export const tooOldBody = (): string => msg("usage", "tooOldBody", "Teams and tags are known for periods that start in the last 35 days. Choose a shorter period or another group.");
+export const helpLabel = (): string => msg("usage", "helpLabel", "About these figures");
+export const help = (): string => msg("usage", "help", "A query counts when it ends. Hours count while a compute runs, also with no query on it. Cost is in the smallest unit of your operator's currency. The last hours can still change. Admins of the workspace see everyone's use; others see their own.");
+export const measure = (): string => msg("usage", "measure", "Figure");
+export const chartTitle = (values: { measure: string | number }): string => msg("usage", "chartTitle", "{measure} per day", values);
+export const chartHelp = (values: { measure: string | number }): string => msg("usage", "chartHelp", "{measure} per day. Use the left and right arrow keys to read each day.", values);
+export const chartError = (): string => msg("usage", "chartError", "The figures per day could not be loaded.");
+export const showTable = (): string => msg("usage", "showTable", "Show as table");
+export const showChart = (): string => msg("usage", "showChart", "Show as chart");
+export const dayColumn = (): string => msg("usage", "dayColumn", "Day (UTC)");
+export const unitHours = (): string => msg("usage", "unitHours", "h");
+export const unitMinutes = (): string => msg("usage", "unitMinutes", "min");
+export const unitSeconds = (): string => msg("usage", "unitSeconds", "s");
+export const tick = (values: { number: string | number; unit: string | number }): string => msg("usage", "tick", "{number} {unit}", values);
+export const notKnown = (): string => msg("usage", "notKnown", "Not known");

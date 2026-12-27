@@ -190,6 +190,21 @@ fn a_request_that_does_not_fit_the_dashboard_is_refused() -> TestResult {
 }
 
 #[test]
+fn a_stored_time_range_that_does_not_read_is_the_documents_fault() -> TestResult {
+    let board = board(Some("yesterday"))?;
+    let none = given(&[]);
+    let field = |range| {
+        Values::choose(&board, &none, range, Timestamp::UNIX_EPOCH)
+            .err()
+            .map(|p| p.field)
+    };
+    assert_eq!(field(None), Some("document"));
+    assert_eq!(field(Some("soon")), Some("time_range"));
+    assert_eq!(field(Some("last_24h")), None);
+    Ok(())
+}
+
+#[test]
 fn a_time_range_reads_or_the_document_is_refused() -> TestResult {
     for text in ["last_1m", "last_24h", "last_3660d", "last_4w"] {
         assert!(TimeRange::parse(text).is_some(), "{text}");

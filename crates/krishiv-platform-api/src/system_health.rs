@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The install's health (OP-1 piece 4, second half): `GET /api/v1/org/system/health`, for an organization admin
-//! of a self-hosted install. Whether the install itself works: its database, storage, signing key, collector and
-//! free disk, and its version.
+//! of a self-hosted install. Whether the install itself works: its database, storage, signing key, collector, free
+//! disk and backups, and its version.
 //!
 //! **Self-hosted only.** The entry is here so the OpenAPI document and the SDKs carry it, but it is not in
 //! [`crate::router::frame_entries`]: only `platformd serve` (the open edition's binary) adds
@@ -57,7 +57,7 @@ pub static GET_SYSTEM_HEALTH: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "get_system_health",
     summary: "Self-hosted installs only: whether the install works, part by part (database, storage, signing_key, \
-              collector, disk), with a `fix` line on each part that is not `ok`, and the version. The pool, \
+              collector, disk, backup), with a `fix` line on each part that is not `ok`, and the version. The pool, \
               authority and collector figures are those of the `platformd` process that answered: with more than \
               one behind a balancer, two calls may differ. A database that does not answer cannot reach this route \
               (`/readyz` and `platformd status` say so), and the database's own disk is not read.",

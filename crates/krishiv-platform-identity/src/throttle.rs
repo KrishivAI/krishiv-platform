@@ -141,11 +141,16 @@ impl Refused {
                 )
             }
             Reason::PeerAddress | Reason::AddressTried => {
-                "Too many sign-in tries. Wait, then try again.".to_owned()
+                let minutes = self.retry_after_seconds().div_ceil(60);
+                let unit = if minutes == 1 { "minute" } else { "minutes" };
+                format!("Too many sign-in tries. Try again in {minutes} {unit}.")
             }
             Reason::Exchanged => {
-                "Too many tokens exchanged for this service principal. Wait, then try again."
-                    .to_owned()
+                let minutes = self.retry_after_seconds().div_ceil(60);
+                let unit = if minutes == 1 { "minute" } else { "minutes" };
+                format!(
+                    "Too many tokens exchanged for this service principal. Try again in {minutes} {unit}."
+                )
             }
             Reason::StatementCompute | Reason::StatementPrincipal => {
                 let seconds = self.retry_after_seconds();
@@ -888,8 +893,12 @@ mod tests {
         );
         assert_eq!(peer.reason.as_str(), "peer_address");
         assert_eq!(
+            at(Reason::Exchanged, Duration::from_secs(61)).message(),
+            "Too many tokens exchanged for this service principal. Try again in 2 minutes."
+        );
+        assert_eq!(
             at(Reason::PeerAddress, Duration::from_secs(600)).message(),
-            "Too many sign-in tries. Wait, then try again."
+            "Too many sign-in tries. Try again in 10 minutes."
         );
     }
 

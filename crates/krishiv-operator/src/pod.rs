@@ -607,9 +607,9 @@ mod tests {
 [operator]
 install_id = "inst-1"
 namespace = "krishiv-computes"
-image_prefixes = ["ghcr.io/krishiv-ai/"]
-operator_image = "ghcr.io/krishiv-ai/operator:1"
-collector_image = "ghcr.io/krishiv-ai/collector:1"
+image_prefixes = ["ghcr.io/krishivai/"]
+operator_image = "ghcr.io/krishivai/operator:1"
+collector_image = "ghcr.io/krishivai/collector:1"
 engine_min_version = "0.4.0"
 fetch_max_entries = 1000
 "#;
@@ -624,7 +624,7 @@ fetch_max_entries = 1000
             "m-abc",
             KrishivComputeSpec {
                 member_id: "mem_1".to_owned(),
-                image: "ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00".to_owned(),
+                image: "ghcr.io/krishivai/krishiv:0.4.0@sha256:00".to_owned(),
                 spark_version: "4.2".to_owned(),
                 workers: 0,
                 managed_by: None,
@@ -864,10 +864,7 @@ fetch_max_entries = 1000
             Some("Always")
         );
         let fetch = by_name("fetch");
-        assert_eq!(
-            fetch.image.as_deref(),
-            Some("ghcr.io/krishiv-ai/operator:1")
-        );
+        assert_eq!(fetch.image.as_deref(), Some("ghcr.io/krishivai/operator:1"));
         assert_eq!(fetch.args, Some(vec!["fetch".to_owned()]));
         let env: BTreeMap<String, String> = fetch
             .env
@@ -987,7 +984,7 @@ fetch_max_entries = 1000
         );
         assert_eq!(
             engine.image.as_deref(),
-            Some("ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00")
+            Some("ghcr.io/krishivai/krishiv:0.4.0@sha256:00")
         );
         Ok(())
     }

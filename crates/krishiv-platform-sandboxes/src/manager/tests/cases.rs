@@ -19,6 +19,7 @@ use krishiv_platform_sandbox_backend::{
     AllowedHost, Egress, InCellEndpoint, InstallId, InstallKind, IpRange, Isolation, ObservedState,
     Policy, Profile, SandboxError, SandboxSize,
 };
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, JobId, OrgId, PersonId, PlatformId, RunId, SandboxId, Secret,
@@ -32,9 +33,13 @@ use super::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object
 use crate::credential::ControlKey;
 use crate::manager::{Config, Manager, Parts, invalid};
 use crate::network::WorkspaceNetwork;
-use crate::row::Row;
+use crate::row::{RESTORED, Row};
 use crate::seams::{IdentityError, SettingsUnavailable};
 use crate::store::{self, SessionLimits};
+
+mod api;
+mod backends;
+mod revocations;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -46,6 +51,7 @@ struct Bench {
     db: TestDb,
     clock: Arc<ManualClock>,
     world: World,
+    metrics: Arc<Metrics>,
     org: OrgId,
     workspace: WorkspaceId,
 }
@@ -59,6 +65,7 @@ impl Bench {
             db,
             clock: Arc::new(ManualClock::at(now)),
             world: World::new(now),
+            metrics: Arc::new(Metrics::new()),
             org,
             workspace,
         })
@@ -78,6 +85,7 @@ impl Bench {
             identities: Arc::new(FakeIdentities(self.world.clone())),
             settings: Arc::new(FakeSettings(self.world.clone())),
             clock: self.clock.clone(),
+            metrics: self.metrics.clone(),
             control_key: ControlKey::new(&Zeroizing::new([7; 32])),
             control_key_id: Uuid::from_u128(7),
             config: Config {
@@ -203,7 +211,7 @@ impl Bench {
         manager.create(request).await?;
         self.until(manager, key, SandboxState::Running).await?;
         for _ in 0..1000 {
-            if !manager.0.renewals.lock().is_empty() {
+            if manager.0.renewals.count() > 0 {
                 return Ok(key);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -230,7 +238,7 @@ impl Bench {
     async fn audited(&self) -> Result<Vec<(String, String)>, Box<dyn Error>> {
         let mut admin = self.db.connect_admin().await?;
         Ok(sqlx::query_as(
-            "SELECT action, details::text FROM audit_records
+            "SELECT action, coalesce(details::text, '') FROM audit_records
              WHERE action LIKE 'sandbox.%' ORDER BY action",
         )
         .fetch_all(&mut admin)
@@ -518,6 +526,22 @@ async fn a_backend_that_is_too_weak_is_never_used() -> TestResult {
     assert_eq!(class(&view), Some("KRISHIV_SANDBOX_NO_BACKEND"));
     assert!(bench.world.state().specs.is_empty());
     assert_eq!(pass(&manager).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_backend_weaker_than_the_workspace_asks_for_is_never_used() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    if let Ok(settings) = &mut bench.world.state().settings {
+        settings.min_isolation = Some(Isolation::Microvm);
+    }
+    let request = bench.task();
+    let key = request.key();
+    manager.create(request).await?;
+    let view = bench.until(&manager, key, SandboxState::Refused).await?;
+    assert_eq!(class(&view), Some("KRISHIV_SANDBOX_NO_BACKEND"));
+    assert!(bench.world.state().specs.is_empty());
     Ok(())
 }
 
@@ -1087,6 +1111,102 @@ async fn the_sweep_deletes_old_rows_and_keeps_their_usage() -> TestResult {
     let error = refused(manager.get(key).await)?;
     assert_eq!(error.code(), ErrorCode::NotFound);
     assert_eq!(bench.intervals().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_keeps_old_rows_while_the_install_is_held() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    manager.stop(key, StopReason::Owner).await?;
+    pass(&manager).await?;
+    bench.advance(31 * 24 * 3600);
+    bench.db.hold(bench.now()).await?;
+    manager.0.sweep().await;
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    bench.db.release(bench.now()).await?;
+    manager.0.sweep().await;
+    let error = refused(manager.get(key).await)?;
+    assert_eq!(error.code(), ErrorCode::NotFound);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_keeps_sandboxes_without_a_row_while_the_install_is_held() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let id = orphan(&bench, INSTALL, 4000);
+    bench.db.hold(bench.now()).await?;
+    assert_eq!(manager.0.sweep().await, 0);
+    assert!(bench.world.state().objects.contains_key(&id));
+    bench.db.release(bench.now()).await?;
+    assert_eq!(manager.0.sweep().await, 1);
+    assert!(!bench.world.state().objects.contains_key(&id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    bench.db.hold(bench.now()).await?;
+    // What the restore rule of `sandboxes` writes.
+    let mut admin = bench.db.connect_admin().await?;
+    let ended = sqlx::query(
+        "UPDATE sandboxes SET state = 'failed', problem_class = 'KRISHIV_RESTORED', problem = 'restored',
+             claim_owner = NULL, claim_until = NULL",
+    )
+    .execute(&mut admin)
+    .await?;
+    assert_eq!(ended.rows_affected(), 1);
+    bench.advance(60);
+    assert_eq!(pass(&manager).await?, 1);
+    assert_eq!(bench.world.state().objects.len(), 1);
+    // The row can still be read, so it shows as failed.
+    let row = bench.row(key).await?;
+    assert_eq!(row.state, SandboxState::Failed);
+    assert_eq!(row.problem.map(|p| p.class), Some(RESTORED));
+    bench.db.release(bench.now()).await?;
+    bench.advance(60);
+    assert_eq!(pass(&manager).await?, 1);
+    assert!(bench.world.state().objects.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_metrics_say_what_runs_how_it_started_and_why_it_stopped() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    orphan(&bench, INSTALL, 4000);
+    manager.0.sweep().await;
+    let text = bench.metrics.render();
+    let backend = bench.row(key).await?.backend.ok_or("no backend")?;
+    let active = format!(
+        "krishiv_platform_sandbox_active_sandboxes{{profile=\"task\",backend=\"{backend}\"}}"
+    );
+    for line in [
+        format!("{active} 1\n"),
+        "krishiv_platform_sandbox_start_duration_seconds_count{profile=\"task\",path=\"cold\"} 1\n"
+            .to_owned(),
+        "krishiv_platform_sandbox_orphans_total 1\n".to_owned(),
+    ] {
+        assert!(text.contains(&line), "{line} is not in {text}");
+    }
+    assert!(!text.contains("sandbox_stops_total{"), "{text}");
+
+    manager.stop(key, StopReason::Owner).await?;
+    pass(&manager).await?;
+    manager.0.sweep().await;
+    let text = bench.metrics.render();
+    for line in [
+        format!("{active} 0\n"),
+        "krishiv_platform_sandbox_stops_total{reason=\"owner\"} 1\n".to_owned(),
+    ] {
+        assert!(text.contains(&line), "{line} is not in {text}");
+    }
     Ok(())
 }
 

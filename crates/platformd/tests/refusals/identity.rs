@@ -30,6 +30,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("deny_device_request", [404, 404, 404, 404]),
     ("get_client_consent", [400, 400, 400, 400]),
     ("get_device_request", [404, 404, 404, 404]),
+    ("get_limits", [200, 200, 200, 200]),
     ("get_me", [200, 200, 200, 200]),
     ("list_my_credentials", [200, 200, 200, 200]),
     ("list_my_sessions", [200, 200, 200, 200]),

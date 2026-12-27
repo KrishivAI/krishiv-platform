@@ -14,6 +14,8 @@ export const SERVICE_PRINCIPAL_EVENTS = [
   "service_principal.create",
   "service_principal.update",
   "service_principal.delete",
+  "service_principal.deactivate",
+  "service_principal.reactivate",
 ] as const;
 export const SERVICE_TOKEN_EVENTS = ["token.create", "token.delete"] as const;
 export const TRUST_RULE_EVENTS = ["trust_rule.create", "trust_rule.delete"] as const;

@@ -555,6 +555,20 @@ async fn an_agent_is_never_granted_manage_and_the_refusal_is_recorded() -> TestR
 }
 
 #[test]
+fn read_is_granted_on_a_catalog_and_a_schema_and_not_on_the_workspace() {
+    for kind in [Kind::Catalog, Kind::ForeignCatalog, Kind::Schema, Kind::Tag] {
+        assert!(grantable(kind, Verb::Read), "{kind:?}");
+    }
+    for kind in [Kind::Workspace, Kind::Compute, Kind::Connection] {
+        assert!(!grantable(kind, Verb::Read), "{kind:?}");
+    }
+    // Only reading: a container is not written to as a whole.
+    for kind in [Kind::Catalog, Kind::ForeignCatalog, Kind::Schema] {
+        assert!(!grantable(kind, Verb::Write), "{kind:?}");
+    }
+}
+
+#[test]
 fn a_kind_is_created_in_one_container_and_a_branch_in_the_workspace() {
     for created in Kind::ALL {
         let within: Vec<Kind> = Kind::ALL
@@ -562,7 +576,9 @@ fn a_kind_is_created_in_one_container_and_a_branch_in_the_workspace() {
             .filter(|kind| created_in(created, *kind))
             .collect();
         let expected: &[Kind] = match created {
-            Kind::Workspace | Kind::ForeignCatalog | Kind::ExternalLocation => &[],
+            Kind::Workspace => &[],
+            Kind::ForeignCatalog => &[Kind::Connection],
+            Kind::ExternalLocation => &[Kind::StorageCredential],
             Kind::Schema => &[Kind::Catalog],
             Kind::Table
             | Kind::View

@@ -124,4 +124,6 @@ export const frameKeys = {
   // `workspace_setting` is the subject type of `workspace_setting.set`; the settings page refreshes it on a save.
   /** The workspace's `compute.default`, which the compute pickers start from. */
   defaultCompute: (ws: string) => ["w", ws, "workspace_setting", "compute.default"] as const,
+  /** Whether the sample data is there: under `object`, so a change of the catalog asks again. */
+  sampleLoaded: (ws: string) => ["w", ws, "object", "sample"] as const,
 };

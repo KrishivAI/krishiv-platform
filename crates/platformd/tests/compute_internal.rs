@@ -174,7 +174,7 @@ async fn the_stand_in_verifier_refuses_every_token_and_logs_why() -> TestResult 
         }),
         ..FrameConfig::default()
     };
-    let app = router(&w.db.store, NoVerifier, frame, None)?;
+    let app = router(&w.db.store, NoVerifier, frame, None, Arc::default())?;
     for (token, cause) in [
         (None, "no internal token"),
         (Some("good"), "the token was refused"),
@@ -210,6 +210,7 @@ async fn a_verified_compute_token_reaches_the_catalog_as_the_statements_owner() 
         fixed(&w, "compute"),
         FrameConfig::default(),
         None,
+        Arc::default(),
     )?;
     let (status, body) = call(&app, Some("good"), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
@@ -228,6 +229,7 @@ async fn a_verified_compute_token_reaches_the_catalog_as_the_statements_owner() 
         fixed(&w, "collector"),
         FrameConfig::default(),
         None,
+        Arc::default(),
     )?;
     let (status, body) = call(&collector, Some("good"), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
@@ -256,7 +258,13 @@ async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestR
         ("collector", StatusCode::OK),
         ("compute", StatusCode::FORBIDDEN),
     ] {
-        let app = router(&w.db.store, fixed(&w, kind), FrameConfig::default(), None)?;
+        let app = router(
+            &w.db.store,
+            fixed(&w, kind),
+            FrameConfig::default(),
+            None,
+            Arc::default(),
+        )?;
         let request = HttpRequest::builder()
             .method("POST")
             .uri("/internal/compute/v1/records:ingest")
@@ -286,6 +294,7 @@ async fn nothing_outside_the_root_is_served() -> TestResult {
         fixed(&w, "compute"),
         FrameConfig::default(),
         None,
+        Arc::default(),
     )?;
     for path in [
         "/internal/compute/v1/icebergs/v1/config",
@@ -333,7 +342,13 @@ async fn the_platform_key_set_admits_the_signers_member_token_once_published() -
     let token = signer.compute_internal_token(w.org, w.ws, w.member, SystemTime::now())?;
 
     let keys = PlatformKeys::new();
-    let app = router(&w.db.store, keys.clone(), FrameConfig::default(), None)?;
+    let app = router(
+        &w.db.store,
+        keys.clone(),
+        FrameConfig::default(),
+        None,
+        Arc::default(),
+    )?;
     let loader = tokio::spawn(keys.clone().run_every(
         w.db.store.clone(),
         Duration::from_secs(3600),

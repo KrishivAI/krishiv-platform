@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Managed storage on a folder and the Iceberg commit path over it (J6-E1): [`StorageRoot`], the
-//! `KRISHIV_STORAGE_ROOT` setting (key mode `none`), and `ManagedCommits`, the catalog's [`Commits`]
-//! over `krishiv-platform-ext`'s [`FolderBackend`].
+//! Managed storage and the Iceberg commit path over it (J6-E1): [`StorageRoot`], the `KRISHIV_STORAGE_ROOT`
+//! setting, and `ManagedCommits`, the catalog's [`Commits`] over a folder (key mode `none`) or the install's object
+//! store (the private `store` module).
 //!
 //! **The root.** A `file://` folder with an absolute path (`file:///var/lib/krishiv/lake/`), checked at start
-//! ([`StorageRoot::prepare`]): made `0700` when absent, refused when it is a symbolic link or not a folder. An
-//! `s3://` root is refused at start in 0.1: no S3 transport exists in production code yet. A new table of a
-//! workspace goes under `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/` ([`Commits::managed_root`] is the root; the
-//! catalog's store appends the rest).
+//! ([`StorageRoot::prepare`]): made `0700` when absent, refused when it is a symbolic link or not a folder. Or
+//! `s3://<bucket>[/<prefix>]/`, a place in the bucket of the install's object store ([`crate::object_store`]); any
+//! other bucket is refused at start ([`StorageRoot::check_store`]). A new table of a workspace goes under
+//! `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/` ([`Commits::managed_root`] is the root; the catalog's store appends
+//! the rest).
 //!
 //! **The files.** Every address a commit reads or writes must lie under the root *and* under the table's own
 //! location (step 5 checked the second already; this is the store's own check, so a table whose location is not
-//! under the root reads and writes nothing here). The folder store opens every component below the root with
+//! under the root reads and writes nothing here). A folder store opens every component below the root with
 //! `O_NOFOLLOW`, so a symbolic link a compute planted under the root fails the call. A write is create-only.
+//!
+//! **The keys.** A client outside the install gets a storage key for one table ([`TableKeys`]) when the install cuts
+//! keys (key mode `sts`) and its store has an address people reach. The key opens the table's own folder, and only
+//! when that folder is in the workspace the table is asked for in; any other table gets none.
 //!
 //! **The recheck** ([`Recheck::flags`]) is one statement over rows locked `FOR SHARE`: the caller is suspended when
 //! its principal is gone or not `active`, or its organization is `suspended`; the workspace is frozen
@@ -33,6 +38,8 @@ use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub(crate) mod store;
+
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, FreezeReason};
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{TableFacts, Writer};
@@ -40,27 +47,41 @@ use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::keys::{KeyAsk, KeyError, KeyFuture, TableKeys};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::bundle::ObjectWrites;
 use krishiv_platform_ext::storage::folder::FolderBackend;
-use krishiv_platform_ext::storage::{
-    AccessMode, Caller as StorageCaller, KeyRequest, Prefix, StorageBackend as _, StorageError,
-};
-use krishiv_platform_store::TenantTx;
+use krishiv_platform_ext::storage::{BACKUPS_FOLDER, Prefix, StorageError};
+use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::PlatformId as _;
 use uuid::Uuid;
 
-/// The managed storage root's variable: a `file://` folder. Unset or empty: no managed storage, and the
+use self::store::{Backend, ClientKey, Write};
+use crate::object_store::{BUCKET, ObjectStoreConfig, URL};
+use crate::serve::ServeError;
+
+/// The managed storage root's variable: a `file://` folder or an `s3://` place. Unset or empty: no managed storage, and the
 /// commit path refuses every commit.
 pub const STORAGE_ROOT: &str = "KRISHIV_STORAGE_ROOT";
 
-/// The managed storage root: a folder, as `file:///<absolute path>/`.
+/// The managed storage root: a folder, as `file:///<absolute path>/`, or a place in the object store's bucket, as
+/// `s3://<bucket>[/<prefix>]/`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct StorageRoot {
     /// The root as an address, ending in `/`.
     url: String,
-    /// The folder.
-    folder: PathBuf,
+    place: RootPlace,
+}
+
+/// Where a root is.
+#[derive(Clone, PartialEq, Eq)]
+enum RootPlace {
+    Folder(PathBuf),
+    Bucket {
+        bucket: String,
+        /// Ends in `/`, or is empty for the bucket's top.
+        prefix: String,
+    },
 }
 
 impl fmt::Debug for StorageRoot {
@@ -72,24 +93,27 @@ impl fmt::Debug for StorageRoot {
 impl StorageRoot {
     /// Reads a root address: `file://` and an absolute path with no empty, `.` or `..` segment and no `%`, `?` or
     /// `#` (the commit path compares literal keys, so the root is one literal folder), nor `,`, `<` or `>` (a
-    /// member's `allowedRoots` names a folder under it). A final `/` is added.
+    /// member's `allowedRoots` names a folder under it). Or `s3://`, a bucket and a prefix whose segments hold only
+    /// ASCII letters, digits, `-`, `_` and `.`, so the address reads the same percent-encoded. A final `/` is added.
     ///
     /// # Errors
-    /// What is wrong with the address, never the address itself (it may carry credentials); an `s3://` root is
-    /// refused in this release.
+    /// What is wrong with the address, never the address itself (it may carry credentials).
     pub fn parse(raw: &str) -> Result<Self, String> {
         let lower = raw.to_ascii_lowercase();
-        if ["s3://", "s3a://", "s3n://"]
+        if ["s3a://", "s3n://"]
             .iter()
             .any(|scheme| lower.starts_with(scheme))
         {
-            return Err(
-                "an S3 managed root is not supported in this release; give a `file://` folder"
-                    .to_owned(),
-            );
+            return Err("give the object store's place as `s3://<bucket>/<prefix>/`".to_owned());
+        }
+        if let Some(place) = raw.strip_prefix("s3://") {
+            return Self::parse_bucket(place);
         }
         let Some(path) = raw.strip_prefix("file://") else {
-            return Err("not a `file://` address (`file:///var/lib/krishiv/lake/`)".to_owned());
+            return Err(
+                "neither a `file://` folder (`file:///var/lib/krishiv/lake/`) nor an `s3://<bucket>/<prefix>/` place"
+                    .to_owned(),
+            );
         };
         if !path.starts_with('/') {
             return Err("the folder must be an absolute path".to_owned());
@@ -120,7 +144,54 @@ impl StorageRoot {
         }
         Ok(Self {
             url: format!("file://{trimmed}/"),
-            folder: PathBuf::from(trimmed),
+            place: RootPlace::Folder(PathBuf::from(trimmed)),
+        })
+    }
+
+    /// `<bucket>[/<prefix>][/]`.
+    fn parse_bucket(place: &str) -> Result<Self, String> {
+        let (bucket, prefix) = place.split_once('/').unwrap_or((place, ""));
+        if !is_bucket(bucket) {
+            return Err(
+                "the bucket is not 3 to 63 lower-case letters, digits, `-` or `.`".to_owned(),
+            );
+        }
+        let given = prefix;
+        let prefix = given.strip_suffix('/').unwrap_or(given);
+        // The volumes' files lie under `o/` at the bucket's top.
+        if prefix.split('/').next() == Some("o") {
+            return Err(
+                "the prefix may not start with `o/`, where the volumes' files are".to_owned(),
+            );
+        }
+        if prefix.split('/').next() == Some(BACKUPS_FOLDER) {
+            return Err(format!(
+                "the prefix may not start with `{BACKUPS_FOLDER}/`, where the backups are"
+            ));
+        }
+        let plain = |segment: &str| {
+            !matches!(segment, "" | "." | "..")
+                && segment
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        };
+        if !given.is_empty() && !prefix.split('/').all(plain) {
+            return Err(
+                "a part of the prefix may hold only letters, digits, `-`, `_` and `.`, and is not empty, `.` or `..`"
+                    .to_owned(),
+            );
+        }
+        let prefix = if prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{prefix}/")
+        };
+        Ok(Self {
+            url: format!("s3://{bucket}/{prefix}"),
+            place: RootPlace::Bucket {
+                bucket: bucket.to_owned(),
+                prefix,
+            },
         })
     }
 
@@ -130,34 +201,70 @@ impl StorageRoot {
         &self.url
     }
 
-    /// The folder.
+    /// The folder; `None` for a place in a bucket.
     #[must_use]
-    pub fn folder(&self) -> &Path {
-        &self.folder
+    pub fn folder(&self) -> Option<&Path> {
+        match &self.place {
+            RootPlace::Folder(folder) => Some(folder),
+            RootPlace::Bucket { .. } => None,
+        }
+    }
+
+    /// The prefix in the object store's bucket, ending in `/` or empty; `None` for a folder.
+    #[must_use]
+    pub fn bucket_prefix(&self) -> Option<&str> {
+        match &self.place {
+            RootPlace::Folder(_) => None,
+            RootPlace::Bucket { prefix, .. } => Some(prefix),
+        }
+    }
+
+    /// Checks that a root in a bucket lies in the bucket of the install's object store, whose address and key it
+    /// is reached with. A folder needs no object store.
+    ///
+    /// # Errors
+    /// What is missing or does not match.
+    pub fn check_store(&self, object_store: Option<&ObjectStoreConfig>) -> Result<(), String> {
+        let RootPlace::Bucket { bucket, .. } = &self.place else {
+            return Ok(());
+        };
+        match object_store {
+            None => Err(format!(
+                "an `s3://` root needs the install's object store: set {URL}, {BUCKET} and its credentials file"
+            )),
+            Some(config) if config.bucket != *bucket => Err(format!(
+                "the root's bucket is not the object store's ({BUCKET})"
+            )),
+            Some(_) => Ok(()),
+        }
     }
 
     /// Makes the folder (`0700`, its parents as the umask gives) when it is absent; refuses one that is a
-    /// symbolic link, not a folder, or open to its group or other users (any of `0o077`).
+    /// symbolic link, not a folder, or open to its group or other users (any of `0o077`). A place in a bucket needs
+    /// nothing made: `Ok`.
     ///
     /// # Errors
     /// What is wrong, naming the folder.
     pub fn prepare(&self) -> Result<(), String> {
-        let name = self.folder.display();
-        match std::fs::symlink_metadata(&self.folder) {
+        let Some(folder) = self.folder() else {
+            return Ok(());
+        };
+        let name = folder.display();
+        match std::fs::symlink_metadata(folder) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 std::fs::DirBuilder::new()
                     .recursive(true)
                     .mode(0o700)
-                    .create(&self.folder)
+                    .create(folder)
                     .map_err(|e| format!("{name}: not made: {e}"))?;
                 // `recursive` applies the mode before the umask; the root itself is `0700` whatever the umask.
-                std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700))
+                std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
                     .map_err(|e| format!("{name}: mode not set: {e}"))?;
             }
             Err(e) => return Err(format!("{name}: {e}")),
         }
-        let meta = std::fs::symlink_metadata(&self.folder).map_err(|e| format!("{name}: {e}"))?;
+        let meta = std::fs::symlink_metadata(folder).map_err(|e| format!("{name}: {e}"))?;
         if meta.file_type().is_symlink() {
             return Err(format!("{name} is a symbolic link; give the folder itself"));
         }
@@ -173,7 +280,7 @@ impl StorageRoot {
         }
         // An owner-only mode is not enough: a folder of another owner, or `0000`, would pass and fail the first write.
         rustix::fs::access(
-            &self.folder,
+            folder,
             rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
         )
         .map_err(|e| format!("{name}: this service cannot write and search it ({e})"))?;
@@ -181,7 +288,15 @@ impl StorageRoot {
     }
 }
 
-/// The catalog's commit path over the managed folder.
+/// Whether `name` may be a bucket (also `KRISHIV_OBJECT_STORE_BUCKET`'s rule).
+pub(crate) fn is_bucket(name: &str) -> bool {
+    (3..=63).contains(&name.len())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'-' | b'.'))
+}
+
+/// The catalog's commit path over the managed storage.
 #[derive(Clone)]
 pub(crate) struct ManagedCommits {
     root: Arc<Managed>,
@@ -189,7 +304,7 @@ pub(crate) struct ManagedCommits {
 
 struct Managed {
     url: String,
-    backend: FolderBackend,
+    backend: Backend,
 }
 
 impl fmt::Debug for ManagedCommits {
@@ -201,14 +316,44 @@ impl fmt::Debug for ManagedCommits {
 }
 
 impl ManagedCommits {
-    /// The commit path over `root` (already [`StorageRoot::prepare`]d).
-    pub(crate) fn new(root: &StorageRoot) -> Self {
+    /// The commit path over `root` (already [`StorageRoot::prepare`]d): its folder, or its place in
+    /// `object_store`. On a store with key mode `sts` it also starts the probe of the tables' keys.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] when [`StorageRoot::check_store`] refuses, or the object store's settings are.
+    pub(crate) fn open(
+        root: &StorageRoot,
+        object_store: Option<&ObjectStoreConfig>,
+        console_url: &str,
+        store: &Store,
+    ) -> Result<Self, ServeError> {
+        let refused = |e: String| ServeError::Config(format!("{STORAGE_ROOT}: {e}"));
+        root.check_store(object_store).map_err(refused)?;
+        let backend = match (&root.place, object_store) {
+            (RootPlace::Folder(folder), _) => Backend::Folder(FolderBackend::new(folder)),
+            (RootPlace::Bucket { prefix, .. }, Some(config)) => {
+                Backend::in_bucket(config, prefix, console_url, store)?
+            }
+            (RootPlace::Bucket { .. }, None) => {
+                return Err(refused("no object store is set".to_owned()));
+            }
+        };
+        Ok(Self::over(root, backend))
+    }
+
+    /// The commit path over `backend`, which holds `root`.
+    pub(crate) fn over(root: &StorageRoot, backend: Backend) -> Self {
         Self {
             root: Arc::new(Managed {
                 url: root.url.clone(),
-                backend: FolderBackend::new(root.folder.clone()),
+                backend,
             }),
         }
+    }
+
+    /// Whether the managed storage answers: a look for one key that is not there.
+    pub(crate) async fn answers(&self) -> Result<(), StorageError> {
+        self.root.backend.answers().await
     }
 }
 
@@ -238,6 +383,29 @@ impl Commits for ManagedCommits {
     /// The one root of every workspace: the catalog's store appends `o/<org>/w/<ws>/c/<catalog>/t/<table>`.
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
         self.root.url.clone()
+    }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        Some(self)
+    }
+}
+
+impl TableKeys for ManagedCommits {
+    fn offers(&self, org_id: Uuid, table: &TableRow) -> bool {
+        self.root.backend.place().is_some() && key_folder(&self.root, org_id, table).is_some()
+    }
+
+    fn cut<'a>(&'a self, ask: KeyAsk<'a>) -> KeyFuture<'a> {
+        Box::pin(async move {
+            // A table whose files are not in its own workspace's folder gets no key, whatever its row says.
+            let Some((folder, _)) = key_folder(&self.root, ask.org_id, ask.table)
+                .filter(|(_, workspace_id)| *workspace_id == ask.workspace_id)
+            else {
+                return Ok(None);
+            };
+            let folder = Prefix::folder(&folder).map_err(|_| KeyError::Refused)?;
+            self.root.backend.cut(ClientKey { ask, folder }).await
+        })
     }
 }
 
@@ -320,12 +488,12 @@ impl Recheck for ManagedRecheck {
 /// One table's files under the managed root.
 struct TableFolder {
     root: Arc<Managed>,
-    /// The table's folder as a key under the root (ending in `/`); `None` when its location is not under the root.
+    /// The table's folder as a key under the root (ending in `/`); `None` when its location is not in a workspace
+    /// folder of the organization under the root.
     folder: Option<String>,
     org_id: Uuid,
     workspace_id: Option<Uuid>,
-    /// The committer as a key's request names it: a principal's id, or `work.<name>`, which is no id.
-    writer: String,
+    by: Committer,
     table_id: Uuid,
 }
 
@@ -333,27 +501,13 @@ const NOT_MANAGED: &str = "the table's location is not under the managed storage
 
 impl TableFolder {
     fn new(root: Arc<Managed>, org_id: Uuid, by: &Committer, table: &TableRow) -> Self {
-        let folder = table
-            .location
-            .strip_prefix(root.url.as_str())
-            .filter(|key| !key.is_empty())
-            .map(|key| {
-                let mut key = key.to_owned();
-                if !key.ends_with('/') {
-                    key.push('/');
-                }
-                key
-            });
-        let workspace_id = folder.as_deref().and_then(|key| workspace_of(key, org_id));
+        let (folder, workspace_id) = folder_of(&root, org_id, table).unzip();
         Self {
             root,
             folder,
             org_id,
             workspace_id,
-            writer: match by {
-                Committer::Caller { principal, .. } => principal.to_string(),
-                Committer::Work(name) => format!("work.{name}"),
-            },
+            by: *by,
             table_id: table.id,
         }
     }
@@ -367,6 +521,32 @@ impl TableFolder {
             .ok_or_else(|| format!("`{path}` does not lie under the table's folder"))?;
         Prefix::key(key).map_err(|e| e.to_string())
     }
+}
+
+/// The table's folder as a key under the root (ending in `/`) and the workspace it is in; `None` when it is in no
+/// workspace folder of the organization.
+fn folder_of(root: &Managed, org_id: Uuid, table: &TableRow) -> Option<(String, Uuid)> {
+    let key = table.location.strip_prefix(root.url.as_str())?;
+    let folder = format!("{}/", key.strip_suffix('/').unwrap_or(key));
+    let workspace_id = workspace_of(&folder, org_id)?;
+    Some((folder, workspace_id))
+}
+
+/// [`folder_of`] for a client's key: only the folder the catalog makes for this very table. A wider location or another
+/// table's gives none, whatever the row says.
+fn key_folder(root: &Managed, org_id: Uuid, table: &TableRow) -> Option<(String, Uuid)> {
+    folder_of(root, org_id, table).filter(|(folder, _)| is_folder_of(folder, table.id))
+}
+
+/// Whether a key under the root is `o/<org>/w/<ws>/c/<catalog>/t/<table>/` or, for a person's own table,
+/// `o/<org>/w/<ws>/users/<person>/t/<table>/`, for this table.
+fn is_folder_of(folder: &str, table_id: Uuid) -> bool {
+    let segments: Vec<&str> = folder.split('/').collect();
+    matches!(
+        segments[..],
+        ["o", _, "w", _, "c" | "users", owner, "t", table, ""]
+            if Uuid::parse_str(owner).is_ok() && table == table_id.to_string()
+    )
 }
 
 /// The workspace of a key `o/<org>/w/<ws>/...` of the caller's organization.
@@ -408,35 +588,22 @@ impl TableFiles for TableFolder {
             };
             let prefix =
                 Prefix::folder(folder).map_err(|e| WriteError::NotWritten(e.to_string()))?;
-            let request = KeyRequest {
-                org_id: self.org_id.to_string(),
-                workspace_id: workspace_id.to_string(),
-                principal_id: self.writer.clone(),
-                object_id: self.table_id.to_string(),
-                prefix,
-                mode: AccessMode::Commit,
-                caller: StorageCaller::CommitPath,
-                member_id: None,
-                support_id: String::new(),
+            let write = Write {
+                org_id: self.org_id,
+                workspace_id,
+                by: self.by,
+                table_id: self.table_id,
+                folder: prefix,
             };
-            self.root
-                .backend
-                .put_new(&request, &key, bytes)
-                .await
-                .map_err(|e| match e {
-                    // The name is new, so an object already there is this write's own first try.
-                    StorageError::AlreadyExists { .. } => WriteError::MayExist(e.to_string()),
-                    e if e.write_is_unknown() => WriteError::MayExist(e.to_string()),
-                    e => WriteError::NotWritten(e.to_string()),
-                })
+            self.root.backend.put_new(write, &key, bytes).await
         })
     }
 }
 
 /// The sample install's copy of one bundle file into a table's `data/` (J6-E2): [`ObjectWrites`] over the managed
-/// folder. Only an address `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>` is written (ids as UUIDs, a
-/// plain file name), create-only, through the same folder store as the commit path, so a link below the root fails
-/// the copy (`FolderBackend::put_new_data`, the folder store's one data write, which no client path reaches).
+/// storage. Only an address `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>` is written (ids as UUIDs, a
+/// plain file name), create-only, through the same store as the commit path, so in a folder a link below the root
+/// fails the copy (`put_new_data`, the stores' one data write, which no client path reaches).
 #[derive(Clone)]
 pub(crate) struct ManagedWrites {
     root: Arc<Managed>,
@@ -497,12 +664,8 @@ impl ObjectWrites for ManagedWrites {
                 .backend
                 .put_new_data(&key, bytes)
                 .await
-                .map_err(|e| match e {
-                    // A new stage's folder: an object already there is this copy's own first try.
-                    StorageError::AlreadyExists { .. } => WriteError::MayExist(e.to_string()),
-                    e if e.write_is_unknown() => WriteError::MayExist(e.to_string()),
-                    e => WriteError::NotWritten(e.to_string()),
-                })
+                // A new stage's folder: an object already there is this copy's own first try.
+                .map_err(|e| store::write_error(&e))
         })
     }
 }
@@ -513,6 +676,17 @@ mod tests {
     use krishiv_platform_types::TokenId;
 
     use super::*;
+
+    impl ManagedCommits {
+        /// The commit path over `root`'s folder.
+        pub(crate) fn in_folder(root: &StorageRoot) -> Result<Self, &'static str> {
+            let folder = root.folder().ok_or("a root in a folder")?;
+            Ok(Self::over(
+                root,
+                Backend::Folder(FolderBackend::new(folder)),
+            ))
+        }
+    }
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -534,17 +708,83 @@ mod tests {
     }
 
     #[test]
+    fn a_root_in_a_bucket_is_a_bucket_and_a_plain_prefix() -> TestResult {
+        for (raw, url, prefix) in [
+            ("s3://bucket", "s3://bucket/", ""),
+            ("s3://bucket/", "s3://bucket/", ""),
+            ("s3://bucket/lake", "s3://bucket/lake/", "lake/"),
+            (
+                "s3://my.bucket-1/a/B_2.c/",
+                "s3://my.bucket-1/a/B_2.c/",
+                "a/B_2.c/",
+            ),
+        ] {
+            let root = StorageRoot::parse(raw).or_fail(raw)?;
+            assert_eq!(root.url(), url, "{raw}");
+            assert_eq!(root.bucket_prefix(), Some(prefix), "{raw}");
+            assert_eq!(root.folder(), None, "{raw}");
+            assert_eq!(root.prepare(), Ok(()), "{raw}: nothing to make");
+        }
+        for bad in [
+            "s3://",
+            "s3:///lake/",
+            "s3://ab/",
+            "s3://Bucket/",
+            "s3://bucket//",
+            "s3://bucket//lake/",
+            "s3://bucket/lake//",
+            "s3://bucket/../lake/",
+            "s3://bucket/./",
+            "s3://bucket/la%2Fke/",
+            "s3://bucket/la ke/",
+            "s3://bucket/lake?x/",
+            "s3://bucket/o/",
+            "s3://bucket/o/x/",
+            "s3://bucket/_krishiv_backups",
+            "s3://bucket/_krishiv_backups/x/",
+            "s3a://bucket/lake/",
+        ] {
+            assert!(StorageRoot::parse(bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_root_in_a_bucket_needs_the_object_stores_own_bucket() -> TestResult {
+        let store = |bucket: &str| ObjectStoreConfig {
+            endpoint: "http://127.0.0.1:9000".to_owned(),
+            public_endpoint: None,
+            bucket: bucket.to_owned(),
+            make_bucket: false,
+            region: "us-east-1".to_owned(),
+            keys: crate::object_store::StoreKeys::Static,
+            access_key_id: "id".to_owned(),
+            secret_access_key: "secret".to_owned(),
+        };
+        let root = StorageRoot::parse("s3://bucket/lake/").or_fail("a root")?;
+        assert_eq!(root.check_store(Some(&store("bucket"))), Ok(()));
+        let other = root.check_store(Some(&store("bucket2"))).err();
+        assert!(other.is_some_and(|e| e.contains(BUCKET)));
+        assert!(root.check_store(None).is_err_and(|e| e.contains(URL)));
+        let folder = StorageRoot::parse("file:///var/lake/").or_fail("a root")?;
+        assert_eq!(folder.check_store(None), Ok(()));
+        assert_eq!(folder.check_store(Some(&store("bucket"))), Ok(()));
+        Ok(())
+    }
+
+    #[test]
     fn a_root_is_a_file_folder_with_an_absolute_literal_path() -> TestResult {
         let root = StorageRoot::parse("file:///var/lib/krishiv/lake").or_fail("a root")?;
         assert_eq!(root.url(), "file:///var/lib/krishiv/lake/");
-        assert_eq!(root.folder(), Path::new("/var/lib/krishiv/lake"));
+        assert_eq!(root.folder(), Some(Path::new("/var/lib/krishiv/lake")));
+        assert_eq!(root.bucket_prefix(), None);
         assert_eq!(
             StorageRoot::parse("file:///var/lib/krishiv/lake/").or_fail("a root")?,
             root
         );
         for bad in [
-            "s3://bucket/lake/",
             "S3A://bucket/",
+            "S3://bucket/lake/",
             "/var/lib/krishiv/lake/",
             "file://var/lake/",
             "file:///",
@@ -560,11 +800,11 @@ mod tests {
             .err()
             .ok_or("a control character is refused")?;
         assert!(control.contains("control character"), "{control}");
-        let s3 = StorageRoot::parse("s3://bucket/").err().ok_or("refused")?;
-        assert!(s3.contains("not supported"), "{s3}");
         // The address may carry credentials: no refusal repeats it.
         for secret in [
             "s3://key:hunter2@bucket/",
+            "s3://bucket/hunter2?x/",
+            "s3n://key:hunter2@bucket/",
             "file://user:hunter2@host/lake/",
             "https://user:hunter2@host/lake/",
             "file:///var/hunter2?x/",
@@ -584,37 +824,38 @@ mod tests {
         let made =
             StorageRoot::parse(&format!("file://{}/a/lake", dir.display())).or_fail("a root")?;
         made.prepare().or_fail("made")?;
-        let mode = std::fs::metadata(made.folder())
+        let folder = made.folder().ok_or("a root in a folder")?;
+        let mode = std::fs::metadata(folder)
             .or_fail("there")?
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o700);
         made.prepare()
             .or_fail("an existing private folder is fine")?;
-        std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o755))
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755))
             .or_fail("opened")?;
         let open = made
             .prepare()
             .err()
             .ok_or("a folder others may read is refused")?;
         assert!(open.contains("mode 0755"), "{open}");
-        std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
             .or_fail("closed")?;
         // Owner-only but unusable: `0000` is refused at the start, not at the first write (root may use any folder).
         if !rustix::process::geteuid().is_root() {
-            std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o000))
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o000))
                 .or_fail("shut")?;
             let shut = made
                 .prepare()
                 .err()
                 .ok_or("a folder the service cannot use is refused")?;
             assert!(shut.contains("cannot write and search"), "{shut}");
-            std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o700))
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
                 .or_fail("reopened")?;
         }
 
         let link = dir.join("link");
-        std::os::unix::fs::symlink(made.folder(), &link).or_fail("a link")?;
+        std::os::unix::fs::symlink(folder, &link).or_fail("a link")?;
         let linked = StorageRoot::parse(&format!("file://{}", link.display())).or_fail("a root")?;
         let refused = linked.prepare().err().ok_or("a link is refused")?;
         assert!(refused.contains("symbolic link"), "{refused}");
@@ -654,7 +895,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("krishiv-root-{}", Uuid::new_v4()));
         let root = StorageRoot::parse(&format!("file://{}", dir.display())).or_fail("a root")?;
         root.prepare().or_fail("made")?;
-        let commits = ManagedCommits::new(&root);
+        let commits = ManagedCommits::in_folder(&root)?;
         let caller = Caller {
             org_id: Uuid::new_v4(),
             principal_id: Uuid::new_v4(),
@@ -718,7 +959,7 @@ mod tests {
                 .await,
             Err(WriteError::NotWritten(_))
         ));
-        // Another organization's folder under the root: no workspace of the caller's, no write.
+        // Another organization's folder under the root: no workspace of the caller's, no read and no write.
         let foreign = format!("{}o/{}/w/{ws}/c/main/t/x", root.url(), Uuid::new_v4());
         let foreign_files = commits.files(
             caller.org_id,
@@ -730,6 +971,12 @@ mod tests {
                 .put_new(&format!("{foreign}/metadata/v1.json"), Vec::new())
                 .await,
             Err(WriteError::NotWritten(_))
+        ));
+        assert!(matches!(
+            foreign_files
+                .read(&format!("{foreign}/metadata/v1.json"), 9)
+                .await,
+            Err(ReadError::Store(_))
         ));
 
         // A symbolic link a compute planted in place of a table folder is never followed.
@@ -1089,7 +1336,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("krishiv-root-{}", Uuid::new_v4()));
         let root = StorageRoot::parse(&format!("file://{}", dir.display())).or_fail("a root")?;
         root.prepare().or_fail("made")?;
-        let writes = ManagedCommits::new(&root).writes();
+        let writes = ManagedCommits::in_folder(&root)?.writes();
         assert!(format!("{writes:?}").contains(root.url()));
         let (org, ws, cat, tbl) = (
             Uuid::new_v4(),
@@ -1152,5 +1399,30 @@ mod tests {
         assert_eq!(workspace_of(&format!("x/{org}/w/{ws}/"), org), None);
         assert_eq!(workspace_of(&format!("o/{org}/w/nope/"), org), None);
         Ok(())
+    }
+
+    #[test]
+    fn a_clients_key_is_only_for_the_folder_of_its_own_table() {
+        let [org, ws, owner, id] = [(); 4].map(|()| Uuid::new_v4());
+        let base = format!("o/{org}/w/{ws}");
+        assert!(is_folder_of(&format!("{base}/c/{owner}/t/{id}/"), id));
+        assert!(is_folder_of(&format!("{base}/users/{owner}/t/{id}/"), id));
+        for folder in [
+            String::new(),
+            format!("{base}/"),
+            format!("{base}/c/{owner}/"),
+            format!("{base}/c/{owner}/t/"),
+            format!("{base}/c/{owner}/t/{id}"),
+            format!("{base}/c/{owner}/t/{id}/data/"),
+            format!("{base}/c/{owner}/t/{}/", Uuid::new_v4()),
+            format!("{base}/c/{owner}/t/{}/", id.simple()),
+            format!("{base}/c/a/t/{id}/"),
+            format!("{base}/c//t/{id}/"),
+            format!("{base}/volumes/{owner}/t/{id}/"),
+            format!("{base}/c/{owner}/v/{id}/"),
+            format!("/{base}/c/{owner}/t/{id}/"),
+        ] {
+            assert!(!is_folder_of(&folder, id), "{folder}");
+        }
     }
 }

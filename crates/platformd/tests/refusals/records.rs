@@ -20,6 +20,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("delete_alert_rule", [403, 403, 404, 404]),
     ("get_alert_rule", [404, 404, 404, 404]),
     ("get_audit_record", [404, 404, 404, 404]),
+    ("get_failure_causes", [200, 200, 404, 200]),
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_query", [404, 404, 404, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),

@@ -6,12 +6,13 @@
 //!
 //! **Who sees a workspace.** An organization admin (`org_role_bindings`, role `org_admin`) sees every workspace, a
 //! `deleting` one too (by id, or the list with `state=deleting`). Any other caller sees the live workspaces it is a
-//! member of (`workspace_members`) or holds a role on (`role_bindings`: a role is a set of grants on the workspace,
-//! and a service principal holds one with no membership row, as the runner makes for a service creator), and a
-//! hidden one is `404`. Only a direct binding counts: a role held through a team is not read until `decide`
-//! replaces this. Both are workspace tables, so they are read in the workspace's own transaction, one per candidate
-//! (the list reads candidates in keyset batches and stops once its page is full); the batch decision `decide_many`
-//! replaces that loop when it exists.
+//! member of (`workspace_members`, its own row or that of an active team it is in) or holds a role on
+//! (`role_bindings`: a role is a set of grants on the workspace, and a service principal holds one with no
+//! membership row, as the runner makes for a service creator), and a hidden one is `404`. As in the access check, an
+//! active team's membership and roles count for everyone in it but an agent, a person's own role only while the
+//! person is a member itself, and of an agent's own roles only `viewer`. Both are workspace tables, so they are read
+//! in the workspace's own transaction, one per candidate (the list reads candidates in keyset batches and stops once
+//! its page is full); the batch decision `decide_many` replaces that loop when it exists.
 //!
 //! **Who changes one.** Create, delete, `:restore` and `:retry` are an organization admin's (`ORG_ADMIN`); a
 //! rename (`WS_ADMIN`) is also the workspace's admin's (`role_bindings`, role `admin`, rule 2). Anyone else gets
@@ -196,9 +197,9 @@ async fn resolve(tx: &mut TenantTx, ws: &str) -> Result<Option<Row>, HttpError> 
     }
 }
 
-/// The caller's rows in a workspace: whether it sees it (a member, or any role bound to it directly), and whether
-/// it holds the workspace's `admin` role (`role_bindings`; a team's binding is not read). Read in the workspace's
-/// own transaction, which is the only one held.
+/// What the caller is in a workspace: whether it sees it (a member, itself or through an active team, or the holder
+/// of a role that counts, its own or an active team's), and whether one of those roles is `admin`. The module doc
+/// says which roles count. Read in the workspace's own transaction, which is the only one held.
 async fn membership(
     store: &Store,
     caller: Caller,
@@ -209,10 +210,15 @@ async fn membership(
         .await
         .map_err(store_error)?;
     let found = sqlx::query!(
-        "SELECT EXISTS (SELECT 1 FROM workspace_members WHERE principal_id = $1) \
-         OR EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = $1) AS \"sees!\", \
-         EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = $1 AND role = 'admin') AS \"admin!\"",
+        "WITH memberships AS (SELECT m.member_id FROM workspace_memberships_of($2, $1) m), \
+         held AS (SELECT b.role FROM role_bindings b JOIN principals p ON p.org_id = b.org_id AND p.id = $1 \
+         WHERE b.workspace_id = $2 AND (b.principal_id IN (SELECT t.team_id FROM active_teams_of($1) t) \
+         OR (b.principal_id = $1 AND CASE p.kind WHEN 'agent' THEN b.role = 'viewer' \
+         WHEN 'person' THEN EXISTS (SELECT 1 FROM memberships WHERE member_id = $1) ELSE true END))) \
+         SELECT EXISTS (SELECT 1 FROM memberships) OR EXISTS (SELECT 1 FROM held) AS \"sees!\", \
+         EXISTS (SELECT 1 FROM held WHERE role = 'admin') AS \"admin!\"",
         caller.principal_id,
+        workspace,
     )
     .fetch_one(&mut *tx)
     .await

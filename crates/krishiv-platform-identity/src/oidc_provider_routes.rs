@@ -40,7 +40,7 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
 };
 use krishiv_platform_store::records::audit::Object;
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, OidcProviderId, Page, PlatformId as _,
@@ -146,7 +146,7 @@ fn refusal(refused: Refused) -> HttpError {
         Refused::NotFound => ApiError::not_found(),
         Refused::StaleVersion => ApiError::stale_version(),
         Refused::Invalid { field, problem } => ApiError::invalid_fields(
-            format!("The {field} is refused."),
+            format!("The {field} is not accepted."),
             vec![FieldProblem {
                 field: field.to_owned(),
                 problem,
@@ -154,12 +154,12 @@ fn refusal(refused: Refused) -> HttpError {
         ),
         Refused::IssuerTaken => ApiError::new(
             ErrorCode::Conflict,
-            "The organization has a provider of this issuer.",
+            "Your organization already has a provider for this issuer.",
         )
         .with_class(ISSUER_TAKEN, None)
         .with_hint("Change that provider instead of adding another."),
         Refused::AdminsWouldLoseAccess(admins) => {
-            let count = admins.len();
+            let message = ways_in::locked_out(admins.iter().map(|a| a.name.as_str()));
             let list = admins
                 .iter()
                 .map(|a| json!({"id": a.id.to_string(), "name": a.name}))
@@ -168,14 +168,11 @@ fn refusal(refused: Refused) -> HttpError {
             facts.insert("admins".to_owned(), Value::Array(list));
             ApiError::new(
                 ErrorCode::Conflict,
-                format!(
-                    "{count} organization admin{} would have no way to sign in; `details.admins` names them.",
-                    if count == 1 { "" } else { "s" }
-                ),
+                message,
             )
             .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
             .with_hint(
-                "Bind them to another enabled provider first, or change the sign-in setting.",
+                "Let them sign in with another provider first, or change how your organization signs in.",
             )
             .with_facts(facts)
         }

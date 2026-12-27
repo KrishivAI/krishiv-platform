@@ -24,7 +24,7 @@ const LIST_LIMIT: Duration = Duration::from_secs(30);
 const DESTROY_LIMIT: Duration = Duration::from_secs(20);
 
 impl Inner {
-    /// One sweep. Answers how many sandboxes without a row it destroyed.
+    /// One sweep, the count of what runs, and a record of what the backends can do now. Answers how many sandboxes without a row it destroyed.
     pub(super) async fn sweep(&self) -> usize {
         let mut orphans = 0;
         for backend in &self.parts.backends {
@@ -42,10 +42,20 @@ impl Inner {
         {
             tracing::warn!(cause = %store_cause(&error), "old sandboxes were not deleted");
         }
+        self.parts
+            .metrics
+            .sandbox_orphans(u64::try_from(orphans).unwrap_or(u64::MAX));
+        self.count_active().await;
+        self.record_backends().await;
         orphans
     }
 
     async fn sweep_backend(&self, backend: &dyn AnyBackend) -> Result<usize, StoreError> {
+        // A sandbox started after the backup has no row in the restored database, but it has one in the database that
+        // `restore --undo` goes back to.
+        if store::held(&self.parts.store).await? {
+            return Ok(0);
+        }
         // The list before the rows: a sandbox's row is always older than the sandbox.
         let listed = match within(LIST_LIMIT, backend.list(&self.parts.config.install)).await {
             Ok(listed) => listed,

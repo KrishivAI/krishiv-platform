@@ -282,10 +282,12 @@ fn typed_dict(
         bases.join(", ")
     };
     let doc = schema.get("description").and_then(Value::as_str);
-    if fields.iter().any(|(f, _)| is_keyword(f)) {
-        // A field named like a Python keyword has no class form.
+    if fields.iter().any(|(f, _)| !is_field_name(f)) {
+        // A field named like a Python keyword, or with a dot in its name, has no class form.
         if !bases.is_empty() {
-            return Err(format!("{name}: a keyword field in an `allOf`"));
+            return Err(format!(
+                "{name}: a field without a class form in an `allOf`"
+            ));
         }
         let _ = write!(out, "\n\n{name} = TypedDict(\n    \"{name}\",\n    {{\n");
         for (field, ty) in &fields {
@@ -430,6 +432,14 @@ fn docstring(text: &str) -> String {
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Whether a class body can declare a field called `name`: an ASCII identifier, not a keyword.
+fn is_field_name(name: &str) -> bool {
+    let word = |c: char| c == '_' || c.is_ascii_alphanumeric();
+    name.chars().all(word)
+        && name.chars().next().is_some_and(|c| !c.is_ascii_digit())
+        && !is_keyword(name)
 }
 
 fn is_keyword(name: &str) -> bool {

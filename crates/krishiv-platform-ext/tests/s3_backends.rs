@@ -126,6 +126,61 @@ fn store(script: &Script) -> S3Store<&Script> {
     .with_clock(t0)
 }
 
+/// The two writes only `platformd` itself makes: one key of the right shape, create-only, under the store's root and
+/// signed with the store's own key; any other key is refused before a request.
+#[tokio::test]
+async fn the_platforms_own_writes_are_create_only_and_of_one_shape() {
+    let script = Script::new(vec![(200, ""), (412, ""), (200, ""), (412, "")]);
+    let store = store(&script);
+    let data = Prefix::key("o/a/w/b/c/c1/t/t1/data/part-0.parquet").unwrap();
+    let staged = Prefix::key("system/product_events/_staging/1.ndjson").unwrap();
+    store.put_new_data(&data, b"PAR1".to_vec()).await.unwrap();
+    assert!(matches!(
+        store.put_new_data(&data, b"x".to_vec()).await,
+        Err(StorageError::AlreadyExists { .. })
+    ));
+    store
+        .put_staged_events(&staged, b"{}\n".to_vec())
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.put_staged_events(&staged, b"x".to_vec()).await,
+        Err(StorageError::AlreadyExists { .. })
+    ));
+    for (put, key) in script.sent().iter().zip([&data, &data, &staged, &staged]) {
+        assert_eq!(put.url(), format!("http://minio:9000/lake/root/{key}"));
+        assert_eq!(put.header("if-none-match"), Some("*"));
+        assert!(
+            put.header("authorization")
+                .unwrap()
+                .contains("AKIDPLATFORM")
+        );
+        assert_eq!(put.header("x-amz-security-token"), None);
+    }
+    for refused in [
+        "o/a/w/b/c/c1/t/t1/metadata/v1.json",
+        "o/a/w/b/c/c1/t/t1/data/x/y.parquet",
+        "o/a/w/b/c/c1/t/t1/data/.tmp",
+        "o/a/w/b/v/v1/.staging/h",
+        "system/product_events/_staging/x/1.ndjson",
+        "system/product_events/_staging/.tmp",
+        "system/product_events/1.ndjson",
+    ] {
+        let key = Prefix::key(refused).unwrap();
+        assert!(
+            matches!(
+                store.put_new_data(&key, Vec::new()).await,
+                Err(StorageError::WrongShape { .. })
+            ) && matches!(
+                store.put_staged_events(&key, Vec::new()).await,
+                Err(StorageError::WrongShape { .. })
+            ),
+            "{refused}"
+        );
+    }
+    assert_eq!(script.sent().len(), 4);
+}
+
 #[tokio::test]
 async fn a_bucket_is_made_once_and_never_taken_from_someone_else() {
     let owned = "<Error><Code>BucketAlreadyOwnedByYou</Code></Error>";
@@ -227,6 +282,33 @@ async fn static_lists_every_page_under_the_root() {
     let auth = sent[0].header("authorization").unwrap();
     assert!(auth.starts_with("AWS4-HMAC-SHA256 Credential=AKIDPLATFORM/20261201/us-east-1/s3/"));
     assert!(sent[0].header("x-amz-content-sha256").is_some());
+}
+
+/// A page may hold folder markers only, which are not objects: it does not end the listing.
+#[tokio::test]
+async fn static_lists_some_objects_and_stops() {
+    const MARKERS: &str = r"<ListBucketResult><IsTruncated>true</IsTruncated>
+<NextContinuationToken>tok0</NextContinuationToken>
+<Contents><Key>root/t/</Key><Size>0</Size></Contents></ListBucketResult>";
+    let folder = Prefix::folder("t").unwrap();
+    let script = Script::new(vec![(200, MARKERS), (200, PAGE_1), (200, PAGE_2)]);
+    let backend = StaticBackend::new(store(&script));
+    let listed = backend.list_some(&folder, 2).await.unwrap();
+    let keys: Vec<_> = listed.iter().map(|e| e.key.as_str()).collect();
+    assert_eq!(keys, vec!["t/a", "t/b+c d"]);
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    for request in &sent {
+        assert_eq!(query(request, "max-keys").as_deref(), Some("2"));
+    }
+
+    let script = Script::new(vec![(200, PAGE_1), (200, PAGE_2)]);
+    let backend = StaticBackend::new(store(&script));
+    assert_eq!(backend.list_some(&folder, 5000).await.unwrap().len(), 3);
+    assert_eq!(
+        query(&script.sent()[0], "max-keys").as_deref(),
+        Some("1000")
+    );
 }
 
 #[tokio::test]
@@ -1370,12 +1452,14 @@ async fn a_backend_that_waits_for_its_probe_cuts_nothing_before_it_passed() {
     );
     assert!(script.sent().is_empty(), "STS was asked");
     assert!(backend.probe().await.is_err());
+    assert!(!backend.cuts_keys());
     let refused = backend.cut_key(&req).await;
     assert!(
         matches!(refused, Err(StorageError::NotProbed)),
         "{refused:?}"
     );
     backend.probe().await.unwrap();
+    assert!(backend.cuts_keys());
     backend.cut_key(&req).await.unwrap();
 }
 
@@ -1553,6 +1637,21 @@ async fn client_keys_stay_out_of_volume_reserved_folders() {
             refused(&at(&version, AccessMode::Write, Caller::Client)),
             "{version}"
         );
+    }
+    // The installation's backups: no client key, not even a read of one file.
+    for mode in [
+        AccessMode::Read,
+        AccessMode::Write,
+        AccessMode::WriteFiles,
+        AccessMode::DeleteFiles,
+    ] {
+        for path in [
+            "_krishiv_backups/",
+            "_krishiv_backups/i/b/",
+            "_krishiv_backups/i/b/manifest.json",
+        ] {
+            assert!(refused(&at(path, mode, Caller::Client)), "{mode:?} {path}");
+        }
     }
     // Housekeeping's `maintain` on the reserved folder passes the layout.
     assert!(

@@ -2,10 +2,35 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # Enable once per clone: git config core.hooksPath .githooks
+# Scoped to the commit: fmt always, clippy for the crates whose files it changes, cargo deny when a manifest, the lock
+# file or deny.toml changes. CI runs the whole workspace and the repository checks (`cargo xtask precheck`: licence
+# headers, layers, file size) on every pull request. KRISHIV_HOOKS_FULL=1 runs clippy on the workspace here too.
 set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+changed() { git diff --cached --name-only --no-renames "$1" | LC_ALL=C sort; }
+if merged=$(git rev-parse -q --verify MERGE_HEAD) && head=$(git rev-parse -q --verify HEAD); then
+  # A merge: only the files that are neither side's version, so what main brings is not checked again.
+  files=$(LC_ALL=C comm -12 <(changed "$head") <(changed "$merged"))
+elif head=$(git rev-parse -q --verify HEAD); then
+  files=$(changed "$head")
+else
+  files=$(git ls-files)
+fi
 cargo fmt --all -- --check
 if [ "${SKIP_CLIPPY:-0}" != 1 ]; then
-  cargo clippy --workspace --all-targets --all-features --locked -q -- -D warnings
-  cargo deny check -q 2>/dev/null || cargo deny check
+  scope=()
+  if [ "${KRISHIV_HOOKS_FULL:-0}" = 1 ]; then
+    scope=(--workspace)
+  else
+    while read -r folder; do
+      # A folder of `crates/` holds the package of its name; one the commit deletes has nothing left to check.
+      if [ -f "$folder/Cargo.toml" ]; then scope+=(-p "${folder##*/}"); fi
+    done < <(sed -nE 's#^(crates/[^/]+|xtask)/.*#\1#p' <<<"$files" | sort -u)
+  fi
+  if [ "${#scope[@]}" -gt 0 ]; then
+    cargo clippy "${scope[@]}" --all-targets --all-features --locked -q -- -D warnings
+  fi
+  if grep -qE '(^|/)Cargo\.(toml|lock)$|^deny\.toml$' <<<"$files"; then
+    cargo deny check -q 2>/dev/null || cargo deny check
+  fi
 fi
-cargo xtask licence-headers

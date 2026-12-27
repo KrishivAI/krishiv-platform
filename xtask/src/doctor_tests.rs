@@ -183,6 +183,11 @@ fn the_database_must_answer_and_its_password_stays_out() {
         .insert(DATABASE_URL.into(), "mysql://u:s3cret@db/x".into());
     let other = finding(&m, "database");
     assert!(matches!(&other, Finding::Fail(what, _) if !what.contains("s3cret")));
+    m.env
+        .insert(DATABASE_URL.into(), "postgres://someone:77/x@db/x".into());
+    let unescaped = finding(&m, "database");
+    assert!(matches!(&unescaped, Finding::Fail(what, _)
+        if what.contains("percent-encode") && !what.contains("77") && !what.contains("someone")));
 }
 
 #[test]
@@ -197,6 +202,12 @@ fn hosts_and_ports() {
         ("postgres:///x", None),
         ("postgres://h:port/x", None),
         ("h:5432", None),
+        // An unescaped `/`, `?` or `#` in the password: neither the user nor the password may pass for the host.
+        ("postgres://user:12/3@host/db", None),
+        ("postgres://user:12?3@host/db", None),
+        ("postgres://user:12#3@host/db", None),
+        ("postgres://u:p@1/x@host/db", None),
+        ("postgres://user:12%2F3@host/db", Some(("host", 5432))),
     ] {
         let want = want.map(|(h, p)| (h.to_owned(), p));
         assert_eq!(host_port(url), want, "{url}");
@@ -231,6 +242,16 @@ fn the_repository_holds_every_pin() {
 }
 
 #[test]
+fn a_pin_is_one_exact_version() {
+    for pin in ["1.99.1", "26.15.0", "1.0.0-rc.1"] {
+        assert!(is_exact(pin), "{pin}");
+    }
+    for pin in ["stable", ">=26", "^1.2.3", "26", "1.99", "1.x.0", ""] {
+        assert!(!is_exact(pin), "{pin}");
+    }
+}
+
+#[test]
 fn a_pin_that_moved_is_an_error_and_so_is_an_argument() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
@@ -252,6 +273,13 @@ fn a_pin_that_moved_is_an_error_and_so_is_an_argument() {
     }
     let e = read_pins(dir).unwrap_err();
     assert!(e[0].contains("no pinned version of cargo-nextest"), "{e:?}");
+    std::fs::write(
+        dir.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"stable\"\n",
+    )
+    .unwrap();
+    let e = read_pins(dir).unwrap_err();
+    assert!(e[0].contains("the pin of rustc is `stable`"), "{e:?}");
     assert!(command(dir, &["x".to_owned()]).is_err());
 }
 

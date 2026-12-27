@@ -34,12 +34,19 @@
 //! record's details, and each object a deleted grant was on has its `grant_versions` row raised, so a share
 //! dialog's `If-Match` read before the delete is stale after it.
 //!
+//! A team that costs are charged to is refused too (`409` [`Refused::Charged`]): a job of a live workspace names it as
+//! its owner team, or a live workspace as its default (`krishiv_platform_store::owner_team`). The answer has the counts
+//! and no names, for the admin may not see every workspace. The runs and the usage of the past keep the id and do not
+//! hold the team. The jobs and the default of a deleted workspace do not count, for nobody can change them there. Both
+//! are cleared with the team, so a restored workspace names no team that is gone: its jobs have no owner team.
+//!
 //! **Locks.** A member change holds the team's row `FOR NO KEY UPDATE` (the version raise), which a grant's or a
 //! membership's foreign-key check (`FOR KEY SHARE`) does not wait on; the delete holds it `FOR UPDATE` from the
 //! start, so no grant, binding or membership of the team lands after it is read, as
 //! [`crate::service_principal::delete`] does.
 
 use krishiv_platform_api::IfMatch;
+use krishiv_platform_store::settings::{clear_owner_team_default, owner_team_default};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::names::{ResourceNameError, resource_name_key};
 use krishiv_platform_types::{
@@ -52,11 +59,14 @@ use crate::org::{Member, Named, Team};
 use crate::people::{live_workspaces, memberships};
 use crate::principal_state::{
     self, Change, GRANTS_DELETE, org_event, raise_versions, set_workspace, workspace_setting,
-    workspaces,
+    workspaces, workspaces_by_state,
 };
 
 /// The unique index of a team's name fold.
 const NAME_INDEX: &str = "principals_team_name";
+
+/// The foreign key of a job's owner team.
+const JOB_TEAM_KEY: &str = "jobs_owner_team_fk";
 
 /// Why a change was not made; nothing was written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -79,6 +89,9 @@ pub enum Refused {
     /// A delete of a team that still holds rows only their own route removes (`409 principal_in_use`).
     #[error("the team still holds {0:?}")]
     InUse(Vec<&'static str>),
+    /// A delete of a team that costs are charged to (`409 principal_in_use`).
+    #[error("the team is the owner team of {} jobs and the default of {} workspaces", .0.jobs, .0.defaults)]
+    Charged(Charged),
     /// The name is not one a resource takes (`400`): the name as asked and why.
     #[error("{name:?}: {why}")]
     Name {
@@ -334,6 +347,37 @@ pub async fn rename(
     })
 }
 
+/// What costs are charged to a team, over the live workspaces of the organization.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Charged {
+    /// The jobs of live workspaces whose owner team it is.
+    pub jobs: i64,
+    /// The live workspaces whose `owner_team.default` it is.
+    pub defaults: i64,
+}
+
+/// Counts what is charged to the team. Its row is locked, so nothing is added before the transaction ends.
+async fn charged(tx: &mut TenantTx, org_id: Uuid, id: TeamId) -> Result<Charged, StoreError> {
+    let mut found = Charged::default();
+    let saved = workspace_setting(tx).await?;
+    for workspace in workspaces_by_state(tx, org_id, false).await? {
+        set_workspace(tx, &workspace.to_string()).await?;
+        found.jobs += sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM jobs WHERE org_id = $1 AND workspace_id = $2 AND owner_team_id = $3",
+        )
+        .bind(org_id)
+        .bind(workspace)
+        .bind(id.as_uuid())
+        .fetch_one(&mut **tx)
+        .await?;
+        if owner_team_default(tx).await? == Some(id.as_uuid()) {
+            found.defaults += 1;
+        }
+    }
+    set_workspace(tx, &saved).await?;
+    Ok(found)
+}
+
 /// What went with a deleted team: row counts for the `team.delete` record's details.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Removed {
@@ -347,6 +391,10 @@ pub struct Removed {
     pub role_bindings: u64,
     /// Its `workspace_members` rows.
     pub memberships: u64,
+    /// The deleted workspaces whose `owner_team.default` it was.
+    pub defaults: u64,
+    /// The jobs of deleted workspaces whose owner team it was.
+    pub jobs: u64,
 }
 
 /// Deletes a team at the `If-Match` version with its memberships, grants and bindings (see the module doc). The
@@ -392,6 +440,10 @@ pub async fn delete(
     if !held.is_empty() {
         return Ok(Err(Refused::InUse(held)));
     }
+    let charged = charged(tx, org_id, id).await?;
+    if charged != Charged::default() {
+        return Ok(Err(Refused::Charged(charged)));
+    }
     let members: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 RETURNING principal_id",
     )
@@ -435,6 +487,22 @@ pub async fn delete(
                 .await?
                 .rows_affected();
         }
+        // Only a deleted workspace still has it here ([`charged`]), or one that was restored since that count.
+        removed.defaults += u64::from(clear_owner_team_default(tx, team_id).await?);
+        // The statement reads the state itself: the jobs of a workspace that was restored since that count keep the
+        // team, and the key refuses the delete.
+        removed.jobs += sqlx::query(
+            "UPDATE jobs SET owner_team_id = NULL, version = version + 1, updated_at = now() \
+             WHERE org_id = $1 AND workspace_id = $2 AND owner_team_id = $3 \
+               AND EXISTS (SELECT 1 FROM workspaces w \
+                           WHERE w.org_id = $1 AND w.id = $2 AND w.deleted_at IS NOT NULL)",
+        )
+        .bind(org_id)
+        .bind(workspace)
+        .bind(team_id)
+        .execute(&mut **tx)
+        .await?
+        .rows_affected();
     }
     set_workspace(tx, &saved).await?;
     let mut members = members;
@@ -443,12 +511,26 @@ pub async fn delete(
         member_removed(tx, org_id, team_id, member, actor).await?;
     }
     principal_state::announce(tx, org_id, team_id, actor, Change::Removed).await?;
-    sqlx::query("DELETE FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'team'")
-        .bind(org_id)
-        .bind(team_id)
-        .execute(&mut **tx)
-        .await?;
-    Ok(Ok((gone, removed)))
+    let deleted =
+        sqlx::query("DELETE FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'team'")
+            .bind(org_id)
+            .bind(team_id)
+            .execute(&mut **tx)
+            .await;
+    match deleted {
+        Ok(_) => Ok(Ok((gone, removed))),
+        // A job that the counts did not see: the key says that there is one, not how many.
+        Err(e)
+            if e.as_database_error()
+                .is_some_and(|d| d.constraint() == Some(JOB_TEAM_KEY)) =>
+        {
+            Ok(Err(Refused::Charged(Charged {
+                jobs: 1,
+                defaults: 0,
+            })))
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `team.member_removed` for `member` of `team` (see the module doc).

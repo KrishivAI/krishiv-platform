@@ -1110,6 +1110,35 @@ async fn a_repeated_run_answers_the_statements_it_started() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_run_over_a_stored_time_range_that_does_not_read_blames_the_document() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let boards = f.path("dashboards");
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let made = make(&app, &boards, "a", panels(None, &[("p", sql)])).await?;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query(
+        "UPDATE dashboards SET document = document || '{\"time_range\": \"whenever\"}' \
+         WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let uri = format!("{boards}/{}:run", made.id());
+    let refused = send(&app, "POST", &uri, Some(json!({})), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["error"]["details"][0]["field"], "document");
+    assert!(f.starts.asked().is_empty());
+    let given = json!({"time_range": "last_24h"});
+    let run = send(&app, "POST", &uri, Some(given), None).await?;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_leaves_one_record_on_its_dashboard() -> TestResult {
     let f = Fixture::new().await?;
     let app = app(&f, f.me, &[])?;

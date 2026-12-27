@@ -505,11 +505,11 @@ async fn insert(
 ) -> Result<Vec<Uuid>, StoreError> {
     Ok(sqlx::query_scalar(
         "INSERT INTO usage_hours (org_id, workspace_id, compute_id, compute_name, member_id, hour_start, \
-             compute_size, size_cores, owner_team_id, corrects_hour_start, billable, attribution, session_id, query_id, \
+             compute_size, size_cores, owner_team_id, corrects_hour_start, corrects_compute_id, billable, attribution, session_id, query_id, \
              principal_id, principal_name, principal_kind, actor_id, actor_name, actor_kind, job_id, job_run_id, \
              cost_tags, quantity_us) \
          SELECT s.org_id, s.workspace_id, $6, $7, $8, timestamptz 'epoch' + $9 * interval '1 microsecond', $10, $11, \
-             s.owner_team_id, s.hour_start, r.billable, r.attribution, r.session_id, r.query_id, r.principal_id, \
+             s.owner_team_id, s.hour_start, $3, r.billable, r.attribution, r.session_id, r.query_id, r.principal_id, \
              r.principal_name, r.principal_kind, r.actor_id, r.actor_name, r.actor_kind, r.job_id, r.job_run_id, \
              r.cost_tags, r.quantity_us \
          FROM usage_hour_state s, jsonb_to_recordset($12) AS r (billable boolean, attribution text, session_id text, \

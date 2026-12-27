@@ -106,6 +106,8 @@ export type TokenTexts = {
   emptyTitle: string;
   emptyBody: string;
   listLabel: string;
+  /** Under the expiry choice, when an admin limits how long a token lasts. */
+  maxLine: (args: { count: number }) => string;
 };
 
 /** Every page (1,000 each, the most a page holds): a holder's tokens are few, and a revoke must find any. */

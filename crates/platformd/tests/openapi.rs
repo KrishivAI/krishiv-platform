@@ -160,6 +160,7 @@ const SPEC_ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/auth/invitations/{code}"),
     ("post", "/api/v1/auth/invitations/{code}:accept"),
     ("get", "/api/v1/auth/keys"),
+    ("get", "/api/v1/limits"),
     ("get", "/api/v1/me"),
     ("patch", "/api/v1/me"),
     ("get", "/api/v1/me/tokens"),

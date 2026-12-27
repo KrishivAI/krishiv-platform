@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new, created_at, updated_at, admin_trust) VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, to_timestamp($8::bigint / 1000000.0), to_timestamp($8::bigint / 1000000.0), $9)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c0ec83497d41c81c5b535cf864ef63f09779791cb40ec4e002358772acf87eb0"
+}

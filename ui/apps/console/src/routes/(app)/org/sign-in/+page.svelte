@@ -4,7 +4,7 @@
      section 6, section 6a): the identity providers, how people sign in, how long a session may be idle and the longest token
      lifetime. One Save sends what changed, each setting its own `PUT` with `If-Match`; a `412` names the other admin's
      value beside the field and keeps what was typed; a way to sign in that would lock an organization admin out is
-     refused by the server and said. Not shown, as phase 1 has no route for them: the session's longest life, scopes
+     refused by the server and said. What a way asks of the admins is shown when it is chosen. Not shown, as phase 1 has no route for them: the session's longest life, scopes
      people may give a token, two-step rules of their own, and joining by domain. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -17,6 +17,8 @@
   import {
     losesAdmins,
     METHODS,
+    idleChoices,
+    idleWord,
     methodWord,
     parse,
     SETTING_FIELDS,
@@ -29,7 +31,11 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Field from "#lib/ui/Field.svelte";
+  import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import SaveBar from "#lib/ui/SaveBar.svelte";
   import "#lib/signin/signin.css";
 
   const settings = createQuery(() => settingsQuery());
@@ -71,23 +77,34 @@
       ? [...METHODS]
       : [...METHODS, base("methods")],
   );
-  const methodHelp = (method: string): string | undefined => {
-    if (method === "password_and_second_step") return m.methodPasswordHelp();
-    if (method === "passkey_only") return m.methodPasskeyHelp();
-    if (method === "oidc_only") return m.methodSsoHelp();
+  /** What a way that is chosen and not yet saved asks of the organization admins. */
+  const asks = $derived.by(() => {
+    if (!changed.includes("methods")) return undefined;
+    if (shown("methods") === "passkey_only") return m.methodPasskeyAsks();
+    if (shown("methods") === "oidc_only") return m.methodSsoAsks();
     return undefined;
-  };
+  });
 
   function type(f: SettingField, text: string) {
     edits[f] = { text, version: edits[f]?.version ?? version(f) };
     delete problems[f];
     done = "";
   }
-  function discard() {
+  async function discard() {
+    const first = changed[0];
     edits = {};
     problems = {};
     general = "";
     done = "";
+    await tick(); // the save bar is gone: focus goes to the first setting that was changed
+    if (first === "methods") document.querySelector<HTMLElement>(`input[name="${id}-methods"]:checked`)?.focus();
+    else if (first) document.getElementById(`${id}-${first}`)?.focus();
+  }
+
+  /** A setting's value in words. */
+  function said(f: SettingField, value: string): string {
+    if (f === "methods") return methodWord(value);
+    return f === "idle" ? idleWord(Number(value)) : value;
   }
 
   /** What a refusal leaves at the field; true when there is nothing left to say or save. */
@@ -100,7 +117,7 @@
         return true;
       }
       if (edit) edit.version = version(f);
-      problems[f] = m.stale({ value: f === "methods" ? methodWord(base(f)) : base(f) });
+      problems[f] = m.stale({ value: said(f, base(f)) });
     } else if (losesAdmins(error)) {
       problems[f] = m.losesAdmins({ reason: (error as ApiError).message });
     } else if (error instanceof ApiError && error.status === 400) {
@@ -148,7 +165,9 @@
     refusedIn = undefined;
     void tick().then(() =>
       form
-        .querySelector<HTMLElement>("input[aria-invalid=true], [role=radiogroup][aria-invalid=true] input:checked")
+        .querySelector<HTMLElement>(
+          "input[aria-invalid=true], select[aria-invalid=true], [role=radiogroup][aria-invalid=true] input:checked",
+        )
         ?.focus(),
     );
   });
@@ -168,7 +187,7 @@
       if (failures === undefined) return;
       if (failures === 0) {
         done = m.saved();
-        await tick(); // the Save button is disabled now: focus goes to what it did
+        await tick(); // the save bar is gone: focus goes to what it did
         saved?.focus();
         return;
       }
@@ -179,35 +198,12 @@
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 
-{#snippet input(f: "idle" | "token", label: string, help: string)}
-  <div class="k-field" class:k-field--error={problems[f]}>
-    <label for="{id}-{f}">{label}</label>
-    <input
-      id="{id}-{f}"
-      class="k-input"
-      inputmode="numeric"
-      autocomplete="off"
-      value={shown(f)}
-      oninput={(e) => type(f, e.currentTarget.value)}
-      aria-invalid={problems[f] ? "true" : undefined}
-      aria-describedby={problems[f] ? `${id}-${f}-h ${id}-${f}-e` : `${id}-${f}-h`}
-    />
-    <p class="help" id="{id}-{f}-h">{help}</p>
-    {#if problems[f]}<p class="k-field-msg" id="{id}-{f}-e">{problems[f]}</p>{/if}
-  </div>
-{/snippet}
-
 <div class="k-page">
-  <div class="k-page-head">
-    <div>
-      <h1>{m.title()}</h1>
-      <p class="sub">{m.intro()}</p>
-    </div>
-  </div>
+  <PageHead title={m.title()} lead={m.lead()} help={m.help()} />
   {#if settings.isPending}
     <Loading lines={5} />
   {:else if forbidden}
-    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+    <Empty heading={2} title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if settings.isError}
     <ErrorState read error={settings.error} onRetry={() => settings.refetch()} />
   {:else}
@@ -217,39 +213,65 @@
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
         <fieldset class="stack" disabled={save.isPending}>
           <section class="k-panel" aria-labelledby="{id}-m">
-            <div class="k-panel-head"><h2 id="{id}-m">{m.methods()}</h2></div>
+            <div class="k-panel-head">
+              <h2 id="{id}-m">{m.methods()}</h2>
+              <HelpTip topic={m.methods()} help={m.methodsHelp()} />
+            </div>
             <div
-              class="k-panel-body stack"
+              class="k-panel-body si-methods"
               role="radiogroup"
               aria-labelledby="{id}-m"
               aria-invalid={problems.methods ? "true" : undefined}
               aria-describedby={problems.methods ? `${id}-methods-e` : undefined}
             >
               {#each methods as method (method)}
-                {@const help = methodHelp(method)}
-                <div class="si-method">
-                  <label class="k-check">
-                    <input
-                      type="radio"
-                      name="{id}-methods"
-                      value={method}
-                      checked={shown("methods") === method}
-                      onchange={() => type("methods", method)}
-                      aria-describedby={help ? `${id}-${method}-h` : undefined}
-                    />
-                    {methodWord(method)}
-                  </label>
-                  {#if help}<p class="muted" id="{id}-{method}-h">{help}</p>{/if}
-                </div>
+                <label class="k-check">
+                  <input
+                    type="radio"
+                    name="{id}-methods"
+                    value={method}
+                    checked={shown("methods") === method}
+                    onchange={() => type("methods", method)}
+                  />
+                  {methodWord(method)}
+                </label>
               {/each}
-              {#if problems.methods}<p class="k-field-msg" id="{id}-methods-e">{problems.methods}</p>{/if}
+              {#if problems.methods}
+                <p class="k-field-msg" id="{id}-methods-e">{problems.methods}</p>
+              {:else if asks}
+                <div class="k-callout k-callout--warn" role="status"><Icon name="warn" />{asks}</div>
+              {/if}
             </div>
           </section>
           <section class="k-panel" aria-labelledby="{id}-l">
             <div class="k-panel-head"><h2 id="{id}-l">{m.limits()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("idle", m.idle(), m.idleHelp())}
-              {@render input("token", m.token(), m.tokenHelp())}
+              <Field id="{id}-idle" label={m.idle()} help={m.idleHelp()} error={problems.idle}>
+                {#snippet control(at)}
+                  <select
+                    class="k-select"
+                    {...at}
+                    value={shown("idle")}
+                    onchange={(e) => type("idle", e.currentTarget.value)}
+                  >
+                    {#each idleChoices(base("idle")) as minutes (minutes)}
+                      <option value={String(minutes)}>{idleWord(minutes)}</option>
+                    {/each}
+                  </select>
+                {/snippet}
+              </Field>
+              <Field id="{id}-token" label={m.token()} help={m.tokenHelp()} error={problems.token}>
+                {#snippet control(at)}
+                  <input
+                    class="k-input"
+                    {...at}
+                    inputmode="numeric"
+                    autocomplete="off"
+                    value={shown("token")}
+                    oninput={(e) => type("token", e.currentTarget.value)}
+                  />
+                {/snippet}
+              </Field>
             </div>
           </section>
         </fieldset>
@@ -258,16 +280,15 @@
             <Icon name="check" />{done}
           </div>
         {/if}
-        <div class="row">
-          {#if changed.length > 0}<span class="muted">{m.unsaved({ count: changed.length })}</span>{/if}
-          <span class="spacer"></span>
-          <button class="k-btn" type="button" disabled={changed.length === 0 || save.isPending} onclick={discard}>
-            {m.discard()}
-          </button>
-          <button class="k-btn k-btn--primary" type="submit" disabled={changed.length === 0 || save.isPending}>
-            {save.isPending ? m.saving() : m.saveChanges()}
-          </button>
-        </div>
+        {#if changed.length > 0 || save.isPending}
+          <SaveBar
+            text={m.unsaved({ count: changed.length })}
+            save={save.isPending ? m.saving() : m.saveChanges()}
+            discard={m.discard()}
+            busy={save.isPending}
+            ondiscard={discard}
+          />
+        {/if}
       </form>
     </div>
   {/if}

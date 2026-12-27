@@ -8,9 +8,9 @@
 //! [operator]
 //! install_id = "inst-1"                         # the krishiv.ai/install label value it watches
 //! namespace = "krishiv-computes"                # the one namespace of member objects and Pods
-//! image_prefixes = ["ghcr.io/krishiv-ai/"]      # registry prefixes a spec.image must start with
-//! operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.2.0"  # its own image: runs `stage` and `fetch`
-//! collector_image = "ghcr.io/krishiv-ai/collector:1"  # the member Pod's collector sidecar
+//! image_prefixes = ["ghcr.io/krishivai/"]      # registry prefixes a spec.image must start with
+//! operator_image = "ghcr.io/krishivai/operator:0.2.0"  # its own image: runs `stage` and `fetch`
+//! collector_image = "ghcr.io/krishivai/collector:1"  # the member Pod's collector sidecar
 //! engine_min_version = "0.4.0"                  # the first engine whose `server` takes every setting
 //! fetch_max_entries = 500000                    # optional: the fetch's entry count (default 500,000)
 //! ```
@@ -199,7 +199,7 @@ impl OperatorConfig {
                 "image_prefixes is empty: no image would be allowed".to_owned(),
             ));
         }
-        // A prefix that stops inside a path segment would let `ghcr.io/krishiv-ai` allow `ghcr.io/krishiv-ai-x/`.
+        // A prefix that stops inside a path segment would let `ghcr.io/krishivai` allow `ghcr.io/krishivai-x/`.
         if let Some(p) = t
             .image_prefixes
             .iter()
@@ -284,9 +284,9 @@ mod tests {
 [operator]
 install_id = "inst-1"
 namespace = "krishiv-computes"
-image_prefixes = ["ghcr.io/krishiv-ai/", "registry.example/"]
-operator_image = "ghcr.io/krishiv-ai/operator:1"
-collector_image = "ghcr.io/krishiv-ai/collector:1"
+image_prefixes = ["ghcr.io/krishivai/", "registry.example/"]
+operator_image = "ghcr.io/krishivai/operator:1"
+collector_image = "ghcr.io/krishivai/collector:1"
 engine_min_version = "0.4.0"
 "#;
 
@@ -302,7 +302,7 @@ engine_min_version = "0.4.0"
         let c = OperatorConfig::parse(GOOD)?;
         assert_eq!(c.install_id(), "inst-1");
         assert_eq!(c.namespace(), "krishiv-computes");
-        assert_eq!(c.operator_image(), "ghcr.io/krishiv-ai/operator:1");
+        assert_eq!(c.operator_image(), "ghcr.io/krishivai/operator:1");
         assert_eq!(c.engine_min_version().to_string(), "0.4.0");
         assert_eq!(c.fetch_max_entries(), DEFAULT_FETCH_MAX_ENTRIES);
         let c = OperatorConfig::parse(&format!("{GOOD}fetch_max_entries = 10\n"))?;
@@ -313,10 +313,10 @@ engine_min_version = "0.4.0"
     #[test]
     fn images_are_allowed_only_under_a_whole_prefix() -> Result<(), ConfigError> {
         let c = OperatorConfig::parse(GOOD)?;
-        assert!(c.image_allowed("ghcr.io/krishiv-ai/engine:0.2"));
+        assert!(c.image_allowed("ghcr.io/krishivai/engine:0.2"));
         assert!(c.image_allowed("registry.example/a/b@sha256:00"));
-        assert!(!c.image_allowed("ghcr.io/krishiv-ai-x/engine:0.2"));
-        assert!(!c.image_allowed("ghcr.io/krishiv-ai/"));
+        assert!(!c.image_allowed("ghcr.io/krishivai-x/engine:0.2"));
+        assert!(!c.image_allowed("ghcr.io/krishivai/"));
         assert!(!c.image_allowed("docker.io/library/busybox"));
         Ok(())
     }
@@ -325,7 +325,7 @@ engine_min_version = "0.4.0"
     fn bad_files_are_refused() {
         assert!(refused(&GOOD.replace("inst-1", " ")).contains("install_id is empty"));
         assert!(
-            refused(&GOOD.replace(r#""ghcr.io/krishiv-ai/", "registry.example/""#, ""))
+            refused(&GOOD.replace(r#""ghcr.io/krishivai/", "registry.example/""#, ""))
                 .contains("image_prefixes is empty")
         );
         assert!(
@@ -333,11 +333,11 @@ engine_min_version = "0.4.0"
                 .contains("must end with '/'")
         );
         assert!(
-            refused(&GOOD.replace("ghcr.io/krishiv-ai/operator:1", "docker.io/op:1"))
+            refused(&GOOD.replace("ghcr.io/krishivai/operator:1", "docker.io/op:1"))
                 .contains("operator_image \"docker.io/op:1\" is not under image_prefixes")
         );
         assert!(
-            refused(&GOOD.replace("ghcr.io/krishiv-ai/collector:1", "docker.io/c:1"))
+            refused(&GOOD.replace("ghcr.io/krishivai/collector:1", "docker.io/c:1"))
                 .contains("collector_image \"docker.io/c:1\" is not under image_prefixes")
         );
         assert!(refused(&format!("{GOOD}extra = 1\n")).contains("not an operator configuration"));
