@@ -93,6 +93,8 @@ pub(crate) struct Started {
     pub(crate) job: Option<String>,
     /// A `run_job` task's parameters for the run it starts.
     pub(crate) task_parameters: BTreeMap<String, String>,
+    /// The last statement's result is kept.
+    pub(crate) capture_result: bool,
     /// The run-as principal is a service principal.
     pub(crate) service: bool,
     /// What runs the attempt outside this copy: the id of a `python` task's sandbox, or of a `run_job`
@@ -259,9 +261,16 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, timeout, job, task_parameters) = task
-            .map_or_else(Default::default, |t| {
-                (t.statements, t.file, t.timeout_seconds, t.job, t.parameters)
+        let (statements, file, timeout, capture_result, job, task_parameters) =
+            task.map_or_else(Default::default, |t| {
+                (
+                    t.statements,
+                    t.file,
+                    t.timeout_seconds,
+                    t.capture_result,
+                    t.job,
+                    t.parameters,
+                )
             });
         Ok(Started {
             deleted,
@@ -272,6 +281,7 @@ impl Executor<'_> {
             file,
             job,
             task_parameters,
+            capture_result,
             service: row.try_get("service")?,
             executor_ref: row.try_get("executor_ref")?,
             timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),

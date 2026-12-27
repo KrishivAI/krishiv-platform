@@ -4,5 +4,5 @@
 - Changed: a row filter or a column mask that would newly reach a source of a pipeline's dataset is refused with
   `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS`.
 - Changed: a pipeline with a run under way cannot be deleted.
-- Upgrade: the migration `20261225011750_pipelines_runs` adds the tables of the runs and a
+- Upgrade: the migration `20261227180000_pipelines_runs` adds the tables of the runs and a
   `connection_id` column to `dataset_sources`; nothing to do.
