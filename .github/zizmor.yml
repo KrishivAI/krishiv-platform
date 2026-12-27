@@ -10,6 +10,7 @@ rules:
       - fuzz-weekly.yml
       - mutants.yml
       - nightly.yml # reusable-workflow calls, as release.yml's
+      - pr-policy.yml # the same local action as ci.yml
       - security.yml
       - security-scans.yml
       - release.yml # also its reusable-workflow call, where `$/` is not documented
