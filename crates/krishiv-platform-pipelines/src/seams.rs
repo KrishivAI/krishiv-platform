@@ -276,6 +276,9 @@ pub struct Source {
     pub path: Option<String>,
     /// The version of the policies that were read with it.
     pub policy_version: i64,
+    /// The connection it is read through, for a source of another system.
+    #[serde(default)]
+    pub connection_id: Option<Uuid>,
 }
 
 /// What the catalog knows about the sources of pipelines.
@@ -295,12 +298,46 @@ pub trait Sources: Send + Sync + 'static {
     /// Takes the organization's lock on table locations (shared) and then the catalog rows of `sources` in the order of
     /// their ids, and checks again that none has a filter or a mask and that no path touches a registered table. The
     /// locks last until `tx` ends.
+    ///
+    /// The lock is `pg_advisory_xact_lock_shared(hashtextextended('table_locations:' || org, 0))`. The access crate
+    /// takes the same key exclusive (`policy::dependents::LOCATIONS`) before a filter or a mask reaches a table, and
+    /// looks for the datasets that read it.
     fn hold<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         subject: &'a Subject,
         sources: &'a [Source],
     ) -> SeamFuture<'a, ()>;
+
+    /// Every source of `run` as [`Self::resolve`], for a run that starts: the rights asked about are those of the
+    /// pipeline's owner, because the run reads with them.
+    fn resolve_for_run<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        subject: &'a Subject,
+        run: &'a DryRun,
+    ) -> SeamFuture<'a, Vec<Source>>;
+
+    /// The views that `run` reads through, as they are now. They stay as they are until `tx` ends, so that a change
+    /// of one either comes first and is seen here, or finds the run and marks it
+    /// ([`crate::Pipelines::mark_stale`]).
+    fn used_names<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        subject: &'a Subject,
+        run: &'a DryRun,
+    ) -> SeamFuture<'a, Vec<UsedName>>;
+}
+
+/// A view that a run read through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsedName {
+    /// Its name when the run started.
+    pub name: String,
+    /// Its id.
+    pub view_id: Uuid,
+    /// The version of it that the run read.
+    pub view_version: i64,
 }
 
 /// The tables of the catalog that datasets fill.
@@ -334,6 +371,129 @@ pub trait Tables: Send + Sync + 'static {
         engine_pipeline_id: Uuid,
         member: &'a Member,
     ) -> SeamFuture<'a, Uuid>;
+}
+
+/// What a run asks of the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAsk {
+    /// Makes the ask safe to send again: the engine starts one run for it, and answers with that run each time.
+    pub request_id: Uuid,
+    /// The engine's version to run. The engine refuses another live version.
+    pub version: u64,
+    /// The datasets to refresh; empty for all.
+    pub datasets: Vec<String>,
+    /// Those of them to compute again from nothing.
+    pub full_refresh: Vec<String>,
+}
+
+/// One start of a compute. A later start of the same compute has a higher generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Generation {
+    /// The compute.
+    pub compute_id: Uuid,
+    /// Its generation.
+    pub number: i64,
+}
+
+/// One dataset in a run of the engine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DatasetRun {
+    /// Its name.
+    pub name: String,
+    /// The engine's word for its state.
+    pub status: String,
+    /// The engine's id of the refresh.
+    pub refresh_id: Option<String>,
+    /// How it was refreshed.
+    pub method: Option<String>,
+    /// Why in that way, as a code.
+    pub reason: Option<String>,
+    /// Why, in words.
+    pub reason_text: Option<String>,
+    /// The class of its error.
+    pub error_class: Option<String>,
+    /// When its first commit of the run was made, in microseconds since 1970.
+    pub committed_us: Option<i64>,
+}
+
+/// A run as the engine has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineRun {
+    /// The engine's id of it.
+    pub run_id: String,
+    /// The engine's word for its state.
+    pub status: String,
+    /// The principal it runs as.
+    pub run_as: Option<String>,
+    /// Where it runs.
+    pub generation: Option<Generation>,
+    /// The class of its error.
+    pub error_class: Option<String>,
+    /// Its error in words. It may hold values of rows.
+    pub error_message: Option<String>,
+    /// Its datasets.
+    pub datasets: Vec<DatasetRun>,
+}
+
+/// The runs of the engine.
+///
+/// An error below 500 is a refusal: nothing was started or stopped. Any other error leaves open what happened.
+pub trait Runs: Send + Sync + 'static {
+    /// Starts a run, or answers with the one that `ask.request_id` started before.
+    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineRun>;
+
+    /// The run `run_id`, or `None` where the engine has no record of it.
+    fn read<'a>(
+        &'a self,
+        subject: &'a Subject,
+        run_id: &'a str,
+    ) -> SeamFuture<'a, Option<EngineRun>>;
+
+    /// Asks the run to stop between two datasets. It is over only when [`Self::read`] says so.
+    fn stop<'a>(&'a self, subject: &'a Subject, run_id: &'a str) -> SeamFuture<'a, ()>;
+
+    /// Whether placement has confirmed that `generation`, which ran `subject`, is stopped, so nothing of it can commit any more. A
+    /// generation that only cannot be reached is not stopped.
+    fn is_stopped<'a>(
+        &'a self,
+        subject: &'a Subject,
+        generation: Generation,
+    ) -> SeamFuture<'a, bool>;
+}
+
+/// The job runs that pipelines run in.
+pub trait Queue: Send + Sync + 'static {
+    /// Queues a job run for a run of `subject` in `tx`, and answers with its id. It appears when `tx` commits.
+    fn enqueue<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        subject: &'a Subject,
+    ) -> SeamFuture<'a, Uuid>;
+
+    /// Asks the job run `job_run` to end as cancelled, in `tx`. One that is over stays as it is.
+    fn cancel<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        subject: &'a Subject,
+        job_run: Uuid,
+    ) -> SeamFuture<'a, ()>;
+
+    /// How the job run `job_run` ended, read in `tx`; `None` while it is not over. One that is not there any more
+    /// ended as cancelled.
+    fn ended<'a>(&'a self, tx: &'a mut TenantTx, job_run: Uuid) -> SeamFuture<'a, Option<JobEnd>>;
+}
+
+/// How a job run ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JobEnd {
+    /// Whether it was cancelled.
+    pub cancelled: bool,
+    /// The class its last attempt failed with, when there was one.
+    pub class: Option<String>,
+    /// The text its last attempt failed with, when there was one.
+    pub message: Option<String>,
 }
 
 #[cfg(test)]

@@ -194,3 +194,125 @@ pub struct ChangedDataset {
     /// Its name.
     pub name: String,
 }
+
+/// Starts a run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunPipeline {
+    /// The datasets to refresh. Empty for every dataset, unless `full_refresh` names some: then only those run.
+    #[serde(default)]
+    pub datasets: Vec<String>,
+    /// Whether the datasets that read the named ones run too.
+    #[serde(default)]
+    pub include_downstream: bool,
+    /// The datasets to empty and fill again from their sources. They run whether `datasets` names them or not.
+    #[serde(default)]
+    pub full_refresh: Vec<String>,
+    /// Why. Required with `full_refresh`. At most 1,024 characters.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+/// A run of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineRun {
+    /// Its id, `plu_...`.
+    pub id: String,
+    /// `queued`, `waiting`, `initializing`, `resolving`, `running`, `completed`, `failed` or `cancelled`. More words
+    /// may come.
+    pub state: String,
+    /// What a run that waits is waiting for: `previous_run`, `compute_unreachable` or `deploying`. More words may
+    /// come.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub wait_reason: Option<String>,
+    /// What started it: `manual`. More words may come.
+    pub trigger: String,
+    /// Who asked for it.
+    pub requested_by: PipelinePrincipal,
+    /// Whose rights it read and wrote with, as the engine recorded them. Absent until it started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub run_as: Option<String>,
+    /// The number of the version it runs. Absent until it started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub version: Option<u32>,
+    /// Whether it runs every dataset.
+    pub all_datasets: bool,
+    /// The datasets it runs: the ones asked for until it starts, every one it runs after. Only those the caller may
+    /// see. Empty when it runs all.
+    pub datasets: Vec<String>,
+    /// Whether the datasets that read the named ones run too.
+    pub include_downstream: bool,
+    /// The datasets it empties and fills again. Only those the caller may see.
+    pub full_refresh: Vec<String>,
+    /// Why it was asked for. Absent for a caller who may not change the pipeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<String>,
+    /// Whether someone asked to stop it.
+    pub cancel_requested: bool,
+    /// Why it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub error_class: Option<String>,
+    /// The error's text, for a caller who may read every source of the pipeline: it can hold values of their rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub error_message: Option<String>,
+    /// Whether there is a text that the caller may not read.
+    pub error_message_withheld: bool,
+    /// When it was asked for.
+    pub queued_at: String,
+    /// When the engine began it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub started_at: Option<String>,
+    /// When it ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub ended_at: Option<String>,
+    /// What became of each dataset that the caller may see. Only where one run is read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub refreshes: Option<Vec<DatasetRefresh>>,
+}
+
+/// What a run did with one dataset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct DatasetRefresh {
+    /// The dataset's name.
+    pub name: String,
+    /// `queued`, `running`, `completed`, `failed`, `skipped`, `cancelled` or `not_selected`. More words may come.
+    pub state: String,
+    /// How the engine refreshed it, in the engine's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub method: Option<String>,
+    /// Why it was refreshed that way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason: Option<String>,
+    /// Why it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub error_class: Option<String>,
+    /// When its new content was committed. A stopped run keeps what it committed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub committed_at: Option<String>,
+}
+
+/// What a stop asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct StoppedRuns {
+    /// The run that has not started and never will.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub cancelled: Option<String>,
+    /// The run that is under way. It stops after the dataset it is at; what it committed stays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub stopping: Option<String>,
+}

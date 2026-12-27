@@ -46,6 +46,7 @@ pub mod migrate;
 mod mounts;
 mod notebooks_mount;
 pub mod object_store;
+mod pipeline_runs;
 mod pipelines_mount;
 pub mod probe;
 pub mod program_engine;

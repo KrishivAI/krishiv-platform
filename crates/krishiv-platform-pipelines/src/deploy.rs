@@ -34,7 +34,7 @@ use crate::plan::{DECISION_REQUIRED, Planned, decided, files_of, owners_code, st
 use crate::project::Files;
 use crate::record::By;
 use crate::routes::{DEPLOY, RESUME_DEPLOY};
-use crate::seams::{DeployAsk, Deployed, Engine, Sources, Subject, Tables};
+use crate::seams::{DeployAsk, Deployed, Engine, Source, Sources, Subject, Tables};
 use crate::settle::{STANDING_COLUMNS, Standing, Version, diverge, end_failed, reopen, sent};
 
 /// The class of a deploy where no engine can be asked.
@@ -49,7 +49,7 @@ pub const NO_OPEN_DEPLOY: &str = "KRISHIV_PIPELINE_NO_OPEN_DEPLOY";
 /// What the deploy lock is on.
 const LOCK: &str = "pipeline-deploy";
 /// The most characters of a reason.
-const MAX_REASON: usize = 1024;
+pub(crate) const MAX_REASON: usize = 1024;
 
 /// What a deploy asks of the engine and the catalog.
 #[derive(Clone)]
@@ -88,7 +88,7 @@ fn kept(error: &ApiError) -> Value {
 }
 
 /// Whether the engine or the catalog answered with a refusal. Anything else leaves open what happened.
-fn refused(error: &ApiError) -> bool {
+pub(crate) fn refused(error: &ApiError) -> bool {
     error.status() < 500
 }
 
@@ -606,7 +606,7 @@ impl Pipelines {
             .sources
             .hold(&mut tx, subject, &planned.sources)
             .await?;
-        write_sources(&mut tx, subject, version.number, &planned).await?;
+        write_sources(&mut tx, subject, version.number, &planned.sources).await?;
         let engine_id: Option<Uuid> =
             sqlx::query_scalar("SELECT engine_pipeline_id FROM pipelines WHERE id = $1")
                 .bind(subject.pipeline_id)
@@ -642,11 +642,11 @@ impl Pipelines {
 
 /// Makes `dataset_sources` hold the sources of `planned`. A source that is no longer read keeps its row, retired, once
 /// a run has used it.
-async fn write_sources(
+pub(crate) async fn write_sources(
     tx: &mut TenantTx,
     subject: &Subject,
     number: i32,
-    planned: &Planned,
+    sources: &[Source],
 ) -> Result<(), ApiError> {
     type Key = (String, String, Option<String>, Option<Uuid>);
     let rows = sqlx::query(
@@ -658,8 +658,7 @@ async fn write_sources(
     .fetch_all(&mut **tx)
     .await
     .map_err(sql_error)?;
-    let wanted: BTreeSet<Key> = planned
-        .sources
+    let wanted: BTreeSet<Key> = sources
         .iter()
         .map(|s| {
             (
@@ -703,7 +702,7 @@ async fn write_sources(
             .await
             .map_err(sql_error)?;
     }
-    for source in &planned.sources {
+    for source in sources {
         let key = (
             source.dataset.clone(),
             source.name.clone(),
@@ -715,15 +714,15 @@ async fn write_sources(
             .or_insert_with(Uuid::now_v7);
         let query = if standing.contains(&key) {
             sqlx::query(
-                "UPDATE dataset_sources SET version = $1, policy_version = $2 \
+                "UPDATE dataset_sources SET version = $1, policy_version = $2, connection_id = $7 \
                  WHERE dataset_id = $3 AND source_name = $4 AND source_path IS NOT DISTINCT FROM $5 \
                  AND source_table_id IS NOT DISTINCT FROM $6 AND retired_at IS NULL",
             )
         } else {
             sqlx::query(
                 "INSERT INTO dataset_sources (version, policy_version, dataset_id, source_name, source_path, \
-                 source_table_id, org_id, workspace_id, id, pipeline_id, dataset_name) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                 source_table_id, connection_id, org_id, workspace_id, id, pipeline_id, dataset_name) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )
         }
         .bind(number)
@@ -731,7 +730,8 @@ async fn write_sources(
         .bind(dataset)
         .bind(&source.name)
         .bind(&source.path)
-        .bind(source.table_id);
+        .bind(source.table_id)
+        .bind(source.connection_id);
         let query = if standing.contains(&key) {
             query
         } else {
