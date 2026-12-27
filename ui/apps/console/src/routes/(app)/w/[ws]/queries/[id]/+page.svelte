@@ -24,6 +24,7 @@
   import { ownPath } from "#lib/nav.ts";
   import { dataBytes, durationText } from "#lib/format.ts";
   import CopyLink from "#lib/share/CopyLink.svelte";
+  import { errorHint } from "#lib/sql/hint.ts";
   import { planLines } from "#lib/sql/plan.ts";
   import { encodePath } from "#lib/sql/saved.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -158,9 +159,11 @@
       {/if}
 
       {#if q.error}
+        {@const hint = errorHint(q.error.error_class)}
         <section class="qy-error-panel" aria-labelledby="qy-error-title">
           <h2 id="qy-error-title">{m.errorTitle()}</h2>
           {#if q.error.message}<p>{q.error.message}</p>{/if}
+          {#if hint}<p>{hint}</p>{/if}
           <dl class="qy-dl">
             <dt>{m.errorClass()}</dt>
             <dd><code>{q.error.error_class}</code></dd>

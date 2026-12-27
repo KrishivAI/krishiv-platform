@@ -449,7 +449,7 @@ test.describe("the Query page", () => {
     ).toHaveAttribute("href", "/w/acme/jobs/job_daily_device_stats/runs/run_7");
   });
 
-  test("a failed query shows its error class", async ({ page }) => {
+  test("a failed query shows its error class and what to do", async ({ page }) => {
     await open(page, "/w/acme/queries/q_7f3a91", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
         json: { ...QUERY_RECORD, state: "failed", error_class: "INSUFFICIENT_PERMISSIONS" },
@@ -457,6 +457,7 @@ test.describe("the Query page", () => {
     });
     const panel = page.getByRole("region", { name: "The query failed" });
     await expect(panel).toContainText("INSUFFICIENT_PERMISSIONS");
+    await expect(panel).toContainText("Your access does not include something this statement needs.");
     await expect(panel).not.toContainText("Where");
     await expect(panel.getByText("Why can't I?")).toHaveCount(0);
   });
