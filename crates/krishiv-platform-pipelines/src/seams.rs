@@ -335,3 +335,61 @@ pub trait Tables: Send + Sync + 'static {
         member: &'a Member,
     ) -> SeamFuture<'a, Uuid>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn problem(message: &str) -> GraphProblem {
+        GraphProblem {
+            message: message.to_owned(),
+            class: None,
+            file: None,
+            line: None,
+            column: None,
+            dataset: None,
+        }
+    }
+
+    #[test]
+    fn one_problem_is_the_message_and_several_are_counted() {
+        let one = graph_refused(&[problem("The graph has a cycle.")]);
+        assert_eq!(one.message(), "The graph has a cycle.");
+        let two = graph_refused(&[problem("The first."), problem("The second.")]);
+        assert_eq!(two.message(), "The pipeline's files have 2 problems.");
+        for refused in [one, two] {
+            assert_eq!(refused.status(), 422);
+            assert_eq!(refused.class(), Some(GRAPH_INVALID));
+        }
+    }
+
+    #[test]
+    fn only_views_and_streaming_tables_that_stay_have_a_table() {
+        use DatasetClass::{Added, Removed, Unchanged};
+        use DatasetKind::{MaterializedView, Sink, StreamingTable, TemporaryView};
+        for (kind, stays) in [
+            (MaterializedView, true),
+            (StreamingTable, true),
+            (Sink, false),
+            (TemporaryView, false),
+        ] {
+            for (class, has_table) in [(Added, stays), (Unchanged, stays), (Removed, false)] {
+                let member = Member {
+                    name: "d".to_owned(),
+                    kind,
+                    class,
+                    operators_match: true,
+                    reasons: Vec::new(),
+                    lints: Vec::new(),
+                    columns: Vec::new(),
+                    reads: Vec::new(),
+                    user_code: false,
+                    check_actions: Vec::new(),
+                    auto_cdc: false,
+                    connections: Vec::new(),
+                };
+                assert_eq!(member.has_table(), has_table, "{kind:?} {class:?}");
+            }
+        }
+    }
+}

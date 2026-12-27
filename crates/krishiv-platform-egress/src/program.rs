@@ -61,7 +61,6 @@ fn start(args: impl Iterator<Item = OsString>) -> Result<(), String> {
 
 /// Serves what the directory's `wanted.json` names until SIGTERM or SIGINT. `args` are the program's arguments without
 /// its name. The exit status is 2 for an error at start; on Kubernetes the program does not start.
-#[must_use]
 pub fn main(args: impl Iterator<Item = OsString>) -> ExitCode {
     match start(args) {
         Ok(()) => ExitCode::SUCCESS,
