@@ -58,8 +58,14 @@ export function newTokenBody(
   return out;
 }
 
-/** The "Can" cell: the scope, then the workspaces (wireframe: "Read, acme-prod"). */
-export function canText(t: Pick<Token, "scope" | "workspaces">, names: ReadonlyMap<string, string>): string {
+/** The "Can" cell: the scope, then the workspaces (wireframe: "Read, acme-prod"); the scope alone where workspaces are
+ * not `named`. */
+export function canText(
+  t: Pick<Token, "scope" | "workspaces">,
+  names: ReadonlyMap<string, string>,
+  named = true,
+): string {
+  if (!named) return scopeWord(t.scope);
   return m.can({ scope: scopeWord(t.scope), workspaces: workspacesText(t.workspaces, names) });
 }
 

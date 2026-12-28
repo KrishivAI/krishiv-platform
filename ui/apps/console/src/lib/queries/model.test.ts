@@ -37,6 +37,7 @@ const record = (over: Partial<QueryRecord>): QueryRecord => {
     reported_by: "platform",
     principal_id: "usr_asha",
     principal_name: "Asha Rao",
+    principal_kind: "person",
     submitted_at: "2026-12-01T11:00:00Z",
     ...over,
   };
@@ -88,6 +89,12 @@ describe("summaryOf", () => {
 
   it("links no person the record does not name", () => {
     expect(row({ principal_name: null }).person_id).toBeNull();
+  });
+
+  it("links no service principal, nor the compute that reported a record, to a person's page", () => {
+    expect(row({ principal_id: "sp_bot", principal_name: "bot", principal_kind: "service" }).person_id).toBeNull();
+    const reported = row({ reported_by: "compute", principal_name: "default", principal_kind: "service" });
+    expect(reported.person_id).toBeNull();
   });
 
   it("is mine for the principal or the actor, never without a caller", () => {

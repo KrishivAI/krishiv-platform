@@ -79,14 +79,6 @@ const PAGE: &str = "docs/privacy.md";
 /// Every file that opens connections.
 const OPENERS: &[(&str, To)] = &[
     (
-        "crates/krishiv-operator/src/kube_cluster.rs",
-        To::Row("Kubernetes API"),
-    ),
-    (
-        "crates/krishiv-operator/src/main.rs",
-        To::Row("Kubernetes API"),
-    ),
-    (
         "crates/krishiv-platform-collector/src/post.rs",
         To::Row("The platform's own programs"),
     ),

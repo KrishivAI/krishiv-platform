@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_mcp::{
-    DataTools, McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest,
+    DataTools, McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest, StatementForm,
     StatementRequest, StatementRoute, StatementText, TokenRefused, TokenVerifier, VerifiedToken,
     Vocabulary, mcp_audience,
 };
@@ -91,6 +91,7 @@ struct FakeRoute {
 impl StatementRoute for FakeRoute {
     async fn run(&self, request: StatementRequest) -> Result<StatementText, ApiError> {
         let sql = request.sql.clone();
+        let form = request.form;
         if let Ok(mut seen) = self.seen.lock() {
             seen.push(request);
         }
@@ -111,6 +112,14 @@ impl StatementRoute for FakeRoute {
         }
         Ok(StatementText {
             text: "x\n-\n1\n(1 row)".into(),
+            result: form.map(|form| match form {
+                StatementForm::Sample => json!({
+                    "query_id": "q2", "columns": [{"name": "id", "type": "string"}], "rows": [["1"]]
+                }),
+                StatementForm::Explain | StatementForm::ExplainAnalyze => json!({
+                    "query_id": "q1", "columns": [{"name": "plan", "type": "string"}], "rows": [["Scan"]]
+                }),
+            }),
         })
     }
 
@@ -177,7 +186,10 @@ impl StatementRoute for FakeRoute {
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
             Read::ListCatalogs {} => json!({"catalogs": ["workspace"], "complete": true}),
             Read::ListTables { .. } | Read::SearchTables { .. } => json!({"rows": []}),
-            Read::DescribeTable { .. } => json!({"schema": null, "sample": null}),
+            Read::DescribeTable { .. } => json!({
+                "schema": {"columns": [], "rows": [["id", "bigint"]]},
+                "sample": null
+            }),
             Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
             Read::GetPipeline { .. } => json!({
                 "id": "pl_1", "name": "nightly", "description": "", "storage": "pl_1",
@@ -543,6 +555,8 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
         names,
         [
             "describe_table",
+            "explain",
+            "explain_analyze",
             "get_compute",
             "get_pipeline",
             "get_table_context",
@@ -662,6 +676,8 @@ async fn server_status_answers_rule_5() {
         preview,
         [
             "describe_table",
+            "explain",
+            "explain_analyze",
             "get_compute",
             "get_pipeline",
             "get_table_context",
@@ -1451,6 +1467,87 @@ async fn a_proposal_with_a_revoked_token_is_401() {
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+async fn explain_and_a_sample_go_to_the_statement_route_in_their_form() {
+    let h = harness(true);
+    let session = open(&h.app, "alice", "/w/default/mcp").await;
+    let rpc = |body| {
+        send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("alice"),
+            Some(&session),
+            body,
+        )
+    };
+
+    let explained = rpc(call("explain", json!({"sql": "SELECT * FROM t"}))).await;
+    let content = &explained.body["result"]["structuredContent"];
+    assert_eq!(content["rows"], json!([["Scan"]]), "{}", explained.raw);
+    assert!(content.get("untrusted").is_none(), "{}", explained.raw);
+    let analyzed = rpc(call(
+        "explain_analyze",
+        json!({"sql": "SELECT 2", "allow_heavy": true}),
+    ))
+    .await;
+    let content = &analyzed.body["result"]["structuredContent"];
+    assert_eq!(content["untrusted"], true, "{}", analyzed.raw);
+
+    let sampled = rpc(call(
+        "describe_table",
+        json!({"table": "main.`s``x`.t", "sample_rows": 2}),
+    ))
+    .await;
+    let sample = &sampled.body["result"]["structuredContent"]["sample"];
+    assert_eq!(
+        sample["columns"],
+        json!([{"name": "id", "type": "bigint"}]),
+        "{}",
+        sampled.raw
+    );
+    assert_eq!(sample["rows"], json!([["1"]]));
+
+    let seen = h.route.seen.lock().map(|s| s.clone()).unwrap_or_default();
+    let ran: Vec<_> = seen.iter().map(|r| (r.form, r.sql.as_str())).collect();
+    assert_eq!(
+        ran,
+        [
+            (Some(StatementForm::Explain), "SELECT * FROM t"),
+            (Some(StatementForm::ExplainAnalyze), "SELECT 2"),
+            (
+                Some(StatementForm::Sample),
+                "SELECT * FROM `main`.`s``x`.`t` LIMIT 2"
+            ),
+        ]
+    );
+    assert_eq!(seen[2].max_rows, Some(2));
+
+    for (tool, arguments, named) in [
+        ("explain", json!({}), "sql"),
+        (
+            "explain",
+            json!({"sql": "SELECT 1", "allow_heavy": true}),
+            "allow_heavy",
+        ),
+        (
+            "explain_analyze",
+            json!({"sql": "SELECT 1", "max_rows": 1}),
+            "max_rows",
+        ),
+        (
+            "describe_table",
+            json!({"table": "t; DROP TABLE t", "sample_rows": 1}),
+            "not a table's name",
+        ),
+    ] {
+        let refused = rpc(call(tool, arguments)).await;
+        assert_eq!(refused.body["result"]["isError"], true, "{}", refused.raw);
+        assert!(refused.raw.contains(named), "{tool}: {}", refused.raw);
+    }
+    assert_eq!(h.route.seen.lock().map(|s| s.len()).ok(), Some(3));
+}
+
 /// `mcp_data_tools`, per value: what the list shows, what `server_status` reports and what a direct
 /// call of a data tool does.
 #[tokio::test]
@@ -1482,6 +1579,8 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             .collect();
         let mut expected = vec![
             "describe_table",
+            "explain",
+            "explain_analyze",
             "get_compute",
             "get_pipeline",
             "get_table_context",
@@ -1498,12 +1597,13 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             "server_status",
         ];
         expected.retain(|n| {
-            // `run_query` returns rows; the data group is off with `off`.
-            (run_query || *n != "run_query")
+            // `run_query` and `explain_analyze` return data; the data group is off with `off`.
+            (run_query || !["run_query", "explain_analyze"].contains(n))
                 && (query_history
                     || ![
                         "query_history",
                         "describe_table",
+                        "explain",
                         "list_catalogs",
                         "list_tables",
                         "search_tables",
@@ -1525,6 +1625,8 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
         for (tool, arguments, served) in [
             ("run_query", json!({"sql": "SELECT 1"}), run_query),
             ("query_history", json!({}), query_history),
+            ("explain", json!({"sql": "SELECT 1"}), query_history),
+            ("explain_analyze", json!({"sql": "SELECT 1"}), run_query),
             ("list_computes", json!({}), true),
         ] {
             let answer = rpc(call(tool, arguments)).await;
@@ -1541,7 +1643,8 @@ async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
             );
         }
         let ran = h.route.seen.lock().map(|s| s.len()).unwrap_or_default();
-        assert_eq!(ran, usize::from(run_query), "{setting}");
+        let statements = 2 * usize::from(run_query) + usize::from(query_history);
+        assert_eq!(ran, statements, "{setting}");
         let reads = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
         assert_eq!(reads, 1 + usize::from(query_history), "{setting}");
 

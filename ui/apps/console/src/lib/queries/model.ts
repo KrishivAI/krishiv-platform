@@ -77,8 +77,8 @@ export function summaryOf(
     person: r.principal_name ?? r.principal_id ?? "",
     reported: r.reported_by === "compute",
     text_hidden: r.statement_hidden,
-    // An engine record of a person the server did not match has no name: an id alone leads to no page.
-    person_id: r.principal_name ? (r.principal_id ?? null) : null,
+    // Only a person has a page, and an engine record of one the server did not match has no name.
+    person_id: r.principal_kind === "person" && r.principal_name ? (r.principal_id ?? null) : null,
     mine: me !== undefined && (r.principal_id === me || r.actor_id === me),
     submitted_at: r.submitted_at ?? null,
     started_at: r.started_at ?? null,

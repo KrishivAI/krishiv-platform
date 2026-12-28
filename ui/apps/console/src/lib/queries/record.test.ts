@@ -30,3 +30,11 @@ describe("a query's tag", () => {
     expect(detailOf(record("c")).query_tag).toBeNull();
   });
 });
+
+describe("the job run a record belongs to", () => {
+  it("is carried with the time the query waited, and null for a query of no job", () => {
+    const run = { ...record("cmp_1", "default"), job_id: "job_1", job_run_id: "run_1", queued_ns: 1_500_000_000 };
+    expect(detailOf(run)).toMatchObject({ job_id: "job_1", job_run_id: "run_1", queued_ms: 1500 });
+    expect(detailOf(record("cmp_1"))).toMatchObject({ job_id: null, job_run_id: null, queued_ms: null });
+  });
+});

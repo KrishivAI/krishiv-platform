@@ -5,9 +5,9 @@ import { ApiError } from "#lib/api/client.ts";
 import {
   messageLines,
   nextPageRead,
+  placeOf,
   resultProblem,
   rowsLine,
-  planLines,
   tabAfterKey,
   canRun,
   costText,
@@ -29,6 +29,7 @@ import {
   type Statement,
 } from "./model.ts";
 import { downloadHref, downloadName } from "./downloads.ts";
+import { planLines } from "./plan.ts";
 
 const base: Statement = { id: "st1", state: "running", compute: "default", submitted_at: "2026-11-29T10:00:00Z" };
 
@@ -238,7 +239,7 @@ describe("the cost of a finished run (UI8)", () => {
 
 describe("the result tabs", () => {
   it("moves with the arrow keys, wrapping, and Home and End go to the ends", () => {
-    expect(tabAfterKey("results", "ArrowRight")).toBe("plan");
+    expect(tabAfterKey("results", "ArrowRight")).toBe("chart");
     expect(tabAfterKey("messages", "ArrowRight")).toBe("results");
     expect(tabAfterKey("results", "ArrowLeft")).toBe("messages");
     expect(tabAfterKey("plan", "Home")).toBe("results");
@@ -375,4 +376,13 @@ describe("download", () => {
     expect(downloadName(undefined, "csv")).toBe("result.csv");
     expect(downloadName("q/.sql", "csv")).toBe("result.csv");
   });
+});
+
+it("placeOf takes whole numbers from 1 and nothing else", () => {
+  const at = (q: string) => placeOf(new URLSearchParams(q));
+  expect(at("line=14")).toEqual({ line: 14, column: undefined });
+  expect(at("line=14&column=3")).toEqual({ line: 14, column: 3 });
+  expect(at("line=14&column=x")).toEqual({ line: 14, column: undefined });
+  for (const q of ["", "column=3", "line=0", "line=-1", "line=1.5", "line=1e3", "line=12345678901"])
+    expect(at(q)).toBeUndefined();
 });

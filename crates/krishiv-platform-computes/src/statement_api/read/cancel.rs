@@ -88,7 +88,8 @@ pub(in crate::statement_api) async fn cancel(
         _ => Cancels::Any,
     };
     // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
-    tokio::spawn(async move { cancel_one(&api, &owner, id, &recorder, of).await })
+    let work = async move { cancel_one(&api, &owner, id, &recorder, of).await };
+    tokio::spawn(trace::carry(work))
         .await
         .map_err(|e| {
             internal(if e.is_panic() {

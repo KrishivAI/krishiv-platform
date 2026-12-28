@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The frame of every signed-in page (UI6): top bar with the workspace's name,
-     search, + New, help and the user menu (own pages, Admin, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px, with the
-     workspace at its top, where a person in several changes it. In a
+<!-- The frame of every signed-in page (UI6): top bar with
+     search, + New and the user menu (own pages, Admin, Docs, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px, with the
+     workspace at its top where there are several (`several.svelte.ts`): one alone is named nowhere. In a
      workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
      `/me` the menu is the person's own, there is no "+ New" and `back` is the way back to the workspace. The palette goes to pages and runs commands. The Admin area (`/org`, organization administrators
      only: its layout answers anyone else) gives its own `head` (`AdminHead.svelte`) instead: "Admin · {organization}" and the way back to
-     the workspace in place of the workspace's name, and no search, palette, compute picker or "+ New".
+     the workspace in place of the area's name, and no search, palette, compute picker or "+ New".
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
      `#lib/computes/ComputePicker.svelte`). -->
 <script lang="ts">
@@ -22,6 +22,7 @@
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import { setWorkspaceRead, severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
@@ -54,6 +55,9 @@
   // A server that does not serve the report (404) names no capabilities: the whole menu shows, each page answering
   // for itself.
   const capsUnknown = $derived(isNotServed(caps.error));
+
+  /** The product's documentation, on its own site. */
+  const DOCS = "https://krishiv.ai/docs";
 
   const computePicker = () => import("#lib/computes/ComputePicker.svelte");
 
@@ -115,7 +119,9 @@
     );
   let newMenu: ReturnType<typeof Dropdown> | undefined = $state();
 
-  const workspaces = createQuery(() => ({ ...workspacesQuery(), enabled: ws !== undefined }));
+  const workspaces = createQuery(workspacesQuery);
+  // Before the pages render, so a page that opens with the list already read never shows a name for a moment.
+  $effect.pre(() => setWorkspaceRead({ data: workspaces.data, isError: workspaces.isError }));
   const others = $derived((workspaces.data?.items ?? []).some((w) => w.name !== ws));
 
   // How many requests wait for an answer, on the entry whose page lists them.
@@ -134,7 +140,8 @@
 
   const label = $derived(area.kind === "org" ? area.label : menuLabel);
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
-  const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
+  const areaName = $derived(head ? m.areaOrganization() : m.areaMe());
+  const named = $derived(severalWorkspaces() ? ws : undefined);
   const theme = $derived(asTheme(me.data?.theme));
   const initials = $derived(
     (me.data?.name ?? "")
@@ -251,7 +258,11 @@
       {#if head}
         {@render head()}
       {:else}
-        <span class={["k-ws", ws === undefined ? "k-ws--area" : "k-ws--menu"]} title={areaName}>{areaName}</span>
+        {#if ws === undefined}
+          <span class="k-ws k-ws--area" title={areaName}>{areaName}</span>
+        {:else if named !== undefined}
+          <span class="k-ws k-ws--menu" title={named}>{named}</span>
+        {/if}
         {@render back?.()}
       {/if}
     </div>
@@ -279,31 +290,6 @@
         {/snippet}
       </Dropdown>
     {/if}
-    <Dropdown label={m.help()}>
-      {#snippet button()}<Icon name="help" />{/snippet}
-      {#snippet items(close)}
-        <div class="lbl">
-          {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
-        </div>
-        {#if ONBOARDING_SERVED && ws !== undefined}
-          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
-        {/if}
-        {#if !head}
-          <button
-            role="menuitem"
-            onclick={() => {
-              close();
-              paletteOpen = true;
-            }}
-          >
-            {m.commandsPlaceholder()}
-          </button>
-        {/if}
-        <a role="menuitem" href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener" onclick={close}>
-          {m.helpNotices()}
-        </a>
-      {/snippet}
-    </Dropdown>
     <Dropdown label={m.profile({ name: me.data?.name ?? "" })} buttonClass="k-btn k-btn--icon k-avatar-btn">
       {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
       {#snippet items(close)}
@@ -313,6 +299,11 @@
         {#if me.data?.organization_admin}
           <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
         {/if}
+        <hr />
+        {#if ONBOARDING_SERVED && ws !== undefined}
+          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        {/if}
+        <a role="menuitem" href={DOCS} target="_blank" rel="noopener" onclick={close}>{m.docs()}</a>
         <hr />
         <div role="group" aria-label={m.theme()}>
           <div class="lbl" aria-hidden="true">{m.theme()}</div>
@@ -332,6 +323,13 @@
         <hr />
         <button role="menuitem" onclick={() => signOut(false)}>{m.signOut()}</button>
         <button role="menuitem" class="danger" onclick={() => signOut(true)}>{m.signOutEverywhere()}</button>
+        <hr />
+        <a role="menuitem" href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener" onclick={close}>
+          {m.helpNotices()}
+        </a>
+        {#if version.data}
+          <div class="lbl">{m.helpVersions({ platform: version.data.platform, api: version.data.api })}</div>
+        {/if}
       {/snippet}
     </Dropdown>
   </header>
@@ -342,16 +340,16 @@
     bind:this={drawer}
     onfocusout={leftNav}
   >
-    {#if ws !== undefined}
+    {#if named !== undefined}
       <div class="k-nav-ws" class:k-nav-ws--one={!others}>
         {#if others}
           <Dropdown
-            label={m.workspaceChoose({ ws })}
+            label={m.workspaceChoose({ ws: named })}
             buttonClass="k-btn k-nav-ws-btn"
             place={(button, menu) => place(button, menu)}
           >
             {#snippet button()}
-              <Icon name="layers" /><span class="t">{ws}</span><Icon name="cd" small />
+              <Icon name="layers" /><span class="t">{named}</span><Icon name="cd" small />
             {/snippet}
             {#snippet items(close)}
               {#each workspaces.data?.items ?? [] as w (w.id)}
@@ -367,7 +365,7 @@
             {/snippet}
           </Dropdown>
         {:else}
-          <Icon name="layers" /><span class="t" title={ws}>{ws}</span>
+          <Icon name="layers" /><span class="t" title={named}>{named}</span>
         {/if}
       </div>
     {/if}

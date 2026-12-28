@@ -8,21 +8,27 @@ use std::error::Error;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use arrow_array::{Int64Array, RecordBatch};
+use arrow_ipc::writer::StreamWriter;
+use arrow_schema::{DataType, Field, Schema};
 use jiff::Timestamp;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, McpRefused, McpRows, McpStatement,
-    NoAnswer, Page, PageLimits, PageRead, Progress, READ_ONLY, ReadFor, ResultTypes, RunDecision,
-    StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target, run_read_only,
+    AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, McpRefused, McpRows,
+    McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried, READ_ONLY, ReadFor,
+    ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
+    Submitted, Target, run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, Sqlstate};
+use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::ApiError;
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -52,6 +58,12 @@ struct Script {
     limits: Vec<PageLimits>,
     cancelled: Vec<Target>,
     released: Vec<Target>,
+    /// The answer over Flight SQL; `None` never answers.
+    flight: Option<Result<Queried, NoAnswer>>,
+    /// What a Flight SQL read hands over before it answers.
+    messages: Vec<Vec<u8>>,
+    /// Each Flight SQL call's user, agent, token and text.
+    queried: Vec<[String; 4]>,
 }
 
 struct Engine(Mutex<Script>);
@@ -65,6 +77,35 @@ impl Engine {
 }
 
 impl StatementEngine for Engine {
+    fn agent_query<'a>(
+        &'a self,
+        _member_id: Uuid,
+        _address: &'a str,
+        who: Named<'a>,
+        sql: &'a str,
+        _max_bytes: usize,
+        messages: mpsc::Sender<Vec<u8>>,
+    ) -> Option<AgentQuery<'a>> {
+        Some(Box::pin(async move {
+            let (answer, sent) = {
+                let mut script = self.script();
+                script
+                    .queried
+                    .push([who.user_id, who.actor, who.token_id, sql].map(str::to_owned));
+                (script.flight.take(), std::mem::take(&mut script.messages))
+            };
+            for message in sent {
+                if messages.send(message).await.is_err() {
+                    break;
+                }
+            }
+            match answer {
+                Some(answer) => answer,
+                None => std::future::pending().await,
+            }
+        }))
+    }
+
     fn takes_writes<'a>(&'a self, _: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
         Box::pin(async { Ok(false) })
     }
@@ -244,6 +285,7 @@ impl World {
             principal: Uuid::new_v4(),
             read_for: ReadFor::Tool {
                 jti: "j1".to_owned(),
+                actor: None,
             },
             compute_id: self.key.compute_id,
             text: "SELECT n FROM t".to_owned(),
@@ -251,6 +293,17 @@ impl World {
             max_rows,
             max_bytes,
             time,
+        }
+    }
+
+    /// A person's agent's `run_query`, which goes over Flight SQL.
+    fn agents(&self, max_rows: u32, max_bytes: u64, time: Duration) -> McpStatement {
+        McpStatement {
+            read_for: ReadFor::Tool {
+                jti: "j1".to_owned(),
+                actor: Some("cli_1".to_owned()),
+            },
+            ..self.statement(max_rows, max_bytes, time)
         }
     }
 
@@ -921,5 +974,133 @@ async fn an_analysis_runs_on_a_serving_compute_in_the_views_schema() -> TestResu
     assert_eq!(submitted.catalog.as_deref(), Some("Main"));
     assert_eq!(submitted.schema.as_deref(), Some("Sales"));
     assert_eq!(submitted.target.principal, owner);
+    Ok(())
+}
+
+/// One column `n` holding `0..rows` for each of `batches`, as the messages of the engine's stream.
+fn messages(batches: &[i64]) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+    let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, true)]));
+    let mut writer = StreamWriter::try_new(Vec::new(), &schema)?;
+    let mut messages = vec![writer.get_ref().clone()];
+    for rows in batches {
+        let sent = writer.get_ref().len();
+        let column = Int64Array::from((0..*rows).collect::<Vec<_>>());
+        writer.write(&RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(column)],
+        )?)?;
+        messages.push(writer.get_ref()[sent..].to_vec());
+    }
+    Ok(messages)
+}
+
+#[tokio::test]
+async fn a_persons_agent_reads_over_flight_sql_within_the_bounds() -> TestResult {
+    for (label, max_rows, max_bytes, cut, read, more, bytes_cut) in [
+        ("mcpf1", 10, 1_000, false, 3, false, false),
+        ("mcpf2", 2, 1_000, false, 2, true, false),
+        ("mcpf3", 10, 2 * 5, false, 2, false, true),
+        ("mcpf4", 10, 1_000, true, 3, false, true),
+    ] {
+        let w = World::serving(label, Vec::new()).await?;
+        {
+            let mut script = w.engine.script();
+            script.messages = messages(&[2, 1])?;
+            script.flight = Some(Ok(Queried::Rows { cut }));
+        }
+        let statement = w.agents(max_rows, max_bytes, AMPLE);
+        let user = statement.principal.to_string();
+        let rows = w.run(statement).await.map_err(|e| format!("{e:?}"))?;
+        assert_eq!(rows.columns, ["n"]);
+        assert_eq!(rows.rows.len(), read, "{label}");
+        assert_eq!((rows.more, rows.bytes_cut), (more, bytes_cut), "{label}");
+        assert!(!rows.timed_out);
+
+        let (state, class, member) = w.closed().await?;
+        assert_eq!((state.as_str(), class), ("succeeded", None));
+        assert!(member.is_some());
+        let script = w.engine.script();
+        assert_eq!(script.queried, [[&user, "cli_1", "j1", "SELECT n FROM t"]]);
+        assert!(script.submitted.is_empty() && script.cancelled.is_empty());
+    }
+    Ok(())
+}
+
+/// The engine sends some rows and then nothing more.
+#[tokio::test]
+async fn a_flight_sql_read_that_stalls_keeps_the_rows_it_has() -> TestResult {
+    for (label, max_rows, time, more, timed_out, ended) in [
+        // The rows asked for are there: the answer waits for nothing else.
+        ("mcpf9", 2, AMPLE, true, false, "succeeded"),
+        (
+            "mcpf10",
+            10,
+            Duration::from_secs(2),
+            false,
+            true,
+            "cancelled",
+        ),
+    ] {
+        let w = World::serving(label, Vec::new()).await?;
+        w.engine.script().messages = messages(&[2, 2])?;
+        let started = Instant::now();
+        let rows = w
+            .run(w.agents(max_rows, 1_000, time))
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        assert!(started.elapsed() < AMPLE, "{label}");
+        assert_eq!(
+            u32::try_from(rows.rows.len()).ok(),
+            Some(max_rows.min(4)),
+            "{label}"
+        );
+        assert_eq!((rows.more, rows.timed_out), (more, timed_out), "{label}");
+        let (state, class, _) = w.closed().await?;
+        assert_eq!((state.as_str(), class), (ended, None), "{label}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_end_of_a_flight_sql_read_closes_its_row() -> TestResult {
+    for (label, answer, ended) in [
+        (
+            "mcpf5",
+            Some(Ok(Queried::Refused(failure("UNRESOLVED_COLUMN")))),
+            ("failed", Some("UNRESOLVED_COLUMN")),
+        ),
+        (
+            "mcpf6",
+            Some(Err(NoAnswer("down".into()))),
+            ("failed", Some(OUTCOME_UNKNOWN)),
+        ),
+        ("mcpf7", Some(Ok(Queried::TooLarge)), ("cancelled", None)),
+        // No answer at all: the call's time ends it.
+        ("mcpf8", None, ("cancelled", None)),
+    ] {
+        let w = World::serving(label, Vec::new()).await?;
+        let silent = answer.is_none();
+        w.engine.script().flight = answer;
+        let time = if silent {
+            Duration::from_secs(2)
+        } else {
+            AMPLE
+        };
+        match w.run(w.agents(10, 1_000, time)).await {
+            Ok(rows) => {
+                assert_eq!(
+                    (rows.timed_out, rows.bytes_cut),
+                    (silent, !silent),
+                    "{label}"
+                );
+                assert!(rows.rows.is_empty());
+            }
+            Err(McpRefused::Engine(f)) => assert_eq!(Some(f.class.as_str()), ended.1),
+            Err(McpRefused::NoAnswer(_)) => assert_eq!(label, "mcpf6"),
+            Err(other) => return Err(format!("{label}: {other:?}").into()),
+        }
+        let (state, class, _) = w.closed().await?;
+        assert_eq!((state.as_str(), class.as_deref()), ended, "{label}");
+    }
     Ok(())
 }

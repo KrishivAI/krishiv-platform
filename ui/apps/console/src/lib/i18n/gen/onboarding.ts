@@ -53,7 +53,7 @@ export const dismissNote = (): string => msg("onboarding", "dismissNote", "Home 
 export const dismissed = (): string => msg("onboarding", "dismissed", "This page is hidden from Home.");
 export const restore = (): string => msg("onboarding", "restore", "Open this page again after sign-in");
 export const notAvailable = (): string => msg("onboarding", "notAvailable", "This server does not offer the guided setup. You can load the sample data here and run a first query.");
-export const homeAllQueries = (): string => msg("onboarding", "homeAllQueries", "All activity");
+export const homeAllQueries = (): string => msg("onboarding", "homeAllQueries", "All queries");
 export const homeKindQuery = (): string => msg("onboarding", "homeKindQuery", "Query");
 export const homeKindNotebook = (): string => msg("onboarding", "homeKindNotebook", "Notebook");
 export const homeKindRun = (): string => msg("onboarding", "homeKindRun", "Job run");

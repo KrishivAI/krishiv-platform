@@ -13,8 +13,8 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import { computeReportsQuery } from "#lib/computes/reports.ts";
   import { dataBytes } from "#lib/format.ts";
-  import * as c from "#lib/i18n/gen/computes.ts";
-  import * as m from "#lib/i18n/gen/computes-reports.ts";
+  import * as rm from "#lib/i18n/gen/computes-reports.ts";
+  import * as m from "#lib/i18n/gen/computes.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -97,9 +97,9 @@
 </script>
 
 <section class="k-panel" aria-labelledby="reports-h">
-  <div class="k-panel-head"><h2 id="reports-h">{m.reportsTitle()}</h2></div>
+  <div class="k-panel-head"><h2 id="reports-h">{rm.reportsTitle()}</h2></div>
   <div class="k-panel-body stack">
-    <p>{m.reportsBody()}</p>
+    <p>{rm.reportsBody()}</p>
     {#if reports.isPending}
       <Loading lines={3} />
     {:else if reports.isError}
@@ -107,97 +107,97 @@
     {:else}
       {@const r = reports.data.reports}
       <dl class="kv">
-        <dt>{m.reportsAddress()}</dt>
+        <dt>{rm.reportsAddress()}</dt>
         <dd><code>{location.origin}{r.path}</code></dd>
-        <dt>{m.reportsLast()}</dt>
-        <dd>{r.last_report_at ? when(r.last_report_at) : m.reportsNever()}</dd>
-        <dt>{m.reportsToday()}</dt>
+        <dt>{rm.reportsLast()}</dt>
+        <dd>{r.last_report_at ? when(r.last_report_at) : rm.reportsNever()}</dd>
+        <dt>{rm.reportsToday()}</dt>
         <dd>{nf.format(r.taken_today)}</dd>
-        <dt>{m.reportsNotTaken()}</dt>
+        <dt>{rm.reportsNotTaken()}</dt>
         <dd>{nf.format(r.not_taken_today)}</dd>
-        <dt>{m.reportsGaps()}</dt>
-        <dd>{m.reportsGapsLine({ count: r.gaps, size: dataBytes(r.lost_bytes, locale()) })}</dd>
+        <dt>{rm.reportsGaps()}</dt>
+        <dd>{rm.reportsGapsLine({ count: r.gaps, size: dataBytes(r.lost_bytes, locale()) })}</dd>
       </dl>
 
       <div class="t-head">
-        <h3>{m.reportTokens()}</h3>
+        <h3>{rm.reportTokens()}</h3>
         <button
           bind:this={newButton}
           class="k-btn"
           disabled={create.isPending || created !== undefined}
           onclick={() => create.mutate()}
         >
-          {create.isPending ? m.reportTokenCreating() : m.reportTokenNew()}
+          {create.isPending ? rm.reportTokenCreating() : rm.reportTokenNew()}
         </button>
       </div>
-      {#if create.isError}<ErrorState error={create.error} title={m.reportTokenCreateFailed()} />{/if}
-      {#if revoke.isError}<ErrorState error={revoke.error} title={m.reportTokenRevokeFailed()} />{/if}
+      {#if create.isError}<ErrorState error={create.error} title={rm.reportTokenCreateFailed()} />{/if}
+      {#if revoke.isError}<ErrorState error={revoke.error} title={rm.reportTokenRevokeFailed()} />{/if}
       {#if revoke.isSuccess}
-        <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{m.reportTokenRevoked()}</div>
+        <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{rm.reportTokenRevoked()}</div>
       {/if}
       {#if created}
         <div class="k-callout k-callout--ok t-secret" role="status">
           <Icon name="check" />
           <div class="stack">
-            <p>{m.reportTokenCreated()}</p>
+            <p>{rm.reportTokenCreated()}</p>
             <div class="t-secret-row">
               <input
                 bind:this={secretInput}
                 class="k-input mono"
                 readonly
                 value={created.secret}
-                aria-label={m.reportTokenLabel()}
+                aria-label={rm.reportTokenLabel()}
                 onfocus={(e) => e.currentTarget.select()}
               />
               <button class="k-btn" onclick={copy}>
-                <Icon name={copied ? "check" : "copy"} />{copied ? c.copied() : c.copy()}
+                <Icon name={copied ? "check" : "copy"} />{copied ? m.copied() : m.copy()}
               </button>
-              <button class="k-btn k-btn--ghost" onclick={done}>{m.reportTokenDone()}</button>
+              <button class="k-btn k-btn--ghost" onclick={done}>{rm.reportTokenDone()}</button>
             </div>
           </div>
         </div>
       {/if}
       {#if reports.data.items.length === 0}
-        <p class="muted">{m.reportTokensNone()}</p>
+        <p class="muted">{rm.reportTokensNone()}</p>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.reportTokens()}>
+        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={rm.reportTokens()}>
           <table class="k-grid k-grid--cards">
             <thead>
               <tr>
-                <th>{m.reportTokenCreatedAt()}</th>
-                <th>{m.reportTokenLastUsed()}</th>
-                <th>{m.reportTokenExpires()}</th>
-                <th><span class="sr-only">{m.reportTokenActions()}</span></th>
+                <th>{rm.reportTokenCreatedAt()}</th>
+                <th>{rm.reportTokenLastUsed()}</th>
+                <th>{rm.reportTokenExpires()}</th>
+                <th><span class="sr-only">{rm.reportTokenActions()}</span></th>
               </tr>
             </thead>
             <tbody>
               {#each reports.data.items as t (t.id)}
                 <tr>
-                  <td class="lead" data-label={m.reportTokenCreatedAt()}>{when(t.created_at)}</td>
-                  <td data-label={m.reportTokenLastUsed()}>
-                    {t.last_used_at ? when(t.last_used_at) : m.reportTokenUnused()}
+                  <td class="lead" data-label={rm.reportTokenCreatedAt()}>{when(t.created_at)}</td>
+                  <td data-label={rm.reportTokenLastUsed()}>
+                    {t.last_used_at ? when(t.last_used_at) : rm.reportTokenUnused()}
                   </td>
-                  <td data-label={m.reportTokenExpires()}>
+                  <td data-label={rm.reportTokenExpires()}>
                     {#if !t.expires_at}
-                      {m.reportTokenNoEnd()}
+                      {rm.reportTokenNoEnd()}
                     {:else if Date.parse(t.expires_at) <= Date.now()}
-                      <span class="k-badge k-badge--err">{m.reportTokenExpired()}</span>
+                      <span class="k-badge k-badge--err">{rm.reportTokenExpired()}</span>
                     {:else}
                       {when(t.expires_at)}
                     {/if}
                   </td>
-                  <td data-label={m.reportTokenActions()}>
+                  <td data-label={rm.reportTokenActions()}>
                     <button
                       class="k-btn k-btn--sm"
-                      aria-label={m.reportTokenRevokeName({ date: when(t.created_at) })}
+                      aria-label={rm.reportTokenRevokeName({ date: when(t.created_at) })}
                       disabled={revoke.isPending}
                       onclick={() => {
                         revoking = t;
                         revokeOpen = true;
                       }}
                     >
-                      {m.reportTokenRevoke()}
+                      {rm.reportTokenRevoke()}
                     </button>
                   </td>
                 </tr>
@@ -206,7 +206,7 @@
           </table>
         </div>
       {/if}
-      <p class="sub">{m.reportTokensHelp()}</p>
+      <p class="sub">{rm.reportTokensHelp()}</p>
     {/if}
   </div>
 </section>
@@ -215,12 +215,12 @@
   {@const t = revoking}
   <Confirm
     bind:open={revokeOpen}
-    title={m.reportTokenRevokeTitle()}
-    action={m.reportTokenRevoke()}
+    title={rm.reportTokenRevokeTitle()}
+    action={rm.reportTokenRevoke()}
     danger
     busy={revoke.isPending}
     onconfirm={() => revoke.mutate(t)}
   >
-    <p>{m.reportTokenRevokeBody({ date: when(t.created_at) })}</p>
+    <p>{rm.reportTokenRevokeBody({ date: when(t.created_at) })}</p>
   </Confirm>
 {/if}

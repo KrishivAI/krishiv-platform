@@ -34,7 +34,8 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PersonId, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
+    AuditRecords, NoticeId, PersonId, PlatformId as _, SessionId, TokenId, WorkspaceId,
+    audit_action,
 };
 use platformd::managed::StorageRoot;
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
@@ -117,6 +118,9 @@ enum As<'a> {
     Token(&'a str),
 }
 
+/// The denied records that one principal writes in a minute, over all objects; the next refusals are only counted.
+const DENIED_A_MINUTE: usize = 100;
+
 /// The served operations that record and need a caller, by their id.
 fn operations() -> BTreeMap<&'static str, &'static RouteEntry> {
     public_entries()
@@ -153,6 +157,20 @@ fn nas() -> platformd::backup::targets::Target {
 }
 
 impl World {
+    /// A notice of the person, by its wire id.
+    async fn notice(&self) -> Result<String, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+             VALUES ($1, gen_random_uuid(), $2, 'credential.enrolled', 'credential', 'x') RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.person)
+        .fetch_one(&mut admin)
+        .await?;
+        Ok(NoticeId::from_uuid(id).to_string())
+    }
+
     /// A served platform whose first person, the admin of the organization and of its workspace, redeemed the setup
     /// link.
     async fn new() -> Result<Self, Box<dyn Error>> {
@@ -287,32 +305,56 @@ impl World {
         Ok((ravi, his?))
     }
 
-    /// The text of a read-only token of Mira, a second admin of the organization and of the workspace. A refused change
-    /// is refused by the token's scope, whoever holds it; a second holder keeps each one's refusals of a minute under
-    /// the cap of denied records a principal writes.
-    async fn another_reader(&mut self, name: &str) -> Result<String, Box<dyn Error>> {
-        let (key, email) = (
-            name.to_lowercase(),
-            format!("{}@example.com", name.to_lowercase()),
-        );
-        let mira = Uuid::now_v7();
+    /// Nia, a member of the workspace with no role: her id and the text of a token of hers.
+    async fn nia(&mut self) -> Result<(Uuid, String), Box<dyn Error>> {
+        let nia = Uuid::now_v7();
         let mut tx = self.db.store.organization(self.org).await?;
         sqlx::query(
             "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
-             VALUES ($1, $2, 'person', $3, $4, $5, $5, 'active')",
+             VALUES ($1, $2, 'person', 'Nia', 'nia', 'nia@example.com', 'nia@example.com', 'active')",
         )
         .bind(self.org)
-        .bind(mira)
+        .bind(nia)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(nia)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let asha = std::mem::replace(&mut self.person, nia);
+        let hers = self.token(TokenScope::Write).await;
+        self.person = asha;
+        Ok((nia, hers?))
+    }
+
+    /// The text of a read-only token of `name`, one more admin of the organization and of the workspace. A refused
+    /// change is refused by the token's scope, whoever holds it; more holders keep each one's refusals of a minute
+    /// within [`DENIED_A_MINUTE`].
+    async fn reader(&mut self, name: &str) -> Result<String, Box<dyn Error>> {
+        let reader = Uuid::now_v7();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com', 'active')",
+        )
+        .bind(self.org)
+        .bind(reader)
         .bind(name)
-        .bind(key)
-        .bind(email)
         .execute(&mut *tx)
         .await?;
         sqlx::query(
             "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $3)",
         )
         .bind(self.org)
-        .bind(mira)
+        .bind(reader)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
@@ -323,7 +365,7 @@ impl World {
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(mira)
+        .bind(reader)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
@@ -333,15 +375,15 @@ impl World {
         )
         .bind(self.org)
         .bind(self.ws)
-        .bind(mira)
+        .bind(reader)
         .bind(self.person)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        let asha = std::mem::replace(&mut self.person, mira);
-        let hers = self.token(TokenScope::Read).await;
+        let asha = std::mem::replace(&mut self.person, reader);
+        let text = self.token(TokenScope::Read).await;
         self.person = asha;
-        hers
+        text
     }
 
     /// The text of a new full session.
@@ -480,14 +522,15 @@ async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> Tes
     let mut w = World::new().await?;
     // A token that may only read is refused every change but a statement, which it runs in a session that only reads
     // and may cancel; a statement and an audited read are refused to who has no role.
-    let readers = [
-        w.token(TokenScope::Read).await?,
-        w.another_reader("Mira").await?,
-        w.another_reader("Noor").await?,
-    ];
+    let operations = operations();
+    let mut readers = vec![w.token(TokenScope::Read).await?];
+    while readers.len() * DENIED_A_MINUTE < operations.len() {
+        let name = format!("reader{}", readers.len());
+        readers.push(w.reader(&name).await?);
+    }
     let (_, his) = w.ravi().await?;
     let mut wrong = Vec::new();
-    for (n, (operation, entry)) in operations().into_iter().enumerate() {
+    for (n, (operation, entry)) in operations.into_iter().enumerate() {
         // A read token may read a file, so this caller is not refused it.
         if operation == "read_file" {
             continue;
@@ -584,14 +627,15 @@ impl Run<'_> {
         answer: Option<u16>,
     ) -> Result<Value, Box<dyn Error>> {
         let (entry, path, status, body) = self.ask(operation, &call).await?;
-        let left = self.w.of_the_call().await?;
+        let mut left = self.w.of_the_call().await?;
+        left.sort();
         let action = action(entry);
         let records = audit_action(action).ok_or(action)?.records;
         let good = match outcome {
             "allowed" => (200..300).contains(&status),
             _ => answer.map_or(status >= 400, |expected| status == expected),
         };
-        let expected = match records {
+        let mut expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
             AuditRecords::ReadOfOthers if outcome == "failed" => Vec::new(),
             // The calls here change one object each; an operation's end is asked for by `ends`.
@@ -607,6 +651,10 @@ impl Run<'_> {
                 records
             }
         };
+        // An approval makes the grant too, which has the record every grant has.
+        if operation == "approve_access_request" && outcome == "allowed" {
+            expected.push(("grant.create".to_owned(), outcome.to_owned()));
+        }
         if !good || left != expected {
             self.wrong
                 .push(format!("{operation} {path}: {status} {left:?} {body}"));

@@ -47,6 +47,7 @@ async fn running_waiting(
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     engine.submit(&submission).await?;
     Ok((fake, engine, target))

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # The nightly run on main: the whole PR gate with every test, the integration tests a pull request
-# leaves out included, the `ui` gate with its Playwright run (ci.yml calls ui.yml), rust-docs and the Kubernetes
-# smoke test and chart install (ci.yml calls kubernetes.yml). It is the workflow itself,
+# leaves out included, the `ui` gate with its Playwright run (ci.yml calls ui.yml), rust-docs and the
+# chart install on kind (ci.yml calls kubernetes.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
 # Beside it, what no pull request runs: the tests that start the released engine (`real-engine`), the catalog's
@@ -54,8 +54,8 @@ jobs:
       CARGO_TERM_COLOR: never
       SQLX_OFFLINE: "true"
     steps:
-      - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,7 +140,7 @@ jobs:
       SQLX_OFFLINE: "true"
     steps:
       - name: Harden runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -184,7 +184,7 @@ jobs:
       KRISHIV_PLATFORM_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -210,7 +210,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

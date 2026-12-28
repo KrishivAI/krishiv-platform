@@ -43,7 +43,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::{Store, TenantTx, cost_tags};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
+    ApiError, ComputeId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, StatementId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,8 @@ const LIST_FILTERS: &[TextParam] = &[
     },
     TextParam {
         name: "compute",
-        description: "A compute's id: queries on that compute.",
+        description: "A compute's id, as the computes list gives it (`cmp_`) or as a record's `compute_id`: queries on \
+                      that compute.",
         values: &[],
         format: None,
     },
@@ -112,7 +113,8 @@ const LIST_FILTERS: &[TextParam] = &[
 const KEY_FILTERS: &[TextParam] = &[
     TextParam {
         name: "compute",
-        description: "The compute's id (the record's `compute_id`): only a query on that compute.",
+        description: "The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a \
+                      query on that compute.",
         values: &[],
         format: None,
     },
@@ -393,6 +395,13 @@ impl KeyQuery {
     }
 }
 
+/// A compute's id as the query tables hold it: the public `cmp_` id names the UUID they store; any other text is
+/// compared as it stands (a record's own `compute_id`).
+fn stored_compute(id: &str) -> String {
+    id.parse::<ComputeId>()
+        .map_or_else(|_| id.to_owned(), |c| c.as_uuid().to_string())
+}
+
 /// The list's filters, checked.
 #[derive(Debug, Default)]
 struct Filters {
@@ -507,7 +516,7 @@ impl Filters {
         Ok(Self {
             person,
             status,
-            compute: query.compute.clone(),
+            compute: query.compute.as_deref().map(stored_compute),
             source,
             reported_by,
             from,
@@ -846,7 +855,7 @@ impl Sql {
 
     pub(crate) async fn fetch(
         &self,
-        tx: &mut TenantTx,
+        tx: &mut sqlx::PgConnection,
     ) -> Result<Vec<sqlx::postgres::PgRow>, sqlx::Error> {
         let mut query = sqlx::query(sqlx::AssertSqlSafe(self.text.clone()));
         for bind in &self.order {
@@ -856,7 +865,7 @@ impl Sql {
                 Bind::Int(i) => query.bind(self.ints[i]),
             };
         }
-        query.fetch_all(&mut **tx).await
+        query.fetch_all(tx).await
     }
 }
 
@@ -956,7 +965,7 @@ fn phase_sql(
 fn detail_sql(phase: QueryPhase, seen: &Seen, query_id: &str, key: &KeyQuery) -> Sql {
     let mut sql = Sql::default();
     let filters = Filters {
-        compute: key.compute.clone(),
+        compute: key.compute.as_deref().map(stored_compute),
         ..Filters::default()
     };
     let mut conditions = common(&mut sql, seen, &filters, phase);

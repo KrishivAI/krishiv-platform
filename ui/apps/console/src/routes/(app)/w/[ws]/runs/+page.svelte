@@ -5,6 +5,7 @@
   import "#lib/computes/computes.css";
   import { page } from "$app/state";
   import AreaHead from "#lib/frame/AreaHead.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/activity.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -14,9 +15,9 @@
   const list = () => import("#lib/activity/Runs.svelte");
 </script>
 
-<svelte:head><title>{m.runsTitle()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.runsTitle()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <AreaHead {ws} entry="activity" current="runs" title={m.runsTitle()} lead={m.runsIntro({ ws })} />
+  <AreaHead {ws} entry="activity" current="runs" title={m.runsTitle()} lead={m.runsIntro()} />
   <Lazy load={list} loading={Loading}>
     {#snippet children(Runs)}
       <Runs {ws} />

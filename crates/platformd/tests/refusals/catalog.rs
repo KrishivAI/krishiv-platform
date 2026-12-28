@@ -22,6 +22,7 @@ pub(crate) const AREA: Area = Area {
 /// See [`Area::answers`].
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("abort_file_upload", [404, 404, 404, 404]),
+    ("cdc_setup_script", [404, 404, 404, 404]),
     ("complete_file_upload", [404, 404, 404, 404]),
     ("create_branch", [403, 403, 404, 201]),
     ("create_catalog", [403, 403, 404, 201]),
@@ -30,6 +31,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_external_location", [400, 400, 404, 201]),
     ("create_schema", [404, 403, 404, 201]),
     ("create_storage_credential", [403, 403, 404, 201]),
+    ("create_volume", [404, 404, 404, 201]),
     ("delete_connection", [404, 404, 404, 404]),
     ("delete_context_item", [403, 403, 404, 404]),
     ("delete_external_location", [404, 404, 404, 404]),
@@ -214,7 +216,7 @@ fn query(_: &World, operation: &str) -> Option<String> {
 fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
         "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
-        "create_catalog" | "create_schema" => json!({"name": "walked"}),
+        "create_catalog" | "create_schema" | "create_volume" => json!({"name": "walked"}),
         "rename_object" => json!({"name": "walked"}),
         "set_table_maintenance" | "set_workspace_maintenance" => {
             json!({"snapshot_expiry": {"keep_days": 30}})
@@ -225,6 +227,10 @@ fn body(w: &World, operation: &str) -> Option<Value> {
             "document": {"kind": "term", "definition": "Customers who left."},
         }),
         "watch_cdc_slot" => json!({"slot_name": "walked"}),
+        "cdc_setup_script" => json!({
+            "role": "krishiv_cdc", "publication_name": "shop",
+            "tables": [{"schema": "public", "table": "orders"}],
+        }),
         "create_connection" => json!({
             "name": "walked", "kind": "postgres",
             "options": {"host": "db.example.com", "database": "shop", "user": "reader"},

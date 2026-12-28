@@ -6,7 +6,7 @@
 // where they can be. An edit sends, and checks, only the fields the person changed. The server checks again and
 // its error class (`KRISHIV_COMPUTE_NAME_TAKEN` …) lands on the same field.
 import type { components } from "#lib/api/schema.gen.ts";
-import * as m from "#lib/i18n/gen/computes.ts";
+import * as fm from "#lib/i18n/gen/computes-form.ts";
 import type { Compute } from "./model";
 import { IDLE_DEFAULT } from "./model";
 
@@ -90,12 +90,12 @@ export function validate(v: FormValues, editing: boolean, initial?: FormValues):
   const e: FieldErrors = {};
   if (!editing) {
     const name = v.name.trim();
-    if (name === "") e.name = m.nameRequired();
-    else if (!NAME.test(name)) e.name = m.nameInvalid();
-    else if (name === "default") e.name = m.nameReserved();
-    if (v.size === "") e.size = m.sizeRequired();
+    if (name === "") e.name = fm.nameRequired();
+    else if (!NAME.test(name)) e.name = fm.nameInvalid();
+    else if (name === "default") e.name = fm.nameReserved();
+    if (v.size === "") e.size = fm.sizeRequired();
   }
-  if (v.channel === "pin" && !VERSION.test(v.pin.trim())) e.pin = m.pinInvalid();
+  if (v.channel === "pin" && !VERSION.test(v.pin.trim())) e.pin = fm.pinInvalid();
   for (const k of LIMITS) {
     const s = v[k].trim();
     if (s === "" || (initial && s === initial[k].trim())) continue;
@@ -104,8 +104,8 @@ export function validate(v: FormValues, editing: boolean, initial?: FormValues):
     const sent = Math.round(n * f.scale);
     // A value the API's unit cannot hold (0.01 min is 0.6 s) would read back as another number: refused.
     if (!f.pattern.test(s) || !(n > 0) || n > f.max)
-      e[k] = k === "concurrency" ? m.limitInvalid() : m.limitInvalidDecimal();
-    else if (sent < 1 || Number(shown(sent, f.scale)) !== n) e[k] = m.limitWholeSeconds();
+      e[k] = k === "concurrency" ? fm.limitInvalid() : fm.limitInvalidDecimal();
+    else if (sent < 1 || Number(shown(sent, f.scale)) !== n) e[k] = fm.limitWholeSeconds();
   }
   return e;
 }

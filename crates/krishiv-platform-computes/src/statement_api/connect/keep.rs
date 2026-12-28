@@ -96,6 +96,8 @@ pub(super) struct OwnedIds {
     operation: String,
     user: String,
     mode: SessionMode,
+    /// The trace of the request that makes the call; none for a call no request waits for.
+    pub(super) traceparent: Option<String>,
     assertion: Option<String>,
 }
 
@@ -120,6 +122,7 @@ impl ConnectEngine {
             user: target.principal.to_string(),
             mode,
             assertion,
+            traceparent: trace::current().map(|t| t.traceparent_text()),
         }
     }
 }
@@ -131,6 +134,7 @@ impl OwnedIds {
             operation: operation.to_string(),
             user: self.user.clone(),
             mode: self.mode,
+            traceparent: self.traceparent.clone(),
             assertion: self.assertion.clone(),
         }
     }
@@ -144,6 +148,7 @@ impl OwnedIds {
             mode: self.mode,
             assertion: self.assertion.as_deref(),
             observed: None,
+            traceparent: self.traceparent.as_deref(),
         }
     }
 }

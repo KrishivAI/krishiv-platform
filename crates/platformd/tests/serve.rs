@@ -17,10 +17,11 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::Credential;
 use krishiv_platform_api::console::{MISSING_PAGE, is_reserved};
 use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
-use krishiv_platform_catalog::samples::tpch;
+use krishiv_platform_catalog::samples::{record, tpch};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{DEFAULT_WORKSPACE, SetupRequest, redeem};
@@ -1034,6 +1035,31 @@ async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
     running.stop().await
 }
 
+/// J-ADMIN steps 1 and 4: behind serve's own gate the setup admin reads the Overview with this server's version and
+/// its health; a person who is no administrator is refused, as on the organization's other pages.
+#[tokio::test]
+async fn the_overview_answers_an_administrator_and_refuses_a_person() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let path = "/api/v1/org/overview";
+    let (status, _, body) = call(running.public, "GET", path, &admin, "").await?;
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body)?;
+    assert_eq!(answer["organization"]["name"], "Acme");
+    assert_eq!(answer["organization"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(answer["people"]["active"], 3);
+    assert_eq!(answer["people"]["teams"], 1);
+    assert_eq!(answer["workspaces"]["total"], 1);
+    assert_eq!(answer["administrators"]["total"], 1);
+    assert!(answer["system"]["state"].is_string(), "{body}");
+    let (status, _, body) = call(running.public, "GET", path, &ravi, "").await?;
+    assert_eq!(status, 403, "{body}");
+    running.stop().await
+}
+
 /// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
 /// bound to the caller or its teams, the routes write and explain by the full decision. So `USE` granted to a person
 /// who is no member is stored and `access:explain` says it holds, and the person still gets `404` on the workspace,
@@ -1966,6 +1992,21 @@ async fn readyz_follows_the_compatibility_row() -> TestResult {
     revoke_compat(&mut admin, false).await?;
     assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
 
+    // No row at all: a schema that says nothing of itself is not one to serve on.
+    let (schema, oldest): (String, String) =
+        sqlx::query_as("DELETE FROM public.schema_compat RETURNING schema_release, oldest_release")
+            .fetch_one(&mut admin)
+            .await?;
+    assert_eq!(readyz(ops).await, Some(503));
+    sqlx::query(
+        "INSERT INTO public.schema_compat (schema_release, oldest_release) VALUES ($1, $2)",
+    )
+    .bind(schema)
+    .bind(oldest)
+    .execute(&mut admin)
+    .await?;
+    assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
+
     // A row that refuses this release (a newer release migrated the schema on).
     set_compat(&db, minor_after(RELEASE, 2), RELEASE).await?;
     assert_eq!(readyz(ops).await, Some(503));
@@ -2039,6 +2080,139 @@ async fn a_shutdown_during_a_blocked_pass_stops_the_accept_at_once() -> TestResu
     tokio::time::timeout(Duration::from_secs(30), running.task).await???;
     assert!(refuses(ops).await, "ops still listening");
     Ok(())
+}
+
+/// A piece of housekeeping work that panics.
+struct Panicking;
+
+impl Work for Panicking {
+    fn name(&self) -> &'static str {
+        "test.panicking"
+    }
+
+    fn period(&self) -> SignedDuration {
+        SignedDuration::from_hours(1)
+    }
+
+    #[expect(clippy::panic, reason = "the panic is what the test is about")]
+    fn run<'a>(
+        &'a self,
+        _tx: &'a mut CrossOrgTx,
+        _now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        Box::pin(async { panic!("the work panics") })
+    }
+}
+
+/// A housekeeping loop that dies does not leave a process that serves without it: `run` closes both listeners
+/// and returns the error, with nobody asking it to stop.
+#[tokio::test]
+async fn a_panic_of_a_housekeeping_work_ends_the_process_with_an_error() -> TestResult {
+    let db = TestDb::new().await?;
+    let started = start(&config(&db)?).await?.with_work(Arc::new(Panicking));
+    let running = run(started)?;
+    let ended = tokio::time::timeout(Duration::from_secs(60), running.task).await??;
+    assert!(
+        matches!(&ended, Err(ServeError::Serve(e)) if e.to_string().contains("panic")),
+        "{ended:?}"
+    );
+    assert!(refuses(running.public).await, "public still listening");
+    assert!(refuses(running.ops).await, "ops still listening");
+    Ok(())
+}
+
+/// A scrape answers when the start queue cannot be read, without that queue's two metrics: a zero would read as
+/// an empty queue.
+#[tokio::test]
+async fn metrics_leave_out_the_start_queue_they_cannot_read() -> TestResult {
+    const QUEUE: [&str; 2] = [
+        "\nkrishiv_platform_admission_start_slots ",
+        "\nkrishiv_platform_admission_starts_queued ",
+    ];
+    // The scrape reads on the cross-organization role.
+    assert_eq!(Role::CrossOrg.name(), "krishiv_platform_xorg");
+    let db = TestDb::new().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let mut admin = db.connect_admin().await?;
+    for (change, shown) in [
+        (
+            "REVOKE EXECUTE ON FUNCTION compute_start_counts(timestamptz) FROM krishiv_platform_xorg",
+            false,
+        ),
+        (
+            "GRANT EXECUTE ON FUNCTION compute_start_counts(timestamptz) TO krishiv_platform_xorg",
+            true,
+        ),
+    ] {
+        admin.execute(change).await?;
+        let (status, body) = get(running.ops, "/metrics").await?;
+        assert_eq!(status, 200, "{change}: {body}");
+        for name in QUEUE {
+            assert_eq!(body.contains(name), shown, "{change}: {name} in {body}");
+        }
+    }
+    running.stop().await
+}
+
+/// An install a stopped process left `installing` has nobody to finish it: the next start fails it and its
+/// operation, so the page offers a retry.
+#[tokio::test]
+async fn a_start_fails_the_sample_install_a_stopped_process_left() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let made = redeem(
+        &db.store,
+        &SetupRequest {
+            code: &link.secret,
+            organization: Some("Acme"),
+            name: "Asha Rao",
+            email: "asha@example.com",
+            password: "a long enough password",
+        },
+    )
+    .await?;
+    let (org, person) = (made.org_id, made.principal_id);
+    let ws = made
+        .workspace_id
+        .ok_or("setup makes the default workspace")?;
+    made.tx.commit().await?;
+
+    let mut tx = db.store.workspace(org, ws).await?;
+    let left = operation::create(
+        &mut tx,
+        org,
+        Scope::Workspace(ws),
+        "sample.install",
+        ResourceRef::of(WorkspaceId::from_uuid(ws)),
+        person,
+    )
+    .await?;
+    operation::start(&mut tx, Scope::Workspace(ws), left.id).await?;
+    record::claim(&mut tx, org, ws, left.id.as_uuid(), person).await?;
+    tx.commit().await?;
+
+    let running = run(start(&config(&db)?).await?)?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    let ended: (String, Option<String>, String) = sqlx::query_as(
+        "SELECT i.state, i.error_class, o.state FROM sample_installs i \
+         JOIN operations o ON o.id = i.operation_id WHERE i.workspace_id = $1",
+    )
+    .bind(ws)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        ended,
+        (
+            "failed".to_owned(),
+            Some(record::FAILED_CLASS.to_owned()),
+            "failed".to_owned()
+        )
+    );
+    running.stop().await
 }
 
 #[tokio::test]
@@ -2920,6 +3094,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         mode: krishiv_platform_engine_client::SessionMode::Read,
         assertion: None,
         observed: None,
+        traceparent: None,
     };
     let mut stream = client
         .execute_sql(ids, "SELECT 1, 'pm6-literal'", false)

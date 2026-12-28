@@ -27,7 +27,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 36] = [
+const OPERATIONS: [&str; 37] = [
     "add_person",
     "add_team_member",
     "cancel_org_operation",
@@ -56,6 +56,7 @@ const OPERATIONS: [&str; 36] = [
     "revoke_person_sessions",
     "set_org_setting",
     "set_organization_quotas",
+    "set_workspace_quota",
     "set_workspace_setting",
     "test_oidc_provider",
     "update_oidc_provider",
@@ -141,6 +142,16 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("update_workspace", stale(home, json!({"name": "second"})))
         .await?;
     run.fails("retry_workspace", to(home)).await?;
+    run.made(
+        "set_workspace_quota",
+        with("personal_storage/default", json!({"limit": 1000})),
+    )
+    .await?;
+    run.fails(
+        "set_workspace_quota",
+        stale("personal_storage/default", json!({"limit": 5})),
+    )
+    .await?;
     run.made(
         "set_workspace_setting",
         with("schema.personal_quota_bytes", json!({"value": 1000})),

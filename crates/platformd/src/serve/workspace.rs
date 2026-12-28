@@ -19,7 +19,7 @@ use krishiv_platform_git::routes::mount_git;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_notebooks::routes::mount_notebooks;
 use krishiv_platform_records::alert_routes::{AlertRules, mount_alert_rules};
-use krishiv_platform_records::audit::{AuditTrail, mount_audit};
+use krishiv_platform_records::audit::{AuditTrail, mount_audit, mount_install_audit};
 use krishiv_platform_records::health::QueriesHealth;
 use krishiv_platform_records::lineage_graph::mount_lineage;
 use krishiv_platform_records::queries::{Queries, mount_queries};
@@ -64,6 +64,7 @@ pub(super) fn workspace_routes(
     // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
     let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
     let router = mount_audit(router, &trail)?;
+    let router = mount_install_audit(router, &trail)?;
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(

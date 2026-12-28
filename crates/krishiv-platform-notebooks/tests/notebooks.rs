@@ -11,17 +11,20 @@ use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, FileFacts, Files, GitCopies, SeamFuture, TicketClaims,
-    TicketMint, TicketSubject,
+    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, GitCopies, Presented,
+    SeamFuture, TicketClaims, TicketMint, TicketSubject,
 };
+use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
-    ApiError, FileId, GitCopyId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
+    ApiError, ErrorCode, FileId, GitCopyId, KernelId, NotebookSessionId, PersonId, PlatformId,
+    WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -46,7 +49,13 @@ struct Around {
     voided: Vec<(Uuid, i64)>,
     /// Whose Git copy it is and whether it merges.
     copies: HashMap<Uuid, (Uuid, bool)>,
+    /// The signer has no key yet.
+    keyless: bool,
     minted: Vec<TicketClaims>,
+    /// The tickets the signer accepts.
+    presented: HashMap<String, Presented>,
+    /// Each read URL handed out: who asked, the file and how long it lives.
+    read: Vec<(Uuid, Uuid, u32)>,
 }
 
 #[derive(Clone, Default)]
@@ -74,6 +83,7 @@ impl Files for Fakes {
                 .filter_map(|id| {
                     around.paths.get(id).map(|path| FileFacts {
                         id: *id,
+                        volume: Uuid::nil(),
                         path: path.clone(),
                         may_write: !around.readers.contains(&who),
                     })
@@ -149,12 +159,48 @@ impl TicketMint for Fakes {
         self.with(|around| around.minted.push(claims.clone()));
         Ok("ticket".to_owned())
     }
+
+    fn key_set(&self) -> Result<String, ApiError> {
+        if self.with(|around| around.keyless) {
+            return Err(ApiError::new(ErrorCode::Unavailable, "no signing key yet"));
+        }
+        Ok(json!({ "keys": [fake_key()] }).to_string())
+    }
+
+    fn verify(&self, ticket: &str, _now: Timestamp) -> Result<Presented, ApiError> {
+        self.with(|around| around.presented.get(ticket).copied())
+            .ok_or_else(|| ApiError::new(ErrorCode::PermissionDenied, "Not a ticket."))
+    }
 }
 
-/// Everybody may use the workspace; `admin` manages it.
+/// The public half of the key the fake signer holds, as a JSON Web Key.
+fn fake_key() -> Value {
+    json!({
+        "kid": "one", "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
+        "x": "the-x-coordinate",
+        "y": "the-y-coordinate",
+    })
+}
+
+impl Contents for Fakes {
+    fn read_url<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _workspace: Uuid,
+        file: &'a FileFacts,
+        seconds: u32,
+        _recorder: &'a Recorder,
+    ) -> SeamFuture<'a, String> {
+        self.with(|around| around.read.push((caller.principal_id, file.id, seconds)));
+        Box::pin(async { Ok("https://bucket.example/notebook".to_owned()) })
+    }
+}
+
+/// Everybody but `removed` may use the workspace; `admin` manages it.
 #[derive(Clone, Copy)]
 struct Access {
     admin: Uuid,
+    removed: Uuid,
 }
 
 impl AccessCheck for Access {
@@ -180,8 +226,11 @@ impl HoldsCheck for Access {
         params: &'a [(String, String)],
     ) -> HoldsFuture<'a> {
         let held = params.iter().any(|(name, _)| name == "ws")
-            && (verb, resource_kind) == ("manage", "workspace")
-            && caller.principal_id == self.admin;
+            && match (verb, resource_kind) {
+                ("use", "workspace") => caller.principal_id != self.removed,
+                ("manage", "workspace") => caller.principal_id == self.admin,
+                _ => false,
+            };
         Box::pin(async move { Ok(held) })
     }
 }
@@ -194,6 +243,8 @@ struct World {
     bob: Uuid,
     /// Manages the workspace.
     cat: Uuid,
+    /// No longer holds `use` on the workspace.
+    dan: Uuid,
     file: Uuid,
     fakes: Fakes,
     clock: Arc<ManualClock>,
@@ -202,7 +253,7 @@ struct World {
 
 async fn world() -> TestResult<World> {
     let db = TestDb::new().await?;
-    let [org, ws, ann, bob, cat, file, small, large] = std::array::from_fn(|_| Uuid::new_v4());
+    let [org, ws, ann, bob, cat, dan, file, small, large] = std::array::from_fn(|_| Uuid::new_v4());
     let label = format!("l{}", org.simple());
     let mut tx = db.store.organization(org).await?;
     sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
@@ -263,13 +314,17 @@ async fn world() -> TestResult<World> {
     let clock = Arc::new(ManualClock::at("2026-12-18T10:00:00Z".parse()?));
     let notebooks = Notebooks::new(
         db.store.clone(),
-        Arc::new(Access { admin: cat }),
+        Arc::new(Access {
+            admin: cat,
+            removed: dan,
+        }),
         Arc::new(fakes.clone()),
         Arc::new(fakes.clone()),
         Arc::new(fakes.clone()),
         Arc::new(fakes.clone()),
         clock.clone(),
-    );
+    )
+    .with_contents(Arc::new(fakes.clone()));
     Ok(World {
         db,
         org,
@@ -277,6 +332,7 @@ async fn world() -> TestResult<World> {
         ann,
         bob,
         cat,
+        dan,
         file,
         fakes,
         clock,
@@ -289,7 +345,10 @@ impl World {
     fn app(&self, person: Uuid) -> TestResult<Router> {
         let table = RouteTable::new(entries()).map_err(|problem| format!("{problem:?}"))?;
         let router = ApiRouter::new(table, Listener::Public)
-            .access(Arc::new(Access { admin: self.cat }))
+            .access(Arc::new(Access {
+                admin: self.cat,
+                removed: self.dan,
+            }))
             .authenticate(Extension(Caller {
                 org_id: self.org,
                 principal_id: person,
@@ -350,6 +409,54 @@ impl World {
             .await
     }
 
+    /// The internal routes as the program `role` calls them.
+    fn internal(&self, program: Program, role: &'static str) -> TestResult<Router> {
+        let table = RouteTable::new(internal::entries()).map_err(|p| format!("{p:?}"))?;
+        let router = ApiRouter::internal(
+            table,
+            Listener::ProgramInternal,
+            Arc::new(AsProgram(program, role)),
+        )?;
+        Ok(internal::mount(router, &self.notebooks)?.finish((), FrameConfig::default())?)
+    }
+
+    /// The relay asks to read `file` with `ticket`.
+    async fn read(
+        &self,
+        role: &'static str,
+        file: Uuid,
+        ticket: &str,
+    ) -> TestResult<(StatusCode, Value)> {
+        let body = json!({
+            "file_id": FileId::from_uuid(file).to_string(),
+            "verb": "read",
+            "ticket": ticket,
+        });
+        let request = Request::post("/internal/v1/notebook-files:authorize")
+            .header("user-agent", "notebook-tests")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        let response = self
+            .internal(Program::Dataplane, role)?
+            .oneshot(request)
+            .await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1 << 16).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    /// A ticket the signer accepts as `person`'s for `file`.
+    fn present(&self, ticket: &str, person: Uuid, file: Uuid) {
+        let presented = Presented {
+            org: self.org,
+            workspace: self.ws,
+            file,
+            person,
+        };
+        self.fakes
+            .with(|around| around.presented.insert(ticket.to_owned(), presented));
+    }
+
     /// A live kernel of `person`'s session, as a start will write it.
     async fn kernel(&self, person: Uuid, session: &str) -> TestResult<Uuid> {
         let id = Uuid::new_v4();
@@ -383,4 +490,78 @@ fn text<'a>(value: &'a Value, name: &str) -> TestResult<&'a str> {
         .get(name)
         .and_then(Value::as_str)
         .ok_or_else(|| format!("no text {name} in {value}").into())
+}
+
+/// Proves one fixed program caller.
+#[derive(Debug)]
+struct AsProgram(Program, &'static str);
+
+impl InternalAuth for AsProgram {
+    fn caller(&self, _request: &axum::extract::Request) -> Result<InternalCaller, ApiError> {
+        Ok(InternalCaller::Program(ProgramCaller {
+            program: self.0,
+            role: self.1.to_owned(),
+            install_id: Uuid::nil(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
+    let world = world().await?;
+    let asked = || Request::get("/internal/v1/notebook-ticket-keys").body(Body::empty());
+    let cases = [
+        (Program::Dataplane, "relay", StatusCode::OK),
+        (Program::Platformd, "platform-mcp", StatusCode::OK),
+        (Program::Dataplane, "default", StatusCode::FORBIDDEN),
+        (Program::Dataplane, "files", StatusCode::FORBIDDEN),
+        (Program::Platformd, "statements", StatusCode::FORBIDDEN),
+        (Program::Router, "default", StatusCode::FORBIDDEN),
+    ];
+    for (program, role, expected) in cases {
+        let response = world.internal(program, role)?.oneshot(asked()?).await?;
+        assert_eq!(response.status(), expected, "{program:?} {role}");
+        if expected == StatusCode::OK {
+            let bytes = to_bytes(response.into_body(), 1 << 16).await?;
+            let keys: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(keys, json!({ "keys": [fake_key()] }), "{program:?} {role}");
+        }
+    }
+    world.fakes.with(|around| around.keyless = true);
+    let router = world.internal(Program::Dataplane, "relay")?;
+    let response = router.oneshot(asked()?).await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ticket_reads_its_notebook_only_while_its_person_may() -> TestResult {
+    let world = world().await?;
+    let (ann, file) = (world.ann, world.file);
+    world.present("anns", ann, file);
+    world.present("dans", world.dan, file);
+    world.present("elsewhere", ann, Uuid::new_v4());
+
+    let (status, answer) = world.read("relay", file, "anns").await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["url"], "https://bucket.example/notebook");
+    assert_eq!(world.fakes.with(|a| a.read.clone()), [(ann, file, 300)]);
+
+    for (role, ticket, expected) in [
+        ("files", "anns", StatusCode::FORBIDDEN),
+        ("relay", "forged", StatusCode::FORBIDDEN),
+        ("relay", "elsewhere", StatusCode::FORBIDDEN),
+        ("relay", "dans", StatusCode::NOT_FOUND),
+    ] {
+        let (status, answer) = world.read(role, file, ticket).await?;
+        assert_eq!(status, expected, "{role} {ticket}: {answer}");
+    }
+
+    // The right to the file is asked again on each call, not taken from the ticket.
+    world.fakes.with(|around| around.strangers.insert(ann));
+    let (status, answer) = world.read("relay", file, "anns").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+
+    assert_eq!(world.fakes.with(|a| a.read.len()), 1);
+    Ok(())
 }

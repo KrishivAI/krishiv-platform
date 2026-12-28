@@ -21,7 +21,7 @@ use krishiv_platform_types::{
 };
 use uuid::Uuid;
 
-use crate::seams::{Computes, FileFacts, Files, GitCopies, TicketMint};
+use crate::seams::{Computes, Contents, FileFacts, Files, GitCopies, NoContents, TicketMint};
 use crate::shapes::NotebookPerson;
 
 /// The SQL of a time bound as microseconds since 1970.
@@ -46,6 +46,7 @@ pub struct Notebooks {
     pub(crate) files: Arc<dyn Files>,
     pub(crate) computes: Arc<dyn Computes>,
     pub(crate) copies: Arc<dyn GitCopies>,
+    pub(crate) contents: Arc<dyn Contents>,
     pub(crate) mint: Arc<dyn TicketMint>,
     pub(crate) clock: Arc<dyn Clock>,
 }
@@ -77,9 +78,17 @@ impl Notebooks {
             files,
             computes,
             copies,
+            contents: Arc::new(NoContents),
             mint,
             clock,
         }
+    }
+
+    /// The same module, reading notebook files from `contents`; without it the relay is given no file.
+    #[must_use]
+    pub fn with_contents(mut self, contents: Arc<dyn Contents>) -> Self {
+        self.contents = contents;
+        self
     }
 
     pub(crate) async fn tx(&self, caller: &Caller, workspace: Uuid) -> Result<TenantTx, ApiError> {

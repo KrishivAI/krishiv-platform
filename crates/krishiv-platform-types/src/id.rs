@@ -375,6 +375,10 @@ ids! {
     GitCopyId => "gcp", "git copy";
     /// One operation on a Git copy.
     GitOperationId => "gop", "git operation";
+    /// A person's request for verbs on an object. The prefix is ours.
+    AccessRequestId => "arq", "access request";
+    /// A notice to a person. The prefix is ours.
+    NoticeId => "ntc", "notice";
 }
 
 #[cfg(test)]

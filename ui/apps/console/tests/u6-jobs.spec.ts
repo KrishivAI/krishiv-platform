@@ -9,7 +9,7 @@ const CAN_CREATE = {
 };
 
 pageGates([
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 23, overrides: CAN_CREATE },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 25, overrides: CAN_CREATE },
   { path: "/w/acme/pipelines", ready: "Pipelines", controls: 24 },
   { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 24 },
   {
@@ -29,13 +29,13 @@ pageGates([
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
     longReady: "daily_device_stats",
-    controls: 24,
+    controls: 25,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 24,
+    controls: 31,
   },
   {
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
