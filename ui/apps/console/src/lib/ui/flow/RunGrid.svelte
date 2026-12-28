@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- How each task ended in each run: a row per task, a column per run, newest first. The arrow keys move in it. A phone
-     has the ten newest runs, under each task's name. -->
+     has the eight newest runs, under each task's name. -->
 <script lang="ts" module>
   import type { State } from "./state.ts";
 
@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import * as m from "#lib/i18n/gen/flow.ts";
   import StateMark from "./StateMark.svelte";
 
@@ -29,9 +30,11 @@
   let grid: HTMLElement;
   // The one cell in the tab order: its row (0 is the runs' own row) and its column.
   let at = $state({ row: 1, column: 0 });
+  // A phone does not show the runs' row or the runs after the eighth (styles below), so the one cell is never there.
+  const phone = new MediaQuery("(max-width: 767px)", false);
   const here = $derived({
-    row: Math.min(at.row, tasks.length),
-    column: Math.max(0, Math.min(at.column, runs.length - 1)),
+    row: Math.max(phone.current ? 1 : 0, Math.min(at.row, tasks.length)),
+    column: Math.max(0, Math.min(at.column, (phone.current ? Math.min(runs.length, 8) : runs.length) - 1)),
   });
   const stop = (row: number, column: number) => (here.row === row && here.column === column ? 0 : -1);
 
@@ -144,7 +147,7 @@
     align-items: center;
     width: 200px;
     padding: 4px var(--space-3) 4px 0;
-    background: var(--surface);
+    background: var(--bg);
     font-weight: 600;
     overflow-wrap: anywhere;
   }
@@ -206,14 +209,14 @@
       padding: 8px 0 0;
     }
     .fl-cell {
-      flex: 1 1 0;
-      max-width: 40px;
+      flex: 1 0 40px;
+      max-width: 44px;
     }
     .fl-cell [data-at] {
       height: 44px;
     }
-    /* After the name and ten runs. */
-    .fl-cell:nth-child(n + 12) {
+    /* After the name and eight runs. */
+    .fl-cell:nth-child(n + 10) {
       display: none;
     }
   }
