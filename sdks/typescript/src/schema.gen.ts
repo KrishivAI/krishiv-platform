@@ -312,6 +312,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The second step by a one-time code or a recovery code; answers `signed_in`. */
+        post: operations["sign_in_totp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/limits": {
         parameters: {
             query?: never;
@@ -444,6 +461,40 @@ export interface paths {
         put?: never;
         /** Makes ten new recovery codes and ends the old ones; the codes are shown once. A console session only: a token is `403 session_required`. Without a passkey or one-time code it is `409 no_second_step`. */
         post: operations["regenerate_my_recovery_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/credentials/totp:begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts enrolling a one-time code app: its secret, shown once. */
+        post: operations["add_totp_begin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/credentials/totp:finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirms the app with one code; a restricted session becomes full. */
+        post: operations["add_totp_finish"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1141,6 +1192,23 @@ export interface paths {
         put?: never;
         /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_credentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/people/{person}:reset-second-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+        post: operations["reset_person_second_step"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8262,6 +8330,8 @@ export interface components {
             expires_at: string;
             /** @description The inviter's name. */
             inviter: string;
+            /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+            keeps_password?: boolean;
             /** @description What `:accept` will take. */
             methods: components["schemas"]["SignInMethods"];
             /** @description The organization's name. */
@@ -9459,6 +9529,11 @@ export interface components {
         };
         /** @description A setup step's name. */
         OnboardingStepName: ("installed" | "organization" | "mcp_connected" | "data_connected" | "first_query") | string;
+        /** @description `POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes. */
+        OneTimeCode: {
+            /** @description Six digits, or a recovery code (each works once). */
+            code: components["schemas"]["Secret"];
+        };
         /** @description A one-use code shown once to the admin: an invitation or a reset. */
         OneUseCode: {
             /** @description The code, shown once. */
@@ -11212,6 +11287,8 @@ export interface components {
         };
         /** @description What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set. */
         SignInMethods: {
+            /** @description Whether an authenticator app can be added: the install can seal its seed. */
+            authenticator_app: boolean;
             /** @description Whether the device flow is on. */
             device: boolean;
             /** @description The providers. */
@@ -11835,6 +11912,22 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
+        /** @description `…/totp:finish`: one code from the app. */
+        TotpConfirm: {
+            /** @description The enrolment's id from its `:begin`. */
+            challenge_id: string;
+            /** @description Six digits. */
+            code: components["schemas"]["Secret"];
+        };
+        /** @description A one-time code app being enrolled: the secret is shown once. */
+        TotpEnrolment: {
+            /** @description Names this enrolment in its `:finish`. */
+            challenge_id: string;
+            /** @description The shared secret, base 32. */
+            secret: components["schemas"]["Secret"];
+            /** @description The `otpauth://` address for a QR code. */
+            uri: components["schemas"]["Secret"];
+        };
         /** @description `POST /org/agents/{agent}:transfer`. */
         TransferAgent: {
             /** @description The new owner. */
@@ -13061,6 +13154,43 @@ export interface operations {
             };
         };
     };
+    sign_in_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OneTimeCode"];
+            };
+        };
+        responses: {
+            /** @description Where the sign-in stands. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignIn"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_limits: {
         parameters: {
             query?: never;
@@ -13437,6 +13567,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecoveryCodes"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_totp_begin: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The secret. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrolment"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_totp_finish: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpConfirm"];
+            };
+        };
+        responses: {
+            /** @description Enrolled. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Enrolled"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -15763,6 +15973,47 @@ export interface operations {
         };
     };
     reset_person_credentials: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                person: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reset code. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OneUseCode"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_person_second_step: {
         parameters: {
             query?: never;
             header?: {

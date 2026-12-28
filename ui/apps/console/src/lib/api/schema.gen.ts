@@ -5541,6 +5541,8 @@ export interface components {
       email: string;
       /** Format: date-time */
       expires_at: string;
+      /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+      keeps_password?: boolean;
       methods: components["schemas"]["SignInMethods"];
       purpose?: components["schemas"]["InvitationPurpose"];
     };
@@ -6790,6 +6792,8 @@ export interface components {
     SignInMethods: {
       password: boolean;
       passkey: boolean;
+      /** @description Whether an authenticator app can be added: the install can seal its seed. */
+      authenticator_app: boolean;
       oidc: components["schemas"]["OidcChoice"][];
       device: boolean;
     };

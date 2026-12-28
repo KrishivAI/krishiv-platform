@@ -130,7 +130,9 @@ use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::programs_tls::ProgramsTls;
+use crate::root_key::RootKeys;
 use crate::sandbox_loop::SandboxSettings;
+use crate::seed_sealer::RootSeeds;
 use crate::table_loads::{self, StatementLoads};
 use crate::task_logs::VolumeLogs;
 use crate::task_logs::retention::LogRetention;
@@ -244,6 +246,7 @@ pub struct Started {
     /// The worker that copies and clears the volumes' files; `None` without a store for them.
     copies: Option<VolumeCopies>,
     authority: Option<Arc<InstallAuthority>>,
+    root_keys: Option<Arc<RootKeys>>,
     /// The product events' queue and where `run` writes it; `None` without a place to write.
     events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     engine: Arc<dyn StatementEngine>,
@@ -347,6 +350,7 @@ struct Prepared {
     frame: FrameConfig,
     events: Option<events::ProductEvents>,
     auto_work: Vec<Arc<dyn Work>>,
+    root_keys: Option<Arc<RootKeys>>,
 }
 
 /// The mounted routes and what [`finish`] still needs from mounting them.
@@ -441,6 +445,13 @@ async fn prepare(
             Err(e) => return Err(e),
         }
     }
+    let root_keys = config
+        .root_key
+        .clone()
+        .map(|files| Arc::new(RootKeys::new(store.clone(), files, Arc::clone(&metrics))));
+    if let Some(root_keys) = &root_keys {
+        root_keys.check().await?;
+    }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     // The `platform` signer, set by the compute loop, for compute tokens and for act-as assertions (their issuer: below).
     let signer = TokenSignerSlot::default();
@@ -520,6 +531,11 @@ async fn prepare(
         .map(|settings| (settings, Arc::clone(&clock)));
     // Setup's redeem also makes the compute `default` (I12).
     let auth = auth_api(config, &store, &computes, &clock, &signer, oidc)?;
+    // Authenticator app seeds are sealed by the secrets store; without a root key those routes answer `503`.
+    let auth = match &root_keys {
+        Some(root_keys) => auth.with_seed_sealer(Arc::new(RootSeeds(Arc::clone(root_keys)))),
+        None => auth,
+    };
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -550,6 +566,7 @@ async fn prepare(
         frame,
         events,
         auto_work,
+        root_keys,
     });
     Ok((prepared, public_table, auth, sandboxes))
 }
@@ -684,6 +701,7 @@ async fn finish(
         frame,
         events,
         auto_work,
+        root_keys,
     } = *prepared;
     let Routed {
         router,
@@ -876,6 +894,7 @@ async fn finish(
         extra_work,
         copies,
         authority,
+        root_keys,
         events: events.map(|(_, queue, sink)| (queue, sink)),
         engine,
         computes: config.computes.clone(),

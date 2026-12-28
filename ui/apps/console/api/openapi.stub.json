@@ -28087,6 +28087,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "keeps_password": {
+            "type": "boolean",
+            "description": "A reset of the second step only: `password` is the person's current password, which stays."
+          },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods"
           },
@@ -30463,12 +30467,16 @@
       },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
         "properties": {
           "password": {
             "type": "boolean"
           },
           "passkey": {
+            "type": "boolean"
+          },
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
             "type": "boolean"
           },
           "oidc": {
