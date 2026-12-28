@@ -220,7 +220,7 @@ The J-DEV steps are the command line's. The upload, a plan and the reads of a ta
 | 4 | a non-admin who opens /org gets not found | A2 |
 | 5 | an admin invites a person from the admin area; the invitation is listed | A1b |
 | 6 | an admin adds a team and puts the person in it | A1b |
-| 7 | the Workspaces page creates a workspace; the Settings page renames the org | A4 |
+| 7 | the Workspaces page refuses a second workspace; the Settings page renames the org | A4 |
 | 8 | Admin > Feature flags turns a flag on for one workspace only | PG-2 |
 | 9 | krishiv admin status prints the same counts as the overview | A3 |
 | 10 | every admin action is in the audit log with its actor | OP-1 |

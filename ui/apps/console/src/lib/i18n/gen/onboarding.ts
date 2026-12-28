@@ -53,7 +53,7 @@ export const dismissNote = (): string => msg("onboarding", "dismissNote", "Home 
 export const dismissed = (): string => msg("onboarding", "dismissed", "This page is hidden from Home.");
 export const restore = (): string => msg("onboarding", "restore", "Open this page again after sign-in");
 export const notAvailable = (): string => msg("onboarding", "notAvailable", "This server does not offer the guided setup. You can load the sample data here and run a first query.");
-export const homeAllQueries = (): string => msg("onboarding", "homeAllQueries", "All queries");
+export const homeAllQueries = (): string => msg("onboarding", "homeAllQueries", "All activity");
 export const homeKindQuery = (): string => msg("onboarding", "homeKindQuery", "Query");
 export const homeKindNotebook = (): string => msg("onboarding", "homeKindNotebook", "Notebook");
 export const homeKindRun = (): string => msg("onboarding", "homeKindRun", "Job run");
@@ -61,7 +61,6 @@ export const homeStart = (): string => msg("onboarding", "homeStart", "Get start
 export const homeDone = (): string => msg("onboarding", "homeDone", "Done");
 export const homeSample = (): string => msg("onboarding", "homeSample", "Try the sample data");
 export const homeData = (): string => msg("onboarding", "homeData", "Connect your data");
-export const homeDataBody = (): string => msg("onboarding", "homeDataBody", "Register a database and query its tables next to your own.");
 export const homeDataLink = (): string => msg("onboarding", "homeDataLink", "Connect a database");
 export const homeAgent = (): string => msg("onboarding", "homeAgent", "Connect an agent");
 export const homeAgentBody = (): string => msg("onboarding", "homeAgentBody", "An MCP client connects at this address and signs in as you.");
@@ -70,6 +69,10 @@ export const homeWhat = (): string => msg("onboarding", "homeWhat", "What");
 export const homeState = (): string => msg("onboarding", "homeState", "State");
 export const homeWhy = (): string => msg("onboarding", "homeWhy", "Why");
 export const homeWhen = (): string => msg("onboarding", "homeWhen", "When");
+export const homeAction = (): string => msg("onboarding", "homeAction", "Action");
+export const homeOpen = (): string => msg("onboarding", "homeOpen", "Open");
+export const homeOpenAlert = (): string => msg("onboarding", "homeOpenAlert", "Open alert");
+export const homeOpenNamed = (values: { action: string | number; name: string | number }): string => msg("onboarding", "homeOpenNamed", "{action}: {name}", values);
 export const homeAlert = (values: { name: string | number }): string => msg("onboarding", "homeAlert", "Alert: {name}", values);
 export const homeRun = (values: { job: string | number }): string => msg("onboarding", "homeRun", "Job run: {job}", values);
 export const homeContinue = (): string => msg("onboarding", "homeContinue", "Continue");

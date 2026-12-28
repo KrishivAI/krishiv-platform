@@ -83,6 +83,12 @@ pub(crate) const CREATES: &[Create] = &[
     ),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),
+    // `POST /catalogs` admits every member and its handler decides `CREATE CATALOG`; the install of the sample catalog
+    // asks for that same right at the gate, so it is the one that can answer here.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
+    ),
 ];
 
 #[cfg(test)]

@@ -120,14 +120,18 @@ impl Connections {
     }
 
     /// A transaction in the workspace, as the caller's organization.
-    async fn begin(&self, caller: &Caller, workspace_id: Uuid) -> Result<TenantTx, ApiError> {
+    pub(crate) async fn begin(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<TenantTx, ApiError> {
         self.store
             .workspace(caller.org_id, workspace_id)
             .await
             .map_err(store_failed)
     }
 
-    async fn view(
+    pub(crate) async fn view(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -140,7 +144,7 @@ impl Connections {
     }
 
     /// The caller's rights for a write: they stay as they are until the transaction ends.
-    async fn held_view(
+    pub(crate) async fn held_view(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,

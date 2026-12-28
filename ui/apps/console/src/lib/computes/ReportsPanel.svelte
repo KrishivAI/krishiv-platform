@@ -13,7 +13,8 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import { computeReportsQuery } from "#lib/computes/reports.ts";
   import { dataBytes } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/computes.ts";
+  import * as c from "#lib/i18n/gen/computes.ts";
+  import * as m from "#lib/i18n/gen/computes-reports.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -149,7 +150,7 @@
                 onfocus={(e) => e.currentTarget.select()}
               />
               <button class="k-btn" onclick={copy}>
-                <Icon name={copied ? "check" : "copy"} />{copied ? m.copied() : m.copy()}
+                <Icon name={copied ? "check" : "copy"} />{copied ? c.copied() : c.copy()}
               </button>
               <button class="k-btn k-btn--ghost" onclick={done}>{m.reportTokenDone()}</button>
             </div>

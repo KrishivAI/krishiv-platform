@@ -76,5 +76,6 @@ pub(super) fn records_totals(t: IngestTotals) -> RecordsIngest {
         unknown_state: t.unknown_state,
         too_old: t.too_old,
         clock_ahead: t.clock_ahead,
+        buffer_full: t.buffer_full,
     }
 }

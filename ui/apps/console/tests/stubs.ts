@@ -301,6 +301,7 @@ export const VERSION = { platform: "0.1.0", api: "1" };
 export const AUTH_METHODS = {
   password: true,
   passkey: false,
+  authenticator_app: true,
   oidc: [{ id: "okta", name: "Okta" }],
   device: true,
 };
@@ -1107,6 +1108,12 @@ export const WS_MEMBERS = {
     teamMember(person("Lena Fischer"), "2026-09-15T09:00:00Z"),
     teamMember(person("Meera Kapoor"), "2026-11-25T09:00:00Z"),
   ],
+};
+
+/** A person who is in acme only through the group data-eng: listed when team members are asked for. */
+export const THROUGH_TEAM = {
+  ...teamMember(person("Priya Shah"), "2026-10-03T09:00:00Z"),
+  through: WS_MEMBERS.items.filter((x) => x.name === "data-eng").map((x) => x.principal),
 };
 
 /** A service principal that is not a member of acme. */

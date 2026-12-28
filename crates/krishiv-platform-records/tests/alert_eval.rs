@@ -372,3 +372,83 @@ async fn a_pass_takes_the_workspaces_a_batch_at_a_time() -> TestResult {
     assert_eq!(fired, expected);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_rule_of_one_compute_sees_only_it_and_fires_again_after_clearing() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let compute = Uuid::new_v4();
+    let params = json!({ "seconds": 5, "minutes": 60, "compute": compute.to_string() });
+    f.rule("queue_wait", params, 0).await?;
+    f.ended("q1", 1, 5, "finished").await?;
+    let wait =
+        "UPDATE query_history SET queued_ns = 9000000000 WHERE org_id = $1 AND workspace_id = $2";
+    f.sql(wait).await?;
+
+    // The wait is another compute's.
+    f.pass(0).await?;
+    assert!(f.events().await?.is_empty());
+
+    let ours = format!(
+        "UPDATE query_history SET compute_id = '{compute}' WHERE org_id = $1 AND workspace_id = $2"
+    );
+    f.sql(&ours).await?;
+    f.pass(0).await?;
+    f.pass(7200).await?;
+    let events = f.events().await?;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0].subject_id, compute.to_string());
+    assert!(events[0].resolved);
+
+    f.ended("q2", 1, 5, "finished").await?;
+    f.sql(wait).await?;
+    f.sql(&ours).await?;
+    f.pass(0).await?;
+    let events = f.events().await?;
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events.iter().filter(|e| !e.resolved).count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_that_does_not_parse_is_refused_and_matches_nothing() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let bad = f
+        .rule("query_long", json!({ "seconds": 10, "compute": "c" }), 0)
+        .await;
+    assert!(bad.is_err());
+
+    f.rule("query_long", json!({ "seconds": 10 }), 0).await?;
+    f.sql(
+        "UPDATE alert_rules SET params = params || '{\"compute\": \"c\"}' \
+         WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .await?;
+    f.running("q1", 60).await?;
+    f.ended("q2", 30, 5, "finished").await?;
+    f.pass(0).await?;
+    assert!(f.events().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_that_fails_leaves_the_others_events() -> TestResult {
+    let mut f = Fixture::new().await?;
+    f.rule("query_long", json!({ "seconds": 10 }), 0).await?;
+    f.rule("compute_stopped", json!({ "reasons": ["CrashLoop"] }), 0)
+        .await?;
+    f.rule("query_long", json!({ "seconds": 20 }), 0).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_long() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             IF NEW.figures->>'seconds' IS NOT NULL AND EXISTS (SELECT 1 FROM alert_events) THEN \
+                 RAISE EXCEPTION 'refused'; \
+             END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER refuse_long BEFORE INSERT ON alert_events FOR EACH ROW EXECUTE FUNCTION refuse_long()",
+    )
+    .execute(&mut f.admin)
+    .await?;
+    f.running("q1", 60).await?;
+
+    assert!(f.pass(0).await.is_err());
+    assert_eq!(f.events().await?.len(), 1);
+    Ok(())
+}

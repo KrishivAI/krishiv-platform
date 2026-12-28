@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The Queries page's model: the filters and their address (U4, every filter is in the URL so a link in chat opens
 // the same list), the two reads (the live block and the finished list) and the words for a state and a source.
+import { publicId } from "#lib/api/public-id.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Tone } from "#lib/computes/model.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
@@ -26,6 +27,8 @@ export type QuerySummary = {
   source: QuerySource;
   source_name: string | null;
   person: string;
+  /** The person's id, for their page in Access; nothing when the record has none. */
+  person_id: string | null;
   mine: boolean;
   /** The compute itself reported it: nothing of it is checked by the platform. */
   reported: boolean;
@@ -64,7 +67,7 @@ export function summaryOf(
   return {
     id: r.query_id,
     key: r.id,
-    compute: computeName(r.compute_id) ?? r.compute_name ?? r.compute_id,
+    compute: computeName(publicId("cmp", r.compute_id)) ?? r.compute_name ?? r.compute_id,
     compute_id: r.compute_id,
     session: r.session_id,
     state: r.state,
@@ -74,6 +77,8 @@ export function summaryOf(
     person: r.principal_name ?? r.principal_id ?? "",
     reported: r.reported_by === "compute",
     text_hidden: r.statement_hidden,
+    // An engine record of a person the server did not match has no name: an id alone leads to no page.
+    person_id: r.principal_name ? (r.principal_id ?? null) : null,
     mine: me !== undefined && (r.principal_id === me || r.actor_id === me),
     submitted_at: r.submitted_at ?? null,
     started_at: r.started_at ?? null,

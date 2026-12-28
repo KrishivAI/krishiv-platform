@@ -26,6 +26,7 @@ use krishiv_platform_types::{
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+use crate::definition::ITEM_PARAMETER;
 use crate::dispatch::Claim;
 use crate::executor::{Ended, Executor, Started};
 use crate::held::{Held, Stop, now};
@@ -33,10 +34,10 @@ use crate::jobs::{Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, sql_error, stored_definition
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::{RunState, TaskKind};
 use crate::outcome::{self, End, Failure};
-use crate::python_task::TASK_FAILED;
 use crate::reaper::Work;
 use crate::record;
 use crate::runs::{ManualRun, create_run, parameters_of};
+use crate::sandbox_task::TASK_FAILED;
 use crate::scheduler::{Actor, AttemptKey, Holder, stored};
 use crate::sql_task::{DEFAULT_TIMEOUT, Left, Timing};
 
@@ -371,7 +372,16 @@ impl Attempt<'_> {
             ));
         }
         let definition = stored_definition(&row.definition)?;
-        let parameters = parameters_of(&definition.parameters, started.task_parameters.clone())?;
+        let mut overrides = started.task_parameters.clone();
+        // A `for_each`'s item goes to a job that has a parameter for it.
+        if let Some(item) = &started.item
+            && definition.parameters.contains_key(ITEM_PARAMETER)
+        {
+            overrides
+                .entry(ITEM_PARAMETER.to_owned())
+                .or_insert_with(|| item.clone());
+        }
+        let parameters = parameters_of(&definition.parameters, overrides)?;
         let new = ManualRun {
             holder,
             actor: ACTOR,

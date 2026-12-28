@@ -93,7 +93,8 @@
   let failed = $state<{ person: NewPerson; reason: string }[]>([]);
   // Teams, a workspace and its role for everyone the add takes: sent after each `201`, since `NewPerson` carries
   // none of them. A person added whose membership failed is listed apart.
-  const teamList = createQuery(() => ({ ...teamsQuery(), enabled: formOpen }));
+  // The list reads the teams too: a role held through a team is not in the person's own row.
+  const teamList = createQuery(() => teamsQuery());
   // The caller's own row names every workspace they hold a role in, and their teams: only a workspace's admin adds
   // members there (adminWorkspaces), so those are the workspaces offered, however many the organization has.
   const myRow = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: formOpen && me.data !== undefined }));
@@ -428,6 +429,7 @@
           </thead>
           <tbody>
             {#each shown as p (p.id)}
+              {@const roles = workspaceRoles(p, teamList.data)}
               {@const tone = stateTone(p.state)}
               {@const self = p.id === me.data?.id}
               <tr>
@@ -453,9 +455,9 @@
                 </td>
                 <td data-label={m.colTeams()}>{teamsText(p)}</td>
                 <td class="wide" data-label={m.colWorkspaces()}>
-                  {#if p.workspaces.length > 0}
+                  {#if roles.length > 0}
                     <ul class="p-roles">
-                      {#each workspaceRoles(p) as w (w)}<li>{w}</li>{/each}
+                      {#each roles as w (w)}<li>{w}</li>{/each}
                     </ul>
                   {/if}
                 </td>

@@ -183,6 +183,7 @@ impl World {
             router: None,
             sandboxes: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             admission: Admission::default(),
             backup: platformd::backup::targets::BackupSettings {

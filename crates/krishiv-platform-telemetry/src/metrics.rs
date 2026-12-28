@@ -183,6 +183,15 @@ pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
            Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
 };
 
+/// Failed steps of the secrets' hourly key rotations.
+pub static SECRET_ROTATION_FAILURES: MetricDef = MetricDef {
+    name: "krishiv_platform_secrets_rotation_failures_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Steps of the secrets' hourly key rotations that failed: an organization's key not replaced or not moved to \
+           the current root key, or a workspace's data keys not moved twice in a row. The log names which.",
+};
+
 /// Product-analytics events that were not written.
 pub static PRODUCT_EVENTS_DROPPED: MetricDef = MetricDef {
     name: "krishiv_platform_product_events_dropped_total",
@@ -428,6 +437,15 @@ pub static RECORDS_OUT_OF_WINDOW: MetricDef = MetricDef {
     help: "Records not stored for their time, by `reason`: `records_too_old` or `records_clock_ahead`.",
 };
 
+/// Records posts from a collector that had stopped reading because its buffer was full.
+pub static RECORDS_COLLECTOR_BUFFER_FULL: MetricDef = MetricDef {
+    name: "krishiv_platform_records_collector_buffer_full_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Accepted records posts from a collector whose buffer is full, so it has stopped reading \
+           (`krishiv_collector_buffer_full`).",
+};
+
 /// What a copy's records ingest counted since it started, for `/metrics`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RecordsIngest {
@@ -455,6 +473,8 @@ pub struct RecordsIngest {
     pub too_old: u64,
     /// Records past the window.
     pub clock_ahead: u64,
+    /// Accepted posts from a collector whose buffer is full.
+    pub buffer_full: u64,
 }
 
 /// Statement token exchanges refused by a rate limit.
@@ -514,11 +534,13 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &SANDBOX_STOPS,
     &SANDBOX_ORPHANS,
     &AGENT_SESSIONS_ENDED,
+    &SECRET_ROTATION_FAILURES,
     &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
     &RECORDS_BATCHES,
     &RECORDS_INGESTED,
     &RECORDS_OUT_OF_WINDOW,
+    &RECORDS_COLLECTOR_BUFFER_FULL,
     &ICEBERG_COMMIT_CONFLICTS,
     &START_SLOTS,
     &STARTS_QUEUED,
@@ -642,6 +664,7 @@ pub struct Metrics {
     authority: Mutex<InstallAuthority>,
     sandboxes: Mutex<sandbox::Sandboxes>,
     agent_sessions_ended: AtomicU64,
+    secret_rotations_failed: AtomicU64,
     product_events_dropped: AtomicU64,
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
@@ -725,6 +748,12 @@ impl Metrics {
     pub fn agent_sessions_ended(&self, sessions: u64) {
         self.agent_sessions_ended
             .fetch_add(sessions, Ordering::Relaxed);
+    }
+
+    /// Counts failed steps of the secrets' key rotations.
+    pub fn secret_rotations_failed(&self, steps: u64) {
+        self.secret_rotations_failed
+            .fetch_add(steps, Ordering::Relaxed);
     }
 
     /// Counts product-analytics events that were not written.
@@ -931,6 +960,12 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {ended}", def.name);
         }
+        let failed = self.secret_rotations_failed.load(Ordering::Relaxed);
+        if failed > 0 {
+            let def = &SECRET_ROTATION_FAILURES;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {failed}", def.name);
+        }
         let dropped = self.product_events_dropped.load(Ordering::Relaxed);
         if dropped > 0 {
             let def = &PRODUCT_EVENTS_DROPPED;
@@ -1124,6 +1159,10 @@ fn render_records(out: &mut String, r: &RecordsIngest) {
             number(out, def.name, &label_text(def.labels, &[value]), *count);
         }
     }
+    if r.buffer_full > 0 {
+        header(out, &RECORDS_COLLECTOR_BUFFER_FULL);
+        number(out, RECORDS_COLLECTOR_BUFFER_FULL.name, "", r.buffer_full);
+    }
 }
 
 /// A histogram's header and the lines of each of its series, under its label values.
@@ -1314,6 +1353,7 @@ mod tests {
             taken: 2,
             applied: 5,
             too_old: 1,
+            buffer_full: 3,
             ..RecordsIngest::default()
         });
         let text = metrics.render();
@@ -1321,6 +1361,7 @@ mod tests {
             "krishiv_platform_records_ingest_batches_total{result=\"taken\"} 2",
             "krishiv_platform_records_ingest_records_total{result=\"applied\"} 5",
             "krishiv_platform_records_out_of_window_total{reason=\"records_too_old\"} 1",
+            "krishiv_platform_records_collector_buffer_full_total 3",
         ] {
             assert!(text.contains(line), "{line} in:\n{text}");
         }
@@ -1534,6 +1575,18 @@ mod tests {
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }
+    }
+
+    #[test]
+    fn the_failed_secret_rotations_render_once_one_failed() {
+        let metrics = Metrics::new();
+        metrics.secret_rotations_failed(0);
+        assert_eq!(metrics.render(), "");
+        metrics.secret_rotations_failed(1);
+        metrics.secret_rotations_failed(2);
+        let text = metrics.render();
+        let want = "krishiv_platform_secrets_rotation_failures_total 3";
+        assert!(text.lines().any(|line| line == want), "{want} in {text}");
     }
 
     #[test]

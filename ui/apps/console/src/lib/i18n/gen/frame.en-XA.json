@@ -31,6 +31,7 @@
     "one": "[{count} réqüéšt wáîtîñg ········]",
     "other": "[{count} réqüéštš wáîtîñg ········]"
   },
+  "waitingMore": "[{count} ör möré réqüéštš wáîtîñg ···········]",
   "help": "[Hélp ·]",
   "helpNotices": "[Öpéñ šöürçé ñötîçéš ······]",
   "helpSetup": "[Šét üp wîth ýöür ágéñt ·······]",
@@ -75,5 +76,6 @@
   "homeMorning": "[Gööd mörñîñg, {name} ······]",
   "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
   "homeEvening": "[Gööd évéñîñg, {name} ······]",
-  "homeNewQuery": "[Ñéw qüérý ··]"
+  "homeNewQuery": "[Ñéw qüérý ··]",
+  "homeLoadData": "[Löád dátá ··]"
 }

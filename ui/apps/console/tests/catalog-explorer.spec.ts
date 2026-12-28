@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The catalog explorer, its tree, and the pages of a catalog and a schema.
 import { expect, test } from "@playwright/test";
-import { OBJECT_ORDER, searched } from "./stubs";
+import { CAPABILITIES, OBJECT_ORDER, searched } from "./stubs";
 import { open, refusal, axe, tabs, facts, ORDER_PAGE, LOOKUP, COMMITS, lookupOf } from "./catalog-page";
 
 test.describe("Catalog explorer and object pages", () => {
@@ -22,6 +22,7 @@ test.describe("Catalog explorer and object pages", () => {
       "History",
       "Health",
       "Branches",
+      "Lineage",
       "Permissions",
       "Details",
     ]);
@@ -51,18 +52,97 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByText("Not found, or not visible to you")).toHaveCount(0);
   });
 
-  test("the explorer lists the catalogs the person may use, each a link, and links Recently deleted", async ({
+  test("the explorer lists the catalogs the person may use, each a link, with owner and schemas; the menu has Recently deleted", async ({
     page,
   }) => {
     await open(page, "/w/acme/catalog");
     const list = page.getByRole("table", { name: "Catalogs" });
     await expect(list.getByRole("link")).toHaveText(["main", "samples"]);
     await expect(list.getByRole("link", { name: "main" })).toHaveAttribute("href", "/w/acme/catalog/main");
-    await expect(list.getByText("The workspace's own tables.")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Recently deleted" })).toHaveAttribute(
+    await expect(list.getByRole("columnheader")).toHaveText(["Name", "Type", "Owner", "Schemas", "Created"]);
+    await expect(list.getByRole("row", { name: /^main/ }).getByRole("cell").nth(3)).toHaveText("2");
+    // A registered database is not asked for its schemas.
+    await expect(
+      list
+        .getByRole("row", { name: /^samples/ })
+        .getByRole("cell")
+        .nth(3),
+    ).toHaveText("");
+    await expect(page.getByText("2 catalogs")).toBeVisible();
+    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    await expect(page.getByRole("menuitem", { name: "Recently deleted" })).toHaveAttribute(
       "href",
       "/w/acme/catalog/__deleted",
     );
+  });
+
+  test("the filters are in the address, and one that matches nothing can be cleared", async ({ page }) => {
+    await open(page, "/w/acme/catalog?type=foreign");
+    const list = page.getByRole("table", { name: "Catalogs" });
+    await expect(list.getByRole("link")).toHaveText(["samples"]);
+    await expect(page.getByText("1 catalog", { exact: true })).toBeVisible();
+    await page.getByLabel("Type").selectOption({ label: "Any" });
+    await expect(page).toHaveURL("/w/acme/catalog");
+    await expect(list.getByRole("link")).toHaveCount(2);
+    await page.goto("/w/acme/catalog?owner=me&type=foreign");
+    await expect(page.getByText("No catalog matches these filters.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page).toHaveURL("/w/acme/catalog");
+    await expect(list.getByRole("link")).toHaveCount(2);
+  });
+
+  const CATALOGS_AT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs";
+  const MAY_CREATE = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+      json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: ["CREATE"] } },
+    },
+  };
+
+  test("New catalog: from + New's address, a taken name, then the new catalog's page", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog?new=catalog", {
+      ...MAY_CREATE,
+      [`POST ${CATALOGS_AT}`]: {
+        status: 409,
+        json: { error: { code: "conflict", message: "a catalog with this name exists" } },
+      },
+    });
+    const form = page.getByRole("dialog", { name: "New catalog" });
+    await expect(form).toBeVisible();
+    await expect(page).toHaveURL("/w/acme/catalog");
+    await form.getByRole("button", { name: "Create catalog" }).click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path === CATALOGS_AT)).toHaveLength(0);
+    await form.getByLabel("Catalog name").fill("finance");
+    await form.getByLabel("Comment (optional)").fill("Month end");
+    await axe(page);
+    await form.getByRole("button", { name: "Create catalog" }).click();
+    await expect(form.getByRole("alert")).toBeVisible();
+    expect(stubs.sent.find((s) => s.method === "POST" && s.path === CATALOGS_AT)?.request.postDataJSON()).toEqual({
+      name: "finance",
+      comment: "Month end",
+    });
+    await page.route(`**${CATALOGS_AT}`, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 201,
+            json: {
+              id: "cat_fin",
+              name: "finance",
+              kind: "managed",
+              owner: "usr_x",
+              created_at: "2026-12-27T06:00:00Z",
+            },
+          })
+        : route.fallback(),
+    );
+    await form.getByRole("button", { name: "Create catalog" }).click();
+    await expect(page).toHaveURL("/w/acme/catalog/finance");
+  });
+
+  test("without the right to create a catalog there is no New catalog", async ({ page }) => {
+    await open(page, "/w/acme/catalog");
+    await expect(page.getByRole("link", { name: "Load data" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New catalog" })).toHaveCount(0);
   });
 
   test("find a table by name: Go to reads GET …/lookup once and opens the name it resolved to", async ({ page }) => {

@@ -116,6 +116,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         jobs: JobSettings::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
+        root_key: None,
         limits: Default::default(),
     };
     let args = parse_args(["--print-link".to_owned()])?;

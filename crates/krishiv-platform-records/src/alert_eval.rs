@@ -101,6 +101,7 @@ impl Work for AlertChecks {
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
             let (org, ws) = self.after().unzip();
+            // Disabled rules count too: `evaluate` also removes a workspace's old closed events.
             let workspaces: Vec<(Uuid, Uuid)> = sqlx::query_as(
                 "SELECT DISTINCT org_id, workspace_id FROM alert_rules \
                  WHERE $1::uuid IS NULL OR (org_id, workspace_id) > ($1, $2) \
@@ -156,13 +157,13 @@ impl At<'_> {
             .unwrap_or(0)
     }
 
-    /// The `compute` parameter as the hyphenated id the query tables hold.
+    /// The `compute` parameter as the id the query tables hold. `None` is a rule without one. A value that does not
+    /// parse is the nil id, which no compute has: such a rule matches nothing rather than every compute.
     fn compute(&self) -> Option<Uuid> {
         self.rule
             .params
             .get("compute")
-            .and_then(Value::as_str)
-            .and_then(compute_of)
+            .map(|v| v.as_str().and_then(compute_of).unwrap_or(Uuid::nil()))
     }
 
     /// The first time a window of `minutes` looks at.
@@ -193,51 +194,21 @@ pub async fn evaluate(
     .bind(workspace_id)
     .fetch_all(&mut *tx)
     .await?;
+    // A savepoint for each rule: one that fails does not undo the others, and the first failure is answered.
+    let mut failed = None;
     for rule in &rules {
-        let Some(kind) = Kind::parse(&rule.kind) else {
-            continue;
-        };
-        let armed: Option<i64> = sqlx::query_scalar(
-            "SELECT (extract(epoch FROM armed_at) * 1000000)::bigint FROM alert_rule_state \
-             WHERE org_id = $1 AND workspace_id = $2 AND rule_id = $3 FOR UPDATE",
-        )
-        .bind(org_id)
-        .bind(workspace_id)
-        .bind(&rule.id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(armed) = armed else {
-            continue;
-        };
-        let at = At {
-            org: org_id,
-            ws: workspace_id,
-            rule,
-            now,
-            armed,
-        };
-        let fired = match kind {
-            Kind::QueryLong => query_long(&mut tx, &at).await?,
-            Kind::QueryFailures | Kind::QueueWait => window(&mut tx, &at, kind).await?,
-            Kind::ComputeStopped => compute_stopped(&mut tx, &at).await?,
-            Kind::AccessRefused => access_refused(&mut tx, &at).await?,
-            // Jobs' runs are not evaluated: such a rule cannot be written yet.
-            Kind::RunFailed | Kind::RunLong => continue,
-        };
-        sqlx::query(
-            "UPDATE alert_rule_state SET \
-                 last_evaluated_at = greatest(last_evaluated_at, to_timestamp($4::bigint / 1000000.0)), \
-                 last_fired_at = CASE WHEN $5 THEN greatest(last_fired_at, to_timestamp($4::bigint / 1000000.0)) \
-                                      ELSE last_fired_at END \
-             WHERE org_id = $1 AND workspace_id = $2 AND rule_id = $3",
-        )
-        .bind(org_id)
-        .bind(workspace_id)
-        .bind(&rule.id)
-        .bind(now)
-        .bind(fired)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("SAVEPOINT alert_rule")
+            .execute(&mut *tx)
+            .await?;
+        if let Err(error) = one(&mut tx, (org_id, workspace_id), rule, now).await {
+            sqlx::query("ROLLBACK TO SAVEPOINT alert_rule")
+                .execute(&mut *tx)
+                .await?;
+            failed.get_or_insert(error);
+        }
+        sqlx::query("RELEASE SAVEPOINT alert_rule")
+            .execute(&mut *tx)
+            .await?;
     }
     // The chart evaluator removes the events of kind `chart`.
     sqlx::query(
@@ -250,6 +221,60 @@ pub async fn evaluate(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    failed.map_or(Ok(()), Err)
+}
+
+/// Evaluates one rule inside the pass's transaction.
+async fn one(
+    tx: &mut TenantTx,
+    (org_id, workspace_id): (Uuid, Uuid),
+    rule: &Rule,
+    now: i64,
+) -> Result<(), StoreError> {
+    let Some(kind) = Kind::parse(&rule.kind) else {
+        return Ok(());
+    };
+    let armed: Option<i64> = sqlx::query_scalar(
+        "SELECT (extract(epoch FROM armed_at) * 1000000)::bigint FROM alert_rule_state \
+         WHERE org_id = $1 AND workspace_id = $2 AND rule_id = $3 FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(&rule.id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(armed) = armed else {
+        return Ok(());
+    };
+    let at = At {
+        org: org_id,
+        ws: workspace_id,
+        rule,
+        now,
+        armed,
+    };
+    let fired = match kind {
+        Kind::QueryLong => query_long(tx, &at).await?,
+        Kind::QueryFailures | Kind::QueueWait => window(tx, &at, kind).await?,
+        Kind::ComputeStopped => compute_stopped(tx, &at).await?,
+        Kind::AccessRefused => access_refused(tx, &at).await?,
+        // Jobs' runs are not evaluated: such a rule cannot be written yet.
+        Kind::RunFailed | Kind::RunLong => return Ok(()),
+    };
+    sqlx::query(
+        "UPDATE alert_rule_state SET \
+             last_evaluated_at = greatest(last_evaluated_at, to_timestamp($4::bigint / 1000000.0)), \
+             last_fired_at = CASE WHEN $5 THEN greatest(last_fired_at, to_timestamp($4::bigint / 1000000.0)) \
+                                  ELSE last_fired_at END \
+         WHERE org_id = $1 AND workspace_id = $2 AND rule_id = $3",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(&rule.id)
+    .bind(now)
+    .bind(fired)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

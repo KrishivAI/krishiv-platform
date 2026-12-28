@@ -45,7 +45,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
-use crate::definition::{JobDefinition, key_ok};
+use crate::definition::{JobDefinition, attempt_key_ok};
 use crate::jobs::{
     JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
     internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
@@ -1066,7 +1066,7 @@ impl Jobs {
                 _ => None,
             }
             .and_then(|(p, t, a)| Some((p?, t, a?)))
-            .filter(|(_, task, _)| key_ok(task))
+            .filter(|(_, task, _)| attempt_key_ok(task))
             .map(Some)
             .ok_or_else(|| bad_field("page_token", "is not valid"))?,
         };
