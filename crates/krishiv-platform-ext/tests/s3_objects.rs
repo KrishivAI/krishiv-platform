@@ -468,6 +468,112 @@ async fn a_commit_key_on_one_exact_key_writes_nothing() {
     assert!(script.sent().is_empty());
 }
 
+const SHARE: &str = "o/o1/w/w1/v/vol/shares/s1";
+
+fn share(mode: AccessMode) -> KeyRequest {
+    KeyRequest {
+        prefix: Prefix::folder(SHARE).unwrap(),
+        mode,
+        caller: Caller::ResultShare,
+        ..commit()
+    }
+}
+
+fn page(name: &str) -> Prefix {
+    Prefix::key(&format!("{SHARE}/{name}")).unwrap()
+}
+
+/// A page of a result share is written create-only and read, each with a key cut for that one share's folder.
+#[tokio::test]
+async fn a_share_page_is_written_and_read_with_the_shares_key() {
+    let script = script(vec![
+        vended(),
+        answer(200, &[], ""),
+        vended(),
+        answer(200, &[], "[1]"),
+    ]);
+    let backend = sts(&script);
+    let key = page("page-0.json");
+    backend
+        .put_new(&share(AccessMode::ShareWrite), &key, b"[1]".to_vec())
+        .await
+        .unwrap();
+    let got = backend
+        .read_share(&share(AccessMode::ShareRead), &key, 3)
+        .await
+        .unwrap();
+    assert_eq!(got, b"[1]");
+    let sent = script.sent();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[1].method, Method::Put);
+    assert_eq!(sent[1].header("if-none-match"), Some("*"));
+    assert_eq!(sent[3].method, Method::Get);
+    for (cut, used) in [(0, 1), (2, 3)] {
+        let policy = String::from_utf8(sent[cut].body.clone()).unwrap();
+        assert!(policy.contains("shares"), "{policy}");
+        assert_eq!(sent[used].header("x-amz-security-token"), Some("tok"));
+    }
+}
+
+/// Another share's page, another name, another mode, a wider folder and a client's request ask nothing of the store.
+#[tokio::test]
+async fn a_share_key_reaches_no_other_object() {
+    let script = script(vec![]);
+    let backend = sts(&script);
+    let other = Prefix::key("o/o1/w/w1/v/vol/shares/s2/page-0.json").unwrap();
+    let keys = [
+        other,
+        page("page-.json"),
+        page("page-x.json"),
+        page("x.json"),
+        page("deeper/page-0.json"),
+    ];
+    for key in &keys {
+        let (writes, reads) = (share(AccessMode::ShareWrite), share(AccessMode::ShareRead));
+        let write = backend.put_new(&writes, key, vec![1]).await.unwrap_err();
+        let read = backend.read_share(&reads, key, 9).await.unwrap_err();
+        for got in [write, read] {
+            assert!(
+                matches!(
+                    got,
+                    StorageError::OutsideKey { .. } | StorageError::WrongShape { .. }
+                ),
+                "{key}: {got:?}"
+            );
+        }
+    }
+    let key = page("page-0.json");
+    let mut wide = share(AccessMode::ShareRead);
+    wide.prefix = Prefix::folder("o/o1/w/w1/v/vol/shares").unwrap();
+    let got = backend.read_share(&wide, &key, 9).await;
+    assert!(
+        matches!(got, Err(StorageError::WrongShape { .. })),
+        "{got:?}"
+    );
+    let mut client = share(AccessMode::ShareRead);
+    client.caller = Caller::Client;
+    let mut client_write = share(AccessMode::ShareWrite);
+    client_write.caller = Caller::Client;
+    let refused = [
+        backend
+            .put_new(&share(AccessMode::ShareRead), &key, vec![1])
+            .await,
+        backend.put_new(&client_write, &key, vec![1]).await,
+        backend
+            .read_share(&share(AccessMode::ShareWrite), &key, 9)
+            .await
+            .map(drop),
+        backend.read_share(&client, &key, 9).await.map(drop),
+    ];
+    for got in refused {
+        assert!(
+            matches!(got, Err(StorageError::ModeRefused { .. })),
+            "{got:?}"
+        );
+    }
+    assert!(script.sent().is_empty());
+}
+
 async fn stat(answers: Vec<HttpResponse>) -> (Result<Option<ObjectStat>, StorageError>, Script) {
     let script = script(answers);
     let got = sts(&script).stat(&file()).await;

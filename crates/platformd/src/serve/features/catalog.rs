@@ -15,6 +15,7 @@ use crate::serve::ServeError;
 pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = Vec::new();
     entries.extend(krishiv_platform_catalog::table_loads::route::entries());
+    entries.extend(krishiv_platform_catalog::result_shares::route::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_catalog::api::entries());

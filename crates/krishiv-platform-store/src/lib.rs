@@ -46,6 +46,7 @@ pub mod quotas;
 pub mod records;
 pub mod report_token;
 pub mod restore;
+pub mod result_shares;
 pub mod roles;
 pub mod session_grants;
 mod session_lock;

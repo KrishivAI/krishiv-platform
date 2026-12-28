@@ -116,6 +116,7 @@ use crate::job_loops::JobLoops;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::{Assertions, ProgramEngine};
+use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::SandboxSettings;
 use crate::seed_sealer::RootSeeds;
@@ -594,7 +595,9 @@ async fn finish(
         &browse,
     )?;
     let loads = with_loads.then(|| (public_state.statements(), iceberg_state.clone(), access));
-    let (router, copies, contents) = Box::pin(files_routes(router, &store, volumes, loads)).await?;
+    let shares = Arc::new(StatementShares::new(public_state.statements()));
+    let (router, copies, contents) =
+        Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
     let router = features::connections::mount(router, config, &store)?;
     let mcp_reads = features::mcp::reads(

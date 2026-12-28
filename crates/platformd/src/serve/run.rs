@@ -299,7 +299,8 @@ impl Started {
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
-                        copies.run(stop_copies).await;
+                        // On the heap: it holds every sweep of the volumes, and a test thread's stack is small.
+                        Box::pin(copies.run(stop_copies)).await;
                     }
                 };
                 let passes = loop_.run(stop, |pass| match pass {

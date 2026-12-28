@@ -942,6 +942,24 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "writes",
         ],
     ),
+    // The sweep of shared results: never a title, a column name or whose share it is.
+    (
+        "result_shares",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "state",
+            "created_at",
+            "ends_at",
+            "ended_at",
+            "files_removed_at",
+        ],
+    ),
+    (
+        "result_share_people",
+        &["org_id", "workspace_id", "share_id"],
+    ),
 ];
 
 /// The cross-organization role's `cross_org` policy on every tenant table, as `pg_get_expr` prints it: it reads

@@ -573,6 +573,11 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1; \
     INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
     SELECT {org}, {ws}, id, repeat('s', 22), decode(repeat('00', 32), 'hex'), {p} FROM compute_members \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), 't', now() + interval '1 day'); \
+    INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+    SELECT org_id, workspace_id, id, gen_random_uuid() FROM result_shares \
     WHERE org_id = {org} AND workspace_id = {ws}";
 
 /// One row of every workspace table of the jobs module: a job with a version and a trigger, and
@@ -762,6 +767,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("compute_intervals", "org_id", "billable = false"),
     ("compute_events", "org_id", "message = 'renamed'"),
     ("console_statements", "org_id", "page_cursor = 'renamed'"),
+    ("result_shares", "org_id", "title = 'renamed'"),
+    ("result_share_people", "org_id", "added_at = now()"),
     ("compute_wakes", "org_id", "at = now()"),
     ("compute_report_tokens", "org_id", "revoked_at = now()"),
     ("compute_report_positions", "org_id", "gaps = 1"),

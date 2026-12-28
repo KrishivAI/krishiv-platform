@@ -119,6 +119,7 @@ w/{ws}/projects:suffix
 w/{ws}/proposals/{proposal}:accept
 w/{ws}/proposals/{proposal}:reject
 w/{ws}/proposals/{proposal}:withdraw
+w/{ws}/result-shares
 w/{ws}/runs/{run}:cancel
 w/{ws}/runs/{run}:repair
 w/{ws}/runs/{run}:replay
