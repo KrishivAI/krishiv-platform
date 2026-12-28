@@ -9282,6 +9282,138 @@
         ],
         "type": "object"
       },
+      "LineageIncompleteDefinition": {
+        "description": "A definition whose uses are not all known.",
+        "properties": {
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`view` or `materialized_view`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its full name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "LineageUse": {
+        "description": "A definition that uses the node.",
+        "properties": {
+          "access": {
+            "description": "`read` or `write`.",
+            "type": "string"
+          },
+          "analysed_at": {
+            "description": "When the definition was last analysed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The id of what uses it.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What uses it: `view` or `materialized_view`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its full name.",
+            "type": "string"
+          },
+          "part": {
+            "description": "The part of the definition that uses it; absent when the definition has no parts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "access"
+        ],
+        "type": "object"
+      },
+      "LineageUsedByAnswer": {
+        "description": "What uses a node.",
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/LineageUsedByCoverage",
+            "description": "What the answer does not cover."
+          },
+          "items": {
+            "description": "The uses the caller may see, by kind, name and id.",
+            "items": {
+              "$ref": "#/components/schemas/LineageUse"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PageToken",
+                "description": "The next page; absent on the last."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notice": {
+            "description": "Always there: the answer leaves out what the caller may not see, and does not count it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "notice",
+          "coverage"
+        ],
+        "type": "object"
+      },
+      "LineageUsedByCoverage": {
+        "description": "What an answer about uses does not cover.",
+        "properties": {
+          "incomplete": {
+            "description": "Definitions the caller may read that were not analysed, or not completely; the first 100.",
+            "items": {
+              "$ref": "#/components/schemas/LineageIncompleteDefinition"
+            },
+            "type": "array"
+          },
+          "incomplete_total": {
+            "description": "How many such definitions there are, of those the caller may read.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "not_recorded": {
+            "description": "The kinds of use that are never recorded.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "not_recorded",
+          "incomplete",
+          "incomplete_total"
+        ],
+        "type": "object"
+      },
       "ListedKernel": {
         "allOf": [
           {
@@ -40708,6 +40840,96 @@
           }
         },
         "summary": "What a change to a node would reach, as far as the caller may see it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/used-by": {
+      "get": {
+        "operationId": "get_lineage_used_by",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order kind, name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it.",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageUsedByAnswer"
+                }
+              }
+            },
+            "description": "One page of uses, and what the answer does not cover.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The definitions that use a node, as far as the caller may see them.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

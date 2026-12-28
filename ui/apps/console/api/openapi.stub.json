@@ -26432,6 +26432,70 @@
           }
         }
       }
+    },
+    "/api/v1/w/{ws}/lineage/used-by": {
+      "get": {
+        "operationId": "getLineageUsedBy",
+        "summary": "The definitions that use a node, as far as the caller may see them.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageUsedByAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -39056,6 +39120,96 @@
             "items": {
               "$ref": "#/components/schemas/LineageCoveredSource"
             }
+          }
+        }
+      },
+      "LineageUse": {
+        "type": "object",
+        "description": "One use of a node by a definition.",
+        "required": ["kind", "id", "name", "access"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "part": {
+            "type": ["string", "null"],
+            "description": "The task or panel, where the definition has parts."
+          },
+          "access": {
+            "type": "string",
+            "description": "read or write."
+          },
+          "analysed_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "LineageIncompleteDefinition": {
+        "type": "object",
+        "description": "A visible definition that was not fully analysed.",
+        "required": ["kind", "id", "name"],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LineageUsedByCoverage": {
+        "type": "object",
+        "description": "What the used-by answer does not cover.",
+        "required": ["not_recorded", "incomplete", "incomplete_total"],
+        "properties": {
+          "not_recorded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "incomplete": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageIncompleteDefinition"
+            },
+            "description": "The first 100."
+          },
+          "incomplete_total": {
+            "type": "integer"
+          }
+        }
+      },
+      "LineageUsedByAnswer": {
+        "type": "object",
+        "description": "GET /lineage/used-by answer.",
+        "required": ["items", "notice", "coverage"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineageUse"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          },
+          "notice": {
+            "type": "string",
+            "description": "Always said: there may be uses the reader cannot see."
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/LineageUsedByCoverage"
           }
         }
       }

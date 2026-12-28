@@ -2059,6 +2059,42 @@ class LineageImpactGroup(TypedDict):
     nodes: Required[list["LineageGraphNode"]]
 
 
+class LineageIncompleteDefinition(TypedDict):
+    """A definition whose uses are not all known."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+
+
+class LineageUse(TypedDict):
+    """A definition that uses the node."""
+
+    access: Required[str]
+    analysed_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+    part: NotRequired[Union[str, None]]
+
+
+class LineageUsedByAnswer(TypedDict):
+    """What uses a node."""
+
+    coverage: Required["LineageUsedByCoverage"]
+    items: Required[list["LineageUse"]]
+    next_page_token: NotRequired[Union["PageToken", None]]
+    notice: Required[str]
+
+
+class LineageUsedByCoverage(TypedDict):
+    """What an answer about uses does not cover."""
+
+    incomplete: Required[list["LineageIncompleteDefinition"]]
+    incomplete_total: Required[int]
+    not_recorded: Required[list[str]]
+
+
 class ListedKernel(Kernel):
     """A kernel of the workspace's list."""
 
@@ -4791,6 +4827,10 @@ __all__ = [
     "LineageGraphNode",
     "LineageImpactAnswer",
     "LineageImpactGroup",
+    "LineageIncompleteDefinition",
+    "LineageUse",
+    "LineageUsedByAnswer",
+    "LineageUsedByCoverage",
     "ListedKernel",
     "LoadColumn",
     "LoadEncoding",
@@ -5245,6 +5285,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_limits": ("GET", "/api/v1/limits"),
     "get_lineage_graph": ("GET", "/api/v1/w/{ws}/lineage/graph"),
     "get_lineage_impact": ("GET", "/api/v1/w/{ws}/lineage/impact"),
+    "get_lineage_used_by": ("GET", "/api/v1/w/{ws}/lineage/used-by"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
