@@ -75,7 +75,7 @@ export const filtersSet = (values: { n: string | number }): string => msg("frame
 export const crumbs = (): string => msg("frame", "crumbs", "Breadcrumb");
 export const viewPeople = (): string => msg("frame", "viewPeople", "People");
 export const viewGroups = (): string => msg("frame", "viewGroups", "Groups");
-export const viewRequests = (): string => msg("frame", "viewRequests", "Requests");
+export const viewRequests = (): string => msg("frame", "viewRequests", "Access requests");
 export const viewReach = (): string => msg("frame", "viewReach", "Who can reach what");
 export const homeMorning = (values: { name: string | number }): string => msg("frame", "homeMorning", "Good morning, {name}", values);
 export const homeAfternoon = (values: { name: string | number }): string => msg("frame", "homeAfternoon", "Good afternoon, {name}", values);

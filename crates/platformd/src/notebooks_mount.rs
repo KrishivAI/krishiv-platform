@@ -40,6 +40,8 @@ use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
 
+use crate::volume_access::PublicCheck;
+
 /// The notebook routes' state over this process's modules.
 pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
     let check = RoleCheck::new(store.clone());
@@ -62,14 +64,18 @@ struct VolumeContents<B> {
     files: VolumeFiles<B>,
 }
 
-/// The notebook bytes held by `backend`.
+/// The notebook bytes held by `backend`, over the access check the volumes' own routes have.
 pub(crate) fn notebook_contents<B: StorageBackend + 'static>(
     store: &Store,
     backend: &Arc<B>,
 ) -> Arc<dyn Contents> {
     Arc::new(VolumeContents {
         store: store.clone(),
-        files: VolumeFiles::new(store.clone(), Arc::clone(backend)),
+        files: VolumeFiles::new(
+            store.clone(),
+            Arc::clone(backend),
+            Arc::new(PublicCheck::new(store)),
+        ),
     })
 }
 

@@ -36,7 +36,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 45] = [
+const OPERATIONS: [&str; 46] = [
     "abort_file_upload",
     "complete_file_upload",
     "create_branch",
@@ -46,6 +46,7 @@ const OPERATIONS: [&str; 45] = [
     "create_external_location",
     "create_schema",
     "create_storage_credential",
+    "create_volume",
     "delete_connection",
     "delete_context_item",
     "delete_external_location",
@@ -91,14 +92,16 @@ const WITHOUT_FAILED: [&str; 1] = [
     "purge_object",
 ];
 
-/// The catalog's writes over the REST API (drops, schema and catalog create, comment changes of catalogs and schemas,
-/// rename), the maintenance settings and a branch's create and discard, which have no call here yet. `platformd`'s `browse_routes` and
-/// `branch_routes` tests hold the records of their allowed and refused calls. A failed call of one (a stale
-/// `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and this list goes.
-const CATALOG: [&str; 14] = [
+/// The catalog's writes over the REST API (drops, schema, catalog and volume create, comment changes of catalogs
+/// and schemas, rename), the maintenance settings and a branch's create and discard, which have no call here yet.
+/// `platformd`'s `browse_routes` and `branch_routes` tests hold the records of their allowed and refused calls. A
+/// failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and
+/// this list goes.
+const CATALOG: [&str; 15] = [
     "create_branch",
     "create_catalog",
     "create_schema",
+    "create_volume",
     "discard_branch",
     "drop_catalog",
     "drop_object",

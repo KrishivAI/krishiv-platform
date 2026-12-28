@@ -23,7 +23,8 @@ impl ConnectEngine {
     ) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
-        let owned = self.owned(target);
+        let mut owned = self.owned(target);
+        owned.traceparent = submission.trace.map(|t| t.traceparent_text());
         if let Some(position) =
             position(submission.catalog.as_deref(), submission.schema.as_deref())
         {

@@ -126,9 +126,12 @@ test("deleting a policy asks first, and one that is already gone counts as delet
   expect(sentTo(stubs, "DELETE", path)).toHaveLength(0);
   await asked.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("You may not change the policies of sensitivity.");
+  // A refusal reads the list again: the row must stay until the second delete is asked for.
+  await stubs.idle();
+  const again = await deleting(page);
   overrides[`DELETE ${path}`] = { status: 404, json: ERROR("not_found") };
   overrides[`GET ${LIST}`] = { json: { items: [ROWS] } };
-  await (await deleting(page)).getByRole("button", { name: "Delete" }).click();
+  await again.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("status").getByText("The policy was deleted.")).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
   await expect(newPolicy(page)).toBeFocused();

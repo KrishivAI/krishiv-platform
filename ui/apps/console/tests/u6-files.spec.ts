@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of the files pages: see `page-gates.ts`.
-import { FILES_PAGE, SHARED_PAGE } from "./stubs";
+import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
+import { MY_FILES_PAGE, SHARED_PAGE } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/files", ready: "Files", controls: 17, part: ".fp-places ul", overrides: FILES_PAGE },
-  { path: "/w/acme/files/shared-with-me", ready: "Shared", controls: 21, overrides: SHARED_PAGE },
+  { path: "/w/acme/files", ready: "Files", controls: 20, part: ".fp-places ul", overrides: MY_FILES_PAGE },
+  {
+    path: "/w/acme/files/shared-with-me",
+    ready: "Shared",
+    // The link to the access requests is there once the server has them.
+    controls: ACCESS_REQUESTS_SERVED ? 23 : 22,
+    overrides: SHARED_PAGE,
+  },
   {
     path: "/w/acme/files/main/raw/landing",
     ready: "Files",
-    controls: 27,
+    controls: 30,
     part: ".fp-files input[type=file]",
-    overrides: FILES_PAGE,
+    overrides: MY_FILES_PAGE,
   },
 ]);

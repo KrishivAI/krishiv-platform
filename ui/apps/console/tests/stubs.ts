@@ -32,6 +32,53 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
+/** The organization's overview (`/org`): one line of attention per kind that has a link. */
+export const OVERVIEW = {
+  organization: {
+    name: ORGANIZATION.name,
+    edition: "open",
+    version: "0.2.0",
+    created_at: ORGANIZATION.created_at,
+  },
+  people: {
+    active: 41,
+    invited: 3,
+    invitations_expiring: 1,
+    invitations_expired: 1,
+    deactivated: 6,
+    needs_reset: 2,
+    teams: 5,
+    service_principals: 4,
+    active_tokens: 17,
+  },
+  sign_in: {
+    methods: "password_and_second_step",
+    oidc_providers_total: 2,
+    oidc_providers: [
+      { name: "Acme Entra ID", enabled: true },
+      { name: "Old Okta", enabled: false },
+    ],
+  },
+  workspaces: {
+    total: 2,
+    items: [
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", state: "active" },
+      { id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "acme-staging", state: "creating" },
+    ],
+  },
+  administrators: {
+    total: 1,
+    items: [{ kind: "person", id: "usr_01jde6x3rgf8xsrbaebxn7q35c", name: "Asha Rao" }],
+  },
+  system: { state: "attention" },
+  attention: [
+    { kind: "system" },
+    { kind: "single_administrator" },
+    { kind: "needs_reset", count: 2 },
+    { kind: "invitations_expired", count: 1 },
+    { kind: "invitations_expiring", count: 1 },
+  ],
+};
 /** The organization's quotas: 64 vCPUs running at once. */
 export const QUOTAS = { compute_vcpus: 64, version: 2 };
 export const WORKSPACE = {
@@ -1623,14 +1670,51 @@ const volume = (id: string, schema: string, name: string) => ({
   ...object(id, "volume", name, { managed: true }),
   full_name: `main.${schema}.${name}`,
 });
+/** A request the server refuses, in its own error shape. */
+export const refusal = (status: number, code: string) => ({
+  status,
+  json: { error: { code, message: code, support_id: `stub-${status}` } },
+});
+/** The lookup of the person's own volume, as the Files page asks it. */
+export const MY_FILES_LOOKUP = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup?name=me.files&kind=volume";
+/** Two volumes, and a person without one of their own. */
 export const FILES_PAGE: Overrides = {
   ...VOLUME_PAGE,
+  [MY_FILES_LOOKUP]: refusal(404, "not_found"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
     json: { items: [volume("vol_invoices", "sales", "invoices")] },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
     json: { items: [volume("vol_landing", "raw", "landing")] },
   },
+};
+/** The person's own volume, still empty, and in the walk too, beside another person's (an admin sees both). */
+export const MY_FILES_PAGE: Overrides = {
+  ...FILES_PAGE,
+  [MY_FILES_LOOKUP]: { json: { items: [{ id: "vol_mine", kind: "volume", full_name: "users.asha.files" }] } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup?name=users.asha.files&kind=volume": {
+    json: { items: [{ id: "vol_mine", kind: "volume", full_name: "users.asha.files" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
+    json: {
+      items: [
+        volume("vol_landing", "raw", "landing"),
+        { ...volume("vol_ben", "ben", "files"), full_name: "users.ben.files" },
+        { ...volume("vol_mine", "asha", "files"), full_name: "users.asha.files" },
+      ],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vol_mine": {
+    json: {
+      ...OBJECT_ORDER,
+      id: "vol_mine",
+      kind: "volume",
+      name: "files",
+      full_name: "users.asha.files",
+      columns: [],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_mine/files": { json: { files: [], folders: [] } },
 };
 /** What two teams were given on a table, a volume and a secret (the secret has no page to open). */
 export const SHARED_PAGE: Overrides = {
@@ -1687,6 +1771,7 @@ export const ACCESS_REQUESTS_PAGE: Overrides = {
 };
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
+  [MY_FILES_LOOKUP]: refusal(404, "not_found"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": { json: { items: [] } },
 };
@@ -2053,6 +2138,7 @@ export type Stubs = {
 export type Answer = { status?: number; json?: unknown };
 /**
  * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
+ * A key with the request's query (`…/lookup?name=a`) goes before the one without.
  * A list answers one call each, in order; its last goes on answering. A `json` function answers for the call's parameters.
  */
 export type Overrides = Record<string, Answer | Answer[]>;
@@ -2353,6 +2439,8 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   const answered = new Set<string>();
   const waiters: (() => void)[] = [];
   const decisions: Decisions = new Map();
+  /** How many calls each override has answered. Set before the routes: a page already open can call at once. */
+  const overrideCalls = new Map<string, number>();
   const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
   const onAdminPage = () => /^\/org(\/|$)/.test(new URL(page.url()).pathname);
   const ready = () =>
@@ -2365,8 +2453,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     if (ready()) for (const w of waiters.splice(0)) w();
   };
 
-  /** How many calls each override has answered. Set before the route: a page already open can call at once. */
-  const overrideCalls = new Map<string, number>();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -2398,7 +2484,9 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
   );
 
   async function reply(route: Route, method: string, url: URL) {
-    const key = `${method} ${url.pathname}`;
+    const path = `${method} ${url.pathname}`;
+    const asked = `${path}${url.search}`;
+    const key = asked in overrides ? asked : path;
     const own = overrides[key];
     const nth = overrideCalls.get(key) ?? 0;
     const override = Array.isArray(own) ? own[Math.min(nth, own.length - 1)] : own;
@@ -2563,6 +2651,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return ME;
       case "/api/v1/org":
         return ORGANIZATION;
+      case "/api/v1/org/overview":
+        return OVERVIEW;
       case "/api/v1/org/quotas":
         return QUOTAS;
       case "/api/v1/org/workspaces":

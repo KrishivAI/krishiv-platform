@@ -19,6 +19,7 @@ use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
 use krishiv_platform_records::diagnoses::Diagnoses;
+use krishiv_platform_records::digests::AuditDigests;
 use krishiv_platform_records::expire::UsageExpire;
 use krishiv_platform_records::hours::UsageSplit;
 use krishiv_platform_records::late::UsageLate;
@@ -134,6 +135,7 @@ impl Started {
                 Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
                 Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
                 Arc::new(UsageExpire::default()) as _,
+                Arc::new(AuditDigests::new(self.store.clone())) as _,
                 Arc::new(BudgetWatch::new(
                     self.store.clone(),
                     Sizes {
@@ -287,6 +289,8 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let stop_copies = at(staged.clone(), 1);
             let stop_relay = at(staged.clone(), 1);
+            let backfills =
+                crate::catalog_wiring::backfills(self.store.clone(), at(staged.clone(), 1));
             async move {
                 let copying = async {
                     if let Some(copies) = &mut copies {
@@ -306,7 +310,7 @@ impl Started {
                     Ok(Pass::Lost { .. }) => log("outbox_relay_lease_lost", table.name()),
                     Ok(Pass::Standby | Pass::Stamped { .. }) => {}
                 });
-                tokio::join!(passes, copying, relaying);
+                tokio::join!(passes, copying, relaying, backfills);
             }
         });
         // The install authority's renewals, asked for by the housekeeping work, stop with it.

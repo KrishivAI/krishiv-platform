@@ -33,7 +33,7 @@
     stepWord,
     textOf,
   } from "#lib/signin/model.ts";
-  import Providers from "#lib/signin/Providers.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -218,6 +218,9 @@
     }
     refusedIn = form;
   }
+
+  // The providers and their dialogs load beside the page's own code: with them the page would weigh too much.
+  const providers = () => import("#lib/signin/Providers.svelte");
 </script>
 
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
@@ -232,7 +235,11 @@
     <ErrorState read error={settings.error} onRetry={() => settings.refetch()} />
   {:else}
     <div class="si-page stack">
-      <Providers />
+      <Lazy load={providers} loading={Loading}>
+        {#snippet children(Providers)}
+          <Providers />
+        {/snippet}
+      </Lazy>
       <form class="stack" aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
         <fieldset class="k-flow" disabled={save.isPending}>
