@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import Graph from "./Graph.svelte";
 import RunGrid from "./RunGrid.svelte";
@@ -128,6 +129,44 @@ it("grid: one cell in the tab order, and the arrow keys move it", async () => {
   await press("Home", { ctrlKey: true });
   await press("ArrowUp");
   expect(document.activeElement?.getAttribute("href")).toBe("/runs/0");
+});
+
+it("grid: a screen that turns narrow keeps its one cell among those a phone shows", async () => {
+  const props = {
+    runs,
+    tasks: [{ id: "x", title: "extract" }],
+    cell: () => ({ state: ok }),
+    label: "Runs",
+    taskHead: "Task",
+  };
+  const inOrder = () =>
+    [...screen.getByRole("grid").querySelectorAll('[tabindex="0"]')].map((c) => c.getAttribute("data-at"));
+  const lists: (EventTarget & { matches: boolean })[] = [];
+  const before = window.matchMedia;
+  window.matchMedia = (media) => {
+    const list = Object.assign(new EventTarget(), { media, matches: false });
+    lists.push(list);
+    return list as unknown as MediaQueryList;
+  };
+  const turn = async (matches: boolean) => {
+    for (const list of lists) {
+      list.matches = matches;
+      list.dispatchEvent(new Event("change"));
+    }
+    await tick();
+  };
+  try {
+    render(RunGrid, props);
+    screen.getByRole("grid").querySelector<HTMLElement>('[data-at="0:11"]')?.focus();
+    await tick();
+    expect(inOrder()).toEqual(["0:11"]);
+    await turn(true);
+    expect(inOrder()).toEqual(["1:7"]);
+    await turn(false);
+    expect(inOrder()).toEqual(["0:11"]);
+  } finally {
+    window.matchMedia = before;
+  }
 });
 
 it("timeline: says each attempt in words and how long the task took, up to now while it runs", () => {
