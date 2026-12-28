@@ -478,6 +478,9 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
     INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'shop', 'shop', 'postgres', {p}, 'db.example.com:5432/shop', {p}); \
+    INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
     WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
                                                 created_by) \
                VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
@@ -766,6 +769,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("context_items", "org_id", "state = 'published'"),
     // After `principals`: its owner is one.
     ("connections", "org_id", "read_default = true"),
+    ("cdc_slots", "org_id", "version = 2"),
     ("storage_credentials", "org_id", "cloud = 'other'"),
     // After `storage_credentials`: it names one.
     ("external_locations", "org_id", "read_only = true"),

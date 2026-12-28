@@ -81,6 +81,7 @@
   "kindCondition": "[Çöñdîtîöñ ··]",
   "kindIngest": "[Îñgéšt ·]",
   "kindRunJob": "[Rüñ á jöb ··]",
+  "kindForEach": "[För éáçh ··]",
   "statementsLine": "[Štátéméñtš: {count} ······]",
   "noTriggers": "[Ñö šçhédülé: thé jöb rüñš whéñ šöméöñé štártš ît. ··················]",
   "cronLine": "[Çröñ {expression} îñ {zone}. ··········]",

@@ -81,6 +81,7 @@
   "kindCondition": "Condition",
   "kindIngest": "Ingest",
   "kindRunJob": "Run a job",
+  "kindForEach": "For each",
   "statementsLine": "Statements: {count}",
   "noTriggers": "No schedule: the job runs when someone starts it.",
   "cronLine": "Cron {expression} in {zone}.",

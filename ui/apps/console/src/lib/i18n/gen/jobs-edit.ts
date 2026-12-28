@@ -13,6 +13,8 @@ export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Co
 export const kindIngest = (): string => msg("jobs-edit", "kindIngest", "Ingest");
 export const formIngestKept = (): string => msg("jobs-edit", "formIngestKept", "This task's source and tables are kept as saved.");
 export const kindRunJob = (): string => msg("jobs-edit", "kindRunJob", "Run a job");
+export const kindForEach = (): string => msg("jobs-edit", "kindForEach", "For each");
+export const formForEachHelp = (): string => msg("jobs-edit", "formForEachHelp", "The items, the number at once and the task run for each are set through the API. Saving here keeps them.");
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");
 export const notFoundBody = (): string => msg("jobs-edit", "notFoundBody", "It was deleted, or you cannot read it.");
 export const notFoundTitle = (): string => msg("jobs-edit", "notFoundTitle", "No such job");
@@ -81,7 +83,6 @@ export const formParameterValue = (values: { n: string | number }): string => ms
 export const formRemoveParameter = (values: { n: string | number }): string => msg("jobs-edit", "formRemoveParameter", "Remove parameter {n}", values);
 export const formAddParameter = (): string => msg("jobs-edit", "formAddParameter", "Add a parameter");
 export const formRunAs = (): string => msg("jobs-edit", "formRunAs", "Runs execute as you, the job's creator.");
-export const editRunAs = (values: { who: string | number }): string => msg("jobs-edit", "editRunAs", "Runs execute as {who}.", values);
 export const summary = (): string => msg("jobs-edit", "summary", "Summary");
 export const summaryTasks = (): string => msg("jobs-edit", "summaryTasks", "Tasks");
 export const summaryManual = (): string => msg("jobs-edit", "summaryManual", "By hand only");
@@ -99,12 +100,8 @@ export const previewNever = (): string => msg("jobs-edit", "previewNever", "This
 export const previewUtc = (values: { time: string | number }): string => msg("jobs-edit", "previewUtc", "({time} UTC)", values);
 export const previewGap = (values: { time: string | number }): string => msg("jobs-edit", "previewGap", "({time} does not exist that day: it runs at the first minute after the clock change)", values);
 export const newTitle = (): string => msg("jobs-edit", "newTitle", "New job");
-export const editTitle = (values: { name: string | number }): string => msg("jobs-edit", "editTitle", "Edit {name}", values);
-export const editSub = (values: { next: string | number }): string => msg("jobs-edit", "editSub", "Saving makes version {next}.", values);
-export const editConflict = (values: { current: string | number }): string => msg("jobs-edit", "editConflict", "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.", values);
 export const cancelEdit = (): string => msg("jobs-edit", "cancelEdit", "Cancel");
 export const managedNote = (): string => msg("jobs-edit", "managedNote", "A project deploys this job, so it cannot be changed here. Change it in the project's files and deploy again.");
-export const managedLink = (): string => msg("jobs-edit", "managedLink", "See the projects");
 export const formOverlapSkip = (): string => msg("jobs-edit", "formOverlapSkip", "Skip this run");
 export const formOverlapQueue = (): string => msg("jobs-edit", "formOverlapQueue", "Queue it");
 export const formOverlapReplace = (): string => msg("jobs-edit", "formOverlapReplace", "Cancel the old run and start");

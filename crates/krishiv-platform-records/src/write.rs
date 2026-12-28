@@ -134,6 +134,8 @@ pub struct Written {
     pub rejected: u64,
     /// `query.state` events appended (one per state change).
     pub events: u64,
+    /// The batch said its collector's buffer is full.
+    pub buffer_full: bool,
 }
 
 /// How long an `ended` live row is kept after its `ended_at`: a record for a key with no live row emitted before
@@ -176,6 +178,7 @@ pub async fn ingest(
     let (position, read_before) =
         stored.map_or((None, None), |s| (Some(s.position), s.read_through));
     let through = batch.through.generation;
+    let buffer_full = batch.buffer_full;
     let engine_name = member.engine_name();
     let names: Vec<&str> = std::iter::once(member.compute_id.as_str())
         .chain(engine_name.as_deref())
@@ -190,6 +193,7 @@ pub async fn ingest(
     };
     let mut written = Written {
         counts: prepared.counts,
+        buffer_full,
         ..Written::default()
     };
     let now_ms = Timestamp::now().as_millisecond();
@@ -225,6 +229,8 @@ pub async fn ingest(
         // One wake-up for the batch's `query.state` events.
         outbox::wake_relay(&mut tx).await?;
     }
+    // Last, so that the member's row is locked only until the commit, and only when the flag changes.
+    mark_buffer_full(&mut tx, member, buffer_full).await?;
     tx.commit().await?;
     Ok(written)
 }
@@ -330,6 +336,29 @@ async fn put_position(
     .bind(json!({"generation": prepared.position.generation, "line": prepared.position.line}))
     .bind(prepared.final_batch)
     .bind(prepared.read_through.map(|t| t.max(0)))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Records on the member whether its collector's buffer is full ([`IngestBatch::buffer_full`]).
+async fn mark_buffer_full(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    full: bool,
+) -> Result<(), sqlx::Error> {
+    // A member id that is not a UUID has no `compute_members` row.
+    let Ok(id) = member.member_id.parse::<Uuid>() else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE compute_members SET records_buffer_full = $4 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND records_buffer_full <> $4",
+    )
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(id)
+    .bind(full)
     .execute(&mut **tx)
     .await?;
     Ok(())

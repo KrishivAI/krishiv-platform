@@ -132,6 +132,7 @@ const ROWS: [(&str, &str); 88] = tables![
     "tags",
     "external_locations",
     "storage_credentials",
+    "cdc_slots",
     "connections",
     "role_bindings",
     "workspace_members",

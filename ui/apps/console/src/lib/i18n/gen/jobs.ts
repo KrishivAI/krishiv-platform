@@ -88,6 +88,7 @@ export const kindPython = (): string => msg("jobs", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs", "kindCondition", "Condition");
 export const kindIngest = (): string => msg("jobs", "kindIngest", "Ingest");
 export const kindRunJob = (): string => msg("jobs", "kindRunJob", "Run a job");
+export const kindForEach = (): string => msg("jobs", "kindForEach", "For each");
 export const statementsLine = (values: { count: number }): string => msg("jobs", "statementsLine", "Statements: {count}", values);
 export const noTriggers = (): string => msg("jobs", "noTriggers", "No schedule: the job runs when someone starts it.");
 export const cronLine = (values: { expression: string | number; zone: string | number }): string => msg("jobs", "cronLine", "Cron {expression} in {zone}.", values);
