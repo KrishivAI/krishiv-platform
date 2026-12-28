@@ -9055,7 +9055,7 @@ export interface components {
        * @enum {string}
        */
       unit: "core_hours" | "cost";
-      /** @description What it does when it is used up. A budget of a tag can only alert. */
+      /** @description What it does when it is used up. A budget of a tag or a team can only alert. */
       on_exceeded?: components["schemas"]["OnExceeded"];
       /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
       include_jobs?: boolean;
@@ -9084,7 +9084,7 @@ export interface components {
       name?: string;
       /** @description All percentages that alert. */
       thresholds?: number[];
-      /** @description What it does when it is used up. A budget of a tag can only alert. */
+      /** @description What it does when it is used up. A budget of a tag or a team can only alert. */
       on_exceeded?: components["schemas"]["OnExceeded"];
       /** @description Whether it stops job runs too. Must be `false`: job runs cannot be stopped by a budget yet. */
       include_jobs?: boolean;
