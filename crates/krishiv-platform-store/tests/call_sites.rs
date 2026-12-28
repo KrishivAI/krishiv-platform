@@ -275,6 +275,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
     ("crates/platformd/src/init.rs", ".cross_organization()"),
+    // `platformd admin program-secret list|remove` (KB1-d3): a program's bootstrap secret belongs to the install, kept
+    // as a hash in `install_settings`; no organization owns it and only the operator's command line reaches it.
+    (
+        "crates/platformd/src/program_secret.rs",
+        ".cross_organization()",
+    ),
     // `platformd serve` puts the `platform` signer's set of public keys through the definer function
     // `signing_keys_put_set` (J6-A2, ID1-g); install-wide, it reads no tenant row.
     (

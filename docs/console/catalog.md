@@ -116,6 +116,9 @@ with the same content. Choose **+** on a card to see one step more. On a phone o
 - The tab names what is recorded, such as notebooks and SQL, and since when, and what is not recorded. An object with no
   lineage may still be in use by something that is not recorded.
 - You see only objects you may see. A connection that runs through others says "Through objects you cannot see".
+- **Used by** lists the views whose stored definition reads the object, with the time of the oldest analysis shown. It
+  comes from the definitions, not from what has run. It names the views that are not fully analysed, and what is not
+  looked at: saved queries, dashboards, jobs, single queries, Python tasks and clients outside the platform.
 - **Check a change** lists what dropping or renaming the object, or dropping one of its columns, would affect. It
   changes nothing. Lineage is recorded for whole objects, so the list for a column has everything that depends on the
   object, also what does not use that column.

@@ -33,6 +33,54 @@
 .tg-where {
   margin-block: var(--space-6) var(--space-3);
 }
+.tg-policies-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  margin-block: var(--space-6) var(--space-3);
+}
+.tg-policies-head h2 {
+  margin: 0;
+}
+.tg-policies-about {
+  max-width: 72ch;
+  margin-block: 0 var(--space-3);
+}
+.tg-policies .k-callout {
+  margin-block-end: var(--space-3);
+}
+.tg-sql {
+  display: block;
+  font-weight: normal;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.tg-except {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.tg-except legend {
+  padding: 0;
+  font-weight: 600;
+}
+.tg-except p {
+  margin: 0;
+}
+.tg-except .k-check {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tg-teams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+}
 .tg-head {
   display: grid;
   gap: var(--space-2);

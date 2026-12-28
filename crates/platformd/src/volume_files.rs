@@ -419,12 +419,14 @@ impl<B: StorageBackend + 'static> BucketWork<B> {
                 None => std::future::pending().await,
             }
         };
+        // Boxed: held inline, the loops' futures make every frame above this one large enough that a debug build
+        // overflows a thread's default stack.
         tokio::select! {
-            () = self.copies.run(shutdown, report) => {}
-            () = self.sweep.run(report_sweep) => {}
-            () = self.staging.run(report_staging) => {}
-            () = self.versions.run(report_keeper) => {}
-            () = self.trim.run(report_trim) => {}
+            () = Box::pin(self.copies.run(shutdown, report)) => {}
+            () = Box::pin(self.sweep.run(report_sweep)) => {}
+            () = Box::pin(self.staging.run(report_staging)) => {}
+            () = Box::pin(self.versions.run(report_keeper)) => {}
+            () = Box::pin(self.trim.run(report_trim)) => {}
             () = loading => {}
             () = making => {}
         }
