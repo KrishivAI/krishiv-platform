@@ -33,7 +33,7 @@
     "other": "{count} requests waiting"
   },
   "waitingMore": "{count} or more requests waiting",
-  "help": "Help",
+  "docs": "Docs",
   "helpNotices": "Open source notices",
   "helpSetup": "Set up with your agent",
   "helpVersions": "Krishiv Data Platform {platform}, API {api}",

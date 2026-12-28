@@ -9,6 +9,7 @@
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
+  import { namesWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as t from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -25,6 +26,7 @@
     NO_FILTERS,
     outcomeText,
     outcomeTone,
+    objectName,
     partyName,
     problemOf,
     searchOf,
@@ -44,6 +46,7 @@
     keep = {},
     principal,
     people = [],
+    teams = [],
     me,
     personHref,
   }: {
@@ -59,11 +62,14 @@
     /** On one person's page: whose records these are, whatever the address says; the form does not ask for a person. */
     principal?: string;
     people?: { id: string; name: string }[];
+    /** Named where a record is about one; the Person field does not offer them. */
+    teams?: { id: string; name: string }[];
     me?: { id: string; name: string } | undefined;
     /** The page of a person, if there is one the reader may open; without it names are plain text. */
     personHref?: ((id: string) => string | undefined) | undefined;
   } = $props();
 
+  const known = $derived(new Map([...people, ...teams, ...(me ? [me] : [])].map((p) => [p.id, p.name])));
   // A second link of a finger's height would make a phone's rows half as tall again; the opened record has it.
   const phone = new MediaQuery("(max-width: 767px)");
   const params = $derived(shownUrl().searchParams);
@@ -181,7 +187,8 @@
   {#if e.object}
     <span class="au-wrap">
       <span class="au-quiet">{e.object.kind}</span>
-      {e.object.name || e.object.id || ""}
+      <!-- The one workspace is not named; the opened record still holds what was written. -->
+      {e.object.kind === "workspace" && !namesWorkspace(e.object) ? "" : objectName(e, known) || e.object.id || ""}
     </span>
   {:else}
     <span class="nul">{t.noValue()}</span>
@@ -252,6 +259,12 @@
 
 {#if recordSeen}
   <Lazy load={recordPart}>
-    {#snippet children(Record)}<Record entry={opened} onclose={closeRecord} onsearch={go} {personHref} />{/snippet}
+    {#snippet children(Record)}<Record
+        entry={opened}
+        names={known}
+        onclose={closeRecord}
+        onsearch={go}
+        {personHref}
+      />{/snippet}
   </Lazy>
 {/if}

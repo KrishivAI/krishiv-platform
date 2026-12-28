@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Method, Request};
@@ -891,5 +892,48 @@ async fn a_branch_the_sweep_cannot_discard_keeps_none_of_the_others() -> TestRes
         )
         .await?;
     assert_eq!(left, ["event b", "event c", "record b", "record c"]);
+    Ok(())
+}
+
+/// The tables of the workspace the done criterion is measured on, and the bytes each one says it holds: 3 GiB.
+const TABLES: i32 = 1000;
+const TABLE_BYTES: i64 = 3 << 30;
+
+/// Done criterion of zero-copy branches: creating a branch answers `201` in under 5 s whatever the tables hold.
+/// The router is built with no object store, so create cannot read or copy a data or metadata file: its work grows
+/// with the number of tables in scope, one row each, and not with their size.
+#[tokio::test]
+async fn done_branch_create_under_5_s_on_a_workspace_of_multi_gb_tables() -> TestResult {
+    let w = world().await?;
+    w.run(
+        &format!(
+            "WITH o AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                            owner_id, created_by) \
+                        SELECT $1, $2, gen_random_uuid(), $3, 'table', 'relation', 't' || n, 't' || n, '{boss}', \
+                               '{boss}' FROM generate_series(1, {TABLES}) n RETURNING id) \
+             INSERT INTO tables (org_id, workspace_id, object_id, format, location, metadata_location, managed, \
+                                 stored_bytes, created_by) \
+             SELECT $1, $2, o.id, 'iceberg', 's3://b/' || o.id, 's3://b/' || o.id || '/metadata/1.json', true, \
+                    {TABLE_BYTES}, '{boss}' FROM o",
+            boss = w.boss
+        ),
+        w.schema,
+    )
+    .await?;
+    w.may_branch(w.reader).await?;
+
+    let start = Instant::now();
+    let (status, answer) = w.create(w.reader, &dev()).await?;
+    let took = start.elapsed();
+    assert_eq!(status, 201, "{answer}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    let taken = w
+        .texts(
+            "SELECT count(*)::text FROM branch_tables WHERE workspace_id = $1",
+            w.ws,
+        )
+        .await?;
+    assert_eq!(taken, [TABLES.to_string()]);
+    println!("branch create over {TABLES} tables of {TABLE_BYTES} bytes each took {took:?}");
     Ok(())
 }

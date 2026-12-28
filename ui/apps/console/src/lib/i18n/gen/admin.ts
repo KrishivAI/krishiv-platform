@@ -12,6 +12,7 @@ export const titleWorkspace = (values: { ws: string | number }): string => msg("
 export const sideWorkspace = (): string => msg("admin", "sideWorkspace", "Workspace");
 export const sideInstallation = (): string => msg("admin", "sideInstallation", "Installation");
 export const sides = (): string => msg("admin", "sides", "What the page is about");
+export const backToOnlyWorkspace = (): string => msg("admin", "backToOnlyWorkspace", "Back to the workspace");
 export const people = (): string => msg("admin", "people", "People");
 export const teams = (): string => msg("admin", "teams", "Teams");
 export const servicePrincipals = (): string => msg("admin", "servicePrincipals", "Service principals");

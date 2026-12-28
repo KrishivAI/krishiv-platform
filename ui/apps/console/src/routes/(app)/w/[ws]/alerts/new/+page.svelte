@@ -13,6 +13,7 @@
   import NotScheduled from "#lib/alerts/NotScheduled.svelte";
   import { alertKey, alertsKey, createAlert } from "#lib/alerts/queries.ts";
   import { cameFrom } from "#lib/came-from.svelte.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/alerts.ts";
   import * as e from "#lib/i18n/gen/alerts-edit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -36,7 +37,7 @@
   }));
 </script>
 
-<svelte:head><title>{m.newAlert()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.newAlert()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{m.title()}</a>

@@ -4,6 +4,6 @@
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/me/tokens", ready: "My tokens", controls: 13 },
-  { path: "/me", ready: "My profile", controls: 24 },
+  { path: "/me/tokens", ready: "My tokens", controls: 12 },
+  { path: "/me", ready: "My profile", controls: 22 },
 ]);

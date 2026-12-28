@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The frame of every signed-in page (UI6): top bar with the workspace's name,
-     search, + New, help and the user menu (own pages, Admin, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px, with the
-     workspace at its top, where a person in several changes it. In a
+<!-- The frame of every signed-in page (UI6): top bar with
+     search, + New and the user menu (own pages, Admin, Docs, theme, sign out); the menu, an icon rail under 1280 px and a drawer under 768 px, with the
+     workspace at its top where there are several (`several.svelte.ts`): one alone is named nowhere. In a
      workspace the menu and "+ New" come from the capability report (an entry is absent without the right); under
      `/me` the menu is the person's own, there is no "+ New" and `back` is the way back to the workspace. The palette goes to pages and runs commands. An Admin page (`/org`, whose layout
      answers anyone but an organization administrator, and the workspace's own) loads its menu and header when it opens
@@ -158,7 +158,6 @@
     };
   }
   const create = entriesOf(() => import("./NewItems.svelte"));
-  const help = entriesOf(() => import("./HelpItems.svelte"));
   const user = entriesOf(() => import("./UserItems.svelte"));
   // No word when the list of keys does not load: nothing on the page needs it.
   const showKeys = () =>
@@ -192,7 +191,8 @@
       ? part.adminCurrent(adminEntries, page.url.pathname)
       : currentEntry(page.url.pathname, base, nav.entries, page.url.search),
   );
-  const areaName = $derived(inAdmin ? m.areaOrganization() : (ws ?? m.areaMe()));
+  const areaName = $derived(inAdmin ? m.areaOrganization() : m.areaMe());
+  const named = $derived(severalWorkspaces() ? ws : undefined);
   const theme = $derived(asTheme(me.data?.theme));
   const initials = $derived(
     (me.data?.name ?? "")
@@ -273,7 +273,11 @@
       {#if inAdmin}
         {#if part}<part.AdminHead ws={adminWs} />{:else}<span class="k-area">{areaName}</span>{/if}
       {:else}
-        <span class={["k-ws", ws === undefined ? "k-ws--area" : "k-ws--menu"]} title={areaName}>{areaName}</span>
+        {#if ws === undefined}
+          <span class="k-ws k-ws--area" title={areaName}>{areaName}</span>
+        {:else if named !== undefined}
+          <span class="k-ws k-ws--menu" title={named}>{named}</span>
+        {/if}
         {@render back?.()}
       {/if}
     </div>
@@ -295,16 +299,6 @@
         {/snippet}
       </Dropdown>
     {/if}
-    <Dropdown label={m.help()} ready={help.ready}>
-      {#snippet button()}<Icon name="help" />{/snippet}
-      {#snippet items(close)}{@render entries(help, {
-          ws,
-          base,
-          hasPalette,
-          close,
-          search: () => (paletteOpen = true),
-        })}{/snippet}
-    </Dropdown>
     <Dropdown
       label={m.profile({ name: me.data?.name ?? "" })}
       buttonClass="k-btn k-btn--icon k-avatar-btn"
@@ -312,7 +306,7 @@
     >
       {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
       {#snippet items(close)}
-        {@render entries(user, { close, signOutFailed })}
+        {@render entries(user, { ws, base, close, signOutFailed })}
       {/snippet}
     </Dropdown>
   </header>
@@ -323,16 +317,16 @@
     bind:this={drawer}
     onfocusout={leftNav}
   >
-    {#if ws !== undefined}
+    {#if named !== undefined}
       <div class="k-nav-ws" class:k-nav-ws--one={!others}>
         {#if others}
           <Dropdown
-            label={m.workspaceChoose({ ws })}
+            label={m.workspaceChoose({ ws: named })}
             buttonClass="k-btn k-nav-ws-btn"
             place={(button, menu) => place(button, menu)}
           >
             {#snippet button()}
-              <Icon name="layers" /><span class="t">{ws}</span><Icon name="cd" small />
+              <Icon name="layers" /><span class="t">{named}</span><Icon name="cd" small />
             {/snippet}
             {#snippet items(close)}
               {#each workspaces.data?.items ?? [] as w (w.id)}
@@ -348,7 +342,7 @@
             {/snippet}
           </Dropdown>
         {:else}
-          <Icon name="layers" /><span class="t" title={ws}>{ws}</span>
+          <Icon name="layers" /><span class="t" title={named}>{named}</span>
         {/if}
       </div>
     {/if}

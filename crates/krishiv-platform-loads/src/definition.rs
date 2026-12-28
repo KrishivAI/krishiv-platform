@@ -15,8 +15,11 @@ use crate::overlap::Overlap;
 /// Most streams in one task.
 pub const MAX_STREAMS: usize = 1_000;
 
+/// Most bytes in a source object's name. The name is part of the key of the loads a stream has issued.
+pub const MAX_TABLE_BYTES: usize = 512;
+
 /// What an `ingest` task loads, and where to.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IngestDefinition {
     /// Where the rows come from.
@@ -174,6 +177,11 @@ impl IngestDefinition {
                 |field: &str, message: &str| at(format!("/streams/{i}/{field}"), message);
             if stream.table.split('.').any(|part| part.trim().is_empty()) {
                 stream_at("table", "name the source's table, such as `public.orders`");
+            } else if stream.table.len() > MAX_TABLE_BYTES {
+                stream_at(
+                    "table",
+                    &format!("a table name has at most {MAX_TABLE_BYTES} bytes"),
+                );
             } else if let Some(other) =
                 targets.insert(stream.target().to_lowercase(), &stream.table)
             {
@@ -363,6 +371,17 @@ mod tests {
         };
         assert_eq!(pointers(&streams(MAX_STREAMS))?, Vec::<String>::new());
         assert_eq!(pointers(&streams(MAX_STREAMS + 1))?, ["/streams"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_name_is_bounded() -> Result<(), serde_json::Error> {
+        let stream = |bytes: usize| json!([{"table": "t".repeat(bytes), "mode": "full"}]);
+        assert_eq!(pointers(&stream(MAX_TABLE_BYTES))?, Vec::<String>::new());
+        assert_eq!(
+            pointers(&stream(MAX_TABLE_BYTES + 1))?,
+            ["/streams/0/table"]
+        );
         Ok(())
     }
 

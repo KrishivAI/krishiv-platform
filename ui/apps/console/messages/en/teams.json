@@ -73,6 +73,8 @@
   "workspaces": "Workspaces",
   "noWorkspaces": "The team is not a member of any workspace.",
   "workspacesNote": "Every member has the team's workspace roles. Organization admins change the team; a workspace admin changes its role in that workspace's access settings.",
+  "role": "Role",
+  "noRole": "The team has no role.",
   "notFoundTitle": "No such team",
   "notFoundBody": "It may have been deleted, or the link is wrong.",
   "backToList": "All teams"

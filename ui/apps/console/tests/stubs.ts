@@ -73,6 +73,7 @@ export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version
   Object.fromEntries(
     [
       { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
+      { key: "sign_in.second_steps", value: ["passkey", "totp", "recovery"], version: 0 },
       { key: "session.idle_minutes", value: 720, version: 0 },
       { key: "token.max_days", value: 90, version: 3 },
       { key: "analytics.events", value: "off", version: 0 },
@@ -339,6 +340,16 @@ export const CLIENT_CONSENT = {
   redirect_uri: "http://127.0.0.1:43117/callback",
   workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   workspace_name: "Acme analytics",
+};
+
+/** `GET …/usage/forecast`, as an admin reads it. */
+export const FORECAST = {
+  month: "2026-11",
+  spent: 770_000,
+  expected: 825_000 as number | null,
+  pace_days: 7 as number | null,
+  reason: null as string | null,
+  cost_missing_sizes: [] as string[],
 };
 
 /** `GET …/usage` by person, as an admin reads it. */
@@ -1285,6 +1296,32 @@ export const TAGGED = {
     },
   ],
 } satisfies components["schemas"]["TagAssignmentPage"];
+/** What the tag's policies do: a mask for one value that leaves a team out, and a row filter for every value. */
+export const TAG_POLICIES = {
+  items: [
+    {
+      id: "tgp_mask",
+      tag: "tag_level",
+      key: "sensitivity",
+      kind: "mask",
+      value: "personal data",
+      expression: "concat(left(col, 2), '***')",
+      except_teams: [{ kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36c", name: "analytics" }],
+      created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_at: "2026-11-22T09:00:00Z",
+    },
+    {
+      id: "tgp_rows",
+      tag: "tag_level",
+      key: "sensitivity",
+      kind: "row_filter",
+      expression: "array_contains(:groups, region)",
+      except_teams: [],
+      created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_at: "2026-11-23T09:00:00Z",
+    },
+  ],
+} satisfies { items: components["schemas"]["TagPolicy"][] };
 
 /** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
 export const COMPUTE_POLICIES = {
@@ -1586,14 +1623,51 @@ const volume = (id: string, schema: string, name: string) => ({
   ...object(id, "volume", name, { managed: true }),
   full_name: `main.${schema}.${name}`,
 });
+/** A request the server refuses, in its own error shape. */
+export const refusal = (status: number, code: string) => ({
+  status,
+  json: { error: { code, message: code, support_id: `stub-${status}` } },
+});
+/** The lookup of the person's own volume, as the Files page asks it. */
+export const MY_FILES_LOOKUP = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup?name=me.files&kind=volume";
+/** Two volumes, and a person without one of their own. */
 export const FILES_PAGE: Overrides = {
   ...VOLUME_PAGE,
+  [MY_FILES_LOOKUP]: refusal(404, "not_found"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
     json: { items: [volume("vol_invoices", "sales", "invoices")] },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
     json: { items: [volume("vol_landing", "raw", "landing")] },
   },
+};
+/** The person's own volume, still empty, and in the walk too, beside another person's (an admin sees both). */
+export const MY_FILES_PAGE: Overrides = {
+  ...FILES_PAGE,
+  [MY_FILES_LOOKUP]: { json: { items: [{ id: "vol_mine", kind: "volume", full_name: "users.asha.files" }] } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup?name=users.asha.files&kind=volume": {
+    json: { items: [{ id: "vol_mine", kind: "volume", full_name: "users.asha.files" }] },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": {
+    json: {
+      items: [
+        volume("vol_landing", "raw", "landing"),
+        { ...volume("vol_ben", "ben", "files"), full_name: "users.ben.files" },
+        { ...volume("vol_mine", "asha", "files"), full_name: "users.asha.files" },
+      ],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/vol_mine": {
+    json: {
+      ...OBJECT_ORDER,
+      id: "vol_mine",
+      kind: "volume",
+      name: "files",
+      full_name: "users.asha.files",
+      columns: [],
+    },
+  },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_mine/files": { json: { files: [], folders: [] } },
 };
 /** What two teams were given on a table, a volume and a secret (the secret has no page to open). */
 export const SHARED_PAGE: Overrides = {
@@ -1650,6 +1724,7 @@ export const ACCESS_REQUESTS_PAGE: Overrides = {
 };
 /** A workspace without a volume. */
 export const NO_VOLUMES: Overrides = {
+  [MY_FILES_LOOKUP]: refusal(404, "not_found"),
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": { json: { items: [] } },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_ops/objects": { json: { items: [] } },
 };
@@ -2016,6 +2091,7 @@ export type Stubs = {
 export type Answer = { status?: number; json?: unknown };
 /**
  * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
+ * A key with the request's query (`…/lookup?name=a`) goes before the one without.
  * A list answers one call each, in order; its last goes on answering. A `json` function answers for the call's parameters.
  */
 export type Overrides = Record<string, Answer | Answer[]>;
@@ -2304,7 +2380,8 @@ export async function followLink(page: Page, href: string): Promise<void> {
     link.click();
     link.remove();
   }, href);
-  await page.waitForURL((url) => url.pathname === href);
+  const [path, query] = href.split("?");
+  await page.waitForURL((url) => url.pathname === path && (query === undefined || url.search === `?${query}`));
 }
 
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
@@ -2327,6 +2404,8 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     if (ready()) for (const w of waiters.splice(0)) w();
   };
 
+  /** How many calls each override has answered. Set before the route: a page already open can call at once. */
+  const overrideCalls = new Map<string, number>();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -2357,10 +2436,10 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
-  /** How many calls each override has answered. */
-  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
-    const key = `${method} ${url.pathname}`;
+    const path = `${method} ${url.pathname}`;
+    const asked = `${path}${url.search}`;
+    const key = asked in overrides ? asked : path;
     const own = overrides[key];
     const nth = overrideCalls.get(key) ?? 0;
     const override = Array.isArray(own) ? own[Math.min(nth, own.length - 1)] : own;
@@ -2579,6 +2658,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return TAGS.items[0];
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/assignments":
         return TAGGED;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/policies":
+        return TAG_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
         return COMPUTE_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
@@ -2705,13 +2786,14 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       state: change[2] === "deactivate" ? "deactivated" : "active",
       version: changed.version + 1,
     };
-  const one = /^\/api\/v1\/org\/people\/([^/:]+)(\/owned|:reset-credentials)?$/.exec(path);
+  const one = /^\/api\/v1\/org\/people\/([^/:]+)(\/owned|:reset-credentials|:reset-second-step)?$/.exec(path);
   const person = one && PEOPLE.items.find((p) => p.id === one[1]);
   if (person && method === "GET" && one[2] === undefined) return person;
   if (person && method === "GET" && one[2] === "/owned") return person.name === "Priya Shah" ? OWNED : { items: [] };
   if (person && method === "PATCH" && one[2] === undefined)
     return { ...person, ...request.postDataJSON(), version: person.version + 1 };
-  if (person && method === "POST" && one[2] === ":reset-credentials") return RESET_CODE;
+  if (person && method === "POST" && (one[2] === ":reset-credentials" || one[2] === ":reset-second-step"))
+    return RESET_CODE;
   if (method === "POST" && path === "/api/v1/org/teams") {
     const sent = request.postDataJSON() as { name: string };
     return {
@@ -2866,6 +2948,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       : url.searchParams.get("group_by") === "day"
         ? USAGE_DAYS
         : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/forecast") return FORECAST;
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

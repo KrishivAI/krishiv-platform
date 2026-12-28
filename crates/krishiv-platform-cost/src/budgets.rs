@@ -606,7 +606,7 @@ fn malformed(message: impl Into<String>) -> HttpError {
     HttpError(ApiError::new(ErrorCode::InvalidRequest, message))
 }
 
-fn workspace_of(text: &str) -> Result<Uuid, HttpError> {
+pub(crate) fn workspace_of(text: &str) -> Result<Uuid, HttpError> {
     text.parse::<WorkspaceId>()
         .map(|id| id.as_uuid())
         .map_err(|e| malformed(e.to_string()))
@@ -934,6 +934,14 @@ impl Budgets {
 
     pub(crate) const fn store(&self) -> &Store {
         &self.store
+    }
+
+    pub(crate) fn sizes(&self) -> &Sizes {
+        &self.sizes
+    }
+
+    pub(crate) fn now(&self) -> Timestamp {
+        self.clock.now()
     }
 
     /// Who asks in the workspace that `ws` names.

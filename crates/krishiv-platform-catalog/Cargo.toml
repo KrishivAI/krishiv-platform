@@ -18,6 +18,7 @@ hmac = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-cdc-setup = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }

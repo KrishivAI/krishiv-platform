@@ -29,7 +29,6 @@ const PROGRAMS: &[&str] = &[
     "platformd",
     "krishiv_collector",
     "krishiv_dataplane",
-    "krishiv_operator",
     "krishiv_router",
     "krishiv_sandboxd",
 ];

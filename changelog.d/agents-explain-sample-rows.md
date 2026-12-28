@@ -1,0 +1,1 @@
+- Added: the MCP tools `explain` and `explain_analyze` show a query's plan, and `describe_table` returns sample rows when `sample_rows` asks for them, under the workspace's data-tools setting.

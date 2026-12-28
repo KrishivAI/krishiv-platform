@@ -5,7 +5,7 @@
 // Restore is one click; Resend gives an invited person a new link; the server's own refusals are said in the page's
 // words.
 import { expect, test, type Page } from "@playwright/test";
-import { nextPoll, NOW, PEOPLE, runningClock, stubApi, type Overrides } from "./stubs";
+import { nextPoll, NOW, PEOPLE, runningClock, stubApi, WORKSPACE, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, overrides: Overrides = {}) {
@@ -216,6 +216,18 @@ test("Invite offers only the workspaces where the caller is admin, directly or t
     .getByLabel("Workspace", { exact: true })
     .locator("option");
   await expect(choices).toHaveText(["No workspace", "acme"]);
+});
+
+test("with one workspace the invitation says what is chosen without its name", async ({ page }) => {
+  const stubs = await open(page, { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } });
+  await stubs.idle();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  await page.getByText("More options").click();
+  const invite = page.getByRole("dialog", { name: "Invite people" });
+  await invite.getByLabel("Workspace", { exact: true }).selectOption({ label: "The workspace" });
+  await invite.getByText("More options").click();
+  await expect(invite.locator("summary")).toContainText("The workspace");
+  await expect(invite.getByText("acme")).toHaveCount(0);
 });
 
 test("a membership that fails is named with its person, who stays added; no role is tried without the workspace", async ({

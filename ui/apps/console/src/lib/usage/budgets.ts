@@ -187,6 +187,12 @@ export function amountText(value: number, unit: string, nf: Intl.NumberFormat): 
   return unit === "cost" ? m.costAmount({ n: nf.format(value) }) : m.coreHoursAmount({ n: nf.format(value) });
 }
 
+/** What is spent. The server rounds it down to a whole number, so a zero is anything below one. */
+export function spentText(value: number, unit: string, nf: Intl.NumberFormat): string {
+  if (value > 0) return amountText(value, unit, nf);
+  return unit === "cost" ? m.underOneCost() : m.underOneHour();
+}
+
 export type Standing = "over" | "heading" | "under" | "incomplete";
 
 /** How the month stands. Nothing spent is known while a size has no cores or no rate. */

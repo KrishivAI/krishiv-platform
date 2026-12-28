@@ -91,14 +91,12 @@ export const WORKSPACE_MENU: readonly MenuEntry[] = [
  *
  * "pipelines" has its pages but not its entry for the same reason: that engine cannot check or deploy a pipeline. The
  * move of the pin adds "pipelines" here and "pipeline" to `NEW_PAGES`, with the server's `capability_lists.rs`.
- *
- * "files" has its page but not its entry: no server route makes a volume yet, so the page would always be empty. Add it
- * here, and in the server's `capability_lists.rs`, when one does.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",
   "catalog",
   "sql",
+  "files",
   "dashboards",
   "alerts",
   "computes",

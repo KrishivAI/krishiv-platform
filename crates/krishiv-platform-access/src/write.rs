@@ -658,7 +658,8 @@ pub(crate) async fn lock_securable(
         | Kind::StreamingTable
         | Kind::Volume
         | Kind::Function
-        | Kind::Secret => {
+        | Kind::Secret
+        | Kind::VolumePath => {
             "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
         }
         Kind::Connection => {
@@ -680,10 +681,17 @@ pub(crate) async fn lock_securable(
         | Kind::Project
         | Kind::Branch => return Ok(Securable::NoTrash),
     };
+    // A folder of a volume has no row of its own: its volume's is locked.
+    let object_id = match kind {
+        Kind::VolumePath => object_id
+            .split_once('/')
+            .map_or(object_id, |(volume, _)| volume),
+        _ => object_id,
+    };
     let (sql, id) = match Uuid::parse_str(object_id) {
         Ok(id) => (sql, id),
         // A volume's paths are under a row that no drop of a foreign catalog touches.
-        Err(_) if kind == Kind::Volume || !object_id.contains('/') => {
+        Err(_) if matches!(kind, Kind::Volume | Kind::VolumePath) || !object_id.contains('/') => {
             return Ok(Securable::NoTrash);
         }
         Err(_) => match (kind, ForeignObject::parse(object_id)) {

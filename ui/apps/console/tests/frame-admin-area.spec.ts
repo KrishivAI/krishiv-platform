@@ -39,7 +39,7 @@ test.describe("with one workspace", () => {
     await expect(page).toHaveURL(/\/org\/people$/);
     await expect(area(page).getByRole("link")).toHaveText(ALL);
     await expect(area(page).getByRole("link", { name: "People", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("link", { name: "Back to acme" })).toHaveAttribute("href", "/w/acme");
+    await expect(page.getByRole("link", { name: "Back to the workspace" })).toHaveAttribute("href", "/w/acme");
   });
 
   test("a workspace admin who does not administer the organization has the workspace's pages", async ({ page }) => {

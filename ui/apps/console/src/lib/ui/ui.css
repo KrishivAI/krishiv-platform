@@ -1464,6 +1464,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-panel--flush .k-panel-body {
   padding: 0;
 }
+/* A line of text, a loading or an error state in place of the panel's table. */
+.k-panel--flush .k-panel-body--text {
+  padding: 16px;
+}
 .k-callout {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1575,6 +1579,11 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.num,
 .k-grid th.num {
   text-align: right;
+}
+/* The digits are monospace, their header is not. */
+.k-grid th.data,
+.k-grid th.num {
+  font-family: inherit;
 }
 .k-grid td.data,
 .k-grid td.num {
@@ -1758,6 +1767,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     align-items: center;
     width: auto;
   }
+  /* The row's action is a button with a word on it, not the menu's three dots. */
+  .k-grid--btn tbody tr {
+    padding-right: 104px;
+  }
 }
 .k-grid-foot {
   display: flex;
@@ -1879,10 +1892,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-table-bar .phone {
     display: block;
     margin-left: auto;
-  }
-  /* Not drawn, so not reached with the keyboard: the "Sort" menu takes its place. */
-  .k-grid--rows thead button {
-    visibility: hidden;
   }
   .k-grid--rows tbody tr:not(:has(> td.acts)) {
     padding-right: 14px;

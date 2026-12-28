@@ -9,20 +9,20 @@
   import { consolePath } from "#lib/nav.ts";
   import { workspacesQuery } from "#lib/session.ts";
   import { backTo as backToOf } from "./back-to.ts";
+  import { severalWorkspaces } from "./several.svelte.ts";
 
   const workspaces = createQuery(workspacesQuery);
 
   const backTo = $derived(backToOf(workspaces.data));
+  const words = $derived(
+    severalWorkspaces() && backTo !== undefined ? a.backToWorkspace({ ws: backTo }) : a.backToOnlyWorkspace(),
+  );
 </script>
 
 {#if backTo !== undefined}
-  <a
-    class="k-back"
-    href={consolePath(`/w/${encodeURIComponent(backTo)}`)}
-    aria-label={a.backToWorkspace({ ws: backTo })}
-  >
+  <a class="k-back" href={consolePath(`/w/${encodeURIComponent(backTo)}`)} aria-label={words}>
     <svg class="i sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d="M19 12H5M11 6l-6 6 6 6" />
-    </svg><span class="t">{a.backToWorkspace({ ws: backTo })}</span>
+    </svg><span class="t">{words}</span>
   </a>
 {/if}

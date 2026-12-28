@@ -13,6 +13,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -26,7 +27,9 @@
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import LazyTable from "#lib/ui/LazyTable.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
   import { parseSort, sortRows, type Sort, type TableColumn } from "#lib/ui/table.ts";
+  import { forecastQuery } from "#lib/usage/forecast.ts";
   import {
     daysOf,
     figureOf,
@@ -100,6 +103,8 @@
   });
   // The chart's figures. Grouped by day this is the same read, and it is sent once.
   const perDay = createQuery(() => read({ period: view.period, by: "day" }));
+  // The month's expected cost, which only an admin may read. The page works without it, so a failure says nothing.
+  const forecast = createQuery(() => ({ ...forecastQuery(ws), enabled: usage.data?.scope === "workspace" }));
   const caps = createQuery(() => capabilitiesQuery(ws));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   // The tags to group by. Without them the page still works, so a failure here says nothing.
@@ -127,7 +132,7 @@
   }
   function hrefOf(r: Row, by: GroupKey = view.by): string | undefined {
     if (!r.known || special(r)) return undefined;
-    if (by === "person" && r.figures.person && mayOpenAccess)
+    if (by === "person" && r.figures.person && r.figures.person_name && mayOpenAccess)
       return resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: r.figures.person });
     if (by === "job" && r.figures.job) return resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: r.figures.job });
     if (by === "compute" && r.figures.compute)
@@ -156,7 +161,17 @@
       text: (r) => figureText(r, x),
     })),
     // The chart already compares days.
-    ...(view.by === "day" ? [] : [{ id: "share", name: m.share(), kind: "data", wide: true, cell: share } as const]),
+    ...(view.by === "day"
+      ? []
+      : [
+          {
+            id: "share",
+            name: m.share({ measure: measureWord(measure) }),
+            kind: "data",
+            wide: true,
+            cell: share,
+          } as const,
+        ]),
   ]);
   // The page sorts all rows and then shows the first of them; the table alone would sort only the rows it is given.
   const complete = $derived(!usage.data?.truncated);
@@ -252,11 +267,10 @@
   />
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <div class="k-page-head">
-    <h1>{m.title()}</h1>
-    <div class="actions">
+  <PageHead title={m.title()} help={m.help()}>
+    {#snippet actions()}
       <a class="k-btn" href={resolve("/(app)/w/[ws]/usage/budgets", { ws })}>{m.budgets()}</a>
       <button
         class="k-btn"
@@ -267,12 +281,8 @@
       >
         {m.download()}
       </button>
-      <details class="k-help">
-        <summary aria-label={m.helpLabel()}><Icon name="info" small /></summary>
-        <p>{m.help()}</p>
-      </details>
-    </div>
-  </div>
+    {/snippet}
+  </PageHead>
   <Lazy load={loadOverview} loading={Loading}>
     {#snippet children(Overview)}<Overview {ws} by={view.by} {hrefOf} />{/snippet}
   </Lazy>
@@ -322,8 +332,18 @@
     <p class="us-line">
       {rangeText(u.from, u.to, loc)}. {u.scope === "workspace" ? m.scopeWorkspace() : m.scopeOwn()}
     </p>
+    {@const f = u.scope === "workspace" ? forecast.data : undefined}
+    {#snippet expected()}
+      {#if f?.expected != null}
+        <p class="us-expected">{m.expected({ amount: nf.format(f.expected) })}</p>
+        <p class="us-line">{m.expectedHow({ days: nf.format(f.pace_days ?? 7) })}</p>
+      {:else if f?.reason === "no_rate"}
+        <p class="us-line">{m.expectedNoRate({ sizes: list.format(f.cost_missing_sizes) })}</p>
+      {/if}
+    {/snippet}
     {#if u.totals.queries === 0 && !has.compute}
       <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="usage" />
+      {@render expected()}
     {:else}
       <dl class="k-stats us-totals" aria-label={m.totalsLabel()}>
         <div>
@@ -370,7 +390,7 @@
           {#if u.cores_missing_sizes.length > 0}
             <li>{m.coresMissing({ sizes: list.format(u.cores_missing_sizes) })}</li>
           {/if}
-          {#if u.cost_missing_sizes.length > 0}
+          {#if has.cost && u.cost_missing_sizes.length > 0}
             <li>{m.costMissing({ sizes: list.format(u.cost_missing_sizes) })}</li>
           {/if}
           {#if u.not_metered_computes.length > 0}
@@ -385,6 +405,7 @@
           {/if}
         </ul>
       {/if}
+      {@render expected()}
       <div class="us-days">
         <Lazy load={loadChart} loading={Loading}>
           {#snippet children(DayChart)}

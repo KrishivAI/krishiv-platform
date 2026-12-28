@@ -4,7 +4,7 @@
 import { expect, test } from "@playwright/test";
 import { COMPUTES, NOW, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
-import { open } from "./computes-page";
+import { open, tabOf } from "./computes-page";
 
 const asViewer = COMPUTES.items.map((c) => ({ ...c, privileges: ["USE"] }));
 
@@ -16,7 +16,6 @@ const viewer = {
 test("the list shows state, size, load, idle stop and engine, as the wireframe", async ({ page }) => {
   await open(page, "/w/acme/computes");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
-  await expect(page.getByText("3 computes in acme.")).toBeVisible();
   const rows = page.getByRole("region", { name: "Computes" }).getByRole("row");
   await expect(rows.nth(1)).toContainText(["etl-m"]);
   await expect(rows.nth(1).getByRole("cell")).toHaveText([
@@ -34,7 +33,10 @@ test("the list shows state, size, load, idle stop and engine, as the wireframe",
   await expect(rows.nth(3).getByRole("button", { name: "Start bi" })).toBeVisible();
   // Open edition: no price and no "this month" columns.
   await expect(page.getByRole("columnheader", { name: "Price an hour" })).toHaveCount(0);
-  await expect(page.getByText("Stopped computes cost nothing.")).toBeVisible();
+  // What a stopped compute costs is in the title's help, not under the list.
+  await expect(page.getByText("A stopped compute costs nothing.")).toBeHidden();
+  await page.getByRole("button", { name: "Help: Computes" }).click();
+  await expect(page.getByText("A stopped compute costs nothing.")).toBeVisible();
   // No CREATE COMPUTE: no New compute.
   await expect(page.getByRole("link", { name: "New compute" })).toHaveCount(0);
 });
@@ -44,6 +46,10 @@ test("the filters narrow the list and say so when nothing matches", async ({ pag
   const grid = page.getByRole("region", { name: "Computes" });
   await page.getByLabel("State").selectOption("stopped");
   await expect(grid.getByRole("link")).toHaveText(["bi"]);
+  // The filter is in the address, and the address opens it again.
+  await expect(page).toHaveURL(/\/computes\?state=stopped$/);
+  await page.reload();
+  await expect(grid.getByRole("link")).toHaveText(["bi"]);
   await page.getByLabel("State").selectOption("");
   await page.getByRole("searchbox", { name: "Filter computes by name" }).fill("etl");
   await expect(grid.getByRole("link")).toHaveText(["etl-m"]);
@@ -51,6 +57,19 @@ test("the filters narrow the list and say so when nothing matches", async ({ pag
   await expect(page.getByRole("heading", { name: "No compute matches" })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters" }).click();
   await expect(grid.getByRole("link")).toHaveCount(3);
+  await expect(page).toHaveURL(/\/computes$/);
+});
+
+test("the navigation's link to Computes clears the filters", async ({ page }) => {
+  await open(page, "/w/acme/computes");
+  const grid = page.getByRole("region", { name: "Computes" });
+  await page.getByLabel("State").selectOption("stopped");
+  await expect(grid.getByRole("link")).toHaveText(["bi"]);
+  await expect(page).toHaveURL(/\?state=stopped$/);
+  await page.getByRole("navigation").getByRole("link", { name: "Computes", exact: true }).click();
+  await expect(grid.getByRole("link")).toHaveCount(3);
+  await expect(page.getByLabel("State")).toHaveValue("");
+  await expect(page).toHaveURL(/\/computes$/);
 });
 
 test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }) => {
@@ -60,9 +79,10 @@ test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }
   await page.getByRole("link", { name: "etl-m" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("etl-m");
   await expect(page.getByRole("button", { name: /^(Stop|Start)$/ })).toHaveCount(0);
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await expect(page.getByRole("button", { name: "More actions: etl-m" })).toHaveCount(0);
+  await tabOf(page, "Settings").click();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Edit settings" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
 });
 
 test("stop a running compute: the confirm says queries finish first, then :stop", async ({ page }) => {
@@ -103,7 +123,7 @@ test("a start that the server refuses says why", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("bi did not start. The install's budget of 32 vCPU is used.");
 });
 
-test("a list of two pages shows every compute: the count, the filter and the picker", async ({ page }) => {
+test("a list of two pages shows every compute: the list, the filter and the picker", async ({ page }) => {
   const extra = { ...COMPUTES.items[2]!, id: "cmp-9", name: "late-page" };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page);
@@ -114,7 +134,7 @@ test("a list of two pages shows every compute: the count, the filter and the pic
   });
   // This route answers the picker's read too, so the stubs' `settled` never sees it: wait on the page instead.
   await page.goto("/w/acme/computes");
-  await expect(page.getByText(`${COMPUTES.items.length + 1} computes in acme.`)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Computes" }).getByRole("link")).toHaveCount(COMPUTES.items.length + 1);
   await page.getByRole("searchbox", { name: "Filter computes by name" }).fill("late");
   await expect(page.getByRole("region", { name: "Computes" }).getByRole("link")).toHaveText(["late-page"]);
   await page.getByRole("button", { name: /Change compute$/ }).click();
