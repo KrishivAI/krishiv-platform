@@ -21,7 +21,7 @@ use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
-    ApiError, FileId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
+    ApiError, ErrorCode, FileId, KernelId, NotebookSessionId, PersonId, PlatformId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -44,6 +44,8 @@ struct Around {
     /// The last handle of a take over is still saving.
     saving: bool,
     voided: Vec<(Uuid, i64)>,
+    /// The signer has no key yet.
+    keyless: bool,
     minted: Vec<TicketClaims>,
 }
 
@@ -134,8 +136,20 @@ impl TicketMint for Fakes {
     }
 
     fn key_set(&self) -> Result<String, ApiError> {
-        Ok(json!({ "keys": [{ "kid": "one" }] }).to_string())
+        if self.with(|around| around.keyless) {
+            return Err(ApiError::new(ErrorCode::Unavailable, "no signing key yet"));
+        }
+        Ok(json!({ "keys": [fake_key()] }).to_string())
     }
+}
+
+/// The public half of the key the fake signer holds, as a JSON Web Key.
+fn fake_key() -> Value {
+    json!({
+        "kid": "one", "kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig",
+        "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+        "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+    })
 }
 
 /// Everybody may use the workspace; `admin` manages it.
@@ -388,6 +402,16 @@ impl InternalAuth for AsProgram {
 #[tokio::test]
 async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
     let world = world().await?;
+    let ticket_keys = |program, role| -> TestResult<Router> {
+        let table = RouteTable::new(internal::entries()).map_err(|p| format!("{p:?}"))?;
+        let router = ApiRouter::internal(
+            table,
+            Listener::ProgramInternal,
+            Arc::new(AsProgram(program, role)),
+        )?;
+        Ok(internal::mount(router, &world.notebooks)?.finish((), FrameConfig::default())?)
+    };
+    let asked = || Request::get("/internal/v1/notebook-ticket-keys").body(Body::empty());
     let cases = [
         (Program::Dataplane, "relay", StatusCode::OK),
         (Program::Platformd, "platform-mcp", StatusCode::OK),
@@ -397,22 +421,17 @@ async fn only_the_relay_reads_the_ticket_keys() -> TestResult {
         (Program::Router, "default", StatusCode::FORBIDDEN),
     ];
     for (program, role, expected) in cases {
-        let table = RouteTable::new(internal::entries()).map_err(|p| format!("{p:?}"))?;
-        let router = ApiRouter::internal(
-            table,
-            Listener::ProgramInternal,
-            Arc::new(AsProgram(program, role)),
-        )?;
-        let router: Router =
-            internal::mount(router, &world.notebooks)?.finish((), FrameConfig::default())?;
-        let request = Request::get("/internal/v1/notebook-ticket-keys").body(Body::empty())?;
-        let response = router.oneshot(request).await?;
+        let response = ticket_keys(program, role)?.oneshot(asked()?).await?;
         assert_eq!(response.status(), expected, "{program:?} {role}");
         if expected == StatusCode::OK {
             let bytes = to_bytes(response.into_body(), 1 << 16).await?;
             let keys: Value = serde_json::from_slice(&bytes)?;
-            assert_eq!(keys["keys"][0]["kid"], "one");
+            assert_eq!(keys, json!({ "keys": [fake_key()] }), "{program:?} {role}");
         }
     }
+    world.fakes.with(|around| around.keyless = true);
+    let router = ticket_keys(Program::Dataplane, "relay")?;
+    let response = router.oneshot(asked()?).await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     Ok(())
 }
