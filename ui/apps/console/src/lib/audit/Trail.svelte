@@ -9,6 +9,7 @@
   import { createInfiniteQuery, createQuery, keepPreviousData } from "@tanstack/svelte-query";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
+  import { namesWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as t from "#lib/i18n/gen/table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -180,7 +181,8 @@
   {#if e.object}
     <span class="au-wrap">
       <span class="au-quiet">{e.object.kind}</span>
-      {objectName(e, known) || e.object.id || ""}
+      <!-- The one workspace is not named; the opened record still holds what was written. -->
+      {e.object.kind === "workspace" && !namesWorkspace(e.object) ? "" : objectName(e, known) || e.object.id || ""}
     </span>
   {:else}
     <span class="nul">{t.noValue()}</span>

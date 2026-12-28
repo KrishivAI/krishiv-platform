@@ -154,9 +154,20 @@ describe("the row's teams, workspaces and last sign-in", () => {
 
   it("names the teams and the workspaces with the role, by name", () => {
     expect(teamsText(p)).toBe("analytics, data-eng");
-    expect(workspaceRoles(p)).toEqual(["acme-prod: Operator", "samples: Viewer"]);
+    expect(workspaceRoles(p)).toEqual([
+      { id: "ws_a", text: "acme-prod: Operator" },
+      { id: "ws_b", text: "samples: Viewer" },
+    ]);
     expect(teamsText(person("A", "a@x.io", "active"))).toBe("");
     expect(workspaceRoles(person("A", "a@x.io", "active"))).toEqual([]);
+  });
+
+  it("without names gives the roles alone, two alike told apart by the workspace's id", () => {
+    const same = { ...p, workspaces: p.workspaces.map((w) => ({ ...w, role: "viewer" as const })) };
+    expect(workspaceRoles(same, [], false)).toEqual([
+      { id: "ws_a", text: "Viewer" },
+      { id: "ws_b", text: "Viewer" },
+    ]);
   });
 
   it("adds the workspaces held through a team, the strongest role once and the teams that give it", () => {
@@ -171,12 +182,21 @@ describe("the row's teams, workspaces and last sign-in", () => {
       { id: "team_z", name: "other", workspaces: [ws("ws_z", "hidden", "admin")] },
     ];
     expect(workspaceRoles(p, teams)).toEqual([
-      "acme-prod: Operator",
-      "lab: Operator, through analytics, data-eng",
-      "samples: Admin, through analytics",
+      { id: "ws_a", text: "acme-prod: Operator" },
+      { id: "ws_c", text: "lab: Operator, through analytics, data-eng" },
+      { id: "ws_b", text: "samples: Admin, through analytics" },
     ]);
     // An equal role of their own stays theirs.
-    expect(workspaceRoles({ ...p, workspaces: [ws("ws_c", "lab", "operator")] }, teams)).toContain("lab: Operator");
+    expect(workspaceRoles({ ...p, workspaces: [ws("ws_c", "lab", "operator")] }, teams)).toContainEqual({
+      id: "ws_c",
+      text: "lab: Operator",
+    });
+    // Without names a team's role still says which team gives it.
+    expect(workspaceRoles(p, teams, false).map((w) => w.text)).toEqual([
+      "Operator",
+      "Operator, through analytics, data-eng",
+      "Admin, through analytics",
+    ]);
   });
 
   it("says Never, Today, Yesterday or the date", () => {

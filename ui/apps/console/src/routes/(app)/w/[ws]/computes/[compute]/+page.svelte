@@ -44,6 +44,7 @@
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { SERVED } from "#lib/computes/served.ts";
   import { clients, needsRoots, ROOTS_FILE, snippet, type Client } from "#lib/computes/snippets.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as shared from "#lib/i18n/gen/compute.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -242,7 +243,7 @@
         : s.principal.name;
 </script>
 
-<svelte:head><title>{missing ? m.notFoundTitle() : name} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{missing ? m.notFoundTitle() : name} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   {#if missing}
     <PageHead title={m.notFoundTitle()} back={{ href: list, label: m.title() }} />

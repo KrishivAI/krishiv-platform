@@ -14,6 +14,7 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -129,7 +130,7 @@
 </script>
 
 <svelte:head>
-  <title>{m.runPageTitle({ run: runId })} · {r?.job_name ?? jobName} · {ws} · {frame.productName()}</title>
+  <title>{m.runPageTitle({ run: runId })} · {r?.job_name ?? jobName} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
 {#snippet badge()}
   {#if r}

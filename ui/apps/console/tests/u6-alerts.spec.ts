@@ -6,21 +6,21 @@ import { MONITORING_OVERRIDES } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/monitoring", ready: "Activity", controls: 20, overrides: MONITORING_OVERRIDES },
-  { path: "/w/acme/alerts", ready: "Activity", controls: 27, overrides: alertPages() },
-  { path: "/w/acme/alerts/new", ready: "New alert", controls: 25, overrides: alertPages() },
+  { path: "/w/acme/monitoring", ready: "Activity", controls: 19, overrides: MONITORING_OVERRIDES },
+  { path: "/w/acme/alerts", ready: "Activity", controls: 26, overrides: alertPages() },
+  { path: "/w/acme/alerts/new", ready: "New alert", controls: 24, overrides: alertPages() },
   {
     path: LATE_PAGE,
     ready: "Late orders",
     longReady: /Late orders/,
-    controls: 34,
+    controls: 33,
     overrides: alertPages({ query_changed: true }, 3),
   },
   {
     path: `${LATE_PAGE}/edit`,
     ready: "Edit Late orders",
     longReady: /Late orders/,
-    controls: 28,
+    controls: 27,
     overrides: alertPages(),
   },
 ]);

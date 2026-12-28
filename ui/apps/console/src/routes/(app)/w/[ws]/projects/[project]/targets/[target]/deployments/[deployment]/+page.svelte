@@ -14,6 +14,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
   import { durationText } from "#lib/format.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/deployment.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as pm from "#lib/i18n/gen/projects.ts";
@@ -97,7 +98,7 @@
   <button class="k-btn" disabled={files.isPending} onclick={() => d && files.mutate(d.version)}>{m.download()}</button>
 {/snippet}
 
-<svelte:head><title>{title} · {project} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {project} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={missing ? m.notFoundTitle() : title}

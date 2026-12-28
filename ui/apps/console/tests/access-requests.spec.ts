@@ -78,7 +78,7 @@ for (const { what, path, name, level, overrides } of PLACES)
   servedTest(`a ${what} the person may ask for offers the form, with its name and owner only`, async ({ page }) => {
     await open(page, path, overrides);
     await expect(page.getByRole("heading", { level, name: `You need access to ${name}` })).toBeVisible();
-    await expect(page.getByText("Owned by Meera Kapoor, in acme.")).toBeVisible();
+    await expect(page.getByText("Owned by Meera Kapoor, in this workspace.")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(send(page)).toBeEnabled();
   });

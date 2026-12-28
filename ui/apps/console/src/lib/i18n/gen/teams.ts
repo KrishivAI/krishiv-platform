@@ -74,6 +74,8 @@ export const removeFailed = (values: { name: string | number; reason: string | n
 export const workspaces = (): string => msg("teams", "workspaces", "Workspaces");
 export const noWorkspaces = (): string => msg("teams", "noWorkspaces", "The team is not a member of any workspace.");
 export const workspacesNote = (): string => msg("teams", "workspacesNote", "Every member has the team's workspace roles. Organization admins change the team; a workspace admin changes its role in that workspace's access settings.");
+export const role = (): string => msg("teams", "role", "Role");
+export const noRole = (): string => msg("teams", "noRole", "The team has no role.");
 export const notFoundTitle = (): string => msg("teams", "notFoundTitle", "No such team");
 export const notFoundBody = (): string => msg("teams", "notFoundBody", "It may have been deleted, or the link is wrong.");
 export const backToList = (): string => msg("teams", "backToList", "All teams");
