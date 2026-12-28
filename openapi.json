@@ -7120,7 +7120,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited`, `conflict` and a `422 invalid_request`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict`, `permission_denied` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
