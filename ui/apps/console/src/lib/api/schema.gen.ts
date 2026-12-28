@@ -7261,7 +7261,7 @@ export interface components {
        */
       row_count: number;
       /** @description The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`. */
-      rows?: Record<string, never>[][] | null;
+      rows?: unknown[][] | null;
       /** @description Whether an output is there. */
       state: components["schemas"]["OutputState"];
       /** @description The result had more rows than were kept. */
