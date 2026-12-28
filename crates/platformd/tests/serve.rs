@@ -940,6 +940,73 @@ async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() ->
     running.stop().await
 }
 
+/// Over serve, the pages of the workspace's Admin area open to its admin and stay closed to a member, whom the server
+/// also refuses the routes behind the ones that are admin-only. Approvals is no part of it: a member who manages an
+/// object answers its requests there.
+#[tokio::test]
+async fn the_admin_area_opens_to_the_admins_of_the_workspace_through_serve() -> TestResult {
+    const PAGES: [&str; 4] = ["access", "audit", "usage", "settings"];
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let member = bearer(&db, acme.org, acme.ravi).await?;
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let ws = format!("/api/v1/w/{}", acme.ws);
+    for (auth, admitted) in [(&admin, true), (&member, false)] {
+        let path = format!("{ws}/me/capabilities");
+        let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body)?;
+        let open = |page: &str| {
+            report["pages"]
+                .as_array()
+                .is_some_and(|pages| pages.iter().any(|p| p == page))
+        };
+        for page in PAGES {
+            assert_eq!(open(page), admitted, "{page}: {body}");
+            let closed = serde_json::json!({ "page": page, "reason": "role" });
+            assert_eq!(
+                report["closed"]
+                    .as_array()
+                    .is_some_and(|pages| pages.contains(&closed)),
+                !admitted,
+                "{page}: {body}"
+            );
+        }
+        assert!(open("approvals"), "{body}");
+        let (status, _, body) = call(
+            running.public,
+            "GET",
+            &format!("{ws}/role-bindings"),
+            auth,
+            "",
+        )
+        .await?;
+        assert_eq!(status, if admitted { 200 } else { 403 }, "{body}");
+    }
+    let (status, _, body) = call(
+        running.public,
+        "PUT",
+        &format!("{ws}/settings/timezone"),
+        &member,
+        r#"{"value":"UTC"}"#,
+    )
+    .await?;
+    assert_eq!(status, 403, "{body}");
+    running.stop().await
+}
+
 /// Over serve, grants and tags take a table: a member without a role reads the table while it carries a tag they hold
 /// `READ` on, `access:explain` names that tag, and the table is absent for them again once the tag is off.
 #[tokio::test]
