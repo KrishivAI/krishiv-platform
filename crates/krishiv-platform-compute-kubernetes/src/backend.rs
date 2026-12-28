@@ -30,10 +30,9 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::cluster::{ApiError, Cluster};
-use crate::crd::INSTALL_LABEL;
 use crate::engine_cluster::{
-    KrishivCluster, KrishivClusterSpec, Life, MEMBER_TOKEN_DIR, Resources, SETTINGS_DIR, TRUST_DIR,
-    image_version, life, stopped,
+    INSTALL_LABEL, KrishivCluster, KrishivClusterSpec, Life, MEMBER_TOKEN_DIR, Resources,
+    SETTINGS_DIR, TRUST_DIR, image_version, life, stopped,
 };
 use crate::{names, settings};
 
