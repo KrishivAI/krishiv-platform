@@ -80,7 +80,7 @@ with its state in the last run. **Table** shows the same as a list, and is what 
 
 Open a dataset to see what it reads, what reads it, how the last run brought it up to date and why, and which runs of
 the last 30 days refreshed it. The panel has an address of its own, so you can send it to somebody. Datasets that you
-may not see are left out, and the page says so.
+may not see are left out, and the page says so. **Open in the catalog** goes to the table itself.
 
 ## Run it
 
@@ -159,4 +159,5 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 | Run it, stop its runs, pause and resume it, change its schedule | `WRITE` |
 | Deploy, delete or restore it | `MANAGE` |
 
-What each privilege holds is in the [access reference](../reference/identity/access.md).
+The **Permissions** tab shows who has which privilege and lets you change it. Only those who may manage the pipeline see
+the tab. What each privilege holds is in the [access reference](../reference/identity/access.md).
