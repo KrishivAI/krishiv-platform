@@ -43,4 +43,6 @@ left out.
 ## What is counted
 
 The platform counts what ingest did with the records: see the `krishiv_platform_records_*` series in
-[platform metrics](../reference/platform-metrics.md). The collector serves no metrics of its own.
+[platform metrics](../reference/platform-metrics.md). The collector serves no metrics of its own. A full buffer stops it reading; its records posts then
+say so, the platform counts them (`krishiv_platform_records_collector_buffer_full_total`), and the
+compute's page shows a warning until a post arrives from a buffer with room.

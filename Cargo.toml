@@ -33,6 +33,8 @@ todo = "deny"
 # comes in as one pinned git revision, added with the first crate that needs
 # it, together with the `engine-pins` check that will refuse a second one.
 [workspace.dependencies]
+# The one cipher of the secrets' store (krishiv-platform-secrets).
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 # Encrypts a backup on its way out (the age format, streaming). Without its default `legacy` feature the only key type
 # is the hybrid of ML-KEM-768 and X25519; no ring, no openssl.
 age = { version = "=0.13.0", default-features = false }
@@ -169,11 +171,11 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 uuid = { version = "1.28", default-features = false }
 # Passkeys (ID1-2): no ring, no OpenSSL in its tree. The challenge state is kept in Postgres between begin and
 # finish, which needs `danger-allow-state-serialisation` (the state is never sent to the client); `conditional-ui`
-# is the passkey-alone sign-in (discoverable credentials, no address typed). Pinned exactly: a move off 0.6.2
+# is the passkey-alone sign-in (discoverable credentials, no address typed). Pinned exactly: a move off 0.6.3
 # needs a read of both serialised forms we store (the ceremony states in `passkey_ceremonies.state` and `Passkey`
 # in `credentials.secret`, whose `cred.counter` the second step reads) and of the `residentKey` the registration
 # options ask for (identity's `credential/passkey.rs` overrides it).
-webauthn-rs = { version = "=0.6.2", default-features = false, features = [
+webauthn-rs = { version = "=0.6.3", default-features = false, features = [
   "conditional-ui",
   "danger-allow-state-serialisation",
 ] }
@@ -218,7 +220,7 @@ sha1 = { version = "0.11", default-features = false }
 # Wipes key material on drop (already in the tree through p256).
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 hmac = { version = "0.13", default-features = false }
-toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
 # The statement path's Spark Connect client (krishiv-platform-engine-client; the engine's pins): gRPC over rustls
 # with aws-lc-rs, hand-written prost messages and codec (no prost derive, no tonic-prost: both pull anyhow).
 http = { version = "1.4", default-features = false }
