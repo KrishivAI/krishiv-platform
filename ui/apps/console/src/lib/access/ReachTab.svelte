@@ -17,7 +17,7 @@
   import GrantDialog from "./GrantDialog.svelte";
   import GrantsTab from "./GrantsTab.svelte";
   import { membersQuery, VERBS } from "./model.ts";
-  import { chainText, objectRef, objectWord } from "./objects.ts";
+  import { chainText, objectRef, objectWord, verbWord } from "./objects.ts";
 
   let {
     ws,
@@ -86,7 +86,7 @@
   {#if members.isPending}
     <Loading lines={2} />
   {:else if members.isError}
-    <ErrorState read error={members.error} onRetry={() => members.refetch()} />
+    <ErrorState heading={2} read error={members.error} onRetry={() => members.refetch()} />
   {:else}
     <div class="a-ask">
       <form class="stack" onsubmit={submit} novalidate>
@@ -107,7 +107,7 @@
             {#snippet control(at)}
               <span class="k-select-wrap">
                 <select class="k-select" {...at} bind:value={verb} disabled={who === ""}>
-                  {#each VERBS.filter((x) => x !== "CREATE") as v (v)}<option value={v}>{v}</option>{/each}
+                  {#each VERBS.filter((x) => x !== "CREATE") as v (v)}<option value={v}>{verbWord(v)}</option>{/each}
                 </select><Icon name="cd" small />
               </span>
             {/snippet}
@@ -141,7 +141,7 @@
         {:else if ask.isSuccess && ask.variables && current}
           {@const asked = ask.variables}
           {@const answer = ask.data}
-          {@const what = { name: asked.name, verb: asked.verb.toLowerCase(), object: objectWord(asked.object) }}
+          {@const what = { name: asked.name, verb: verbWord(asked.verb), object: objectWord(asked.object) }}
           <!-- The first link that is missing is what to give: without `USE` above, a grant on the object gives nothing. -->
           {@const missing = answer.chain.find((link) => link.held_by === "missing")}
           <div class="k-callout {answer.allowed ? 'k-callout--plain' : 'k-callout--warn'}" role="status">
@@ -155,7 +155,7 @@
                 {:else if missing}
                   {m.explainLacks({
                     ...what,
-                    missing: m.link({ verb: missing.verb, object: objectWord(missing.object) }),
+                    missing: m.link({ verb: verbWord(missing.verb), object: objectWord(missing.object) }),
                   })}
                 {:else}
                   {m.explainNo(what)}
@@ -169,21 +169,21 @@
                 </ol>
               {/if}
             </div>
+            {#if !answer.allowed && !answer.state}
+              {@const { verb: toGive, object: on } = missing ?? asked}
+              <div class="acts">
+                <button
+                  class="k-btn"
+                  onclick={() => {
+                    giving = { object: on, grantee: asked.principal, verb: toGive };
+                    giveOpen = true;
+                  }}
+                >
+                  <Icon name="plus" />{m.giveThis({ verb: verbWord(toGive), object: objectWord(on) })}
+                </button>
+              </div>
+            {/if}
           </div>
-          {#if !answer.allowed && !answer.state}
-            {@const { verb: toGive, object: on } = missing ?? asked}
-            <div class="a-actions">
-              <button
-                class="k-btn"
-                onclick={() => {
-                  giving = { object: on, grantee: asked.principal, verb: toGive };
-                  giveOpen = true;
-                }}
-              >
-                <Icon name="plus" />{m.giveThis({ verb: toGive, object: objectWord(on) })}
-              </button>
-            </div>
-          {/if}
         {/if}
       </div>
     </div>
@@ -191,7 +191,7 @@
 </section>
 
 {#if object !== ""}
-  <section class="stack" aria-labelledby="{id}-g">
+  <section class="stack a-grants" aria-labelledby="{id}-g">
     <h2 id="{id}-g">{m.grantsLabel({ object: objectWord(object) })}</h2>
     {#key `${ws} ${object}`}<GrantsTab {ws} {object} />{/key}
   </section>

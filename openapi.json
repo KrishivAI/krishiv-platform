@@ -10407,6 +10407,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -17159,9 +17166,7 @@
           "rows": {
             "description": "The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.",
             "items": {
-              "items": {
-                "type": "object"
-              },
+              "items": {},
               "type": "array"
             },
             "type": [
@@ -40970,6 +40975,19 @@
                 "person",
                 "team",
                 "service_principal"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": [
+                "team_members"
               ],
               "type": "string",
               "x-krishiv-open": true

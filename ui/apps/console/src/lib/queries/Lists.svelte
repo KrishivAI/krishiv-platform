@@ -43,6 +43,7 @@
     finished,
     now,
     filtered,
+    people = false,
     clearFilters,
     onfailed,
   }: {
@@ -63,6 +64,8 @@
     };
     now: number;
     filtered: boolean;
+    /** The viewer may open Access: a person's name leads to their page there. */
+    people?: boolean;
     clearFilters: () => void;
     /** What an action could not do, for the page's notice; `undefined` when a new one starts. */
     onfailed: (notice: Notice | undefined) => void;
@@ -135,9 +138,7 @@
       wide: true,
       text: (q) => (q.bytes_read == null ? undefined : dataBytes(q.bytes_read, loc)),
     },
-    ...(filters.person === "everyone"
-      ? [{ id: "person", name: m.filterPerson(), text: (q: QuerySummary) => q.person }]
-      : []),
+    ...(filters.person === "everyone" ? [{ id: "person", name: m.filterPerson(), cell: personCell }] : []),
   ]);
 </script>
 
@@ -151,6 +152,12 @@
     {listText(q.text) || q.id}
   </a>
   {#if q.error_class}<code class="qy-error">{q.error_class}</code>{/if}
+{/snippet}
+
+{#snippet personCell(q: QuerySummary)}
+  {#if people && q.person_id}
+    <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: q.person_id })}>{q.person}</a>
+  {:else}{q.person || m.noValue()}{/if}
 {/snippet}
 
 {#snippet rowActs(q: QuerySummary)}
