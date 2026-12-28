@@ -11,6 +11,7 @@ use krishiv_platform_records::alert_routes::alert_rule_entries;
 use krishiv_platform_records::audit::{audit_entries, install_audit_entries};
 use krishiv_platform_records::lineage_graph::lineage_entries;
 use krishiv_platform_records::queries::query_entries;
+use krishiv_platform_records::report_route::report_entries;
 use krishiv_platform_records::rule_coverage::rule_coverage_entries;
 use krishiv_platform_store::Store;
 
@@ -116,6 +117,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(alert_rule_entries());
     entries.extend(rule_coverage_entries());
     entries.extend(audit_entries());
+    entries.extend(report_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(webhook_routes::entries());
     entries.extend(flag_routes::entries());

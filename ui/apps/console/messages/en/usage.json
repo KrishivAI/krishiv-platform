@@ -48,6 +48,11 @@
   "rowNotAttributedNote": "Compute time whose queries are not known",
   "notMetered": "Not metered",
   "notMeteredLine": "Not metered, so in no hours and no cost here: {names}.",
+  "reportedLine": "Reported by computes the platform does not run, so not checked and in no total here: {names}.",
+  "reportedOne": {
+    "one": "{name} ({count} query)",
+    "other": "{name} ({count} queries)"
+  },
   "costLine": "Cost is at today's rates, in the smallest unit of your operator's currency.",
   "notFinal": "The last hours of this period can still change.",
   "coresMissing": "Some core hours are missing, because the cores of these sizes are not known: {sizes}.",

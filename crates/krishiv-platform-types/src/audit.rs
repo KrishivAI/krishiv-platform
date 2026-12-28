@@ -169,7 +169,14 @@ const NAME: &[AuditField] = &[AuditField {
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
 const WORKSPACE_QUOTA: &[AuditField] = &[plain("limit")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
-const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+const JOB: &[AuditField] = &[
+    plain("name"),
+    plain("run_as"),
+    plain("owner_team_id"),
+    plain("cost_tags"),
+];
+/// What the costs of a new job are charged to.
+const NEW_JOB: &[AuditField] = &[plain("owner_team_id"), plain("cost_tags")];
 /// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
 const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
@@ -455,6 +462,14 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action(
+        "compute.report_token_create",
+        &["create_compute_report_token"],
+    ),
+    action(
+        "compute.report_token_revoke",
+        &["revoke_compute_report_token"],
+    ),
     starting("compute.resize", &["resize_compute"], "compute.resize"),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
@@ -543,7 +558,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
     action("job.backfill", &["backfill_job"]),
-    action("job.create", &["create_job"]),
+    changing("job.create", &["create_job"], NEW_JOB),
     action("job.delete", &["delete_job"]),
     AuditAction {
         audited_read: true,

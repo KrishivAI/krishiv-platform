@@ -63,6 +63,7 @@
 
   // Code loaded when it is opened: the page stays inside its size budget (U5).
   const shareActions = () => import("#lib/share/ShareActions.svelte");
+  const reportsPanel = () => import("#lib/computes/ReportsPanel.svelte");
   const computeQueries = () => import("#lib/queries/ComputeQueries.svelte");
   const confirm = () => import("#lib/computes/Confirm.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
@@ -531,6 +532,14 @@
             </div>
           {/if}
         </section>
+      {/if}
+
+      {#if tab === "settings" && registered && rights(c).manage}
+        <Lazy load={reportsPanel}>
+          {#snippet children(ReportsPanel)}
+            {#key `${ws}/${name}`}<ReportsPanel {ws} compute={name} />{/key}
+          {/snippet}
+        </Lazy>
       {/if}
 
       {#if tab === "settings"}

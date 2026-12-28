@@ -814,6 +814,44 @@ async fn a_member_sees_their_own_time_and_the_idle_time_of_their_teams() -> Test
     assert_eq!(body["other_keys"], json!([]));
     assert_eq!(body["not_metered_computes"], json!([]));
 
+    // What that compute says of its own queries: two in the range, one of them with no CPU time, and one before it.
+    let (_, before) = get(&build(&f, Some(f.caller), Decide::admin())?, &uri).await?;
+    assert_eq!(before["reported_by_computes"], json!([]));
+    sqlx::query(
+        "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+         principal_id, state, wall_ns, cpu_ns, seq, ended_by, reported_by) \
+         SELECT $1, $2, $3::uuid::text, 's', 'claim' || i, now() - make_interval(hours => h), 'registered', \
+                $3::uuid::text, 'finished', 5, cpu, 1, 'engine', 'compute' \
+         FROM (VALUES (1, 1, 900::bigint), (2, 1, NULL), (3, 24 * 5, 900)) AS v (i, h, cpu)",
+    )
+    .bind(f.caller.org_id)
+    .bind(f.ws)
+    .bind(TEAM)
+    .execute(&mut admin)
+    .await?;
+    let (_, body) = get(&member, &uri).await?;
+    assert_eq!(body["reported_by_computes"], json!([]), "no admin");
+    let (_, mut after) = get(&build(&f, Some(f.caller), Decide::admin())?, &uri).await?;
+    assert_eq!(
+        after["reported_by_computes"].take(),
+        json!([{"id": ComputeId::from_uuid(TEAM).to_string(), "name": "Old", "queries": 2, "cpu_ns": 900}])
+    );
+    // And no other figure moved.
+    for figure in ["totals", "groups", "compute_hours", "not_metered_computes"] {
+        assert_eq!(after[figure], before[figure], "{figure}");
+    }
+
+    // The compute chooses what it reports: a sum past `i64` is bounded, and no CPU time at all stays none.
+    for (cpu, shown) in [(Some(i64::MAX), json!(i64::MAX)), (None, json!(null))] {
+        sqlx::query("UPDATE query_history SET cpu_ns = $1 WHERE reported_by = 'compute'")
+            .bind(cpu)
+            .execute(&mut admin)
+            .await?;
+        let (status, body) = get(&build(&f, Some(f.caller), Decide::admin())?, &uri).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["reported_by_computes"][0]["cpu_ns"], shown);
+    }
+
     sqlx::query(
         "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
          VALUES ($1, $2, 'team', 'Core', 'core', NULL, NULL), ($1, $3, 'person', 'Ann', 'ann', 'a@b.c', 'a@b.c')",
