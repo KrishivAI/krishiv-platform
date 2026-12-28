@@ -167,6 +167,7 @@ mod sizes;
 mod storage;
 mod workspace;
 
+use crate::job_container::SandboxSlot;
 use catalog::{branch_work, end_stopped_installs};
 pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
@@ -178,7 +179,7 @@ pub use config::{
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
-use jobs::job_loops;
+use jobs::{TaskOutlets, job_loops};
 pub use listeners::{check_plain_listener, listen_loopback};
 pub use probe::PROBE_TIMEOUT;
 use probe::{Ready, read_compat, read_fold_version};
@@ -263,6 +264,8 @@ pub struct Started {
     signer: TokenSignerSlot,
     /// The sandbox manager's settings and clock; `run` starts it only with an authority.
     sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    /// Where the started sandbox manager is put, for the job loops.
+    sandbox_slot: SandboxSlot,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
     /// The job scheduler's loops; `None` without the compute loop's settings and an authority.
@@ -362,6 +365,8 @@ struct Routed {
     view_lineage: ViewLineage,
     log_retention: Option<LogRetention>,
     job_loops: Option<JobLoops>,
+    /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
+    sandbox_slot: SandboxSlot,
     run_logs: RunLogs,
     pipelines: krishiv_platform_pipelines::pipelines::Pipelines,
     bundle: Arc<dyn krishiv_platform_catalog::samples::install::SampleData>,
@@ -633,6 +638,7 @@ fn routes(
     let router = workspace_routes(router, store, &queries, signer, statements)?;
     let task_logs = VolumeLogs::open(store, volumes.as_ref());
     let log_retention = LogRetention::new(store, volumes.as_ref(), config.jobs.log_retention_days);
+    let sandbox_slot = SandboxSlot::default();
     // Runs need the job loops, so an installation without the compute loop has none.
     let engine_calls = config.computes.as_ref().and(computes.engine.as_ref());
     let pipelines =
@@ -643,7 +649,11 @@ fn routes(
         computes,
         clock,
         metrics,
-        task_logs.clone(),
+        TaskOutlets {
+            config,
+            logs: task_logs.clone(),
+            sandboxes: &sandbox_slot,
+        },
         &pipelines,
     );
     let (router, run_logs) = job_routes(router, store, metrics, task_logs)?;
@@ -664,6 +674,7 @@ fn routes(
         view_lineage,
         log_retention,
         job_loops,
+        sandbox_slot,
         run_logs,
         pipelines,
         bundle,
@@ -711,6 +722,7 @@ async fn finish(
         view_lineage,
         log_retention,
         job_loops,
+        sandbox_slot,
         run_logs,
         pipelines,
         bundle,
@@ -906,6 +918,7 @@ async fn finish(
         purge_files,
         signer,
         sandbox_manager,
+        sandbox_slot,
         ingest,
         admission: config.admission,
         job_loops,

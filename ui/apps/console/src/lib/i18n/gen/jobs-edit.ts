@@ -11,6 +11,8 @@ export const crumb = (): string => msg("jobs-edit", "crumb", "Jobs");
 export const kindPython = (): string => msg("jobs-edit", "kindPython", "Python");
 export const kindCondition = (): string => msg("jobs-edit", "kindCondition", "Condition");
 export const kindRunJob = (): string => msg("jobs-edit", "kindRunJob", "Run a job");
+export const kindForEach = (): string => msg("jobs-edit", "kindForEach", "For each");
+export const formForEachHelp = (): string => msg("jobs-edit", "formForEachHelp", "The items, the number at once and the task run for each are set through the API. Saving here keeps them.");
 export const kindSql = (): string => msg("jobs-edit", "kindSql", "SQL");
 export const notFoundBody = (): string => msg("jobs-edit", "notFoundBody", "It was deleted, or you cannot read it.");
 export const notFoundTitle = (): string => msg("jobs-edit", "notFoundTitle", "No such job");
