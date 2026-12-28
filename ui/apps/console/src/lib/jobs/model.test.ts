@@ -187,4 +187,11 @@ describe("a run's attempts", () => {
     expect(firstFailure([attempt("x", 1, "failed"), attempt("x", 1, "succeeded", { repair_pass: 1 })])).toBeUndefined();
     expect(firstFailure([])).toBeUndefined();
   });
+  it("shows no failure of an older pass when the run's own pass is asked for", () => {
+    const before = [attempt("x", 1, "failed")];
+    expect(firstFailure(before, 0)).toMatchObject({ task_key: "x" });
+    // The run ended in pass 1, and its attempts were read before that pass began.
+    expect(firstFailure(before, 1)).toBeUndefined();
+    expect(firstFailure([], 1)).toBeUndefined();
+  });
 });

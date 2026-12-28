@@ -81,6 +81,12 @@
     return () => clearTimeout(timer);
   });
 
+  function clear() {
+    // The field too: text typed a moment ago is not in the address yet, and would be asked for after this.
+    search = asked = "";
+    show({ q: "", failing: false, compute: "" });
+  }
+
   /** The schedules in words, each with its time zone; a job with none has nothing here. */
   const schedule = (job: Job) =>
     (job.definition.triggers ?? [])
@@ -166,7 +172,7 @@
         icon="search"
       >
         {#snippet actions()}
-          <button class="k-btn" onclick={() => show({ q: "", failing: false, compute: "" })}>{m.clearFilters()}</button>
+          <button class="k-btn" onclick={clear}>{m.clearFilters()}</button>
           {@render more()}
         {/snippet}
       </Empty>

@@ -26,8 +26,12 @@ export function runViewSearch({ task, attempt }: RunView): string {
   return `?${search}`;
 }
 
-/** The attempt whose log shows: the one asked for while the task has it, else the newest that began. */
-export function shownAttempt(task: RunTask, asked: RunView["attempt"]): Attempt {
+/**
+ * The attempt whose log shows: the one asked for while the task has it, else the newest that began. An address that
+ * names another task asks for nothing of this one.
+ */
+export function shownAttempt(task: RunTask, view: RunView): Attempt {
+  const asked = task.key === view.task ? view.attempt : undefined;
   const same = (a: Attempt) => a.repair_pass === asked?.pass && a.attempt === asked.attempt;
   return task.attempts.find(same) ?? task.attempts.find((a) => a.started_at) ?? task.latest;
 }

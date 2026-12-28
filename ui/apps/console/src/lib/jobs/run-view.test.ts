@@ -42,9 +42,12 @@ describe("the address", () => {
 describe("the chosen attempt", () => {
   const [extract] = runTasks(attempts).filter((t) => t.key === "extract");
   it("is the one asked for, else the newest", () => {
-    expect(shownAttempt(extract!, { pass: 0, attempt: 1 }).id).toBe("extract-1");
-    expect(shownAttempt(extract!, undefined).id).toBe("extract-2");
-    expect(shownAttempt(extract!, { pass: 3, attempt: 1 }).id).toBe("extract-2");
+    expect(shownAttempt(extract!, { task: "extract", attempt: { pass: 0, attempt: 1 } }).id).toBe("extract-1");
+    expect(shownAttempt(extract!, { task: "extract" }).id).toBe("extract-2");
+    expect(shownAttempt(extract!, { task: "extract", attempt: { pass: 3, attempt: 1 } }).id).toBe("extract-2");
+  });
+  it("is the newest when the address names a task the run does not have", () => {
+    expect(shownAttempt(extract!, { task: "gone", attempt: { pass: 0, attempt: 1 } }).id).toBe("extract-2");
   });
 });
 

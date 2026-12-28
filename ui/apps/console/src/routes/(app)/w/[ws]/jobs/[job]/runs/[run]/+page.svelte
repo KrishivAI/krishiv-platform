@@ -65,8 +65,10 @@
     if (ended) untrack(() => void tasks.refetch());
   });
   const attempts = $derived(tasks.data ?? []);
-  // While a repair runs, what broke before it is not the news.
-  const failure = $derived(r && !busy(r) && runStateView(r.state).tone === "err" ? firstFailure(attempts) : undefined);
+  // While a repair runs, what broke before it is not the news; nor is it until the attempts of that repair are read.
+  const failure = $derived(
+    r && !busy(r) && runStateView(r.state).tone === "err" ? firstFailure(attempts, r.repair_pass) : undefined,
+  );
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
 
   const loc = $derived(locale());

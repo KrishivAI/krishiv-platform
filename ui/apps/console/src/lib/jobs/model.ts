@@ -214,13 +214,14 @@ export function waitReasonText(reason: string): string {
 }
 
 /**
- * The failure to show first ("failure first"): in the run's newest repair pass, the last
+ * The failure to show first ("failure first"): in the given repair pass, else the newest that has attempts, the last
  * attempt of the first task whose last attempt failed, timed out or was lost. An upstream-failed task is a
  * consequence, never the cause.
  */
-export function firstFailure(attempts: readonly Attempt[]): Attempt | undefined {
-  if (attempts.length === 0) return undefined;
-  const pass = Math.max(...attempts.map((a) => a.repair_pass));
+export function firstFailure(
+  attempts: readonly Attempt[],
+  pass = Math.max(...attempts.map((a) => a.repair_pass)),
+): Attempt | undefined {
   const last = new Map<string, Attempt>();
   for (const a of attempts) {
     if (a.repair_pass !== pass) continue;

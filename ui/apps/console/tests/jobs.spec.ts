@@ -454,6 +454,25 @@ test("jobs found by the start of their name; the address keeps the search", asyn
   await expect(list).toContainText("daily_device_stats");
 });
 
+test("Show all jobs also drops a search that was typed a moment before", async ({ page }) => {
+  await open(page, "/w/acme/jobs?q=nothing_like_it");
+  const search = page.getByLabel("Job name starts with");
+  const all = page.getByRole("button", { name: "Show all jobs" });
+  await expect(all).toBeVisible();
+  // Both in one task of the page, so the click always comes before the field's wait is over.
+  await search.evaluate((field: HTMLInputElement) => {
+    field.value = "nothing_else";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    const buttons = [...document.querySelectorAll("button")];
+    buttons.find((b) => b.textContent?.trim() === "Show all jobs")?.click();
+  });
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await expect(search).toHaveValue("");
+  await page.waitForTimeout(400); // longer than the field waits before it asks
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await expect(page.getByRole("region", { name: "List of jobs" })).toContainText("daily_device_stats");
+});
+
 test("a run's cost: shown with its unit once the server sends one, 0 included, and left out before", async ({
   page,
 }) => {

@@ -40,7 +40,7 @@
   const tasks = $derived(runTasks(attempts));
   const view = $derived(parseRunView(page.url.searchParams));
   const task = $derived(shownTask(tasks, view.task));
-  const shown = $derived(task && shownAttempt(task, view.attempt));
+  const shown = $derived(task && shownAttempt(task, view));
   const failed = (a: Attempt) => attemptStateView(a.state).tone === "err";
 
   // The order of the tasks is in the version the run started with. Without it the tasks are a list.
