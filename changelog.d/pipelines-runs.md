@@ -15,6 +15,6 @@
   `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS`.
 - Changed: a pipeline with a run under way cannot be deleted.
 - Upgrade: the migration `20261227180000_pipelines_runs` adds the tables of the runs and a
-  `connection_id` column to `dataset_sources`, and `20261227210100_pipelines_triggers` adds that of the
-  triggers and a column to `updates`; `20261227210110_updates_ended_idx` builds an index while runs go on being
+  `connection_id` column to `dataset_sources`, and `20261227211010_pipelines_triggers` adds that of the
+  triggers and a column to `updates`; `20261227211020_updates_ended_idx` builds an index while runs go on being
   written. Nothing to do.
