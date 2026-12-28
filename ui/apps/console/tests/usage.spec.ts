@@ -7,12 +7,13 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { arrowsOf } from "./arrows";
-import { BUDGET_STATUS, BUDGETS, CAPABILITIES, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
+import { BUDGET_STATUS, BUDGETS, CAPABILITIES, FORECAST, NOW, stubApi, USAGE, USAGE_DAYS } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const READ = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage";
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const RIGHTS = `GET ${API}/me/capabilities`;
+const FORECAST_READ = `${READ}/forecast`;
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(NOW);
@@ -81,6 +82,8 @@ test("no query in the period", async ({ page }) => {
   await page.goto("/w/acme/usage");
   await expect(page.getByRole("heading", { name: "No queries ended in this period" })).toBeVisible();
   await expect(page.getByRole("table")).toHaveCount(0);
+  // The expected cost is the month's, whatever period is chosen.
+  await expect(page.getByText("Expected cost this month: about 825,000", { exact: true })).toBeVisible();
 });
 
 test("compute hours, core hours and cost, with the time no query used last", async ({ page }) => {
@@ -119,6 +122,44 @@ test("a size with no rate leaves a dash, never a zero, and is named", async ({ p
   await expect(row.getByRole("cell", { name: "—", exact: true })).toHaveCount(1);
   await expect(page.getByText("Some cost is missing, because these sizes have no rate: L and XL.")).toBeVisible();
   await expect(page.getByText("The last hours of this period can still change.")).toHaveCount(0);
+});
+
+test("an admin reads what the month is expected to cost, and from how many days", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/acme/usage");
+  await expect(page.getByText("Expected cost this month: about 825,000", { exact: true })).toBeVisible();
+  await expect(page.getByText("From the median daily cost of the last 7 days,")).toBeVisible();
+
+  await stubApi(page, { [FORECAST_READ]: { json: { ...FORECAST, pace_days: 4 } } });
+  await page.reload();
+  await expect(page.getByText("From the median daily cost of the last 4 days,")).toBeVisible();
+});
+
+test("with no expected cost the page names the sizes with no rate, and is silent about a young month", async ({
+  page,
+}) => {
+  const none = { ...FORECAST, expected: null, pace_days: null };
+  const noRate = { ...none, spent: null, reason: "no_rate", cost_missing_sizes: ["L", "XL"] };
+  await stubApi(page, { [FORECAST_READ]: { json: noRate } });
+  await page.goto("/w/acme/usage");
+  await expect(page.getByText("because these sizes have no rate: L and XL.")).toBeVisible();
+
+  await stubApi(page, { [FORECAST_READ]: { json: { ...none, reason: "month_too_young" } } });
+  const answered = page.waitForResponse((r) => r.url().endsWith("/usage/forecast"));
+  await page.reload();
+  await answered;
+  await expect(page.getByRole("region", { name: "Usage by Person" })).toBeVisible();
+  await expect(page.getByText(/expected cost/i)).toHaveCount(0);
+});
+
+test("a member's page does not ask for the expected cost", async ({ page }) => {
+  let asked = 0;
+  page.on("request", (r) => (asked += r.url().endsWith("/usage/forecast") ? 1 : 0));
+  await stubApi(page, { [READ]: { json: { ...USAGE, scope: "own" } } });
+  await page.goto("/w/acme/usage");
+  await expect(page.getByRole("region", { name: "Usage by Person" })).toBeVisible();
+  await expect(page.locator(".us-day")).toBeVisible();
+  expect(asked).toBe(0);
 });
 
 test("a compute that is not metered says so in place of its hours and cost", async ({ page }) => {
