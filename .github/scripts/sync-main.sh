@@ -6,7 +6,8 @@
 # in a hand-written file stops the script: resolve it, `git add` it and run the script again.
 # Usage: sync-main.sh [--unattended] [BASE]   (default: origin/main)
 # --unattended is for a job that updates many branches: a merge that cannot be finished is undone, so the branch and
-# its files are as before. Exit 2: hand-written files conflict (their names on stdout). Exit 1: anything else.
+# its files are as before. Exit 2: files to merge by hand (their names on stdout): conflicts in hand-written files, or
+# Cargo.lock when the merge would drop an update that the branch made only there. Exit 1: anything else.
 # Such a job runs its own trusted copy of this script. The generators are still the branch's code: no secrets there.
 # SYNC_MAIN_PNPM: the command to run instead of `pnpm`, for a machine without Node.
 set -euo pipefail
@@ -36,7 +37,7 @@ before=$(git rev-parse --absolute-git-dir)/sync-main-untracked
 rm -f "$before" "$before.new"
 untracked() { git ls-files -z -o --exclude-standard -- . ':(exclude,glob)**/.pnpm-store/**' | LC_ALL=C sort -z; }
 created() { if [ -f "$before" ]; then untracked | LC_ALL=C comm -z -13 "$before" -; fi; }
-# Exit 2 means a conflict only, whatever code a failed generator ends with.
+# Exit 2 means files to merge by hand only, whatever code a failed generator ends with.
 undo() {
   local code=$?
   if ! merging; then return; fi
@@ -117,6 +118,25 @@ mv "$before.new" "$before"
 # Written again even without a conflict: two changes can merge as text and still not be what the code generates.
 say "Cargo.lock"
 cargo metadata --format-version 1 >/dev/null
+# cargo adds what main's lock file lacks, but does not repeat an update that the branch made only in the lock file.
+lost=
+if [ -f Cargo.lock ]; then
+  lost=$(python3 "$here/lock-lost.py" <(git show "$fork:Cargo.lock" 2>/dev/null) \
+    <(git show HEAD:Cargo.lock 2>/dev/null) Cargo.lock)
+fi
+name_lost() {
+  say "main's Cargo.lock replaced these updates of this branch; to make them again, run and commit:"
+  printf '%s\n' "$lost" | sed 's/^/  /' >&2
+}
+if [ -n "$lost" ] && [ "$unattended" = 1 ]; then
+  name_lost
+  say "the merge is undone"
+  printf '%s\n' Cargo.lock
+  conflicts=1
+  exit 2
+fi
+# Last, so that it is not lost in the output, and also when a later step stops the script.
+if [ -n "$lost" ]; then trap name_lost EXIT; fi
 say "openapi.json, openapi.internal.json"
 tests='test(=openapi_json_is_current) | test(=the_internal_document_is_current)'
 KRISHIV_PLATFORM_BLESS=1 cargo nextest run -p platformd --test openapi -E "$tests"
