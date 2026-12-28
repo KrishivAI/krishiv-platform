@@ -19,6 +19,7 @@ export const ORDERS: Schemas["Pipeline"] = {
   storage: "main.sales._pipelines/orders_daily",
   managed_by: "console",
   current_version: 3,
+  state: "active",
   owner: ASHA,
   run_as: ASHA,
   created_at: "2026-11-20T09:00:00Z",
@@ -111,6 +112,144 @@ export const PLAN: Schemas["PipelinePlan"] = {
   ],
 };
 
+const run = (id: string, extra: Partial<Schemas["PipelineRun"]> = {}): Schemas["PipelineRun"] => ({
+  id,
+  state: "completed",
+  trigger: "manual",
+  requested_by: PRIYA,
+  run_as: "Asha Rao",
+  all_datasets: true,
+  datasets: [],
+  full_refresh: [],
+  include_downstream: false,
+  cancel_requested: false,
+  error_message_withheld: false,
+  version: 2,
+  queued_at: "2026-11-28T06:12:00Z",
+  started_at: "2026-11-28T06:12:03Z",
+  ended_at: "2026-11-28T06:14:08Z",
+  ...extra,
+});
+
+/** Under way since 20 seconds before `NOW`. */
+export const RUNNING = run("run_4", {
+  state: "running",
+  requested_by: ASHA,
+  queued_at: "2026-11-28T17:40:38Z",
+  started_at: "2026-11-28T17:40:40Z",
+  ended_at: undefined,
+  refreshes: [
+    { name: "main.sales.orders_raw", state: "completed", method: "append" },
+    { name: "main.sales.orders_new", state: "running" },
+    { name: "main.sales.orders_by_day", state: "queued" },
+  ],
+});
+
+export const FAILED = run("run_3", {
+  state: "failed",
+  error_class: "DIVIDE_BY_ZERO",
+  error_message: "Division by zero in main.sales.orders_new.",
+  refreshes: [
+    { name: "main.sales.orders_raw", state: "completed", method: "append" },
+    { name: "main.sales.orders_new", state: "failed", error_class: "DIVIDE_BY_ZERO" },
+    { name: "main.sales.orders_by_day", state: "skipped", reason: "A dataset it reads failed." },
+  ],
+});
+
+/** One chosen dataset, by the person signed in. */
+export const CHOSEN = run("run_2", {
+  requested_by: ASHA,
+  all_datasets: false,
+  datasets: ["main.sales.orders_by_day"],
+  include_downstream: true,
+  queued_at: "2026-11-27T09:00:00Z",
+  started_at: "2026-11-27T09:00:01Z",
+  ended_at: "2026-11-27T09:00:43Z",
+  refreshes: [{ name: "main.sales.orders_by_day", state: "completed", method: "incremental" }],
+});
+
+/** What the deployed version's datasets read. */
+export const GRAPH: Schemas["PipelineGraph"] = {
+  version: 2,
+  hidden: false,
+  datasets: [
+    { name: "main.sales.orders_raw", kind: "streaming_table", reads: [{ name: "main.sales.orders", dataset: false }] },
+    {
+      name: "main.sales.orders_new",
+      kind: "temporary_view",
+      reads: [{ name: "main.sales.orders_raw", dataset: true }],
+    },
+    {
+      name: "main.sales.orders_by_day",
+      kind: "materialized_view",
+      reads: [{ name: "main.sales.orders_raw", dataset: true }],
+    },
+  ],
+};
+
+const event = (
+  runId: string,
+  seq: number,
+  at: string,
+  kind: string,
+  detail: Schemas["PipelineEvent"]["detail"] = {},
+  dataset?: string,
+): Schemas["PipelineEvent"] => ({
+  id: `${runId}:${seq}`,
+  run: runId,
+  seq,
+  at,
+  kind,
+  source: kind === "queued" ? "platform" : "engine",
+  detail,
+  ...(dataset ? { dataset } : {}),
+});
+
+/** The events of all runs, newest first. */
+export const EVENTS: Schemas["PipelineEvent"][] = [
+  event("run_4", 3, "2026-11-28T17:40:52Z", "dataset_state", { state: "completed" }, "main.sales.orders_raw"),
+  event("run_4", 2, "2026-11-28T17:40:41Z", "started"),
+  event("run_4", 1, "2026-11-28T17:40:38Z", "queued"),
+  event("run_3", 6, "2026-11-28T06:14:08Z", "ended", { state: "failed", error_class: "DIVIDE_BY_ZERO" }),
+  event(
+    "run_3",
+    5,
+    "2026-11-28T06:14:02Z",
+    "dataset_state",
+    { state: "failed", error_class: "DIVIDE_BY_ZERO" },
+    "main.sales.orders_new",
+  ),
+  event("run_3", 4, "2026-11-28T06:13:10Z", "dataset_state", { state: "completed" }, "main.sales.orders_raw"),
+  event("run_3", 3, "2026-11-28T06:12:09Z", "full_refresh", { reason: "The query changed." }, "main.sales.orders_raw"),
+  event("run_3", 2, "2026-11-28T06:12:04Z", "started"),
+  event("run_3", 1, "2026-11-28T06:12:00Z", "queued"),
+];
+
+/** Who may do what with a pipeline: its owner, a team by name, and a team by the workspace. */
+export const ACCESS = {
+  owner: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+  items: [
+    { grantee: { kind: "team", id: "tm_eng", name: "data-eng" }, verb: "READ", kind: "", source: "direct" },
+    {
+      grantee: { kind: "team", id: "tm_analytics", name: "analytics" },
+      verb: "READ",
+      kind: "",
+      source: { inherited_from: "workspace/ws_01jde6x3rgf8xsrbaebxn7q37a" },
+    },
+  ],
+  warnings: [],
+};
+
+export const TRIGGERS: Schemas["PipelineTriggers"] = {
+  triggers: [
+    {
+      trigger: { kind: "cron", expression: "0 6 * * *", time_zone: "Europe/Berlin" },
+      next_run_at: "2026-11-29T05:00:00Z",
+    },
+    { trigger: { kind: "target_lag", seconds: 7200 }, attainable: false },
+  ],
+};
+
 export function pipelineAnswer(path: string, params: URLSearchParams): unknown {
   if (!path.startsWith(PIPELINES)) return undefined;
   switch (path.slice(PIPELINES.length)) {
@@ -131,6 +270,17 @@ export function pipelineAnswer(path: string, params: URLSearchParams): unknown {
       return { items: VERSIONS };
     case "/pl_devices/versions":
       return { items: [version(1, "live", { source: "rath:devices@4" })] };
+    case "/pl_orders/updates":
+      return { items: [FAILED, CHOSEN] };
+    case "/pl_devices/updates":
+    case "/pl_old/updates":
+      return { items: [] };
+    case "/pl_orders/updates/run_4":
+      return RUNNING;
+    case "/pl_orders/updates/run_3":
+      return FAILED;
+    case "/pl_orders/updates/run_2":
+      return CHOSEN;
     case "/pl_orders/versions/3":
       return { ...VERSIONS[0], files: FILES };
     case "/pl_orders/versions/2":
@@ -139,6 +289,20 @@ export function pipelineAnswer(path: string, params: URLSearchParams): unknown {
       return { ...VERSIONS[2], files: OLD_FILES };
     case "/pl_devices/versions/1":
       return { ...version(1, "live"), files: FILES };
+    case "/pl_orders/graph":
+    case "/pl_devices/graph":
+    case "/pl_old/graph":
+      return GRAPH;
+    case "/pl_orders/events":
+      return { items: EVENTS };
+    case "/pl_devices/events":
+    case "/pl_old/events":
+      return { items: [] };
+    case "/pl_orders/triggers":
+    case "/pl_devices/triggers":
+      return TRIGGERS;
+    case "/pl_old/triggers":
+      return { triggers: [] };
   }
   return undefined;
 }

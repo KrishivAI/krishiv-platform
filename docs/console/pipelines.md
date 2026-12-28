@@ -1,5 +1,5 @@
 ---
-description: "The console's Pipelines pages: write a pipeline's files, check them with a dry run, deploy them, and read the saved versions."
+description: "The console's Pipelines pages: write a pipeline's files, check them with a dry run, deploy them, run them by hand or on a schedule, and read the graph, the runs and the saved versions."
 ---
 
 # Pipelines
@@ -73,10 +73,62 @@ The dialog offers only the choices that the change allows. Closing it does not s
 A pipeline runs with the rights of its owner, whoever deploys it. A pipeline with Python code can be deployed only by its
 owner.
 
+## See its datasets
+
+The **Graph** tab opens first once a version is deployed. It shows the deployed datasets and the tables they read, each
+with its state in the last run. **Table** shows the same as a list, and is what a phone shows.
+
+Open a dataset to see what it reads, what reads it, how the last run brought it up to date and why, and which runs of
+the last 30 days refreshed it. The panel has an address of its own, so you can send it to somebody. Datasets that you
+may not see are left out, and the page says so.
+
+## Run it
+
+**Run** on a pipeline's page brings the tables of the deployed version up to date, and opens the page of that run. A
+pipeline that was never deployed has no **Run**. While a run waits, another **Run** joins it and starts no second one.
+An engine that cannot run pipelines answers `KRISHIV_PIPELINE_RUN_UNAVAILABLE`.
+
+The **Runs** tab lists the runs, newest first: when, the state, how long it worked, who started it and which datasets it
+was asked for. The list and an open run refresh by themselves while a run is under way.
+
+| State | Meaning |
+|---|---|
+| Queued, Waiting | It has not started. The run's page says what it waits for. |
+| Starting, Preparing | The engine works out what each dataset needs |
+| Running | Datasets are being brought up to date |
+| Completed | Every dataset it was asked for is done |
+| Failed | At least one dataset failed. The run's page names the first one, and how many were skipped because of it. |
+| Cancelled | Somebody stopped it |
+
+A run's page has three views. **Datasets** lists its datasets with the state, the method the engine used and the reason.
+**Graph** shows the states in the graph of the version that is deployed now, and says so when the run used another one.
+**Events** lists what happened, newest first, and is kept for 30 days. An error message is
+shown only to those who may read every source of the pipeline. Two buttons act on the run:
+
+- **Stop** cancels a run that has not started at once. A run under way ends after the dataset it is at. What it has
+  written stays. A run that waits behind the one you stop is cancelled too.
+- **Run again**, once it has ended, starts a new run of the same datasets.
+
+## Run it on a schedule
+
+The **Schedule** tab says what starts the pipeline without you. Each run brings all datasets up to date, with the rights
+of the owner. A pipeline has at most 10 triggers:
+
+- **Add schedule** starts it at set times, in a time zone you choose.
+- **Add target lag** says how far the tables may be behind, from 1 minute to 31 days. Runs start as often as this needs.
+  A pipeline has one target lag at most.
+
+Nothing changes until you select **Save**. The schedule of a pipeline that a project manages is changed in the project.
+
+## Pause it
+
+**Pause** in the menu of a pipeline's page keeps anything from starting a run, until you select **Resume**. A pipeline
+that got a new owner is **Waiting for its owner**: only that owner can resume it.
+
 ## Read the versions
 
-A pipeline's page lists its versions. Open one to read its files, or to compare it with the version before.
-**Edit from this version** opens the editor with those files; nothing changes until you save.
+The **Versions** tab of a pipeline's page lists its versions. Open one to read its files, or to compare it with the
+version before. **Edit from this version** opens the editor with those files; nothing changes until you save.
 
 | State | Meaning |
 |---|---|
@@ -104,6 +156,7 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 | See it, its versions and their states | `READ` |
 | See its files, check it | `WRITE` or `MANAGE` |
 | Change its files, rename it | `WRITE` |
+| Run it, stop its runs, pause and resume it, change its schedule | `WRITE` |
 | Deploy, delete or restore it | `MANAGE` |
 
 What each privilege holds is in the [access reference](../reference/identity/access.md).

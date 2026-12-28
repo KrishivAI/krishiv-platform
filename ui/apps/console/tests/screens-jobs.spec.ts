@@ -2,12 +2,42 @@
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
 import { COMPARE_PAGE, NOW } from "./stubs";
+import { ACCESS } from "./stubs-pipelines";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
   { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
+  { name: "pipeline-run", path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, at: NOW },
+  { name: "pipeline-runs", path: "/w/acme/pipelines/pl_orders?tab=runs", ready: "orders_daily", at: NOW },
+  {
+    name: "pipeline-schedule",
+    path: "/w/acme/pipelines/pl_orders?tab=schedule",
+    ready: "orders_daily",
+    at: NOW,
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "pipeline-permissions",
+    path: "/w/acme/pipelines/pl_orders?tab=permissions",
+    ready: "orders_daily",
+    at: NOW,
+    // The tab shows only to who may change the access.
+    overrides: {
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: ACCESS },
+    },
+  },
+  {
+    name: "pipeline-dataset",
+    path: "/w/acme/pipelines/pl_orders?dataset=main.sales.orders_by_day",
+    ready: "orders_daily",
+    at: NOW,
+  },
+  { name: "pipeline-run-graph", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=graph", ready: /^Run of/, at: NOW },
+  { name: "pipeline-run-events", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=events", ready: /^Run of/, at: NOW },
+  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "orders_daily", at: NOW },
   { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "orders_daily", at: NOW },
   { name: "pipeline-settings", path: "/w/acme/pipelines/pl_orders?tab=settings", ready: "orders_daily", at: NOW },
   {
