@@ -698,12 +698,16 @@ async fn a_cost_that_cannot_be_worked_out_ends_the_stop() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_scope_that_is_gone_stops_nothing() -> TestResult {
+async fn a_scope_that_is_gone_stops_nothing_and_its_alert_says_so() -> TestResult {
     let compute = Uuid::new_v4().to_string();
     let f = Fixture::new("compute", &compute, "core_hours").await?;
     f.cancels().await?;
     f.ran("2026-12-09", "S", 4, 30).await?;
     f.evaluate("2026-12-10").await?;
     assert_eq!(f.stop().await?, None);
+    let events = f.events().await?;
+    let text = events.first().ok_or("an event")?.2["text"].to_string();
+    assert!(text.contains("Nothing is stopped: "), "{text}");
+    assert!(!text.contains("stopped soon"), "{text}");
     Ok(())
 }

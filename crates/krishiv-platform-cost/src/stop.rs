@@ -202,7 +202,8 @@ pub(crate) struct Standing {
     pub no_progress: Vec<String>,
 }
 
-/// The stop of a budget in `month`: its row, or else the last one that ended in that month.
+/// The stop of a budget in `month`: its row, or else the last one that ended in that month. A row past its
+/// `valid_until` stops nothing any more: it keeps its counts and has no `since`.
 pub(crate) async fn standing(
     tx: &mut TenantTx,
     key: Key,
@@ -210,7 +211,8 @@ pub(crate) async fn standing(
     month: Date,
 ) -> Result<Standing, StoreError> {
     let row = sqlx::query(
-        "SELECT (extract(epoch FROM confirmed_at) * 1000000)::bigint AS since, cancelled, failed, not_cancellable, \
+        "SELECT (extract(epoch FROM CASE WHEN valid_until > now() THEN confirmed_at END) * 1000000)::bigint AS since, \
+                cancelled, failed, not_cancellable, \
                 (extract(epoch FROM last_cancel_at) * 1000000)::bigint AS last \
          FROM budget_stops \
          WHERE org_id = $1 AND workspace_id = $2 AND budget_id = $3 AND month = $4::text::date \
@@ -303,7 +305,11 @@ pub(crate) fn amount(held: &Held) -> u64 {
 }
 
 /// Whether the team or compute that a budget counts is still there. A budget of a tag never stops anything.
-async fn scope_is_there(tx: &mut TenantTx, key: Key, held: &Held) -> Result<bool, StoreError> {
+pub(crate) async fn scope_is_there(
+    tx: &mut TenantTx,
+    key: Key,
+    held: &Held,
+) -> Result<bool, StoreError> {
     let found = match held.dimension.as_str() {
         "workspace" => true,
         "team" => {

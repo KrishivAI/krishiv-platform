@@ -270,12 +270,17 @@ impl BudgetWatch {
     ) -> Result<usize, StoreError> {
         let looked = look(tx, &self.sizes, key, held, month, today).await?;
         let mut sent = 0;
+        // Only an alert of a budget that stops queries says whether there is anything to stop.
+        let scope_there = !held.cancels
+            || looked.found.crossings.is_empty()
+            || stop::scope_is_there(tx, key, held).await?;
         for crossing in &looked.found.crossings {
             let about = About {
                 month,
                 over: month != today.first_of_month(),
                 found: &looked.found,
                 missing: &looked.missing,
+                scope_there,
             };
             sent += usize::from(record(tx, key, held, *crossing, &about).await?);
         }
@@ -544,6 +549,8 @@ struct About<'a> {
     over: bool,
     found: &'a Evaluation,
     missing: &'a BTreeSet<String>,
+    /// Whether the team or compute of the budget is still there.
+    scope_there: bool,
 }
 
 /// Records an alert and appends its event. Answers whether it sent one.
@@ -617,6 +624,9 @@ fn data(
         (false, ..) => "Nothing was stopped.",
         // The month before still sends its alerts, and a stop is only for the month of now.
         (true, true, _) => "That month is over, so nothing is stopped for it now.",
+        (true, false, _) if !about.scope_there => {
+            "Nothing is stopped: what the budget is for was deleted."
+        }
         (true, false, true) => {
             "Running console and agent queries are stopped soon. Queries of notebooks and other clients are not."
         }

@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::record_budget_cancel;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
-use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{BudgetId, PlatformId};
 use serde_json::json;
 use sqlx::{Acquire as _, Row as _};
@@ -34,7 +34,8 @@ use super::engine::{RELEASE_CALL, StatementEngine};
 use super::housekeeping::{end, target};
 use super::read::{Stop, stop_on_engine};
 use crate::statements::{
-    End, HeldOperation, Owner, Unsubmitted, end_pending_in, finish_in, open_in_scope,
+    End, HeldOperation, Owner, Unsubmitted, appends_in_scope, end_pending_in, finish_in,
+    open_in_scope,
 };
 
 /// The statements that are cancelled at the same time.
@@ -78,8 +79,6 @@ struct Pass {
     listed: Option<VecDeque<Key>>,
     /// The statements that this phase, or the stop at the front, has seen.
     seen: Vec<Uuid>,
-    /// The appends that the stop at the front left alone.
-    appends: i64,
     /// The first failure. The pass goes on with the other rows and ends with it.
     failed: Option<StoreError>,
 }
@@ -101,7 +100,6 @@ impl Pass {
             stops.pop_front();
         }
         self.seen.clear();
-        self.appends = 0;
     }
 }
 
@@ -261,7 +259,8 @@ impl BudgetStops {
         };
         while started.elapsed() < STEP {
             if pass.seen.len() >= PER_PASS {
-                self.let_go(key, pass.by, Some(pass.appends)).await?;
+                self.let_go(key, pass.by, Some((&dimension, &value)))
+                    .await?;
                 return Ok(true);
             }
             let mut tx = self.store.workspace(key.org, key.workspace).await?;
@@ -275,26 +274,23 @@ impl BudgetStops {
             .await?;
             drop(tx);
             if open.is_empty() {
-                self.let_go(key, pass.by, Some(pass.appends)).await?;
+                self.let_go(key, pass.by, Some((&dimension, &value)))
+                    .await?;
                 return Ok(true);
             }
             let mut asked = JoinSet::new();
-            for (statement, append) in open {
+            for statement in open {
                 pass.seen.push(statement.id);
-                if append {
-                    pass.appends += 1;
-                } else {
-                    asked.spawn(cancel(
-                        self.store.clone(),
-                        Arc::clone(&self.engine),
-                        key,
-                        pass.by,
-                        statement,
-                        now,
-                    ));
-                }
+                asked.spawn(cancel(
+                    self.store.clone(),
+                    Arc::clone(&self.engine),
+                    key,
+                    pass.by,
+                    statement,
+                    now,
+                ));
             }
-            if self.count(key, pass, asked, now).await? {
+            if self.count(key, pass, asked).await? {
                 self.let_go(key, pass.by, None).await?;
                 return Ok(true);
             }
@@ -302,38 +298,34 @@ impl BudgetStops {
         Ok(false)
     }
 
-    /// Waits for a batch and adds what came of it to the stop; true when the stop is over.
+    /// Waits for a batch and adds the cancels without an answer to the stop; true when the stop is over. Each
+    /// cancel that took effect is counted where its statement ends ([`count_cancel`]).
     async fn count(
         &self,
         key: Key,
         pass: &mut Pass,
         mut asked: JoinSet<Result<Outcome, StoreError>>,
-        now: Timestamp,
     ) -> Result<bool, StoreError> {
-        let (mut cancelled, mut failed, mut over) = (0_i64, 0_i64, false);
+        let (mut failed, mut over) = (0_i64, false);
         while let Some(done) = asked.join_next().await {
             match done {
-                Ok(Ok(Outcome::Cancelled)) => cancelled += 1,
                 Ok(Ok(Outcome::Failed)) => failed += 1,
-                Ok(Ok(Outcome::Nothing)) => {}
+                Ok(Ok(Outcome::Cancelled | Outcome::Nothing)) => {}
                 Ok(Ok(Outcome::Over)) => over = true,
                 Ok(Err(error)) => pass.fail(error),
                 Err(error) => pass.fail(StoreError::Refused(format!("a budget's cancel: {error}"))),
             }
         }
-        if cancelled + failed > 0 {
+        if failed > 0 {
             let mut tx = self.store.workspace(key.org, key.workspace).await?;
             sqlx::query(
-                "UPDATE budget_stops SET cancelled = cancelled + $4, failed = failed + $5, \
-                     last_cancel_at = CASE WHEN $4 > 0 THEN to_timestamp($6::bigint / 1000000.0) ELSE last_cancel_at END \
+                "UPDATE budget_stops SET failed = failed + $4 \
                  WHERE org_id = $1 AND workspace_id = $2 AND budget_id = $3",
             )
             .bind(key.org)
             .bind(key.workspace)
             .bind(key.id)
-            .bind(cancelled)
             .bind(failed)
-            .bind(now.as_microsecond())
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
@@ -341,9 +333,19 @@ impl BudgetStops {
         Ok(over)
     }
 
-    /// Gives the stop's lease back, with the number of appends that the whole turn left alone.
-    async fn let_go(&self, key: Key, by: Uuid, appends: Option<i64>) -> Result<(), StoreError> {
+    /// Gives the stop's lease back; with the budget's `scope` after a whole turn, which writes how many open
+    /// appends the turn left alone.
+    async fn let_go(
+        &self,
+        key: Key,
+        by: Uuid,
+        scope: Option<(&str, &str)>,
+    ) -> Result<(), StoreError> {
         let mut tx = self.store.workspace(key.org, key.workspace).await?;
+        let appends = match scope {
+            Some(scope) => Some(appends_in_scope(&mut tx, (key.org, key.workspace), scope).await?),
+            None => None,
+        };
         sqlx::query(
             "UPDATE budget_stops SET leased_by = NULL, leased_until = NULL, \
                  not_cancellable = coalesce($5, not_cancellable) \
@@ -400,7 +402,8 @@ async fn cancel(
         principal: statement.owner_principal,
     };
     let mut tx = store.workspace(key.org, key.workspace).await?;
-    // The row's lock holds off a change of the budget until the mark is written.
+    // The row's lock holds off a change of the budget until the mark is written. It is the lock that
+    // `count_cancel`'s update takes: two cancels of a batch that shared a weaker one would wait for each other.
     let budget: Option<(String, String)> = sqlx::query_as(
         "SELECT b.name, to_char(s.month, 'YYYY-MM') FROM budget_stops s \
          JOIN budgets b ON b.org_id = s.org_id AND b.workspace_id = s.workspace_id AND b.id = s.budget_id \
@@ -408,7 +411,7 @@ async fn cancel(
            AND s.confirmed_at IS NOT NULL AND s.valid_until > to_timestamp($5::bigint / 1000000.0) \
            AND s.month = date_trunc('month', to_timestamp($5::bigint / 1000000.0) AT TIME ZONE 'UTC')::date \
            AND b.on_exceeded = 'cancel_queries' AND b.amount = s.amount AND b.include_jobs = s.include_jobs \
-         FOR SHARE OF s",
+         FOR NO KEY UPDATE OF s",
     )
     .bind(key.org)
     .bind(key.workspace)
@@ -447,6 +450,9 @@ async fn cancel(
             Unsubmitted::Only,
         )
         .await?;
+        if ended {
+            count_cancel(&mut tx, key, now).await?;
+        }
         tx.commit().await?;
         return Ok(if ended {
             Outcome::Cancelled
@@ -471,13 +477,45 @@ async fn cancel(
     };
     let Some(end) = end else { return Ok(outcome) };
     let mut tx = store.workspace(key.org, key.workspace).await?;
+    let cancelled = outcome == Outcome::Cancelled;
+    if cancelled {
+        // The stop's row before the statement's, the order of the first transaction.
+        sqlx::query(
+            "SELECT 1 FROM budget_stops WHERE org_id = $1 AND workspace_id = $2 AND budget_id = $3 \
+             FOR NO KEY UPDATE",
+        )
+        .bind(key.org)
+        .bind(key.workspace)
+        .bind(key.id)
+        .execute(&mut *tx)
+        .await?;
+    }
     let ended = finish_in(&mut tx, &owner, statement.id, &end, now).await?;
+    if ended && cancelled {
+        count_cancel(&mut tx, key, now).await?;
+    }
     tx.commit().await?;
     if release {
         // A member that does not answer drops the result by itself.
         let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
     }
     Ok(if ended { outcome } else { Outcome::Nothing })
+}
+
+/// Adds one cancel to the stop `key`, in the transaction that ends the statement, so that the count and the end
+/// are written together or not at all. A stop that is gone counts nothing.
+async fn count_cancel(tx: &mut TenantTx, key: Key, now: Timestamp) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE budget_stops SET cancelled = cancelled + 1, last_cancel_at = to_timestamp($4::bigint / 1000000.0) \
+         WHERE org_id = $1 AND workspace_id = $2 AND budget_id = $3",
+    )
+    .bind(key.org)
+    .bind(key.workspace)
+    .bind(key.id)
+    .bind(now.as_microsecond())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Copies the reason of one cancelled statement to its query's history row, in the step's own transaction.

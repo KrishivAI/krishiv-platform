@@ -804,9 +804,25 @@ async fn a_copy_waits_for_the_engines_end_that_is_being_written() -> TestResult 
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
     let (store, now) = (db.store.clone(), at(0)?);
     let copying = tokio::spawn(async move { pass(&store, &work, now).await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let waits = async {
+        // Read in the holder's own transaction; `pg_blocking_pids` is not a snapshot.
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY (pg_blocking_pids(pid)))",
+        )
+        .bind(holder)
+        .fetch_one(&mut *tx)
+        .await?
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    };
+    tokio::time::timeout(Duration::from_secs(20), waits).await??;
     assert!(!copying.is_finished(), "it waits for the live row");
     sqlx::query(HISTORY)
         .bind(id)
@@ -873,5 +889,51 @@ async fn a_pass_asks_for_two_hundred_and_the_next_takes_the_rest() -> TestResult
     pass(&db.store, &work, at(0)?).await?;
     assert_eq!(w.in_state("running").await?, 0);
     assert_eq!(w.stop(budget).await?, (203, 0, 0, false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn appends_do_not_use_up_a_pass() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = World::new(&db, "b12").await?;
+    let budget = w.budget("workspace", "").await?;
+    // More than a pass takes, and all of them older than the query.
+    for _ in 0..201 {
+        w.statement("load", true, true).await?;
+    }
+    let query = w.query().await?;
+    let engine = Engine::new(Some(CancelAnswer::Cancelled));
+    let work = BudgetStops::new(db.store.clone(), engine.clone());
+    pass(&db.store, &work, at(0)?).await?;
+    assert_eq!(
+        w.see(query).await?,
+        seen("cancelled", BUDGET, [true, false, false])
+    );
+    assert_eq!(engine.asked(), 1);
+    assert_eq!(w.in_state("running").await?, 201);
+    assert_eq!(w.stop(budget).await?, (1, 0, 201, false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_engine_that_does_not_answer_does_not_keep_a_pass_from_the_newer_ones() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = World::new(&db, "b13").await?;
+    w.budget("workspace", "").await?;
+    w.queries(200).await?;
+    let newer = w.queries(3).await?;
+    let engine = Engine::new(None);
+    let work = BudgetStops::new(db.store.clone(), engine.clone());
+    pass(&db.store, &work, at(0)?).await?;
+    for id in &newer {
+        assert_eq!(w.see(*id).await?, seen("running", None, [false; 3]));
+    }
+    pass(&db.store, &work, at(0)?).await?;
+    for id in newer {
+        assert_eq!(
+            w.see(id).await?,
+            seen("running", BUDGET, [true, false, false])
+        );
+    }
     Ok(())
 }

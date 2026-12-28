@@ -662,13 +662,33 @@ async fn a_change_of_the_budget_ends_its_stop() -> TestResult {
 
         // Another field leaves it alone.
         let other = json!({ "anomaly": false });
-        f.call(f.admin, "PATCH", &path, Some(other), None).await?;
+        let kept = f.call(f.admin, "PATCH", &path, Some(other), None).await?;
+        assert_eq!(kept.status, StatusCode::OK, "{name}: {}", kept.body);
         let read = f.call(f.admin, "GET", &status, None, None).await?;
         assert!(
             read.body["stopping_since"].is_string(),
             "{name}: {}",
             read.body
         );
+
+        // A stop that no evaluation has confirmed again in time stops nothing, and keeps what it did.
+        for (valid, stopping) in [("-1 second", false), ("10 minutes", true)] {
+            let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+            sqlx::query("UPDATE budget_stops SET valid_until = now() + $2::text::interval WHERE budget_id = $1")
+                .bind(key.id)
+                .bind(valid)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            let read = f.call(f.admin, "GET", &status, None, None).await?;
+            assert_eq!(
+                read.body["stopping_since"].is_string(),
+                stopping,
+                "{name}: {}",
+                read.body
+            );
+            assert_eq!(read.body["cancelled"], 2);
+        }
 
         let done = f.call(f.admin, method, &path, change, None).await?;
         assert!(done.status.is_success(), "{name}: {}", done.body);

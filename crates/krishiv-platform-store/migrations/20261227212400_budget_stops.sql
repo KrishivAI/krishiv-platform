@@ -59,10 +59,6 @@ ALTER TABLE console_statements
     ADD CONSTRAINT console_statements_cancel_mark
         CHECK (num_nonnulls(cancel_reason, cancel_detail, cancel_marked_at) IN (0, 3)) NOT VALID;
 
--- The marked statements whose audit record or history copy is still to be written; the record always comes first.
-CREATE INDEX console_statements_cancel_due ON console_statements (finished_at)
-    WHERE state = 'cancelled' AND cancel_marked_at IS NOT NULL AND cancel_copied_at IS NULL;
-
 -- Many places end a statement, so the rule of when a mark becomes the reason is here: only a cancel within 10 minutes
 -- of the mark was the budget's.
 CREATE FUNCTION console_statements_cancel_mark()
