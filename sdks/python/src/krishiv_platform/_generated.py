@@ -3899,7 +3899,7 @@ class TaskOutput(TypedDict):
     reason: NotRequired[Union[str, None]]
     repair_pass: Required[int]
     row_count: Required[int]
-    rows: NotRequired[Union[list[list[dict[str, Any]]], None]]
+    rows: NotRequired[Union[list[list[Any]], None]]
     state: Required["OutputState"]
     truncated: Required[bool]
 
