@@ -25,6 +25,7 @@ use crate::config::console_url;
 use crate::managed::{STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
 use crate::programs_tls::ProgramsTlsConfig;
+use crate::root_key::RootKeyFiles;
 use crate::sandbox_loop::SandboxSettings;
 use crate::sandbox_wall;
 use crate::settings_file::{JobSettings, Settings};
@@ -174,6 +175,8 @@ pub struct ServeConfig {
     pub router: Option<RouterSettings>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
+    /// The root key files of the install's secrets; none, no secrets store.
+    pub root_key: Option<RootKeyFiles>,
     /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
     pub computes: Option<Computes>,
     /// The sandbox manager's settings over `local-process` ([`crate::sandbox_loop`]); `None`: no manager, so a
@@ -216,6 +219,7 @@ impl fmt::Debug for ServeConfig {
             .field("programs_tls", &self.programs_tls)
             .field("router", &self.router)
             .field("authority_dir", &self.authority_dir)
+            .field("root_key", &self.root_key)
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
@@ -304,6 +308,7 @@ impl ServeConfig {
             programs_tls,
             router: router_settings(&var)?,
             authority_dir,
+            root_key: RootKeyFiles::from_vars(&var).map_err(ServeError::Config)?,
             sandboxes,
             computes,
             storage_root,
