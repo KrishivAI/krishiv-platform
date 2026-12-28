@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
@@ -42,8 +42,6 @@ function sources(): { file: string; text: string }[] {
 
 /** Called by pages the menu does not open yet, or by a part that has its own row. */
 const WAITING: Record<string, readonly string[]> = {
-  // One-time codes: `auth/served.ts` keeps them off every page.
-  "one-time codes": ["POST /auth/totp", "POST /me/credentials/totp:begin", "POST /me/credentials/totp:finish"],
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
   // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
@@ -183,6 +181,12 @@ describe("the routes the console calls", () => {
 
   it("open the changes outside a project exactly when the server answers them", () => {
     expect(DRIFT_SERVED).toBe(served.has("GET /w/{}/projects/{}/targets/{}/drift"));
+  });
+
+  it("show lineage exactly when the server answers its reads", () => {
+    const routes = ["GET /w/{}/lineage/graph", "GET /w/{}/lineage/impact"];
+    expect(routes.filter((c) => !called.has(c))).toEqual([]);
+    expect(LINEAGE_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {

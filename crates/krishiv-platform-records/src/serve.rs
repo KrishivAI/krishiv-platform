@@ -75,6 +75,8 @@ pub struct IngestTotals {
     pub clock_ahead: u64,
     /// End records whose state `query_history` does not hold.
     pub unknown_state: u64,
+    /// Accepted batches from a collector whose buffer is full (`krishiv_collector_buffer_full`).
+    pub buffer_full: u64,
 }
 
 impl IngestTotals {
@@ -91,6 +93,7 @@ impl IngestTotals {
         self.too_old += w.counts.too_old;
         self.clock_ahead += w.counts.clock_ahead;
         self.unknown_state += w.unknown_state;
+        self.buffer_full += u64::from(w.buffer_full);
     }
 }
 

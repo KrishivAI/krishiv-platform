@@ -6,6 +6,8 @@
 //! source's disk. [`assess`] turns the last checks of a slot into its [`Assessment`]: no I/O, no clock of its own.
 
 mod assess;
+pub mod routes;
+mod store;
 
 pub use assess::{
     Alert, Assessment, CHECK_EVERY, Check, KEPT_FOR, Outcome, Reading, Severity, Slot, WalStatus,
