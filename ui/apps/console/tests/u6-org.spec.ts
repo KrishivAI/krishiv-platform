@@ -32,7 +32,7 @@ pageGates([
     controls: 25,
     part: ".k-grid--cards td button",
   },
-  { path: "/org/sign-in", ready: "Sign-in", controls: 27 },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 30 },
   { path: "/org/workspaces", ready: "Workspaces", controls: 19 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 24 },
   { path: "/org/settings", ready: "Settings", controls: 23 },

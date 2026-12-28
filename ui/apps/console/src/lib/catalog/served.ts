@@ -17,6 +17,8 @@ export const FOREIGN_CATALOGS_SERVED: boolean = false;
  * buttons that show what a change would affect.
  */
 export const LINEAGE_SERVED: boolean = true;
+/** `GET /api/v1/w/{ws}/lineage/used-by`: the "Used by" part of the Lineage tab. */
+export const USED_BY_SERVED: boolean = true;
 
 /**
  * `POST /api/v1/w/{ws}/table-loads` and `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: a file loaded into a

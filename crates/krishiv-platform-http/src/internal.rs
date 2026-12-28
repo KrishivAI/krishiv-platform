@@ -95,7 +95,7 @@ impl Program {
     pub const fn bootstrap_roles(self) -> &'static [&'static str] {
         match self {
             Self::Platformd => &[],
-            Self::Dataplane => &["default", "files", "platform-mcp"],
+            Self::Dataplane => &["default", "files", "platform-mcp", "relay"],
             Self::Router | Self::Collector => &["default"],
         }
     }
@@ -1001,7 +1001,7 @@ pub async fn check(
 }
 
 /// One caller of every kind there is, for the generated test of TA6.10 ([`crate::RouteTable`]'s internal
-/// entries are called with each): every program, a compute with and without each workload it may carry, a
+/// entries are called with each): every program with the common roles and its own, a compute with and without each workload it may carry, a
 /// collector, a sandbox of each profile with each workload it may carry, a statement token, and a connection
 /// without a certificate. The token callers share `workspace_id`, `org_id` and `holder_id`, so the test can name
 /// their own objects; the programs carry `install_id`.
@@ -1025,7 +1025,15 @@ pub fn every_caller(
     };
     let mut all = Vec::new();
     for program in Program::ALL {
-        for role in ["default", "platform-mcp", "files"] {
+        // The three roles every program is tried with, and the program's own others: a role only one program can
+        // hold is not a caller of the rest.
+        let mut roles = vec!["default", "platform-mcp", "files"];
+        for role in program.bootstrap_roles() {
+            if !roles.contains(role) {
+                roles.push(role);
+            }
+        }
+        for role in roles {
             all.push(InternalCaller::Program(ProgramCaller {
                 program: *program,
                 role: role.to_owned(),

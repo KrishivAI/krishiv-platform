@@ -9,6 +9,7 @@
 //! - [`cost_tag_values`]: which values of a cost tag count under their own name in a month, at most 1,000 from clients.
 //! - [`cost_tags`]: the cost tag keys an organization declares, and the rules for tags on objects and queries.
 //! - [`doctor`]: the database checks of `platformd doctor`.
+//! - [`program_secret`]: the hashes of the programs' bootstrap secrets.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
 //! - [`restore`]: what a restored database's rows become, table by table, and the hold that follows.
 //! - [`roles`]: the five database roles and the SQL that makes them.
@@ -38,6 +39,7 @@ pub mod notices;
 pub mod onboarding;
 pub mod outbox;
 pub mod owned;
+pub mod program_secret;
 pub mod queue;
 pub mod quotas;
 pub mod records;

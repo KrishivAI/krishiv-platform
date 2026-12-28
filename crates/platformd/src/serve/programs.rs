@@ -16,6 +16,7 @@ use krishiv_platform_mcp::activity::{ACTIVITY, write_activity};
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, StatementBackends, run_statement};
 use krishiv_platform_mcp::proposals::{PROPOSALS, run_propose};
 use krishiv_platform_mcp::reads::{McpReads, READS, run_read};
+use krishiv_platform_notebooks::{Notebooks, internal as notebook_routes};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::SystemClock;
 use uuid::Uuid;
@@ -60,13 +61,17 @@ impl FromRef<WithRouter> for WakeApi {
     }
 }
 
-/// The program-internal router: the MCP statement, read, proposal and activity routes over the store and, with
-/// `router`, `krishiv-router`'s two routes. Callers are proven by `auth`: on the socket by their peer's user id (this
+/// The program-internal router: the MCP statement, read, proposal and activity routes and the notebook relay's
+/// over the store and, with `router`, `krishiv-router`'s two routes. Callers are proven by `auth`: on the socket by their peer's user id (this
 /// process's own as `Platformd`, role `platform-mcp`; [`super::PROGRAMS_ROUTER_UID`]'s as `Router`), on the TLS
 /// listener by their client certificate.
 ///
 /// `activity`: mount [`ACTIVITY`]. Only the socket's router does: the route asks for no live token, so a certificate
 /// alone must not reach it. Its callers are the dataplane and `platformd`, so the frame refuses a `Router` peer.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts one program router is made of; `routers` builds three with different `auth`"
+)]
 fn programs_router(
     store: &Store,
     engine: Arc<dyn StatementEngine>,
@@ -75,11 +80,13 @@ fn programs_router(
     auth: Arc<dyn InternalAuth>,
     router: Option<&RouterRoutes>,
     activity: bool,
+    notebooks: &Notebooks,
 ) -> Result<Router, ServeError> {
     let mut entries = vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS];
     if activity {
         entries.push(&ACTIVITY);
     }
+    entries.extend(notebook_routes::entries());
     if router.is_some() {
         entries.push(&ROUTER_TABLE);
         entries.extend(wake_route::entries());
@@ -100,6 +107,7 @@ fn programs_router(
             .mount(&STATEMENTS, run_statement)?
             .mount(&READS, run_read)?
             .mount(&PROPOSALS, run_propose)?;
+        api = notebook_routes::mount(api, notebooks)?;
         if activity {
             api = api.mount(&ACTIVITY, write_activity)?;
         }
@@ -110,6 +118,7 @@ fn programs_router(
         .mount(&READS, run_read)?
         .mount(&PROPOSALS, run_propose)?
         .mount(&ROUTER_TABLE, router_table)?;
+    api = notebook_routes::mount(api, notebooks)?;
     if activity {
         api = api.mount(&ACTIVITY, write_activity)?;
     }
@@ -150,6 +159,7 @@ pub(super) fn routers(
     install_id: Uuid,
     tls_install: Option<Arc<OnceLock<Uuid>>>,
     router: Option<&RouterRoutes>,
+    notebooks: &Notebooks,
 ) -> Result<Routers, ServeError> {
     let build = |auth: Arc<dyn InternalAuth>, router, activity| {
         programs_router(
@@ -160,6 +170,7 @@ pub(super) fn routers(
             auth,
             router,
             activity,
+            notebooks,
         )
     };
     let own_uid = rustix::process::geteuid().as_raw();

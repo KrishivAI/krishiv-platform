@@ -6,6 +6,7 @@
   import { tick } from "svelte";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { ObjectItem } from "#lib/catalog/objects.ts";
+  import { USED_BY_SERVED } from "#lib/catalog/served.ts";
   import * as m from "#lib/i18n/gen/lineage.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { px } from "#lib/sql/cssom.ts";
@@ -26,6 +27,7 @@
     pageOf,
     titleOf,
   } from "./lineage.ts";
+  import UsedBy from "./UsedBy.svelte";
   import { branchText, kindText, labelOf, sourceText } from "./words.ts";
 
   let {
@@ -282,6 +284,8 @@
         </div>
       </section>
     {/if}
+
+    {#if USED_BY_SERVED}<UsedBy {ws} node={id} {dayText} />{/if}
 
     <section class="l-check" aria-labelledby="{uid}-check">
       <h2 id="{uid}-check">{m.check()}</h2>

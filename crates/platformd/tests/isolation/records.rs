@@ -92,4 +92,8 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/lineage/impact",
         Class::NotInSuite("lineage: `lineage_graph.rs` has its own two-organization test"),
     ),
+    (
+        "/api/v1/w/{ws}/lineage/used-by",
+        Class::NotInSuite("lineage: `lineage_graph.rs` has its own two-organization test"),
+    ),
 ];
