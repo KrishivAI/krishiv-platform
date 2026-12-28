@@ -23,6 +23,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_failure_causes", [200, 200, 404, 200]),
     ("get_lineage_graph", [404, 404, 404, 200]),
     ("get_lineage_impact", [404, 404, 404, 200]),
+    ("get_lineage_used_by", [404, 404, 404, 200]),
     ("get_org_audit_record", [403, 403, 403, 404]),
     ("get_query", [404, 404, 404, 200]),
     ("list_alert_rules", [200, 200, 404, 200]),
@@ -63,6 +64,7 @@ fn query(w: &World, operation: &str) -> Option<String> {
     Some(match operation {
         "get_lineage_graph" => format!("?node=table:{}", table()),
         "get_lineage_impact" => format!("?node=table:{}&change=drop", table()),
+        "get_lineage_used_by" => format!("?node=table:{}", table()),
         _ => return None,
     })
 }

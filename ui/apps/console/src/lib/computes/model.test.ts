@@ -7,6 +7,8 @@ import {
   detailTabs,
   healthText,
   idleCell,
+  listFilters,
+  listSearch,
   minutesText,
   price,
   refusalText,
@@ -175,12 +177,32 @@ describe("the detail's tabs", () => {
   const open = { sessions: true, workload: true, events: true, roots: true };
   const docker = { backend: "docker" } as const;
   it("are all there once the server answers their routes", () => {
-    expect(detailTabs(docker, open)).toEqual(["overview", "sessions", "workload", "events", "settings"]);
+    expect(detailTabs(docker, open)).toEqual(["overview", "queries", "sessions", "workload", "events", "settings"]);
   });
   it.each(["sessions", "workload", "events"] as const)("leave out %s while its route is not served", (part) => {
     expect(detailTabs(docker, { ...open, [part]: false })).not.toContain(part);
   });
   it("give a registered compute no Workload", () => {
-    expect(detailTabs({ backend: "registered" }, open)).toEqual(["overview", "sessions", "events", "settings"]);
+    expect(detailTabs({ backend: "registered" }, open)).toEqual([
+      "overview",
+      "queries",
+      "sessions",
+      "events",
+      "settings",
+    ]);
+  });
+});
+
+describe("the list's filters in the address", () => {
+  it("come back from the address they were written to", () => {
+    const f = { name: "etl m", state: "stopped", kind: "job" } as const;
+    expect(listSearch(f)).toBe("?name=etl+m&state=stopped&kind=job");
+    expect(listFilters(new URLSearchParams(listSearch(f)))).toEqual(f);
+  });
+  it("leave the address bare when nothing is narrowed", () => {
+    expect(listSearch({ name: "  ", state: "", kind: "" })).toBe("");
+  });
+  it("ignore a state that does not exist", () => {
+    expect(listFilters(new URLSearchParams("state=asleep"))).toEqual({ name: "", state: "", kind: "" });
   });
 });

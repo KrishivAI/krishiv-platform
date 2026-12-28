@@ -1,0 +1,1 @@
+- Added: `POST /api/v1/w/{ws}/connections/{con}:cdc-script` writes the SQL that the source admin runs before a change stream from a PostgreSQL connection. The platform does not run it.

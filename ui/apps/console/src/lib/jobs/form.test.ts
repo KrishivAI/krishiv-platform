@@ -310,6 +310,15 @@ describe("a condition task and a task on its branch", () => {
     expect(full?.when).toEqual({ check: true });
   });
 
+  it("come back from a saved job with nothing to send", () => {
+    const saved = structuredClone(JOB);
+    saved.definition = definitionOf(form());
+    const v = jobForm(saved);
+    expect(v.tasks[1]).toMatchObject({ kind: "condition", expression: "params.a == 'b'" });
+    expect(v.tasks[2]?.when).toEqual({ check: true });
+    expect(patchOf(v, saved)).toEqual({});
+  });
+
   it("keep `when` on a renamed condition and drop it with the dependency", () => {
     const v = form();
     v.tasks[1]!.key = "gate";
