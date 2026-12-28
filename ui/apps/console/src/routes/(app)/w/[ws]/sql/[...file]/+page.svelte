@@ -892,13 +892,15 @@
               >
                 {m.shareQuery()}
               </button>
-              {#if file !== ""}
+              <!-- A server that does not store the text has none for a job to start from. -->
+              {#if file !== "" && saveState !== "unserved"}
                 {@const to = `${resolve("/(app)/w/[ws]/jobs/new", { ws })}?file=${encodeURIComponent(file)}`}
-                {@const written = saveState === "saved" || saveState === "unserved"}
+                {@const written = saveState === "saved"}
                 {@const held = () => {
                   close();
+                  // The write may answer that this server stores no files: then the tab stays with its text.
                   // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with the file as its query
-                  void goto(to);
+                  if (save) whenWritten(save, () => (saveState === "unserved" ? undefined : goto(to)));
                 }}
                 <!-- Opened in a new tab, no leave of this page writes the text first: it is written as the menu opens,
                      and there is no address to open until it is. Chosen before that, the move waits for the write. -->

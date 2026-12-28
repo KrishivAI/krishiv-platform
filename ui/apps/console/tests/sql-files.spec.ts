@@ -788,6 +788,37 @@ test("Schedule has no address to open while the text is not written, and Enter w
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 1 + 1");
 });
 
+test("a file whose text the server does not store offers no Schedule, and one chosen before the answer stays", async ({
+  page,
+}) => {
+  const fs = await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  await expect(saved(page)).toHaveText("Saved");
+  let answer = () => {};
+  const asked = new Promise<void>((r) => (answer = r));
+  await page.route(
+    (url) => url.pathname.endsWith("/tickets"),
+    async (route) => {
+      await asked;
+      await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", class: "user", message: "No route" } } });
+    },
+  );
+  await fs.editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" + 1");
+  const more = page.getByRole("button", { name: "More actions: a.sql" });
+  await more.click();
+  const schedule = page.getByRole("menuitem", { name: "Schedule" });
+  await expect(schedule).not.toHaveAttribute("href");
+  await schedule.click();
+  answer();
+  await expect(saved(page)).toHaveText("");
+  await more.click();
+  await expect(page.getByRole("menuitem", { name: "Share" })).toBeVisible();
+  await expect(schedule).toHaveCount(0);
+  await expect(page).toHaveURL(/\/sql\/a\.sql$/);
+  await expect(page.locator(".cm-line")).toHaveText("SELECT 1 + 1");
+});
+
 test("the note on the file is announced: its live region is there before the text", async ({ page }) => {
   await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
   await page.addInitScript(() => {
