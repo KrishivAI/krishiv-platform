@@ -3,6 +3,7 @@
 //! The workspace purge's tables of pipelines.
 
 pub(super) const ROWS: &[(&str, &str)] = &tables![
+    "pipeline_triggers",
     "pipelines",
     "pipeline_versions",
     "pipeline_files",

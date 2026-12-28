@@ -326,3 +326,44 @@ test("a schedule is picked without cron, and a problem under More options opens 
   expect(sent.definition.compute).toBe("auto");
   expect(sent.definition.triggers.map((t) => t.expression)).toEqual(["45 6 * * 5"]);
 });
+
+test("an ingest task is shown as kept, in the form and in the job's tasks, and fits every screen", async ({ page }) => {
+  test.setTimeout(120_000);
+  const load = job("load_shop", ["succeeded"], {
+    definition: {
+      tasks: [
+        {
+          key: "load_shop",
+          kind: "ingest",
+          ingest: {
+            source: { connection: "shop_db" },
+            into: "main.shop",
+            streams: [{ table: "public.orders", mode: "full" }],
+          },
+        },
+        { key: "report", kind: "sql", statements: ["SELECT 1"], after: ["load_shop"] },
+      ],
+      triggers: [],
+    },
+  });
+  const jobs = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+  const stubs = await open(page, "/w/acme/jobs/load_shop/edit", {
+    [`GET ${jobs}/load_shop`]: { json: load },
+    [`GET ${jobs}/job_load_shop`]: { json: load },
+    [`GET ${jobs}/job_load_shop/backfills`]: { json: { items: [] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { runs: [] } },
+  });
+  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  // After a switch away, the saved type is still offered.
+  const kind = page.locator('select[id$="-t0-kind"]');
+  await kind.selectOption("sql");
+  await kind.selectOption("ingest");
+  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+
+  await page.goto("/w/acme/jobs/job_load_shop");
+  await stubs.settled();
+  await page.getByRole("link", { name: "Tasks" }).last().click();
+  await expect(page.getByRole("main").getByText("Ingest").first()).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+});

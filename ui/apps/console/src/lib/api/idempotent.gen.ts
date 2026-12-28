@@ -13,6 +13,7 @@ me/credentials/totp:begin
 me/credentials/{credential}:rename
 me/device-requests/{user_code}:approve
 me/device-requests/{user_code}:deny
+me/notices/{notice}:dismiss
 me/product-events
 me/sessions:revoke-all
 me/tokens
@@ -70,6 +71,7 @@ w/{ws}/computes/{compute}:start
 w/{ws}/computes/{compute}:stop
 w/{ws}/connections
 w/{ws}/connections/{con}/slots
+w/{ws}/connections/{con}:cdc-script
 w/{ws}/context
 w/{ws}/dashboards
 w/{ws}/dashboards/{dashboard}:restore
@@ -103,6 +105,8 @@ w/{ws}/onboarding:restore
 w/{ws}/operations/{op}:cancel
 w/{ws}/pipelines
 w/{ws}/pipelines/{pipeline}:deploy
+w/{ws}/pipelines/{pipeline}:pause
+w/{ws}/pipelines/{pipeline}:resume
 w/{ws}/pipelines/{pipeline}:resume-deploy
 w/{ws}/pipelines/{pipeline}:run
 w/{ws}/pipelines/{pipeline}:stop
@@ -122,6 +126,7 @@ w/{ws}/samples:install
 w/{ws}/sandboxes/{sandbox}:stop
 w/{ws}/saved-queries
 w/{ws}/saved-queries/{saved_query}:restore
+w/{ws}/schemas/{sch}/volumes
 w/{ws}/schemas/{sch}:purge
 w/{ws}/schemas/{sch}:undrop
 w/{ws}/statements

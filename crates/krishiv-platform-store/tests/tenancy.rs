@@ -188,6 +188,8 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
              VALUES ($1, sha256('p'::bytea), date_trunc('minute', now()), 'principal', 'p-1')",
             "INSERT INTO org_retention_settings (org_id, class, days, set_by) VALUES ($1, 'audit', 90, 'p-1')",
             "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', 'p-1')",
+            "INSERT INTO audit_digests (org_id, holder, day, row_count, sha256) \
+             VALUES ($1, 'org', '2026-01-01', 0, sha256(''))",
             "INSERT INTO org_audit_exports (org_id, target, position) VALUES ($1, 'iceberg', 1)",
             "INSERT INTO vended_keys (org_id, at, key_id, principal_id, object_id, mode, prefix, expires_at, \
              support_id) VALUES ($1, now(), gen_random_uuid(), 'usr_1', 'vol_1', 'read', 'o/x/', \
@@ -369,7 +371,9 @@ const IDENTITY_ORG_ROWS: &str = "\
                FROM c RETURNING id) \
     INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s; \
     INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
-    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus')";
+    VALUES ({org}, gen_random_uuid(), 'compute_vcpus', 8, 'vcpus'); \
+    INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'credential.enrolled', 'credential', 'x')";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -396,7 +400,9 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
     VALUES ({org}, {ws}, 'table', 'x', 'certified', 'n', {p}); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
-    VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+    VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes'); \
+    INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'job', 'x', ARRAY['READ'])";
 
 /// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
 const SECRETS_ORG_ROWS: &str = "\
@@ -518,6 +524,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     SELECT b.org_id, b.workspace_id, b.id, t.object_id, 's3://x/t/m' FROM branches b, tables t; \
     INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'commit' FROM schemas; \
+    INSERT INTO quotas (org_id, workspace_id, id, quota, limit_value, unit) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'personal_storage', 1, 'bytes'); \
+    INSERT INTO quota_usage (org_id, workspace_id, quota, holder_id, in_use, state) \
+    VALUES ({org}, {ws}, 'personal_storage', {p}, 1, 'ok'); \
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by) \
     VALUES ({org}, {ws}, 'installing', gen_random_uuid(), {p})";
 
@@ -586,6 +596,9 @@ const JOBS_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, id, 'a', 0, 1, 'pending', 'sql', job_version_id FROM r), \
          tv AS (INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
                 SELECT {org}, {ws}, id, 'a', 'n', '1', 1 FROM r), \
+         il AS (INSERT INTO ingest_loads (org_id, workspace_id, table_id, connection_id, remote, number, mode, \
+                                          replaces, run_id) \
+                SELECT {org}, {ws}, gen_random_uuid(), gen_random_uuid(), 'public.t', 1, 'full', true, id FROM r), \
          bf AS (INSERT INTO backfills (org_id, workspace_id, id, job_id, job_name, job_version_id, actor_principal, \
                                        run_as_principal, operation_id, state, start_at, end_at, step, time_zone, \
                                        max_concurrency, skip_succeeded, succeeded_steps, parameters) \
@@ -595,7 +608,7 @@ const JOBS_WORKSPACE_ROWS: &str = "\
     SELECT {org}, {ws}, id, 1, 'run.state' FROM r";
 
 /// One row of every table of the pipelines module: a pipeline with its version, a file, its folder, a
-/// dataset's source, and a run with what it did and its first event, owned by `{p}`.
+/// dataset's source, a trigger, and a run with what it did and its first event, owned by `{p}`.
 const PIPELINES_WORKSPACE_ROWS: &str = "\
     WITH n AS (SELECT gen_random_uuid() AS pipeline, gen_random_uuid() AS version), \
          p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
@@ -614,6 +627,8 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, pipeline, pipeline, gen_random_uuid(), 'manual', {p}, gen_random_uuid() FROM n), \
          t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
                SELECT {org}, {ws}, pipeline, 'd', 'queued' FROM n), \
+         g AS (INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
                SELECT {org}, {ws}, pipeline, 1, 'update.state', 'platform' FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
@@ -739,6 +754,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("branches", "org_id", "name = 'renamed'"),
     ("branch_tables", "org_id", "base_resolved = true"),
     ("schema_byte_deltas", "org_id", "bytes = 0"),
+    ("quotas", "org_id", "limit_value = 2"),
+    ("quota_usage", "org_id", "in_use = 2"),
     ("computes", "org_id", "kind = 'job'"),
     ("compute_members", "org_id", "address = 'x'"),
     ("session_grants", "org_id", "acting_app = 'x'"),
@@ -759,6 +776,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("task_attempts", "org_id", "executor_ref = 'renamed'"),
     ("task_values", "org_id", "value = '2'"),
     ("job_run_events", "org_id", "kind = 'renamed'"),
+    ("ingest_loads", "org_id", "mode = 'renamed'"),
     ("pipelines", "org_id", "version = 2"),
     ("pipeline_versions", "org_id", "source = 'renamed'"),
     ("pipeline_files", "org_id", "stored_at = now()"),
@@ -766,6 +784,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("updates", "org_id", "reason = 'renamed'"),
     ("table_refreshes", "org_id", "reason = 'renamed'"),
     ("pipeline_events", "org_id", "kind = 'renamed'"),
+    ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("router_rows", "org_id", "content = '{}'"),
@@ -800,6 +819,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("oidc_providers", "org_id", "name = 'renamed'"),
     ("oidc_subjects", "org_id", "bound_at = now()"),
     ("sessions", "org_id", "client = 'renamed'"),
+    ("notices", "org_id", "dismissed_at = now()"),
     ("sign_in_steps", "org_id", "tries = 1"),
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
@@ -824,6 +844,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("tag_policies", "org_id", "expression = 'true'"),
     ("certifications", "org_id", "note = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
+    ("access_requests", "org_id", "version = 2"),
     ("sample_installs", "org_id", "updated_at = now()"),
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
@@ -890,6 +911,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_retention_settings", "org_id", "set_by = 'renamed'"),
     ("legal_holds", "org_id", "reason = 'renamed'"),
     ("org_audit_exports", "org_id", "state = 'renamed'"),
+    ("audit_digests", "org_id", "files = '[]'"),
     ("system_exports", "org_id", "state = 'renamed'"),
     (
         "vended_keys",
@@ -1181,9 +1203,10 @@ async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
     let f = fixture().await?;
     let tables = tenant_tables(&f.db).await?;
     // A positioned table's rows are removed by the outbox removal alone (the cross-organization role,
-    // tests/outbox.rs); the superuser empties them here so no key of theirs refuses their parent's delete.
+    // tests/outbox.rs), and the application role keeps an [`APP_KEEPS`] table's rows; the superuser empties both
+    // here so no key of theirs refuses their parent's delete.
     let mut admin = f.db.connect_admin().await?;
-    for table in POSITIONED {
+    for table in POSITIONED.iter().chain(APP_KEEPS.iter().map(|(t, _)| t)) {
         sqlx::query(over("DELETE FROM {table}", table, "org_id"))
             .execute(&mut admin)
             .await?;

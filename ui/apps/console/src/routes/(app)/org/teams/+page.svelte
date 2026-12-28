@@ -13,6 +13,7 @@
   import { PEOPLE_TEAM_EVENTS } from "#lib/people/state.ts";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/teams.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
@@ -24,6 +25,8 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   const list = createQuery(() => teamsQuery());
   $effect(() => getLive()?.watch(PEOPLE_TEAM_EVENTS));
@@ -112,7 +115,7 @@
             <tr>
               <th>{m.colTeam()}</th>
               <th>{m.colPeople()}</th>
-              <th>{m.colWorkspaces()}</th>
+              <th>{several ? m.colWorkspaces() : m.role()}</th>
               <th class="wide">{m.colCreated()}</th>
             </tr>
           </thead>
@@ -123,10 +126,10 @@
                   <a href={resolve("/(app)/org/teams/[team]", { team: t.id })}>{t.name}</a>
                 </td>
                 <td data-label={m.colPeople()}>{t.member_count}</td>
-                <td data-label={m.colWorkspaces()}>
+                <td data-label={several ? m.colWorkspaces() : m.role()}>
                   {#if t.workspaces.length > 0}
                     <ul class="p-roles">
-                      {#each workspaceRoles(t) as w (w)}<li>{w}</li>{/each}
+                      {#each workspaceRoles(t, several) as w (w.id)}<li>{w.text}</li>{/each}
                     </ul>
                   {/if}
                 </td>

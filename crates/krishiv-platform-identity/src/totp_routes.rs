@@ -3,8 +3,9 @@
 //! Enrolling an authenticator app: `POST /api/v1/me/credentials/totp:begin` ([`me::TOTP_ADD_BEGIN`]) answers a new
 //! seed once, `:finish` ([`me::TOTP_ADD_FINISH`]) takes one code from the app and stores the seed, sealed. A person
 //! has at most one. As for a passkey, the first second step answers the recovery codes and an `enrol` session is
-//! replaced by a full one. The sign-in by a code is [`crate::recovery_routes`]'s. An install without a secrets store
-//! answers `503`: a seed is never stored unsealed.
+//! replaced by a full one, and the enrolment writes the person's `credential.enrolled` notice in its transaction. The
+//! sign-in by a code is [`crate::recovery_routes`]'s. An install without a secrets store answers `503`: a seed is
+//! never stored unsealed.
 
 use std::net::SocketAddr;
 
@@ -27,6 +28,7 @@ use crate::authn::Signed;
 use crate::credential::passkey::{self, PASSKEY_ONLY, PasskeyError};
 use crate::credential::totp::{self, Pending, SeedOf, SeedSealer, SeedUnavailable};
 use crate::me::{self, Credential, CredentialKind, Enrolled, TotpConfirm, TotpEnrolment};
+use crate::notice_routes::credential_enrolled;
 use crate::own::{Context, second_step_not_allowed, session_required, signed};
 use crate::passkey_routes::{append_cookie, use_invitation};
 use crate::routes::{AuthApi, field, internal, store_failure};
@@ -286,6 +288,7 @@ async fn finish(
                 &[("kind", "totp")],
             )
             .await?;
+        credential_enrolled(tx, &context.signed, &credential).await?;
         Ok((
             Enrolled {
                 credential: Credential {

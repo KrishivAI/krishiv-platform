@@ -700,7 +700,7 @@ async fn finish(
         &browse,
     )?;
     let loads = with_loads.then(|| (public_state.statements(), iceberg_state.clone(), access));
-    let (router, copies) = Box::pin(files_routes(router, &store, volumes, loads)).await?;
+    let (router, copies, contents) = Box::pin(files_routes(router, &store, volumes, loads)).await?;
     let (router, context) = proposal_routes(router, &store, &iceberg_state)?;
     let router = connection_routes(router, config, &store)?;
     let mcp_reads = Arc::new(StoreReads::new(
@@ -720,6 +720,10 @@ async fn finish(
     )?;
     let keys = PlatformKeys::new();
     let install_id = install_id(&store).await?;
+    let mut relay_notebooks = crate::notebooks_mount::notebooks(&store, signer.clone());
+    if let Some(contents) = contents {
+        relay_notebooks = relay_notebooks.with_contents(contents);
+    }
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.
@@ -736,6 +740,7 @@ async fn finish(
         install_id,
         authority.as_ref().map(|authority| authority.install_id()),
         router_routes.as_ref(),
+        &relay_notebooks,
     )?;
     let spool = open_spool(config)?;
     let public_router = match mcp_mount::router(

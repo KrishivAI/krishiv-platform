@@ -229,10 +229,28 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/report.rs",
         ".cross_organization()",
     ),
+    // The day's audit records of one organization: `DECLARE CURSOR` takes no bound value, so the text holds fixed
+    // table and column names, the ids as `Uuid` and the days as `Date`, never a caller's text.
+    (
+        "crates/krishiv-platform-records/src/digests.rs",
+        "AssertSqlSafe",
+    ),
+    // A quota row's read: a constant, with ` FOR UPDATE` or nothing at its end; the values are bound `$n`.
+    (
+        "crates/krishiv-platform-tenancy/src/workspace_quotas.rs",
+        "AssertSqlSafe",
+    ),
     // The ingest window's oldest `query_history` partition (AU-T2): one read of the catalog (`pg_inherits`), no
     // row of any organization, rolled back.
     (
         "crates/krishiv-platform-records/src/serve.rs",
+        ".cross_organization()",
+    ),
+    // The installation's audit records: of no organization, and readable by the cross-organization role alone.
+    // One `SELECT` of `install_audit_records`, after one of the install's organization id: only that organization's
+    // admins get an answer. Only a self-hosted `serve` mounts the route.
+    (
+        "crates/krishiv-platform-records/src/audit.rs",
         ".cross_organization()",
     ),
     // The view lineage loop's list of the due views of every organization (LI-1e): ids only, limited; each claim and
@@ -260,6 +278,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/owned.rs",
         "AssertSqlSafe",
     ),
+    // The access requests' routes build their statements from the file's column list and fixed fragments (a lock
+    // suffix, a cursor's condition); every value the caller gives is a bound `$n`, never statement text.
+    (
+        "crates/krishiv-platform-access/src/access_request_routes.rs",
+        "AssertSqlSafe",
+    ),
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     (
@@ -282,6 +306,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
     ("crates/platformd/src/init.rs", ".cross_organization()"),
+    // `platformd admin program-secret list|remove` (KB1-d3): a program's bootstrap secret belongs to the install, kept
+    // as a hash in `install_settings`; no organization owns it and only the operator's command line reaches it.
+    (
+        "crates/platformd/src/program_secret.rs",
+        ".cross_organization()",
+    ),
     // `platformd serve` puts the `platform` signer's set of public keys through the definer function
     // `signing_keys_put_set` (J6-A2, ID1-g); install-wide, it reads no tenant row.
     (
@@ -312,6 +342,18 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
         ".cross_organization()",
     ),
+    // The trim of pipeline runs and their events finds the workspaces with any over 30 days old, in every organization:
+    // two ids a row, no content; they are removed in each workspace's own transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/events.rs",
+        ".cross_organization()",
+    ),
+    // The pass over the pipeline triggers lists those that are due in every organization: four ids a row, no content;
+    // each is then fired in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/triggers.rs",
+        ".cross_organization()",
+    ),
     // The sweep of pipeline runs whose job run is over lists the open runs of every organization: three ids a row, no
     // content; each is then ended in its own workspace's transaction.
     (
@@ -331,11 +373,25 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/samples/sweep.rs",
         ".cross_organization()",
     ),
+    // The default-catalog backfill lists, in every organization, the workspaces that lack a default catalog or a
+    // hidden volume: two ids, the workspace's name and an owner's id a row, no content; each is then filled in its
+    // own workspace's transaction.
+    (
+        "crates/krishiv-platform-catalog/src/defaults.rs",
+        ".cross_organization()",
+    ),
     // The copy loop (catalog.md section 5.4.2 step 3) claims its one queue row and lists the files with a pending
     // version in every organization: three ids a row, no content; each version is then run in its own workspace's
     // transactions.
     (
         "crates/krishiv-platform-catalog/src/volumes/copy_loop.rs",
+        ".cross_organization()",
+    ),
+    // The personal-schema backfill (catalog.md section 4.2) lists the people of every organization who lack their
+    // schema: three ids a row, no content; each is then made in its own workspace's
+    // transaction.
+    (
+        "crates/krishiv-platform-catalog/src/personal.rs",
         ".cross_organization()",
     ),
     // The volumes' two sweeps claim their queue rows here. In the claim's transaction the upload sweep (catalog.md
@@ -691,6 +747,11 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        // An agent's one read-only query. The client asks for that mode itself.
+        "QueryClient::connect_lazy",
+        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+    ),
+    (
         "SessionMode::Write",
         &[
             // The question to the member, whether it takes such sessions: it carries no statement.
@@ -737,6 +798,8 @@ const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
         "\"x-krishiv-act-as-",
         &[
             "crates/krishiv-platform-engine-client/src/client.rs",
+            // The agent of a Flight query, which always asks for a read-only session.
+            "crates/krishiv-platform-engine-client/src/flight.rs",
             // The other direction: what a compute sends to the platform's catalog.
             "crates/platformd/src/act_as.rs",
         ],
@@ -793,6 +856,14 @@ fn engine_sessions_open_in_their_listed_files_only() -> Result<(), Box<dyn Error
 /// leaving deletes it, both under that workspace's version row, which they raise. An agent's delete leaves every
 /// workspace and deletes the `org_grants` it holds.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
+    // A request is made and decided by its routes; `purge_grants` deletes those of a purged object.
+    (
+        "access_requests",
+        &[
+            "crates/krishiv-platform-access/src/access_request_routes.rs",
+            "crates/krishiv-platform-access/src/purge.rs",
+        ],
+    ),
     // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
     // `purge_grants` deletes both with a purged securable's row.
     (

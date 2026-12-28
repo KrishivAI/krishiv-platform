@@ -15,6 +15,7 @@
   import { payloadText, plainText, stateAt, stateView, whoText } from "#lib/approvals/model.ts";
   import { PROPOSAL_EVENTS, proposalQuery } from "#lib/approvals/queries.ts";
   import { badgeClass } from "#lib/computes/model.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/approvals.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -49,7 +50,7 @@
   let busy = $state(false);
 </script>
 
-<svelte:head><title>{p?.target ?? m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{p?.target ?? m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/approvals", { ws })}>{m.title()}</a>

@@ -7,9 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("queries", { "en-XA": () => import("./queries.en-XA.json") });
 
 export const title = (): string => msg("queries", "title", "Queries");
-export const introMonitor = (values: { ws: string | number }): string => msg("queries", "introMonitor", "Queries in {ws}, across all computes.", values);
 export const rules = (): string => msg("queries", "rules", "You see your own queries, and everyone's on computes you can monitor.");
-export const introOwn = (values: { ws: string | number }): string => msg("queries", "introOwn", "Your queries in {ws}, across all computes.", values);
 export const filtersLabel = (): string => msg("queries", "filtersLabel", "Filter queries");
 export const filterPerson = (): string => msg("queries", "filterPerson", "Person");
 export const personMe = (): string => msg("queries", "personMe", "Me");
@@ -42,3 +40,5 @@ export const sourceNamed = (values: { source: string | number; name: string | nu
 export const runAgainNoText = (): string => msg("queries", "runAgainNoText", "Its record holds no text.");
 export const againMasked = (): string => msg("queries", "againMasked", "The text as the query's record keeps it: its values are masked. Check them before you run it.");
 export const noValue = (): string => msg("queries", "noValue", "—");
+export const rulesOwn = (): string => msg("queries", "rulesOwn", "You see your own queries.");
+export const columnsHelp = (): string => msg("queries", "columnsHelp", "Data read is what a query read from storage. Rows read counts the rows of its tables, not of its result.");

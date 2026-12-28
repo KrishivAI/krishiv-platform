@@ -42,6 +42,8 @@ use uuid::Uuid;
     reason = "the journey puts bytes in the store by its part URLs only (`Folder::put`, `Folder::remove`)"
 )]
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 
 use common::{Folder, TestResult, Vol, volume};
 
@@ -274,7 +276,11 @@ impl Journey {
                 org_id: v.org,
                 principal_id: v.person,
             }));
-        let files = Files::new(v.db.store.clone(), Arc::clone(&store));
+        let files = Files::new(
+            v.db.store.clone(),
+            Arc::clone(&store),
+            Arc::new(holds::HoldsAll),
+        );
         let app = mount_files(router, &files)?.finish((), FrameConfig::default())?;
         Ok(Self {
             v,

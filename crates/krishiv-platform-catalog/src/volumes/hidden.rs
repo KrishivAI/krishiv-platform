@@ -3,8 +3,8 @@
 //! The workspace's hidden volumes (CT-T5's open part, platform 0.2 T5 DI-1, draft): their
 //! `objects` rows live in the workspace's `system` catalog, hidden schema [`WORKSPACE_SCHEMA`], their files at
 //! `w/<ws>/v/<volume id>/`. Not listed, not grantable, absent from `SHOW`, the platform API,
-//! `:credentials` and the REST surface; each written and read only by the one service named. DI-1 adds the step
-//! to the workspace creation hook and a migration that makes all three for every workspace that exists then.
+//! `:credentials` and the REST surface; each written and read only by the one service named. A workspace gets all
+//! three with its default catalogs, and one that lacks some gets them from the backfill ([`crate::defaults`]).
 
 /// The hidden schema of the workspace's `system` catalog that holds them.
 pub const WORKSPACE_SCHEMA: &str = "__workspace";

@@ -23,5 +23,9 @@
   "colRead": "Data read",
   "zoneLine": "Times in {zone}",
   "emptyTitle": "No queries yet",
-  "emptyBody": "Queries you run from the SQL editor, a notebook, a job, a BI tool or an agent are listed here."
+  "emptyBody": "Queries you run from the SQL editor, a notebook, a job, a BI tool or an agent are listed here.",
+  "newRows": {
+    "one": "{count} new query",
+    "other": "{count} new queries"
+  }
 }

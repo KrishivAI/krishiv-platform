@@ -13,6 +13,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { keys } from "#lib/query.ts";
   import { SECRET } from "#lib/api/secret.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -40,6 +41,8 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   let {
     source,
@@ -235,17 +238,19 @@
       </span>
     {/snippet}
   </Field>
-  <Field label={m.workspace()}>
-    {#snippet control(at)}
-      <span class="k-select-wrap">
-        <select class="k-select" {...at} bind:value={workspace}>
-          <option value="">{texts.allWorkspaces}</option>
-          {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-        </select>
-        <Icon name="cd" small />
-      </span>
-    {/snippet}
-  </Field>
+  {#if several}
+    <Field label={m.workspace()}>
+      {#snippet control(at)}
+        <span class="k-select-wrap">
+          <select class="k-select" {...at} bind:value={workspace}>
+            <option value="">{texts.allWorkspaces}</option>
+            {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
+      {/snippet}
+    </Field>
+  {/if}
   <Field label={m.lifetime()} help={limit}>
     {#snippet control(at)}
       <span class="k-select-wrap">
@@ -286,7 +291,7 @@
               <span class="t-prefix mono">{t.prefix}…</span>
               {#if t.kind === "cli"}<span class="k-badge k-badge--nodot">{m.kindCli()}</span>{/if}
             </td>
-            <td class="t-wrap">{canText(t, names)}</td>
+            <td class="t-wrap">{canText(t, names, several)}</td>
             <td class="t-wrap" data-label={m.colLastUsed()}>{lastUsedText(t, dateTime)}</td>
             <td data-label={m.colExpires()}>
               {#if ends.tone === "plain"}{ends.text}{:else}

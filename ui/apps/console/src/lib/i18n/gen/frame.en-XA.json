@@ -32,7 +32,7 @@
     "other": "[{count} réqüéštš wáîtîñg ········]"
   },
   "waitingMore": "[{count} ör möré réqüéštš wáîtîñg ···········]",
-  "help": "[Hélp ·]",
+  "docs": "[Döçš ·]",
   "helpNotices": "[Öpéñ šöürçé ñötîçéš ······]",
   "helpSetup": "[Šét üp wîth ýöür ágéñt ·······]",
   "helpVersions": "[Krîšhîv Dátá Plátförm {platform}, ÅPÎ {api} ················]",
@@ -71,7 +71,7 @@
   "crumbs": "[Bréádçrümb ··]",
   "viewPeople": "[Péöplé ·]",
   "viewGroups": "[Gröüpš ·]",
-  "viewRequests": "[Réqüéštš ··]",
+  "viewRequests": "[Åççéšš réqüéštš ····]",
   "viewReach": "[Whö çáñ réáçh whát ······]",
   "homeMorning": "[Gööd mörñîñg, {name} ······]",
   "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",

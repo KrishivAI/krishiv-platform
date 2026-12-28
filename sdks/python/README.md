@@ -14,6 +14,16 @@ started = client.request("create_workspace", body={"name": "analytics"})
 client.wait(started.body)
 ```
 
+A table load is long work of a workspace, and a pipeline update has its own wait:
+
+```python
+load = client.request("load_table", path={"ws": ws}, body=request)
+client.wait(load.body, workspace=ws)
+
+update = client.request("run_pipeline", path={"ws": ws, "pipeline": pipeline}, body={})
+client.wait_for_pipeline_update(update.body, workspace=ws, pipeline=pipeline)
+```
+
 The models are in `krishiv_platform.models`.
 
 `_generated.py` (models and the table of operations) is written from `openapi.json` by `cargo xtask sdks`;

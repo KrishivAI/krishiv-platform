@@ -1,0 +1,1 @@
+- Changed: a lineage graph checks what you may see with fewer database queries, so it answers sooner.
