@@ -58,7 +58,7 @@
   const hours = $derived(weekHours(days, hourOf));
 
   // The job list adds each job's last state and the triggers that are no schedule; the week shows without it.
-  const jobs = createInfiniteQuery(() => jobsQuery(ws, false));
+  const jobs = createInfiniteQuery(() => jobsQuery(ws));
   const jobList = $derived(jobs.data?.pages.flatMap((p) => p.items) ?? []);
   const lastStates = $derived(new Map(jobList.map((j) => [j.id, lastRun(j)?.state])));
   const others = $derived(otherTriggers(jobList));

@@ -14,6 +14,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Access](concepts/access.md): who can hold access, grants and roles, and how each request is decided.
 - [Security](security/index.md): sign-in, tokens, isolation, storage keys, TLS, audit and a hardening list.
 - [SQL editor and queries](console/sql.md): the editor and its files, choosing a compute, reading results and the query history.
+- [Notebooks](console/notebooks.md): cells, compute, the Python kernel, saving, versions and Git.
 - [Catalog and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Metric views](console/metric-views.md): measures defined once, who may use them, and what does not work yet.
 - [Governed tags](console/governance.md): labels with fixed values, putting them on data, and access through a tag.
