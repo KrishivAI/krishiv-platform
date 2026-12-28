@@ -101,6 +101,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's removal of operations finished 7 days ago (TA4.8; API1-1)",
     },
+    XorgGrant {
+        table: "notices",
+        privilege: "DELETE",
+        why: "housekeeping's removal of notices 90 days old, or dismissed 30 days ago (api.md section 3)",
+    },
     // Records (REC-A, `tenancy.md` section 5 "Who deletes rows" (a) and (d)): the cross-organization role writes
     // these under one holder's settings.
     XorgGrant {
@@ -462,6 +467,21 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "console_statements",
         privilege: "UPDATE (updated_at)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
+    },
+    XorgGrant {
+        table: "result_shares",
+        privilege: "UPDATE (state)",
+        why: "the sweep of shared results: a copy that ran too long fails, a share past its end ends",
+    },
+    XorgGrant {
+        table: "result_shares",
+        privilege: "UPDATE (end_reason)",
+        why: "the same sweep: why the share failed or ended",
+    },
+    XorgGrant {
+        table: "result_shares",
+        privilege: "UPDATE (ended_at)",
+        why: "the same sweep: when the share failed or ended",
     },
     // The secrets' store's key rotation (CT-T6s; the secrets' store note, sections 5 and 7.2), per organization.
     XorgGrant {

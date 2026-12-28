@@ -10,3 +10,6 @@
   padding: 0;
   min-width: 0;
 }
+.s-apart {
+  margin-top: var(--space-4);
+}

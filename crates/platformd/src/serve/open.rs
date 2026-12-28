@@ -14,9 +14,11 @@ use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::serve::{OpsProbe, bind_unix, ops_entries, ops_router};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Metrics, RouteTable};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
+use krishiv_platform_catalog::result_shares::source::ShareSource;
 use krishiv_platform_catalog::table_loads::route::TableLoads;
 use krishiv_platform_computes::statement_api::StatementApi;
 use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
+use krishiv_platform_notebooks::seams::Contents;
 use krishiv_platform_records::serve::IngestCounters;
 use krishiv_platform_store::records::partitions;
 use krishiv_platform_store::{Store, StoreConfig};
@@ -34,7 +36,7 @@ use crate::managed::STORAGE_ROOT;
 use crate::mounts::PublicState;
 use crate::programs_tls::ProgramsTls;
 use crate::table_loads::{self, StatementLoads};
-use crate::volume_files::{VolumeCopies, VolumeStore};
+use crate::volume_files::{Mounted, VolumeCopies, VolumeStore};
 
 /// The store, once its roles, its schema and the records' partitions are as this release needs them.
 pub(super) async fn open_store(config: &ServeConfig) -> Result<Store, ServeError> {
@@ -117,13 +119,22 @@ pub(super) fn ops_routes(
     Ok((ready, router))
 }
 
-/// The volumes' files routes and, with `loads`, the table loads from them; without a store for files, neither.
+/// The router with the files routes, their worker and the notebook files' bytes; the last two only with a store.
+type FilesRoutes = (
+    ApiRouter<PublicState>,
+    Option<VolumeCopies>,
+    Option<Arc<dyn Contents>>,
+);
+
+/// The volumes' files routes, the shared results read from `shares` and, with `loads`, the table loads from them;
+/// without a store for files, none of them.
 pub(super) async fn files_routes(
     router: ApiRouter<PublicState>,
     store: &Store,
     volumes: Option<VolumeStore>,
+    shares: Arc<dyn ShareSource>,
     loads: Option<(StatementApi, IcebergState, Arc<dyn AccessCheck>)>,
-) -> Result<(ApiRouter<PublicState>, Option<VolumeCopies>), ServeError> {
+) -> Result<FilesRoutes, ServeError> {
     let Some(volumes) = volumes else {
         log(
             "volumes",
@@ -132,11 +143,16 @@ pub(super) async fn files_routes(
                 crate::object_store::URL
             ),
         );
-        return Ok((router, None));
+        return Ok((router, None, None));
     };
     log("volumes", &format!("files on {volumes}"));
-    let (router, copies, files) = volumes.mount(router, store).await?;
-    let router = match files.zip(loads) {
+    let Mounted {
+        router,
+        copies,
+        sources,
+        contents,
+    } = Box::pin(volumes.mount(router, store, shares)).await?;
+    let router = match sources.zip(loads) {
         Some((files, (statements, iceberg_state, access))) => {
             let runner = StatementLoads::new(statements, store.clone());
             let loads = TableLoads::new(iceberg_state, files, Arc::new(runner), access);
@@ -144,7 +160,7 @@ pub(super) async fn files_routes(
         }
         None => router,
     };
-    Ok((router, Some(copies)))
+    Ok((router, Some(copies), Some(contents)))
 }
 
 /// The folder the MCP's tool calls are spooled in; `None` when it is not configured.

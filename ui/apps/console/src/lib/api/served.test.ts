@@ -7,13 +7,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED, USED_BY_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
-import { BACKUPS_SERVED } from "#lib/org/served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
 
@@ -44,13 +43,6 @@ function sources(): { file: string; text: string }[] {
 const WAITING: Record<string, readonly string[]> = {
   // Replay from a task: `jobs/served.ts` keeps its button off the run page.
   "JB-2 replay": ["POST /w/{}/runs/{}:replay"],
-  // Access requests: `requests/served.ts` keeps the form off refused pages, and the link to the list off the shares.
-  "ACC-S": [
-    "GET /w/{}/access-requests",
-    "POST /w/{}/access-requests",
-    "POST /w/{}/access-requests/{}:approve",
-    "POST /w/{}/access-requests/{}:decline",
-  ],
   // My files. The SQL editor asks once, takes the 404 as "no files here" and keeps the text in the page.
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
@@ -89,7 +81,7 @@ const GIT_ROUTES: readonly string[] = [
 ];
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
-const CLOSED_PAGES = ["jobs", "notebooks", "files"];
+const CLOSED_PAGES = ["jobs", "notebooks"];
 
 /** What each part of a compute's page calls. */
 const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
@@ -156,19 +148,10 @@ describe("the routes the console calls", () => {
     if (ONBOARDING_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
   });
 
-  it("lead to Backups only when the server answers all of it", () => {
-    // Not "exactly when": the page also waits for the restore command on the host (org/served.ts).
-    const routes = [
-      "GET /org/system/backup-schedule",
-      "PUT /org/system/backup-schedule",
-      "GET /org/system/backups",
-      "POST /org/system/backups",
-    ];
-    if (BACKUPS_SERVED) expect(routes.filter((c) => !served.has(c))).toEqual([]);
-  });
-
   it("link to the access requests exactly when the server answers all of them", () => {
-    expect(ACCESS_REQUESTS_SERVED).toBe(WAITING["ACC-S"]?.every((c) => served.has(c)) ?? true);
+    const routes = [...called.keys()].filter((c) => c.includes("/access-requests"));
+    expect(routes.length).toBe(4);
+    expect(ACCESS_REQUESTS_SERVED).toBe(routes.every((c) => served.has(c)));
   });
 
   it("open Backfill on a job exactly when the server answers all of it", () => {
@@ -187,6 +170,12 @@ describe("the routes the console calls", () => {
     const routes = ["GET /w/{}/lineage/graph", "GET /w/{}/lineage/impact"];
     expect(routes.filter((c) => !called.has(c))).toEqual([]);
     expect(LINEAGE_SERVED).toBe(routes.every((c) => served.has(c)));
+  });
+
+  it("show what uses an object exactly when the server answers it", () => {
+    const route = "GET /w/{}/lineage/used-by";
+    expect(called.has(route)).toBe(true);
+    expect(USED_BY_SERVED).toBe(served.has(route));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {

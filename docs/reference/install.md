@@ -183,7 +183,8 @@ bin/krishiv-host backup init /path/to/krishiv-backup-kit
 
 It gives the database role `krishiv_platform_backup` a password, makes the keys, writes the **kit** to the file you name
 (which must not exist) and starts the container `backup-worker`, which makes the backups. From then on a backup is made
-every day at 02:00 UTC, and the newest seven are kept. An organization's admin changes that with
+every day at 02:00 UTC, and the newest seven are kept. An organization's admin changes that in
+the console (**Admin → System health → Backups**, which also shows the commands of a restore) or with
 `PUT /api/v1/org/system/backup-schedule`, asks for a backup now with `POST /api/v1/org/system/backups` and lists them
 with `GET /api/v1/org/system/backups`. The system health page says when backups are not set up, fail or are overdue.
 
@@ -267,6 +268,17 @@ trust policy must admit that user. Without both, every upload and download answe
 
 Without `s3:ListMultipartUploadParts`, resuming an upload fails with `403`. The `aws` dialect has not been run against
 AWS.
+
+### The files of shared results
+
+The rows of a [shared result](../console/sql.md#share-a-result) are files in a volume of the workspace that is not shown
+and that nobody can be given a right on. In the `sts` mode `platformd` reads and writes them with keys that reach the
+folder of one share only. **In the `static` mode, and for a root in a folder, there are no such keys**: `platformd` alone
+keeps the shares apart, and whoever holds the store's own key, or can read the folder, can read the rows of every share.
+Switch `results.sharing_enabled` off in a workspace where that is not acceptable.
+
+When a share ends its files are deleted. A bucket that keeps old versions of objects keeps those until its own rules
+remove them.
 
 ### Keys for a volume's files
 

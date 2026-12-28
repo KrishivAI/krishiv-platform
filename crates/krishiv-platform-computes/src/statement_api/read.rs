@@ -13,7 +13,7 @@ use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
-use krishiv_platform_api::{ApiJson, ApiQuery, CapScope, HttpError, TOKEN_SCOPE, TokenCap};
+use krishiv_platform_api::{ApiJson, ApiQuery, CapScope, HttpError, TOKEN_SCOPE, TokenCap, trace};
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::LoadStep;
 use krishiv_platform_store::TenantTx;
@@ -48,7 +48,7 @@ pub(super) use cancel::cancel;
 pub(super) use cancel::{Cancels, Stop, cancel_one, stop_on_engine};
 use follow::{Message, engine_message, follow_keeping, place, settle};
 pub(super) use follow::{Sent, follow, reattach, refusal_text, release};
-pub use result::load_page;
+pub use result::{load_page, share_page, share_source};
 pub(super) use result::{load_preview, page_of, result};
 
 /// A progress call's bound beyond its own wait.

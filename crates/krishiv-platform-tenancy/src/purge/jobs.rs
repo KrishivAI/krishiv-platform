@@ -9,6 +9,7 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "task_values",
     "runs",
     "job_triggers",
+    "ingest_loads",
     "jobs",
     "job_versions",
 ];

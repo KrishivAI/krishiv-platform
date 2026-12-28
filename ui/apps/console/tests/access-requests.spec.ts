@@ -78,7 +78,7 @@ for (const { what, path, name, level, overrides } of PLACES)
   servedTest(`a ${what} the person may ask for offers the form, with its name and owner only`, async ({ page }) => {
     await open(page, path, overrides);
     await expect(page.getByRole("heading", { level, name: `You need access to ${name}` })).toBeVisible();
-    await expect(page.getByText("Owned by Meera Kapoor, in acme.")).toBeVisible();
+    await expect(page.getByText("Owned by Meera Kapoor, in this workspace.")).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     await expect(send(page)).toBeEnabled();
   });
@@ -181,7 +181,7 @@ async function approveWith(page: Page, name: string, level: string) {
 
 servedTest("the tab has what waits for an answer, its number, and what the person sent", async ({ page }) => {
   await open(page, LIST, ACCESS_REQUESTS_PAGE);
-  await expect(page.getByRole("link", { name: /^Requests\s*2$/ })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("link", { name: /^Access requests\s*2$/ })).toHaveAttribute("aria-current", "page");
   await expect(answers(page)).toHaveCount(2);
   await expect(answers(page).first().getByRole("cell").first()).toHaveText("Ravi Shah");
   await expect(answers(page).first().getByRole("cell").nth(1)).toHaveText(/Can run\s*fleet-health/);
@@ -203,7 +203,7 @@ servedTest("an approval gives what was asked for, and an answered row stays with
   await expect(answers(page).first()).toContainText("Ravi Shah now has “Can run” on fleet-health.");
   await expect(answers(page).first().getByRole("button")).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Ravi Shah now has" })).toHaveCount(1);
-  await expect(page.getByRole("link", { name: /^Requests\s*1$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Access requests\s*1$/ })).toBeVisible();
   // On to the next row, and after the last one to the heading.
   await expect(button(page, "Decline", "Sales overview")).toBeFocused();
   await button(page, "Decline", "Sales overview").dblclick();
@@ -399,7 +399,7 @@ servedTest("a list the server cut short still shows what it found", async ({ pag
   await open(page, LIST, { [`GET ${REQUESTS}`]: { json: { items, truncated: true } } });
   await expect(answers(page)).toHaveCount(1);
   await expect(button(page, "Approve", "pii")).toBeEnabled();
-  await expect(page.getByRole("link", { name: /^Requests\s*1\+$/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Access requests\s*1\+$/ })).toBeVisible();
   await expect(page.getByText("Only the newest requests are shown.")).toBeVisible();
   await expect(page.getByText("None found so far. There may be more.")).toHaveCount(1);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
@@ -423,7 +423,7 @@ test("while the server has no requests nothing links to the list, and its addres
   await expect(page.getByRole("heading", { name: "Not found", level: 1 })).toBeVisible();
   await page.goto(LIST);
   await expect(page.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("link", { name: /^Requests/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /^Access requests/ })).toHaveCount(0);
   expect(stubs.sent.filter((s) => s.path.includes("/access-requests"))).toEqual([]);
 });
 

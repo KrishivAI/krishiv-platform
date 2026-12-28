@@ -94,6 +94,10 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses_due", Rule::Delete).restore(&[
         "DELETE FROM query_diagnoses_due",
     ]),
+    // Its times are the backup's. After the release two evaluations must find the budget over before it stops queries.
+    table("budget_stops", Rule::Delete).restore(&[
+        "DELETE FROM budget_stops",
+    ]),
     // Ended, so that every place that reads one refuses it as it does an expired one. The rows still name what to make
     // again. At the time of the backup, which is past by any clock.
     table("api_tokens", Rule::Suspend).restore(&[
@@ -163,6 +167,11 @@ pub const RULES: &[TableRule] = &[
         "UPDATE console_statements SET state = 'failed', error_class = 'KRISHIV_RESTORED', error = \
          NULL, finished_at = greatest(created_at, e.restored_to), updated_at = e.restored_at FROM \
          restore_epoch e WHERE e.released_at IS NULL AND state IN ('pending', 'running')",
+    ]),
+    table("result_shares", Rule::End).restore(&[
+        "UPDATE result_shares SET state = 'ended', end_reason = 'restored', ended_at = \
+         greatest(created_at, e.restored_to) FROM restore_epoch e WHERE e.released_at IS NULL AND state IN \
+         ('copying', 'ready')",
     ]),
     table("query_live", Rule::End).restore(&[
         "UPDATE query_live SET state = 'ended', ended_at = e.restored_to, ended_by = 'platform', \
@@ -289,6 +298,8 @@ pub const RULES: &[TableRule] = &[
     table("budget_alerts", Rule::Drop),
     // The trigger loop records times up to the release as missed and runs none of them.
     table("job_triggers", Rule::Next),
+    // A schedule that came due more than the catch-up time before the release is left out; its next time is after it.
+    table("pipeline_triggers", Rule::Next),
     // An evaluation that was open is made again; one that is due after the release runs once.
     table("alert_states", Rule::Next).restore(&[
         "UPDATE alert_states SET statement_id = NULL, started_at = NULL, alert_version = NULL WHERE \
@@ -358,7 +369,9 @@ pub const RULES: &[TableRule] = &[
     table("file_versions", Rule::Check),
     table("commit_log", Rule::Check),
     table("_sqlx_migrations", Rule::Keep),
+    table("access_requests", Rule::Keep),
     table("agent_activity", Rule::Keep),
+    table("result_share_people", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),
     table("agents", Rule::Keep),
@@ -367,6 +380,7 @@ pub const RULES: &[TableRule] = &[
     table("alert_rules", Rule::Keep),
     table("alerts", Rule::Keep),
     table("audit_denial_counts", Rule::Keep),
+    table("audit_digests", Rule::Keep),
     table("audit_records", Rule::Keep),
     table("branch_tables", Rule::Keep),
     table("budgets", Rule::Keep),
@@ -395,6 +409,7 @@ pub const RULES: &[TableRule] = &[
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
+    table("ingest_loads", Rule::Keep),
     table("ingest_positions", Rule::Keep),
     table("install_audit_records", Rule::Keep),
     table("install_denial_counts", Rule::Keep),
@@ -413,6 +428,7 @@ pub const RULES: &[TableRule] = &[
     table("member_preferences", Rule::Keep),
     table("metric_views", Rule::Keep),
     table("notebook_snapshots", Rule::Keep),
+    table("notices", Rule::Keep),
     table("oauth_clients", Rule::Keep),
     table("object_versions", Rule::Keep),
     table("oidc_providers", Rule::Keep),
@@ -443,6 +459,8 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses", Rule::Keep),
     table("query_diagnoses_first_pass", Rule::Keep),
     table("query_history", Rule::Keep),
+    table("quota_usage", Rule::Keep),
+    table("quotas", Rule::Keep),
     table("records_partitioned_tables", Rule::Keep),
     table("records_retention_defaults", Rule::Keep),
     table("refused_commits", Rule::Keep),

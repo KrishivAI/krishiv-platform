@@ -3,8 +3,8 @@
 <!-- One person of the organization, `/org/people/{person}`: state, email, when added and the last sign-in; their
      direct workspace roles, their teams and what they own, each a tab (`?tab=`). Rename (a merge patch with
      `If-Match`; a `412` says someone else changed the person) opens in a dialog. Resend, for an invited person, is a
-     button; Sign out everywhere, Reset sign-in (the reset link shown once), Restore and Suspend (asking who takes over
-     what they own, or nobody) are in the menu. The API has no Remove. -->
+     button; Sign out everywhere, Reset second step and Reset sign-in (each shows its link once), Restore and Suspend
+     (asking who takes over what they own, or nobody) are in the menu. The API has no Remove. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -15,6 +15,7 @@
   import { SECRET } from "#lib/api/secret.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/people.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import "#lib/people/people.css";
@@ -41,6 +42,8 @@
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   const personId = $derived(page.params.person ?? "");
   const tab = $derived.by(() => {
@@ -150,8 +153,9 @@
     rename.mutate({ person: from, name: newName.trim(), form: opened });
   }
 
-  // The actions. Suspend, Reset sign-in and Sign out everywhere ask first; Restore and Resend do not.
-  type Action = "suspend" | "restore" | "resend" | "reset" | "signout";
+  // The actions. Suspend, Reset second step (`reset2`), Reset sign-in and Sign out everywhere ask first; Restore and
+  // Resend do not.
+  type Action = "suspend" | "restore" | "resend" | "reset2" | "reset" | "signout";
   type Act = { person: Person; to: Action; reassign?: string };
   let asking = $state<Action | undefined>();
   let askOpen = $state(false);
@@ -161,7 +165,12 @@
   let failed = $state<unknown>();
   // The new owner a refused Suspend named, for its refusal's words.
   let failedTarget = $state<string | undefined>();
-  let code = $state<{ for: "resend" | "reset"; code: OneUseCode } | undefined>();
+  let code = $state<{ for: "resend" | "reset2" | "reset"; code: OneUseCode } | undefined>();
+  /** What the callout with the link says was done. */
+  function linkSaid(to: "resend" | "reset2" | "reset", name: string): string {
+    if (to === "reset2") return m.resetSecondDone({ name });
+    return to === "reset" ? m.resetDone({ name }) : m.resent({ name });
+  }
   let copied = $state(false);
   // Another person's page: a link, a notice or a failure shown for the last person never carries over.
   let shownFor: string | undefined;
@@ -192,6 +201,7 @@
         );
       else if (to === "restore") body(await api.POST("/api/v1/org/people/{person}:reactivate", path));
       else if (to === "resend") return body(await api.POST("/api/v1/org/people/{person}:reinvite", path));
+      else if (to === "reset2") return body(await api.POST("/api/v1/org/people/{person}:reset-second-step", path));
       else if (to === "reset") return body(await api.POST("/api/v1/org/people/{person}:reset-credentials", path));
       else await api.POST("/api/v1/org/people/{person}/sessions:revoke-all", path);
       return undefined;
@@ -203,7 +213,7 @@
     },
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
       askOpen = false;
-      if ((to === "resend" || to === "reset") && answer) {
+      if ((to === "resend" || to === "reset2" || to === "reset") && answer) {
         code = { for: to, code: answer };
         copied = false;
       } else if (to === "suspend") done = m.suspended({ name: person.name });
@@ -256,7 +266,7 @@
       title={self ? `${p.name}${m.youAfterName()}` : p.name}
       {back}
       help={m.workspacesNote()}
-      tabsLabel={m.views()}
+      tabsLabel={several ? m.views() : m.viewsOnly()}
     >
       {#snippet badge()}
         <span class="k-badge {tone === 'plain' ? 'k-badge--nodot' : `k-badge--${tone}`}">{stateWord(p.state)}</span>
@@ -280,6 +290,9 @@
                 {m.signOutAll()}
               </button>
               {#if p.state !== "pending"}
+                <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("reset2"))}>
+                  {m.resetSecondStep()}
+                </button>
                 <button type="button" role="menuitem" disabled={act.isPending} onclick={item(() => ask("reset"))}>
                   {m.resetSignIn()}
                 </button>
@@ -310,7 +323,9 @@
       {/snippet}
       {#snippet tabs()}
         {@const here = resolve("/(app)/org/people/[person]", { person: personId })}
-        <a class="k-tab" href={here} aria-current={tab === "workspaces" ? "page" : undefined}>{m.workspaces()}</a>
+        <a class="k-tab" href={here} aria-current={tab === "workspaces" ? "page" : undefined}>
+          {several ? m.workspaces() : m.role()}
+        </a>
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
         <a class="k-tab" href="{here}?tab=teams" aria-current={tab === "teams" ? "page" : undefined}>{m.teams()}</a>
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
@@ -322,7 +337,7 @@
       <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
     {/if}
     {#if failed}
-      {@const refused = refusal(failed, p.name, { target: failedTarget, wsName })}
+      {@const refused = refusal(failed, p.name, { target: failedTarget, wsName, named: several })}
       {#if refused}
         <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
       {:else}
@@ -333,13 +348,13 @@
       <div class="k-callout k-callout--ok p-links" role="status">
         <Icon name="check" />
         <div class="stack">
-          <p>{code.for === "reset" ? m.resetDone({ name: p.name }) : m.resent({ name: p.name })}</p>
+          <p>{linkSaid(code.for, p.name)}</p>
           <span class="p-link-row">
             <input
               class="k-input mono"
               readonly
               value={code.code.url}
-              aria-label={code.for === "reset" ? m.resetLink({ name: p.name }) : m.linkLabel({ name: p.name })}
+              aria-label={code.for === "resend" ? m.linkLabel({ name: p.name }) : m.resetLink({ name: p.name })}
               onfocus={(e) => e.currentTarget.select()}
             />
             <button class="k-btn" onclick={() => code && copy(code.code.url)}>
@@ -373,13 +388,13 @@
 
     {#if tab === "workspaces"}
       {#if p.workspaces.length === 0}
-        <p class="muted">{m.noWorkspaces()}</p>
+        <p class="muted">{several ? m.noWorkspaces() : m.noRole()}</p>
       {:else}
-        <ul class="p-roles" aria-label={m.workspacesLabel({ name: p.name })}>
+        <ul class="p-roles" aria-label={several ? m.workspacesLabel({ name: p.name }) : m.roleLabel({ name: p.name })}>
           {#each [...p.workspaces].sort((a, b) => a.name.localeCompare(b.name)) as w (w.id)}
             <li>
               <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws: w.name, principal: p.id })}>
-                {m.workspaceRole({ workspace: w.name, role: roleWord(w.role) })}
+                {several ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role)}
               </a>
             </li>
           {/each}
@@ -407,7 +422,9 @@
       <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.ownedLabel({ name: p.name })}>
         <table class="k-grid k-grid--cards">
           <thead>
-            <tr><th>{m.colName()}</th><th>{m.colKind()}</th><th>{m.colWorkspace()}</th></tr>
+            <tr>
+              <th>{m.colName()}</th><th>{m.colKind()}</th>{#if several}<th>{m.colWorkspace()}</th>{/if}
+            </tr>
           </thead>
           <tbody>
             {#each owned.data as o (o.id)}
@@ -421,7 +438,7 @@
                   {/if}
                 </td>
                 <td data-label={m.colKind()}>{kindWord(o.kind)}</td>
-                <td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>
+                {#if several}<td data-label={m.colWorkspace()}>{ws ?? o.workspace}</td>{/if}
               </tr>
             {/each}
           </tbody>
@@ -489,6 +506,17 @@
             <p class="help" id="{id}-owner-h">{m.newOwnerHelp({ count, name: p.name })}</p>
           </div>
         {/if}
+      </Confirm>
+    {:else if asking === "reset2"}
+      <Confirm
+        bind:open={askOpen}
+        title={m.resetSecondTitle({ name: p.name })}
+        action={m.resetSecondStep()}
+        danger
+        busy={act.isPending}
+        onconfirm={() => act.mutate({ person: p, to: "reset2" })}
+      >
+        <p>{m.resetSecondBody()}</p>
       </Confirm>
     {:else if asking === "reset"}
       <Confirm

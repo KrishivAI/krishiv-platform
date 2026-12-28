@@ -76,6 +76,7 @@ fn definition_of(compute: &str) -> JobDefinition {
             retry_backoff_seconds: 30,
             timeout_seconds: None,
             capture_result: false,
+            ingest: None,
         }],
         triggers: Vec::new(),
         parameters: BTreeMap::new(),

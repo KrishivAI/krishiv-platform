@@ -25,6 +25,7 @@ pub mod feed;
 pub mod fires;
 pub mod granted;
 mod held;
+pub mod ingest_loads;
 pub mod jobs;
 pub mod logs;
 pub mod loops;

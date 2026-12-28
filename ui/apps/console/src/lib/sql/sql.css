@@ -24,17 +24,34 @@
   font-weight: 600;
   font-size: 13px;
 }
-/* A phone: the open side stacks above the editor, full width, at most 45% of the screen, and scrolls. */
-@media (max-width: 767px) {
-  .sqlx {
-    flex-direction: column;
-  }
-  .sqlx-side {
-    width: auto;
-    max-height: 45dvh;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
+/* Under 1024 px the catalog opens from the side, over the page. */
+.sqlx-drawer {
+  width: min(360px, 90vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: var(--space-3);
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.sqlx-drawer::backdrop {
+  background: var(--scrim);
+}
+.sqlx-drawer > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+.sqlx-drawer h2 {
+  margin: 0;
+}
+.sqlx-share {
+  width: 100%;
+  font-family: var(--font-mono);
 }
 .sqlx-work {
   display: flex;
@@ -274,6 +291,7 @@
 /* Result tabs: a tablist over the result, the gallery's underline tab. */
 .sqlx-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
   padding: 0 16px;
@@ -305,6 +323,26 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+.sqlx-chart {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 16px;
+}
+.sqlx-chart-by {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.sqlx-chart-by .k-field {
+  flex: 0 1 220px;
+  min-width: 0;
+}
+.sqlx-chart .db-plot {
+  min-height: 240px;
 }
 .sqlx-plan,
 .sqlx-msgs {
@@ -361,4 +399,14 @@
 }
 .sqlx-plan-d12 {
   padding-left: 24ch;
+}
+
+/* "Share results", at the end of the row of result tabs. */
+.sqlx-sharerows {
+  margin-inline-start: auto;
+  margin-block-end: var(--space-1);
+}
+/* Its dialog did not load: said on a line below the tabs. */
+.sqlx-tabs > .k-not-loaded {
+  flex: 1 0 100%;
 }

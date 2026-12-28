@@ -3,7 +3,7 @@
 // A compute's Workload and Sessions tabs.
 import { expect, test, type Page } from "@playwright/test";
 import { COMPUTES, NOW, SESSIONS, stubApi, WORKLOAD } from "./stubs";
-import { notYet, open } from "./computes-page";
+import { notYet, open, tabOf } from "./computes-page";
 
 test("workload: a starting compute reads nothing; a 409 from a compute that just stopped reads as stopped", async ({
   page,
@@ -110,6 +110,10 @@ test("an engine too old for the sessions view says which version adds it", async
     },
   });
   await expect(page.getByText("This compute's engine has no Sessions view; engine 0.5.0 adds it.")).toBeVisible();
+  // The Overview has no card for it.
+  await tabOf(page, /^Overview/).click();
+  await expect(page.getByRole("heading", { name: "Connect" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Sessions" })).toHaveCount(0);
 });
 
 async function paged(page: Page, tab: string, pages: Record<string, { status?: number; json: unknown }[]>) {
@@ -151,7 +155,7 @@ test("sessions of two pages: every one is listed and counted", async ({ page }) 
   });
   const n = SESSIONS.items.length + 1;
   await expect(page.getByRole("region", { name: "Sessions" }).getByRole("row")).toHaveCount(n + 1);
-  await expect(page.getByRole("tab", { name: /^Sessions/ })).toContainText(String(n));
+  await expect(tabOf(page, /^Sessions/)).toContainText(String(n));
   expect(tokens.slice(0, 2)).toEqual(["", "p2"]);
 });
 

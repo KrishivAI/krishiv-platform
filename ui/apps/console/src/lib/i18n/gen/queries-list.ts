@@ -31,3 +31,4 @@ export const colRead = (): string => msg("queries-list", "colRead", "Data read")
 export const zoneLine = (values: { zone: string | number }): string => msg("queries-list", "zoneLine", "Times in {zone}", values);
 export const emptyTitle = (): string => msg("queries-list", "emptyTitle", "No queries yet");
 export const emptyBody = (): string => msg("queries-list", "emptyBody", "Queries you run from the SQL editor, a notebook, a job, a BI tool or an agent are listed here.");
+export const newRows = (values: { count: number }): string => plural("queries-list", "newRows", {"one":"{count} new query","other":"{count} new queries"} as { other: string }, values);

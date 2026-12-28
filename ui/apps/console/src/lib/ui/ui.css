@@ -1460,6 +1460,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-panel--flush .k-panel-body {
   padding: 0;
 }
+/* A line of text, a loading or an error state in place of the panel's table. */
+.k-panel--flush .k-panel-body--text {
+  padding: 16px;
+}
 .k-callout {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -1571,6 +1575,11 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.num,
 .k-grid th.num {
   text-align: right;
+}
+/* The digits are monospace, their header is not. */
+.k-grid th.data,
+.k-grid th.num {
+  font-family: inherit;
 }
 .k-grid td.data,
 .k-grid td.num {
@@ -1754,6 +1763,10 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     align-items: center;
     width: auto;
   }
+  /* The row's action is a button with a word on it, not the menu's three dots. */
+  .k-grid--btn tbody tr {
+    padding-right: 104px;
+  }
 }
 .k-grid-foot {
   display: flex;
@@ -1875,10 +1888,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-table-bar .phone {
     display: block;
     margin-left: auto;
-  }
-  /* Not drawn, so not reached with the keyboard: the "Sort" menu takes its place. */
-  .k-grid--rows thead button {
-    visibility: hidden;
   }
   .k-grid--rows tbody tr:not(:has(> td.acts)) {
     padding-right: 14px;
@@ -2276,6 +2285,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-dialog--wide {
   width: min(720px, 100%);
+}
+.k-dialog--share {
+  width: min(640px, 100%);
 }
 .k-dialog .notice {
   padding: 0 20px 12px;
@@ -2783,4 +2795,44 @@ progress.k-heat::-webkit-progress-value {
     height: 40px;
     margin-left: 0;
   }
+}
+
+/* Sharing (`lib/share`). Its parts are loaded one by one, and a stylesheet for each costs more than these rules here. */
+.sh-choices {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  max-height: 14rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.sh-columns,
+.sh-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  overflow-wrap: anywhere;
+}
+.sh-columns {
+  column-gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  max-height: 7rem;
+  overflow: auto;
+  list-style: none;
+}
+.sh-results {
+  margin-block-start: var(--space-6);
+}
+.sh-results h2 {
+  margin-block-end: var(--space-3);
+}
+.sh-results td.wraps {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sh-rows {
+  margin-block: var(--space-4);
 }

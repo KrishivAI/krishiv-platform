@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM notices WHERE (org_id, id) IN ( SELECT org_id, id FROM notices WHERE (created_at < to_timestamp($1::bigint / 1000000.0) AND dismissed_at IS NULL) OR dismissed_at < to_timestamp($2::bigint / 1000000.0) LIMIT $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0e2479388a88c100a4d54ac17922ad1de558531836d722bc85c96b7bc960ff5d"
+}

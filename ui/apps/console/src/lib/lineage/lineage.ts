@@ -11,6 +11,8 @@ import { nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
 type Answer = components["schemas"]["LineageGraphAnswer"];
 export type LineageNode = components["schemas"]["LineageGraphNode"];
 export type LineageImpact = components["schemas"]["LineageImpactAnswer"];
+export type LineageUse = components["schemas"]["LineageUse"];
+export type LineageUsedBy = components["schemas"]["LineageUsedByAnswer"];
 export type LineageCoverage = components["schemas"]["LineageCoveredSource"];
 /** Data went from one node to another, or only through objects the reader cannot see. */
 export type LineageEdge = { from: string; to: string; through_hidden: boolean };
@@ -75,6 +77,33 @@ export const impactQuery = (ws: string, node: string, of: Change) => {
   };
 };
 
+/** The definitions that use a node, a page at a time. */
+export const usedByQuery = (ws: string, node: string) => ({
+  queryKey: keys.usedBy(ws, node),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: LineageUsedBy) => last.next_page_token ?? undefined,
+  queryFn: async ({
+    pageParam,
+    signal,
+  }: {
+    pageParam: string | undefined;
+    signal: AbortSignal;
+  }): Promise<LineageUsedBy> =>
+    body(
+      await api.GET("/api/v1/w/{ws}/lineage/used-by", {
+        params: { path: { ws }, query: { node, page_size: 50, page_token: pageParam } },
+        signal,
+      }),
+    ),
+});
+
+/** When the oldest of these analyses was made. The server leaves the time out where it has none. */
+export const oldestOf = (uses: readonly Pick<LineageUse, "analysed_at">[]): string | undefined =>
+  uses
+    .flatMap((u) => u.analysed_at ?? [])
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+    .at(0);
+
 /** Drops the version the page showed (`If-Match`): a 412 means someone changed the object since. */
 export async function dropObject(ws: string, o: Pick<ObjectItem, "id" | "version">): Promise<DropAnswer> {
   return body(
@@ -91,8 +120,10 @@ export async function renameObject(ws: string, id: string, name: string): Promis
 
 /** A node's page, or nothing where there is none: a dropped object, or a branch, whose name is that of the main line.
  * The server leaves out a name or a branch that is not there. */
-export const pageOf = (ws: string, n: Pick<LineageNode, "name" | "dropped" | "branch_id">): string | undefined =>
-  !n.name || n.dropped || n.branch_id ? undefined : addressOf(ws, ...nameParts(n.name));
+export const pageOf = (
+  ws: string,
+  n: Pick<LineageNode, "name"> & Partial<Pick<LineageNode, "dropped" | "branch_id">>,
+): string | undefined => (!n.name || n.dropped || n.branch_id ? undefined : addressOf(ws, ...nameParts(n.name)));
 
 /** What a node is called: its full name, or its key when no name was recorded before it was dropped. */
 export const nameOf = (n: Pick<LineageNode, "id" | "name">): string => n.name ?? n.id;

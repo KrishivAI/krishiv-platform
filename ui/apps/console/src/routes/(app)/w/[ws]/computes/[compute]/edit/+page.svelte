@@ -16,9 +16,12 @@
   import ComputeForm from "#lib/computes/ComputeForm.svelte";
   import { type EditGroup, formFrom, mergeEdit, patchBody, sameEdit, type FormValues } from "#lib/computes/form.ts";
   import { minutesText, rights, type Compute } from "#lib/computes/model.ts";
-  import { computeQuery, computeSizesQuery } from "#lib/computes/queries.ts";
+  import { computeQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as shared from "#lib/i18n/gen/compute.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
+  import * as fm from "#lib/i18n/gen/computes-form.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -68,7 +71,7 @@
         const merged = mergeEdit(v, before, fresh);
         values = merged.values;
         conflict = {
-          both: merged.both.map((g) => m.fieldIs({ field: label(g), value: valueOf(g, fresh) })),
+          both: merged.both.map((g) => fm.fieldIs({ field: label(g), value: valueOf(g, fresh) })),
           taken: merged.taken.map(label),
         };
         throw error;
@@ -83,29 +86,29 @@
   function label(g: EditGroup): string {
     switch (g) {
       case "idle":
-        return m.idleStop();
+        return fm.idleStop();
       case "engine":
         return m.engineChannel();
       case "concurrency":
-        return m.concurrency();
+        return fm.concurrency();
       case "memoryGib":
-        return m.memoryPerQuery();
+        return fm.memoryPerQuery();
       default:
-        return m.timeLimit();
+        return fm.timeLimit();
     }
   }
   /** The other person's value of a group, as the form would show it. */
   function valueOf(g: EditGroup, c: Compute): string {
     if (g === "idle") return c.idle_timeout == null ? shared.idleNever() : minutesText(c.idle_timeout / 60, true);
     if (g === "engine") return c.engine_setting;
-    return formFrom(c)[g] || m.engineDefault();
+    return formFrom(c)[g] || fm.engineDefault();
   }
 
   const missing = $derived(compute.error instanceof ApiError && compute.error.status === 404);
-  const title = $derived(m.formEditTitle({ name }));
+  const title = $derived(fm.formEditTitle({ name }));
 </script>
 
-<svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead
     title={missing ? m.notFoundTitle() : title}
@@ -125,16 +128,16 @@
          skipped by the short circuit while `values` was unset left the page on Loading when the sizes came first. -->
     <Loading lines={5} />
   {:else if !rights(base).manage}
-    <Empty {title} body={m.noRightEdit()} icon="lock" />
+    <Empty {title} body={fm.noRightEdit()} icon="lock" />
   {:else}
     {@const before = base}
     {#snippet changed()}
       <div class="k-callout k-callout--warn stack" role="alert">
         {#if conflict && conflict.both.length > 0}
-          <p>{m.changedBoth({ fields: conflict.both.join("; ") })}</p>
+          <p>{fm.changedBoth({ fields: conflict.both.join("; ") })}</p>
         {/if}
         {#if conflict && conflict.taken.length > 0}
-          <p>{m.changedTaken({ fields: conflict.taken.join(", ") })}</p>
+          <p>{fm.changedTaken({ fields: conflict.taken.join(", ") })}</p>
         {/if}
       </div>
     {/snippet}
@@ -142,7 +145,6 @@
       bind:values
       initial={formFrom(before)}
       sizes={sizes.data.items}
-      {ws}
       editing={true}
       busy={save.isPending}
       error={conflict ? null : save.error}
@@ -150,7 +152,7 @@
       onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
     >
       {#snippet cancel()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name })}>{m.cancel()}</a>
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name })}>{fm.cancel()}</a>
       {/snippet}
     </ComputeForm>
   {/if}

@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `platformd`'s program certificate as it is held and presented: renewed when due, and one type per role.
+//! A program certificate of `platformd`'s as it is held and presented: renewed when due, and one type per role.
 
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    Authority, AuthorityError, Issued, PROGRAM_RENEW_LEFT, ROLE_MANAGER, ROLE_STATEMENTS, not_after,
+    Authority, AuthorityError, Issued, PROGRAM_RENEW_LEFT, ROLE_MANAGER, ROLE_PLATFORM_MCP,
+    ROLE_STATEMENTS, not_after,
 };
+
+/// How a certificate for a role is issued: [`Authority::issue_program`] or [`Authority::issue_dataplane`].
+type Issue = fn(&Authority, &str, SystemTime) -> Result<Issued, AuthorityError>;
 
 /// `platformd`'s current program certificate for one role, renewed at the first read with less than
 /// [`PROGRAM_RENEW_LEFT`] left. A renewed pair is presented from the next channel on. Every holder shares one, so an
 /// authority with renewed issuing certificates reaches them all through [`ProgramCertificate::adopt`].
 pub struct ProgramCertificate {
     role: String,
+    issue: Issue,
     current: RwLock<Current>,
 }
 
@@ -41,9 +46,19 @@ impl ProgramCertificate {
         role: &str,
         now: SystemTime,
     ) -> Result<Self, AuthorityError> {
-        let issued = authority.issue_program(role, now)?;
+        Self::issued_by(Authority::issue_program, authority, role, now)
+    }
+
+    fn issued_by(
+        issue: Issue,
+        authority: Arc<Authority>,
+        role: &str,
+        now: SystemTime,
+    ) -> Result<Self, AuthorityError> {
+        let issued = issue(&authority, role, now)?;
         Ok(Self {
             role: role.to_owned(),
+            issue,
             current: RwLock::new(Current { authority, issued }),
         })
     }
@@ -73,7 +88,7 @@ impl ProgramCertificate {
     /// # Errors
     /// As [`Authority::issue_program`].
     pub fn adopt(&self, authority: Arc<Authority>, now: SystemTime) -> Result<(), AuthorityError> {
-        let issued = authority.issue_program(&self.role, now)?;
+        let issued = (self.issue)(&authority, &self.role, now)?;
         *self.write() = Current { authority, issued };
         Ok(())
     }
@@ -105,7 +120,7 @@ impl ProgramCertificate {
         }
         let mut write = self.write();
         if due(&write) {
-            match write.authority.issue_program(&self.role, now) {
+            match (self.issue)(&write.authority, &self.role, now) {
                 Ok(fresh) => write.issued = fresh,
                 Err(e) if now > write.issued.not_after => return Err(e),
                 Err(_) => {}
@@ -118,7 +133,7 @@ impl ProgramCertificate {
 /// A [`ProgramCertificate`] of one fixed role, as a type of its own: a caller that takes one cannot be given the other,
 /// and neither turns into the certificate without a role.
 macro_rules! role_certificate {
-    ($(#[$doc:meta])* $name:ident, $role:ident) => {
+    ($(#[$doc:meta])* $name:ident, $role:ident, $issue:ident) => {
         $(#[$doc])*
         #[derive(Debug)]
         pub struct $name(ProgramCertificate);
@@ -129,7 +144,7 @@ macro_rules! role_certificate {
             /// # Errors
             /// As [`Authority::issue_program`].
             pub fn new(authority: Arc<Authority>, now: SystemTime) -> Result<Self, AuthorityError> {
-                ProgramCertificate::new(authority, $role, now).map(Self)
+                ProgramCertificate::issued_by(Authority::$issue, authority, $role, now).map(Self)
             }
 
             /// As [`ProgramCertificate::authority`].
@@ -165,10 +180,19 @@ macro_rules! role_certificate {
 role_certificate!(
     /// The certificate that runs statements for users ([`ROLE_STATEMENTS`]).
     StatementsCertificate,
-    ROLE_STATEMENTS
+    ROLE_STATEMENTS,
+    issue_program
 );
 role_certificate!(
     /// The certificate that manages members on their admin service ([`ROLE_MANAGER`]).
     ManagerCertificate,
-    ROLE_MANAGER
+    ROLE_MANAGER,
+    issue_program
+);
+role_certificate!(
+    /// The data plane's certificate that runs the MCP data tools on a member ([`ROLE_PLATFORM_MCP`]): the member
+    /// asks `platformd` about each of its sessions.
+    McpCertificate,
+    ROLE_PLATFORM_MCP,
+    issue_dataplane
 );

@@ -8,6 +8,8 @@ register("admin", { "en-XA": () => import("./admin.en-XA.json") });
 
 export const title = (values: { organization: string | number }): string => msg("admin", "title", "Admin · {organization}", values);
 export const backToWorkspace = (values: { ws: string | number }): string => msg("admin", "backToWorkspace", "Back to {ws}", values);
+export const overview = (): string => msg("admin", "overview", "Overview");
+export const backToOnlyWorkspace = (): string => msg("admin", "backToOnlyWorkspace", "Back to the workspace");
 export const people = (): string => msg("admin", "people", "People");
 export const teams = (): string => msg("admin", "teams", "Teams");
 export const servicePrincipals = (): string => msg("admin", "servicePrincipals", "Service principals");

@@ -13,6 +13,7 @@ import {
   problems,
   refusal,
   scopeText,
+  spentText,
   standing,
   thresholdsOf,
   type Budget,
@@ -135,6 +136,12 @@ describe("the words", () => {
     expect(scopeText(budget({ scope: { kind: "tag", key: "cost_center", value: "cc-7" } }))).toMatch(
       /cost_center.*cc-7/,
     );
+  });
+  it("say less than 1 for a spent of 0, which the server rounded down", () => {
+    const nf = new Intl.NumberFormat("en");
+    expect(spentText(0, "core_hours", nf)).toBe("Less than 1 core hour");
+    expect(spentText(0, "cost", nf)).toBe("Less than 1 (cost)");
+    expect(spentText(1200, "core_hours", nf)).toBe("1,200 core hours");
   });
   it("name an alert, and one of a kind this page does not know as it is", () => {
     const alert = { month: "2026-11", sent: false, at: "2026-11-20T00:00:00Z" };

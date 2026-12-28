@@ -18,6 +18,7 @@ hmac = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-cdc-setup = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
@@ -38,7 +39,7 @@ divan = { workspace = true }
 http-body = { workspace = true }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }

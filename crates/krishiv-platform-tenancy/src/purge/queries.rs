@@ -9,6 +9,8 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "query_live" whole,
     "query_history" whole,
     "console_statements" whole,
+    "result_share_people" whole,
+    "result_shares" whole,
     "context_items" whole,
     "saved_queries",
     "dashboards",

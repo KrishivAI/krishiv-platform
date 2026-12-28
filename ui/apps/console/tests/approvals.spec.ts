@@ -38,7 +38,10 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   });
   // The entry says how many wait; the requests are a tab of the Access page.
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Access" }).click();
-  await page.getByRole("navigation", { name: "Access" }).getByRole("link", { name: "Requests" }).click();
+  await page
+    .getByRole("navigation", { name: "Access" })
+    .getByRole("link", { name: /^Requests/ })
+    .click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Access");
   await expect(page).toHaveURL(/\/w\/acme\/approvals$/);
   await expect(rows(page, "Waiting")).toHaveCount(2);

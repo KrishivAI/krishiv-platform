@@ -11,4 +11,9 @@ export const shareKeys = {
   missing: (ws: string, object: string, grantee: string) => ["w", ws, "grant", "~missing", object, grantee] as const,
   /** The schema and catalog that hold a name, with their ids. */
   parents: (ws: string, name: string) => ["w", ws, "share_parents", name] as const,
+  /** Result shares: the lists, one share, and its rows. */
+  results: (ws: string) => ["w", ws, "result_share"] as const,
+  resultList: (ws: string, direction: string) => ["w", ws, "result_share", "~list", direction] as const,
+  result: (ws: string, share: string) => ["w", ws, "result_share", share] as const,
+  resultRows: (ws: string, share: string) => ["w", ws, "result_share", share, "rows"] as const,
 };

@@ -82,7 +82,7 @@ test("a returning person sees what fires, what failed, what to continue and what
     "href",
     /^\/w\/acme\/queries\/./,
   );
-  await expect(running.getByRole("link", { name: "All activity" })).toHaveAttribute("href", "/w/acme/queries");
+  await expect(running.getByRole("link", { name: "All queries" })).toHaveAttribute("href", "/w/acme/queries");
   // An agent's sign-in is the one step the server knows as done; a connection needs a right this person lacks.
   await expect(main.getByText("Done", { exact: true })).toHaveCount(1);
   await expect(main.getByRole("link", { name: "Connect a database" })).toHaveCount(0);

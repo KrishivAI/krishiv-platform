@@ -5,7 +5,7 @@
   "addLabel": "[Péršöñ, téám, šérvîçé prîñçîpál ör ágéñt ··············]",
   "addHelp": "[Týpé thé štárt öf á ñámé ör áddréšš. ·············]",
   "addChoices": "[Çhööšé whö tö šháré wîth ········]",
-  "addNone": "[Ñö öñé îñ {ws} mátçhéš. ········]",
+  "addNone": "[Ñö öñé îñ thîš wörkšpáçé mátçhéš. ············]",
   "addPeoplePage": "[Ådd péöplé öñ thé Åççéšš págé ··········]",
   "addMore": "[Šhöwîñg thé fîršt 20 mátçhéš. Kéép týpîñg tö ñárröw thé lîšt. ·······················]",
   "addHas": "[álréádý háš áççéšš ······]",
@@ -37,6 +37,7 @@
   "creates": "[máý çréáté: {kinds} ······]",
   "otherAccess": "[Åççéšš fröm élšéwhéré ·······]",
   "fromParent": "[fröm {parent} ····]",
+  "fromOnlyWorkspace": "[fröm thé wörkšpáçé ······]",
   "fromRole": "[áš {role} öf thé wörkšpáçé ·········]",
   "fromOther": "[fröm élšéwhéré ····]",
   "selfTitle": "[Çháñgé ýöür öwñ áççéšš? ········]",
@@ -91,5 +92,10 @@
   "listNoneSoFarBody": "[Théré îš möré tö löök thröügh. ··········]",
   "requests": "[Åççéšš réqüéštš ····]",
   "levelNone": "[Ñö lévél ··]",
-  "verbs": "[höldš: {verbs} ····]"
+  "verbs": "[höldš: {verbs} ····]",
+  "resultsNone": "[Ñö šháréd réšültš ·····]",
+  "resultsNoneWithMe": "[Réšültš thát péöplé šháré wîth ýöü áré lîštéd héré üñtîl théý éñd. ·························]",
+  "resultsNoneByMe": "[Tö šháré thé röwš öf á qüérý, rüñ ît îñ ŠQL áñd çhööšé Šháré réšültš. ··························]",
+  "resultsFailed": "[Thé šháréd réšültš çöüld ñöt bé löádéd ··············]",
+  "resultsMore": "[Šhöw möré réšültš ·····]"
 }
