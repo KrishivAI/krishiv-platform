@@ -11,14 +11,23 @@
   const id = $props.id();
   $effect(() => dialog?.showModal());
 
+  // The page takes both keys everywhere; the list names the one of the person's own keyboard.
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  type Key = { sign: string; /** How it is read aloud, where the sign is not a word. */ name?: string };
   /** Each action with its keys; more than one key does the same. */
-  const rows = $derived<[string, string[]][]>([
-    [m.keysSearch(), ["/", "Ctrl K"]],
-    ...(creates ? [[m.keysNew(), ["n"]] satisfies [string, string[]]] : []),
-    [m.keysMove(), ["↑", "↓"]],
-    [m.keysOpen(), ["Enter"]],
-    [m.keysClose(), ["Esc"]],
-    [m.keysShow(), ["?"]],
+  const rows = $derived<[string, Key[]][]>([
+    [m.keysSearch(), [{ sign: "/" }, mac ? { sign: "⌘ K", name: m.keyCommandK() } : { sign: m.keyCtrlK() }]],
+    ...(creates ? [[m.keysNew(), [{ sign: "n" }]] satisfies [string, Key[]]] : []),
+    [
+      m.keysMove(),
+      [
+        { sign: "↑", name: m.keyUp() },
+        { sign: "↓", name: m.keyDown() },
+      ],
+    ],
+    [m.keysOpen(), [{ sign: m.keyEnter() }]],
+    [m.keysClose(), [{ sign: m.keyEsc() }]],
+    [m.keysShow(), [{ sign: "?" }]],
   ]);
 </script>
 
@@ -29,7 +38,13 @@
       {#each rows as [action, keys] (action)}
         <dt>{action}</dt>
         <dd>
-          {#each keys as key, i (key)}{#if i}<span class="or">{m.keysOr()}</span>{/if}<kbd>{key}</kbd>{/each}
+          {#each keys as key, i (key.sign)}
+            {#if i}<span class="or">{m.keysOr()}</span>{/if}
+            <kbd>
+              {#if key.name}<span aria-hidden="true">{key.sign}</span><span class="sr-only">{key.name}</span>
+              {:else}{key.sign}{/if}
+            </kbd>
+          {/each}
         </dd>
       {/each}
     </dl>

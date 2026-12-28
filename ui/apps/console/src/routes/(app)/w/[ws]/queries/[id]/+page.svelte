@@ -11,6 +11,8 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { isNotServed } from "#lib/frame/absence.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import { badgeClass } from "#lib/computes/model.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
@@ -55,6 +57,9 @@
       ? detailOf(record.data, ran?.name, !computes.data || ran !== undefined || live(record.data.state))
       : undefined,
   );
+  // The person's name leads to their page in Access when the viewer may open it.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const people = $derived(isNotServed(caps.error) || (caps.data?.menu.includes("access") ?? false));
   const offer = $derived(record.data ? undefined : offerOf(record.error));
   const notFound = $derived(record.error instanceof ApiError && record.error.status === 404);
 
@@ -127,7 +132,9 @@
         <h1>{titleOf(q)}</h1>
         <p class="sub qy-head-line">
           <span class={badgeClass(view.tone)}>{view.word}</span>
-          {#if q.person}<span>{q.person}</span>{/if}
+          {#if q.person && q.person_id && people}
+            <a href={resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: q.person_id })}>{q.person}</a>
+          {:else if q.person}<span>{q.person}</span>{/if}
           {#if q.reported}<span class="k-badge k-badge--nodot">{m.reportedMark()}</span>{/if}
           {#if q.source}
             {#if sourceHref}

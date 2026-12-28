@@ -36,9 +36,9 @@ export function parentRef(ref: string): string | undefined {
   return parts.length === 3 ? `schema/${parts[0]}.${parts[1]}` : undefined;
 }
 
-/** A grant's verb: `CREATE` with the kind it creates. */
+/** A verb as the page says it, `READ` is "read"; `CREATE` with the kind it creates. */
 export function verbWord(verb: string, kind?: string): string {
-  return verb === "CREATE" && kind ? m.verbCreate({ kind }) : verb;
+  return verb === "CREATE" && kind ? m.verbCreate({ kind }) : verb.toLowerCase();
 }
 
 /** Where a grant comes from; only a direct one can be removed here. */
@@ -70,7 +70,8 @@ export function chainText(link: ChainLink): string {
 }
 
 /** How a link is held; `held_by` is an open value. */
-function heldText({ verb, object: ref, held_by, through }: ChainLink): string {
+function heldText({ verb: held, object: ref, held_by, through }: ChainLink): string {
+  const verb = verbWord(held);
   const object = objectWord(ref);
   if (held_by === "direct") return m.chainDirect({ verb, object });
   if (held_by === "team") return m.chainTeam({ verb, object, through: through ?? "" });
