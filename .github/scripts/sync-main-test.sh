@@ -191,6 +191,51 @@ git commit -q -m ours
 check "unattended, a conflict in a file with an odd name" unattended 2
 check "its name is printed as it is" test "$(cat "$dir/out")" = 'händ 1.txt'
 
+# lock NAME BASE OURS THEIRS: a lock file with these versions of one package (none: ""), on the topic branch. Both
+# branches change the file elsewhere too, so main's replaces the topic's.
+lock() {
+  local branch versions v
+  repo "$1"
+  for branch in base:"$2" topic:"$3" main:"$4"; do
+    versions=${branch#*:}
+    branch=${branch%%:*}
+    if [ "$branch" = base ]; then git checkout -q -B main main~1; else git checkout -q "$branch"; fi
+    if [ "$branch" = topic ]; then git reset -q --hard main; fi
+    { git show HEAD:Cargo.lock | grep '^dep '
+      for v in $versions; do printf '[[package]]\nname = "foo"\nversion = "%s"\nsource = "%s"\n' "${v%%@*}" "${v#*@}"; done
+    } >"$dir/lock"
+    mv "$dir/lock" Cargo.lock
+    git add -A
+    git commit -q --allow-empty -m "lock $branch"
+    if [ "$branch" = base ]; then continue; fi
+    side "lock-$branch"
+  done
+  git checkout -q topic
+}
+lock lock-lost 1.0.1 1.0.10 1.0.1
+check "unattended, an update made only in the lock file: exit 2, undone" unattended 2
+check "the lock file is named" test "$(cat "$dir/out")" = Cargo.lock
+"$script" main 2>"$dir/err" || true
+check "by hand: a merge commit, signed off" signed_merge
+check "by hand: the command that brings the update back" grep -q -x '  cargo update -p foo@1.0.1 --precise 1.0.10' "$dir/err"
+lock lock-older 1.0.1 1.2.0 1.1.0
+check "main's update is older than the branch's: exit 2, undone" unattended 2
+lock lock-pinned 1.2.0 1.1.0 1.2.0
+check "the branch went back to an older version: exit 2, undone" unattended 2
+lock lock-two "0.9.0 1.0.0" "0.9.1 1.0.0" "0.9.0 1.1.0"
+check "one of two versions: exit 2, undone" unattended 2
+lock lock-git "1.0.0@git+https://example.com/foo#aaa" "1.0.0@git+https://example.com/foo#bbb" "1.0.0@git+https://example.com/foo#aaa"
+"$script" main 2>"$dir/err" || true
+check "a git package goes back to its commit" grep -q -x '  cargo update -p foo@1.0.0 --precise bbb' "$dir/err"
+lock lock-newer 1.0.0 1.0.1 1.0.2
+check "main has a later compatible version: merged" "$script" --unattended main
+lock lock-same 1.0.0 1.0.1 1.0.1
+check "main made the same update: merged" "$script" --unattended main
+lock lock-gone 1.0.0 1.0.1 ""
+check "main dropped the package: merged" "$script" --unattended main
+lock lock-main-only 1.0.0 1.0.0 1.0.1
+check "only main updated it: merged" "$script" --unattended main
+
 # json NAME BASE OURS THEIRS: a stub with these three versions, on the topic branch.
 stub=ui/apps/console/api/openapi.stub.json
 json() {
