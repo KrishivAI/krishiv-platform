@@ -8937,6 +8937,17 @@
               "type": "string",
               "x-krishiv-open": true
             }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": ["team_members"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -10975,7 +10986,7 @@
       },
       "post": {
         "operationId": "create_catalog",
-        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "summary": "Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11013,7 +11024,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateForeignCatalog"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/CatalogCreate" },
+                  { "$ref": "#/components/schemas/CreateForeignCatalog" }
+                ]
               }
             }
           }
@@ -26521,6 +26535,20 @@
           }
         }
       },
+      "CatalogCreate": {
+        "type": "object",
+        "description": "POST /catalogs for a managed catalog.",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          }
+        }
+      },
       "CreateForeignCatalog": {
         "type": "object",
         "description": "POST /catalogs for a registered database.",
@@ -28151,6 +28179,10 @@
             "type": "string",
             "format": "date-time"
           },
+          "keeps_password": {
+            "type": "boolean",
+            "description": "A reset of the second step only: `password` is the person's current password, which stays."
+          },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods"
           },
@@ -28826,6 +28858,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": ["id", "principal", "name", "added_at"],
@@ -30041,6 +30080,11 @@
             "enum": ["not_checked", "dns", "connection_refused", "timeout", "tls_refused", "bad_answer", null],
             "description": "A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s."
           },
+          "records_reason": {
+            "type": ["string", "null"],
+            "enum": ["records_buffer_full", null],
+            "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise."
+          },
           "last_failure": {
             "type": ["object", "null"],
             "properties": {
@@ -30527,12 +30571,16 @@
       },
       "SignInMethods": {
         "type": "object",
-        "required": ["password", "passkey", "oidc", "device"],
+        "required": ["password", "passkey", "authenticator_app", "oidc", "device"],
         "properties": {
           "password": {
             "type": "boolean"
           },
           "passkey": {
+            "type": "boolean"
+          },
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
             "type": "boolean"
           },
           "oidc": {
@@ -31371,7 +31419,7 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["sql", "python", "condition", "run_job"],
+            "enum": ["sql", "python", "condition", "run_job", "for_each", "container"],
             "x-krishiv-open": true
           },
           "statements": {
@@ -31384,6 +31432,17 @@
           "file": {
             "type": ["string", "null"],
             "description": "A Python task's file."
+          },
+          "image": {
+            "type": ["string", "null"],
+            "description": "A container task's image, `<name>@sha256:<digest>`."
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A container task's program and arguments."
           },
           "capture_result": {
             "type": "boolean",
@@ -31403,6 +31462,19 @@
               "type": "string"
             },
             "description": "A run_job task's parameters for the run it starts."
+          },
+          "items": {
+            "description": "A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`."
+          },
+          "concurrency": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 100,
+            "description": "A for_each task's items at once, 1 by default."
+          },
+          "task": {
+            "type": ["object", "null"],
+            "description": "A for_each task's nested task, sql or run_job, run once for each item."
           },
           "when": {
             "type": "object",

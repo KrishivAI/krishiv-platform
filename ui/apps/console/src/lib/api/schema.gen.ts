@@ -1941,7 +1941,7 @@ export interface paths {
     /** Catalogs the caller may USE (hidden means absent, X8), by name then id (TA4.3). */
     get: operations["list_catalogs"];
     put?: never;
-    /** Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json. */
     post: operations["create_catalog"];
     delete?: never;
     options?: never;
@@ -4745,6 +4745,11 @@ export interface components {
       items: components["schemas"]["ConnectionSession"][];
       next_page_token?: string | null;
     };
+    /** @description POST /catalogs for a managed catalog. */
+    CatalogCreate: {
+      name: string;
+      comment?: string | null;
+    };
     /** @description POST /catalogs for a registered database. */
     CreateForeignCatalog: {
       name: string;
@@ -5558,6 +5563,8 @@ export interface components {
       email: string;
       /** Format: date-time */
       expires_at: string;
+      /** @description A reset of the second step only: `password` is the person's current password, which stays. */
+      keeps_password?: boolean;
       methods: components["schemas"]["SignInMethods"];
       purpose?: components["schemas"]["InvitationPurpose"];
     };
@@ -5894,6 +5901,8 @@ export interface components {
       name: string;
       /** @description The principal. */
       principal: components["schemas"]["PrincipalRef"];
+      /** @description The teams that make it a member of the workspace, by name, when it has no membership of its own. */
+      through?: components["schemas"]["PrincipalRef"][];
     };
     /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
     Named: {
@@ -6605,6 +6614,11 @@ export interface components {
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
+      /**
+       * @description `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so records arrive late; null otherwise.
+       * @enum {string|null}
+       */
+      records_reason?: "records_buffer_full" | null;
       /** @description Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute. */
       last_failure?: {
         /** @description A short word, such as `start_failed` or `crashed`. */
@@ -6807,6 +6821,8 @@ export interface components {
     SignInMethods: {
       password: boolean;
       passkey: boolean;
+      /** @description Whether an authenticator app can be added: the install can seal its seed. */
+      authenticator_app: boolean;
       oidc: components["schemas"]["OidcChoice"][];
       device: boolean;
     };
@@ -7209,11 +7225,15 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
       file?: string | null;
+      /** @description A container task's image, `<name>@sha256:<digest>`. */
+      image?: string | null;
+      /** @description A container task's program and arguments. */
+      command?: string[];
       /** @description A SQL task only: keep the columns and first rows of the last statement's result. */
       capture_result?: boolean;
       /** @description A condition task's expression. */
@@ -7224,6 +7244,12 @@ export interface components {
       parameters?: {
         [key: string]: string;
       };
+      /** @description A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`. */
+      items?: unknown;
+      /** @description A for_each task's items at once, 1 by default. */
+      concurrency?: number | null;
+      /** @description A for_each task's nested task, sql or run_job, run once for each item. */
+      task?: Record<string, never> | null;
       /** @description The branch this task is on: condition tasks of `after`, each with the value it must have had. */
       when?: {
         [key: string]: boolean;
@@ -15372,6 +15398,8 @@ export interface operations {
         q?: string;
         /** @description Only members of this kind. */
         kind?: "person" | "team" | "service_principal";
+        /** @description Also the principals that are members only through a team; `through` names the teams. */
+        include?: "team_members";
       };
       header?: never;
       path: {
@@ -16543,7 +16571,7 @@ export interface operations {
     };
     requestBody: {
       content: {
-        "application/json": components["schemas"]["CreateForeignCatalog"];
+        "application/json": components["schemas"]["CatalogCreate"] | components["schemas"]["CreateForeignCatalog"];
       };
     };
     responses: {

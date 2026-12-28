@@ -115,6 +115,7 @@ fn empty_batch() -> IngestBatch {
         final_batch: true,
         read_through: None,
         lost: None,
+        buffer_full: false,
     }
 }
 
