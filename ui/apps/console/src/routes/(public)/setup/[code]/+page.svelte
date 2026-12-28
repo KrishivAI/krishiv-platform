@@ -16,8 +16,8 @@
      A recovery link (`kind: recover`, from `krishiv admin init --recover`, identity setup.rs) opens the same form
      without the organization field (the server refuses one there) and adds one more organization admin: on a
      one-person install it is the way back in after a lost passkey. While this release serves no one-time codes
-     (`served.ts`), the second step is a passkey, set up on the next page; a browser that cannot add one is told so
-     before the link is used. -->
+     (`served.ts`), or the install takes no authenticator app (`authenticator_app` of the sign-in methods), the second
+     step is a passkey, set up on the next page; a browser that cannot add one is told so before the link is used. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -30,7 +30,7 @@
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import { stageOf, type Stage } from "#lib/auth/flow.ts";
-  import { ONE_TIME_CODES_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -56,9 +56,14 @@
   // kind read before it went).
   const recover = $derived(link.data?.kind === "recover");
   const usable = $derived(link.data?.kind === "setup" || recover);
-  // Without one-time codes the second step is a passkey: a browser that cannot add one stops here, for a setup
+  const methods = createQuery(() => ({
+    queryKey: keys.authMethods(),
+    queryFn: async () => body(await api.GET("/api/v1/auth/methods")),
+  }));
+  const apps = $derived(AUTHENTICATOR_APP_SERVED && methods.data?.authenticator_app === true);
+  // Without the authenticator app the second step is a passkey: a browser that cannot add one stops here, for a setup
   // link and a recovery link alike, and the link stays unused.
-  const noPasskey = !ONE_TIME_CODES_SERVED && !passkeysAvailable();
+  const noPasskey = $derived(!apps && !passkeysAvailable());
   // A clock the page reads, so an open page turns to "soon", and then to the ended link, as time passes.
   let now = $state(Date.now());
   $effect(() => {
@@ -96,7 +101,8 @@
   let name = $state("");
   let email = $state("");
   let password = $state("");
-  let second: "passkey" | "totp" = $state(passkeysAvailable() || !ONE_TIME_CODES_SERVED ? "passkey" : "totp");
+  let choice: "passkey" | "totp" = $state("passkey");
+  const second = $derived(!apps ? "passkey" : passkeysAvailable() ? choice : "totp");
   let tried = $state(false);
   let busy = $state(false);
   let error: unknown = $state(undefined);
@@ -216,11 +222,11 @@
 <svelte:head><title>{title} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={second} steps onDone={home} onSessionEnded={signInAgain} />
+    <Enrol kind={second} app={apps} steps onDone={home} onSessionEnded={signInAgain} />
   {:else if stage !== undefined && stage.kind !== "signed_in"}
     <h1>{title}</h1>
     <p role="alert">{auth.unknownStep()}</p>
-  {:else if link.isPending}
+  {:else if link.isPending || methods.isPending}
     <h1>{title}</h1>
     <Loading stage={m.loading()} />
   {:else if usedOnSend || (gone && !opened) || (ended && !opened && !link.isError)}
@@ -236,13 +242,16 @@
   {:else if link.isError && !(gone && opened)}
     <h1>{title}</h1>
     <ErrorState error={link.error} onRetry={() => link.refetch()} />
+  {:else if methods.data === undefined}
+    <h1>{title}</h1>
+    <ErrorState error={methods.error} onRetry={() => methods.refetch()} />
   {:else if !usable}
     <h1>{title}</h1>
     <p role="alert">{m.otherKind()}</p>
   {:else}
     <AuthHead
       {title}
-      step={ONE_TIME_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
+      step={RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
       lead={recover ? m.recoverBody() : undefined}
     >
       {#if expiry}<p class="muted">{expiry}</p>{/if}
@@ -283,14 +292,14 @@
           <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
         {/snippet}
       </Field>
-      {#if passkeysAvailable() && ONE_TIME_CODES_SERVED}
+      {#if passkeysAvailable() && apps}
         <fieldset class="auth-choice auth-choice--framed">
           <legend class="k-label">{auth.enrolLegend()}</legend>
           <label class="k-check">
-            <input type="radio" name="second-step" bind:group={second} value="passkey" />{auth.enrolPasskey()}
+            <input type="radio" name="second-step" bind:group={choice} value="passkey" />{auth.enrolPasskey()}
           </label>
           <label class="k-check">
-            <input type="radio" name="second-step" bind:group={second} value="totp" />{auth.enrolTotp()}
+            <input type="radio" name="second-step" bind:group={choice} value="totp" />{auth.enrolTotp()}
           </label>
           <p class="help">{auth.enrolCodesNote()}</p>
         </fieldset>

@@ -69,6 +69,7 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "regenerate_my_recovery_codes",
     "reinvite_person",
     "reset_person_credentials",
+    "reset_person_second_step",
 ];
 
 /// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, a

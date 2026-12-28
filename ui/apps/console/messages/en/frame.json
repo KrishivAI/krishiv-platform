@@ -31,6 +31,7 @@
     "one": "{count} request waiting",
     "other": "{count} requests waiting"
   },
+  "waitingMore": "{count} or more requests waiting",
   "help": "Help",
   "helpNotices": "Open source notices",
   "helpSetup": "Set up with your agent",
@@ -75,5 +76,6 @@
   "homeMorning": "Good morning, {name}",
   "homeAfternoon": "Good afternoon, {name}",
   "homeEvening": "Good evening, {name}",
-  "homeNewQuery": "New query"
+  "homeNewQuery": "New query",
+  "homeLoadData": "Load data"
 }

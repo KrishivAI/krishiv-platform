@@ -26,4 +26,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}",
         Class::NotInSuite("pipelines: the module's `tests/pipelines.rs` has the two organizations"),
     ),
+    (
+        "/api/v1/w/{ws}/pipelines/{pipeline}/updates",
+        Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two organizations"),
+    ),
+    (
+        "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}",
+        Class::NotInSuite("pipelines: the module's `tests/runs.rs` has the two organizations"),
+    ),
 ];
