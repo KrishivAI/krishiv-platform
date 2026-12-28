@@ -22,7 +22,6 @@
   let {
     values = $bindable(),
     sizes,
-    ws,
     editing,
     initial,
     busy,
@@ -33,7 +32,6 @@
   }: {
     values: FormValues;
     sizes: readonly ComputeSize[];
-    ws: string;
     editing: boolean;
     /** An edit's values as it opened: a limit left as it was is not checked again (`validate`). */
     initial?: FormValues;
@@ -120,7 +118,7 @@
       {/if}
       <Field
         label={m.size()}
-        help={editing ? fm.sizeHelpEdit() : fm.sizeHelp({ ws })}
+        help={editing ? fm.sizeHelpEdit() : fm.sizeHelp()}
         error={usable.length === 0 ? fm.noSizes() : errors.size}
       >
         {#snippet control(at)}

@@ -82,6 +82,7 @@
   "addTeamsNone": "[Thé örgáñîzátîöñ háš ñö téámš ýét. ············]",
   "addWorkspace": "[Wörkšpáçé ··]",
   "addWorkspaceNone": "[Ñö wörkšpáçé ···]",
+  "addWorkspaceOnly": "[Thé wörkšpáçé ····]",
   "addRole": "[Rölé théré ··]",
   "joinFailed": {
     "one": "[{count} péršöñ wáš áddéd büt dîd ñöt jöîñ évérýthîñg çhöšéñ: ······················]",
@@ -90,6 +91,8 @@
   "joinFailedLine": "[{name} <{email}>: {what}: {reason} ············]",
   "joinTeam": "[téám {team} ···]",
   "joinWorkspace": "[wörkšpáçé {workspace} ·······]",
+  "joinOnlyWorkspace": "[thé wörkšpáçé ····]",
+  "joinOnlyRole": "[rölé {role} ···]",
   "joinRole": "[rölé {role} îñ {workspace} ·········]",
   "kindJob": "[Jöb ·]",
   "kindCompute": "[Çömpüté ·]",
@@ -114,6 +117,10 @@
   "workspacesLabel": "[Wörkšpáçéš öf {name} ······]",
   "noWorkspaces": "[Ñöt á mémbér öf áñý wörkšpáçé îñ théîr öwñ rîght. ··················]",
   "workspacesNote": "[Röléš gîvéñ héré dîréçtlý; á rölé thröügh á téám šhöwš öñ thé téám. ·························]",
+  "role": "[Rölé ·]",
+  "viewsOnly": "[Rölé, téámš áñd öwñéd thîñgš ··········]",
+  "roleLabel": "[Rölé öf {name} ····]",
+  "noRole": "[Ñö rölé îñ théîr öwñ rîght. ·········]",
   "owned": "[Öwñéd ·]",
   "ownedLabel": "[Öwñéd bý {name} ····]",
   "ownedCount": {

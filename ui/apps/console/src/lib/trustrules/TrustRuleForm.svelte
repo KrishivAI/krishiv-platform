@@ -5,6 +5,7 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/trustrules.ts";
   import * as tk from "#lib/i18n/gen/tokens.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
@@ -216,17 +217,19 @@
     </span>
     <p class="help" id="{id}-scope-h">{m.scopeHelp()}</p>
   </div>
-  <div class="k-field">
-    <label for="{id}-ws">{m.workspace()}</label>
-    <span class="k-select-wrap">
-      <select id="{id}-ws" class="k-select" bind:value={draft.workspace} aria-describedby="{id}-ws-h">
-        <option value="">{m.allWorkspaces()}</option>
-        {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-      </select>
-      <Icon name="cd" small />
-    </span>
-    <p class="help" id="{id}-ws-h">{m.workspaceHelp()}</p>
-  </div>
+  {#if severalWorkspaces()}
+    <div class="k-field">
+      <label for="{id}-ws">{m.workspace()}</label>
+      <span class="k-select-wrap">
+        <select id="{id}-ws" class="k-select" bind:value={draft.workspace} aria-describedby="{id}-ws-h">
+          <option value="">{m.allWorkspaces()}</option>
+          {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+      <p class="help" id="{id}-ws-h">{m.workspaceHelp()}</p>
+    </div>
+  {/if}
   <div class="k-field">
     <label for="{id}-minutes">{m.minutes()}</label>
     <span class="k-select-wrap">

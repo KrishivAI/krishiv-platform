@@ -17,6 +17,7 @@
   import { catalogsQuery } from "#lib/catalog/queries.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { FOREIGN_CATALOGS_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -98,7 +99,7 @@
   const connectionList = () => import("#lib/catalog/ConnectionList.svelte");
 </script>
 
-<svelte:head><title>{m.explorerTitle()} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{m.explorerTitle()} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead title={m.explorerTitle()}>
     {#snippet actions()}

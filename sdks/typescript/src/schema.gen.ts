@@ -4954,6 +4954,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/usage/forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a workspace's present month has cost and is expected to cost. */
+        get: operations["get_usage_forecast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/volumes/{vol}/files": {
         parameters: {
             query?: never;
@@ -9533,6 +9550,8 @@ export interface components {
             /** @description An `https` address. */
             url: string;
         };
+        /** @description Why there is no expected cost. */
+        NoForecast: ("no_rate" | "month_too_young" | "too_little_history") | string;
         /** @description A compute whose running time nobody measures. */
         NotMetered: {
             /** @description The compute (`cmp_...`). */
@@ -12668,6 +12687,27 @@ export interface components {
             wall_share?: number | null;
             /** @description The workspace (`ws_...`). */
             workspace_id: string;
+        };
+        /** @description What the present month has cost and is expected to cost. */
+        UsageForecast: {
+            /** @description The sizes that ran this month and have no rate. */
+            cost_missing_sizes: string[];
+            /**
+             * Format: int64
+             * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.
+             */
+            expected?: number | null;
+            /** @description The month in UTC, `2026-12`. */
+            month: string;
+            /** @description How many of the last seven full days that median is of; null without `expected`. */
+            pace_days?: number | null;
+            reason?: components["schemas"]["NoForecast"] | null;
+            /**
+             * Format: int64
+             * @description The cost so far at the rates set now, in the smallest unit of the currency, rounded down; null when a size has
+             *     no rate.
+             */
+            spent?: number | null;
         };
         /** @description Whose queries the answer holds. */
         UsageScope: ("workspace" | "own") | string;
@@ -30458,6 +30498,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageBody"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_usage_forecast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The forecast. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageForecast"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

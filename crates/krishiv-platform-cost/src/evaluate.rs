@@ -104,6 +104,28 @@ pub struct Forecast {
     pub reached_on: Option<Date>,
 }
 
+/// What a month will have cost at its end, for a budget and for the usage page alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Expected {
+    /// The spending so far and the pace for each day that is left.
+    pub spent: u64,
+    /// What a day costs: the median of the last full days.
+    pub pace: u64,
+    /// How many days that median is of, at most 7.
+    pub pace_days: usize,
+    /// The days after today.
+    pub days_left: u64,
+}
+
+/// Why nothing can be expected yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TooEarly {
+    /// The month has not reached its fourth day.
+    MonthTooYoung,
+    /// Fewer than three of the last seven full days are known.
+    TooLittleHistory,
+}
+
 /// What the month cost so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spending {
@@ -191,8 +213,43 @@ fn thresholds(budget: &Budget<'_>, spent: u64, crossings: &mut Vec<Crossing>) {
     }
 }
 
-/// The spending so far and the pace for each day after today. Today's own rest is left out, so the forecast is at
-/// most one day's pace low and never counts an hour twice.
+/// What the month of `today` will have cost at its end, when it cost `spent` so far. `known_from` and `days` are
+/// those of a [`Budget`].
+///
+/// The spending so far and the pace for each day after today. Today's own rest is left out, so the answer is at most
+/// one day's pace low and never counts an hour twice.
+///
+/// # Errors
+///
+/// [`TooEarly`] while the month is too young or too few days are known.
+pub fn expected(
+    days: &BTreeMap<Date, Day>,
+    known_from: Date,
+    spent: u64,
+    today: Date,
+) -> Result<Expected, TooEarly> {
+    if today.day() < FORECAST_FROM {
+        return Err(TooEarly::MonthTooYoung);
+    }
+    let mut paces: Vec<u64> = (1..=PACE_DAYS)
+        .filter_map(|back| known(days, known_from, days_before(today, back)?))
+        .collect();
+    if paces.len() < PACE_FEWEST {
+        return Err(TooEarly::TooLittleHistory);
+    }
+    let (low, high) = middle(&mut paces).ok_or(TooEarly::TooLittleHistory)?;
+    let pace = low.midpoint(high);
+    let days_left = u64::try_from(today.days_in_month() - today.day()).unwrap_or(0);
+    Ok(Expected {
+        spent: spent.saturating_add(pace.saturating_mul(days_left)),
+        pace,
+        pace_days: paces.len(),
+        days_left,
+    })
+}
+
+/// What is [`expected`] of the month from `first` to `last`, and the day on which it reaches the amount. `None` for
+/// a month that `today` is not in.
 fn forecast(
     budget: &Budget<'_>,
     spent: u64,
@@ -200,27 +257,20 @@ fn forecast(
     last: Date,
     today: Date,
 ) -> Option<Forecast> {
-    if !(first..=last).contains(&today) || today.day() < FORECAST_FROM {
+    if !(first..=last).contains(&today) {
         return None;
     }
-    let mut paces: Vec<u64> = (1..=PACE_DAYS)
-        .filter_map(|back| known(budget, days_before(today, back)?))
-        .collect();
-    if paces.len() < PACE_FEWEST {
-        return None;
-    }
-    let (low, high) = middle(&mut paces)?;
-    let pace = low.midpoint(high);
-    let left = u64::try_from(last.day() - today.day()).unwrap_or(0);
-    let amount = budget.amount.get();
-    let reached_on = amount
+    let expected = expected(budget.days, budget.known_from, spent, today).ok()?;
+    let reached_on = budget
+        .amount
+        .get()
         .checked_sub(spent)
-        .filter(|missing| *missing > 0 && pace > 0)
-        .map(|missing| missing.div_ceil(pace))
-        .filter(|days| *days <= left)
+        .filter(|missing| *missing > 0 && expected.pace > 0)
+        .map(|missing| missing.div_ceil(expected.pace))
+        .filter(|days| *days <= expected.days_left)
         .and_then(|days| days_before(today, -i32::try_from(days).ok()?));
     Some(Forecast {
-        spent: spent.saturating_add(pace.saturating_mul(left)),
+        spent: expected.spent,
         reached_on,
     })
 }
@@ -229,11 +279,11 @@ fn forecast(
 /// the amount. Never when one of those weeks is not known, and never when their median is 0: a team that has just
 /// started would hear of every day.
 fn unusual(budget: &Budget<'_>, day: Date) -> bool {
-    let Some(spent) = known(budget, day) else {
+    let Some(spent) = known(budget.days, budget.known_from, day) else {
         return false;
     };
     let usual: Option<Vec<u64>> = (1..=USUAL_WEEKS)
-        .map(|week| known(budget, days_before(day, week * 7)?))
+        .map(|week| known(budget.days, budget.known_from, days_before(day, week * 7)?))
         .collect();
     let Some((low, high)) = usual.and_then(|mut usual| middle(&mut usual)) else {
         return false;
@@ -245,8 +295,8 @@ fn unusual(budget: &Budget<'_>, day: Date) -> bool {
 }
 
 /// What a day cost; `None` for a day before the metering.
-fn known(budget: &Budget<'_>, day: Date) -> Option<u64> {
-    (day >= budget.known_from).then(|| budget.days.get(&day).map_or(0, |d| d.spent))
+fn known(days: &BTreeMap<Date, Day>, known_from: Date, day: Date) -> Option<u64> {
+    (day >= known_from).then(|| days.get(&day).map_or(0, |d| d.spent))
 }
 
 /// The two middle values, the same one twice for an odd count.

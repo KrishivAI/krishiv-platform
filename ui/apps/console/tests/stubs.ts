@@ -342,6 +342,16 @@ export const CLIENT_CONSENT = {
   workspace_name: "Acme analytics",
 };
 
+/** `GET …/usage/forecast`, as an admin reads it. */
+export const FORECAST = {
+  month: "2026-11",
+  spent: 770_000,
+  expected: 825_000 as number | null,
+  pace_days: 7 as number | null,
+  reason: null as string | null,
+  cost_missing_sizes: [] as string[],
+};
+
 /** `GET …/usage` by person, as an admin reads it. */
 export const USAGE = {
   workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
@@ -2355,6 +2365,8 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     if (ready()) for (const w of waiters.splice(0)) w();
   };
 
+  /** How many calls each override has answered. Set before the route: a page already open can call at once. */
+  const overrideCalls = new Map<string, number>();
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -2385,8 +2397,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
   );
 
-  /** How many calls each override has answered. */
-  const overrideCalls = new Map<string, number>();
   async function reply(route: Route, method: string, url: URL) {
     const key = `${method} ${url.pathname}`;
     const own = overrides[key];
@@ -2897,6 +2907,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       : url.searchParams.get("group_by") === "day"
         ? USAGE_DAYS
         : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/forecast") return FORECAST;
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

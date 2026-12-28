@@ -14,6 +14,7 @@
   import { connectorsQuery, kindName, modeName } from "#lib/catalog/connectors.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
@@ -66,7 +67,7 @@
   let picked = $state("");
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 
 {#snippet field(
   id: string,

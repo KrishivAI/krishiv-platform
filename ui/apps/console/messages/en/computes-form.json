@@ -12,7 +12,7 @@
   "nameInvalid": "Use 1 to 63 lower-case letters, digits and dashes. Start with a letter and do not end with a dash.",
   "nameReserved": "The name default is kept for the workspace's first compute.",
   "nameTaken": "A compute with this name exists in this workspace.",
-  "sizeHelp": "Sizes your admin allows in {ws}.",
+  "sizeHelp": "Sizes your admin allows in this workspace.",
   "sizeHelpEdit": "Change the size from the command line for now: krishiv compute resize.",
   "sizeOption": "{line}",
   "sizeOptionPrice": "{line}, {price} an hour",

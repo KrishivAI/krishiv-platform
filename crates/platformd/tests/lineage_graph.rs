@@ -923,6 +923,10 @@ async fn a_graph_at_depth_three_meets_its_target_with_100_000_edges() -> TestRes
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    // A bulk load leaves the planner with no statistics until autovacuum runs, and without them
+    // the edge lookups take hundreds of times longer. A running server has them.
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query("ANALYZE").execute(&mut admin).await?;
 
     let what = format!("graph?node={}&direction=down&depth=3", key(ids[0]));
     let body = w.ok(w.reader, &what).await?;

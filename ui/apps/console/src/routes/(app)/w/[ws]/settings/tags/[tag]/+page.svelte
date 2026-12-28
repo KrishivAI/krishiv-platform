@@ -12,6 +12,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/tags-assign.ts";
   import * as tags from "#lib/i18n/gen/tags.ts";
@@ -104,7 +105,7 @@
   }
 </script>
 
-<svelte:head><title>{tag?.key ?? tags.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{tag?.key ?? tags.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   {#if !tag}<PageHead title={tags.title()} {back} />{/if}
   {#if missing}

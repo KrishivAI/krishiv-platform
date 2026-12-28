@@ -56,7 +56,7 @@
     <p>{m.sentBody({ level: levelWord(ask.variables), name: offer.name })}</p>
   {:else}
     <svelte:element this={`h${heading}`} id="{id}-t" class="title">{m.title({ name: offer.name })}</svelte:element>
-    <p class="muted">{m.ownedBy({ owner: offer.owner, ws })}</p>
+    <p class="muted">{m.ownedBy({ owner: offer.owner })}</p>
     <form class="k-panel stack" onsubmit={submit} novalidate>
       <div class="k-field">
         <label for="{id}-l">{m.ask()}</label>
