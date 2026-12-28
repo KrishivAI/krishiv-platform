@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: the state, the run's facts, then its tasks with what broke first and the
-     chosen task's attempts, errors and queries beside them. Cancel while it moves, Repair and Replay once it is over.
+<!-- Run, `/w/{ws}/jobs/{job}/runs/{run}`: the state, what broke, the run's facts, then its tasks with the chosen
+     task's log, attempts, errors and queries. Cancel while it moves, Repair and Replay once it is over.
      Both reads repeat while the run moves. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
@@ -18,7 +18,15 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { principalText, runStateView, runTook, triggerKindText, waitReasonText, type Run } from "#lib/jobs/model.ts";
+  import {
+    firstFailure,
+    principalText,
+    runStateView,
+    runTook,
+    triggerKindText,
+    waitReasonText,
+    type Run,
+  } from "#lib/jobs/model.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
@@ -27,11 +35,13 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import RunTasks from "#lib/jobs/RunTasks.svelte";
+  import RunFailure from "#lib/jobs/RunFailure.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
+  // The tasks' graph, timeline and log: loaded beside the attempts, below what the run's state and facts need.
+  const runTasks = () => import("#lib/jobs/RunTasks.svelte");
   // Only a finished run needs it.
   const rerun = () => import("#lib/jobs/Rerun.svelte");
 
@@ -56,6 +66,10 @@
     if (ended) untrack(() => void tasks.refetch());
   });
   const attempts = $derived(tasks.data ?? []);
+  // While a repair runs, what broke before it is not the news; nor is it until the attempts of that repair are read.
+  const failure = $derived(
+    r && !busy(r) && runStateView(r.state).tone === "err" ? firstFailure(attempts, r.repair_pass) : undefined,
+  );
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
 
   const loc = $derived(locale());
@@ -78,6 +92,7 @@
       { label: m.factStartedBy(), value: r.actor ? `${trigger}, ${principalText(r.actor)}` : trigger },
       { label: m.colVersion(), value: r.job_version == null ? m.factJobDeleted() : String(r.job_version) },
       { label: m.factStarted(), value: time(r.started_at) },
+      ...(r.ended_at ? [{ label: m.factEnded(), value: time(r.ended_at) }] : []),
       { label: m.colTook(), value: took === undefined ? m.noValue() : durationText(took, loc) },
       // The server does not send a run's cost yet; null means a size that ran has no rate.
       ...(r.cost == null
@@ -203,8 +218,11 @@
     </div>
     {#if cancel.isError}<ErrorState error={cancel.error} title={m.cancelFailed()} />{/if}
 
+    {#if failure}
+      <RunFailure {ws} run={r.id} job={r.job_version == null ? undefined : r.job_id} {failure} />
+    {/if}
     <Facts items={facts(r)} />
-    {#if waiting || r.repair_pass > 0 || r.replay_of || r.fire_time || r.ended_at}
+    {#if waiting || r.repair_pass > 0 || r.replay_of || r.fire_time}
       <ul class="jb-facts">
         {#if waiting}<li>{m.runWaiting({ reason: waiting })}</li>{/if}
         {#if r.repair_pass > 0}<li>{m.runRepairPass({ n: r.repair_pass })}</li>{/if}
@@ -217,23 +235,26 @@
           </li>
         {/if}
         {#if r.fire_time}<li>{m.runFireTime({ time: time(r.fire_time) })}</li>{/if}
-        {#if r.ended_at}<li>{m.runEnded({ time: time(r.ended_at) })}</li>{/if}
       </ul>
     {/if}
 
     <section aria-labelledby="jb-attempts-title">
       <h2 id="jb-attempts-title">{m.attemptsTitle()}</h2>
-      {#if tasks.isPending}
-        <Loading lines={3} />
-      {:else if tasks.isError}
-        <ErrorState read error={tasks.error} onRetry={() => tasks.refetch()} />
-      {:else if attempts.length === 0}
-        <p class="jb-quiet">{m.noAttempts()}</p>
-      {:else}
-        {#key r.id}
-          <RunTasks {ws} {attempts} {time} {span} />
-        {/key}
-      {/if}
+      <Lazy load={runTasks} loading={Loading}>
+        {#snippet children(RunTasks)}
+          {#if tasks.isPending}
+            <Loading lines={3} />
+          {:else if tasks.isError}
+            <ErrorState read error={tasks.error} onRetry={() => tasks.refetch()} />
+          {:else if attempts.length === 0}
+            <p class="jb-quiet">{m.noAttempts()}</p>
+          {:else}
+            {#key r.id}
+              <RunTasks {ws} run={r} {attempts} over={!busy(r)} {now} {time} {span} />
+            {/key}
+          {/if}
+        {/snippet}
+      </Lazy>
     </section>
 
     {#if Object.keys(r.parameters).length > 0}

@@ -278,6 +278,7 @@
                 {ws}
                 job={j.id}
                 runs={runList}
+                tasks={j.definition.tasks.map((task) => task.key)}
                 {now}
                 more={runs.hasNextPage
                   ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }

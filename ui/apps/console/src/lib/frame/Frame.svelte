@@ -226,7 +226,7 @@
       paletteOpen = true;
     } else if (e.key === "?" || (e.key === "n" && newMenu)) {
       // Not over an open dialog, help text or menu: the key is theirs.
-      if (document.querySelector(':modal, :popover-open, [role="menu"]')) return;
+      if (document.querySelector('dialog[open], :modal, :popover-open, [role="menu"]')) return;
       e.preventDefault();
       void (e.key === "?" ? showKeys() : newMenu?.show());
     }
