@@ -102,7 +102,7 @@
   {:else}
     <AreaHead
       {ws}
-      entry="access"
+      entry={tab === "requests" ? "requests" : "access"}
       current={tab}
       {title}
       lead={tab === "requests" ? rq.listIntro({ ws }) : m.intro({ ws })}

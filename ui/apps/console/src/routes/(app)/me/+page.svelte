@@ -17,10 +17,12 @@
   import { signInError } from "#lib/auth/errors.ts";
   import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { backTo } from "#lib/frame/back-to.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { resolve } from "$app/paths";
   import { consolePath, loadPart } from "#lib/nav.ts";
   import {
     type Credential,
@@ -34,7 +36,7 @@
   } from "#lib/profile/model.ts";
   import type { Naming } from "#lib/profile/names.ts";
   import { keys } from "#lib/query.ts";
-  import { meQuery } from "#lib/session.ts";
+  import { meQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -51,6 +53,9 @@
   type MePatch = components["schemas"]["MePatch"];
 
   const me = createQuery(meQuery);
+  const workspaces = createQuery(workspacesQuery);
+  /** The workspace whose usage page the person's own usage is read on. */
+  const usageOf = $derived(backTo(workspaces.data));
   const credentials = createQuery(() => credentialsQuery());
   const sessions = createQuery(() => sessionsQuery());
   const client = useQueryClient();
@@ -372,6 +377,9 @@
         {/if}
       </dl>
       {#if !isPerson}<p class="sub">{m.identityNoteAdmin()}</p>{/if}
+      {#if usageOf !== undefined}
+        <p><a href={resolve("/(app)/w/[ws]/usage", { ws: usageOf })}>{m.myUsage()}</a></p>
+      {/if}
     {/if}
   </section>
 

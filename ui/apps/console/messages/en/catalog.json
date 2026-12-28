@@ -200,5 +200,7 @@
   "connectedSchema": "Schema",
   "connectedChange": "Last change",
   "connectedAccess": "Who has access",
-  "sampleFirst": "First {count} rows"
+  "sampleFirst": "First {count} rows",
+  "openTags": "Tags",
+  "openSecrets": "Secrets"
 }

@@ -24,6 +24,7 @@
   "groupBuild": "Build",
   "groupOperate": "Operate",
   "groupManage": "Manage",
+  "groupPeople": "People and access",
   "groupData": "Data",
   "groupRun": "Run",
   "workspaceChoose": "{ws}. Change workspace",

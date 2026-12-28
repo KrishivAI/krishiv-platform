@@ -6,12 +6,12 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { orgPage, orgRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
+  import PairHead from "#lib/frame/PairHead.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { peopleQuery } from "#lib/people/state.ts";
   import { servicePrincipalsQuery } from "#lib/serviceprincipals/model.ts";
   import { meQuery } from "#lib/session.ts";
-  import PageHead from "#lib/ui/PageHead.svelte";
 
   const me = createQuery(() => meQuery());
   // Only for the names the Person field offers: the search works without them.
@@ -30,6 +30,6 @@
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  <PageHead title={m.title()} lead={m.orgIntro()} help={m.orgHelp()} />
+  <PairHead page="audit" side="org" title={m.title()} lead={m.orgIntro()} help={m.orgHelp()} />
   <Trail scope="/org" read={orgPage} readOne={orgRecord} path={resolve("/(app)/org/audit")} {people} me={self} />
 </div>

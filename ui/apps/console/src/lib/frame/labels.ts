@@ -20,6 +20,7 @@ const MENU: Record<string, () => string> = {
   access: m.menuAccess,
   requests: m.viewRequests,
   approvals: m.menuApprovals,
+  admin: m.areaOrganization,
   audit: m.menuAudit,
   usage: m.menuUsage,
   settings: m.menuSettings,
@@ -33,8 +34,9 @@ const GROUP: Record<string, () => string> = {
   build: m.groupBuild,
   operate: m.groupOperate,
   manage: m.groupManage,
+  people: m.groupPeople,
   data: m.groupData,
   run: m.groupRun,
 };
-/** A group's heading; a group without one (Home, the Admin area) has none. */
+/** A group's heading; a group without one (Home, the organization's pages) has none. */
 export const groupLabel = (id: string): string | undefined => GROUP[id]?.();

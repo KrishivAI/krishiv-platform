@@ -22,6 +22,7 @@
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import { setWorkspaceRead, severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
@@ -88,12 +89,16 @@
     if (paletteFailed) paletteSeen = paletteOpen = paletteFailed = false;
   });
 
+  /** With one workspace, its Admin entry also leads to the pages of the installation. */
+  const installation = $derived((me.data?.organization_admin ?? false) && severalWorkspaces() === false);
   // The menu's entries and the path they are under.
   const nav = $derived.by((): { root: string; entries: readonly MenuEntry[] } => {
     if (ws !== undefined)
       return {
         root: workspaceBase(ws),
-        entries: shownMenu(capsUnknown ? undefined : (caps.data?.menu ?? [])),
+        entries:
+          (area.kind === "workspace" ? area.menu : undefined) ??
+          shownMenu(capsUnknown ? undefined : (caps.data?.menu ?? []), undefined, installation),
       };
     if (area.kind === "org") return { root: "/org", entries: area.menu };
     return { root: "/me", entries: ME_MENU };
@@ -115,7 +120,9 @@
     );
   let newMenu: ReturnType<typeof Dropdown> | undefined = $state();
 
-  const workspaces = createQuery(() => ({ ...workspacesQuery(), enabled: ws !== undefined }));
+  const workspaces = createQuery(workspacesQuery);
+  // Before the pages render, so a page that opens with the list already read never shows a name for a moment.
+  $effect.pre(() => setWorkspaceRead({ data: workspaces.data, isError: workspaces.isError }));
   const others = $derived((workspaces.data?.items ?? []).some((w) => w.name !== ws));
 
   // How many requests wait for an answer, on the entry whose page lists them.
@@ -124,7 +131,9 @@
   const live = getLive();
   $effect(() => (asksWait ? live?.watch([...PROPOSAL_EVENTS]) : undefined));
   // The access requests count too: the first page is enough here.
-  const requestsWait = $derived(ACCESS_REQUESTS_SERVED && caps.isSuccess && nav.entries.some((e) => e.id === "access"));
+  const requestsWait = $derived(
+    ACCESS_REQUESTS_SERVED && caps.isSuccess && nav.entries.some((e) => e.id === "requests"),
+  );
   const requests = createQuery(() => ({
     ...requestsWaitingQuery(ws ?? "", me.data?.id ?? ""),
     enabled: ws !== undefined && me.isSuccess && requestsWait,
@@ -132,9 +141,9 @@
   $effect(() => (requestsWait ? live?.watch(REQUEST_EVENTS) : undefined));
   const waits = $derived((waiting.data ?? 0) + (requests.data?.count ?? 0));
 
-  const label = $derived(area.kind === "org" ? area.label : menuLabel);
-  const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
-  const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
+  const label = $derived(area.kind === "me" ? menuLabel : (area.label ?? menuLabel));
+  const current = $derived(currentEntry(page.url.pathname, base, nav.entries, consolePath, page.url.search));
+  const areaName = $derived(head ? m.areaOrganization() : (ws ?? m.areaMe()));
   const theme = $derived(asTheme(me.data?.theme));
   const initials = $derived(
     (me.data?.name ?? "")
@@ -338,7 +347,7 @@
   <nav
     class="k-nav"
     id="k-nav"
-    aria-label={ws === undefined ? areaName : m.navLabel()}
+    aria-label={ws === undefined || head ? areaName : m.navLabel()}
     bind:this={drawer}
     onfocusout={leftNav}
   >
@@ -374,11 +383,11 @@
     <ul>
       {#each nav.entries as e, i (e.id)}
         {@const heading = e.group === nav.entries[i - 1]?.group ? undefined : groupLabel(e.group)}
-        {@const count = e.id === "access" ? waits : 0}
+        {@const count = e.id === "requests" ? waits : 0}
         {#if heading}<li class="grp"><span>{heading}</span></li>{/if}
         <li>
           <a
-            href={base + e.path}
+            href={(e.root === undefined ? base : consolePath(e.root)) + e.path}
             aria-current={current === e.id ? "page" : undefined}
             aria-label={count
               ? `${label(e.id)}, ${requests.data?.more ? m.waitingMore({ count }) : m.waiting({ count })}`

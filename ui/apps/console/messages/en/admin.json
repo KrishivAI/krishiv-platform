@@ -1,6 +1,10 @@
 {
   "title": "Admin · {organization}",
   "backToWorkspace": "Back to {ws}",
+  "titleWorkspace": "Admin · {ws}",
+  "sideWorkspace": "Workspace",
+  "sideInstallation": "Installation",
+  "sides": "What the page is about",
   "people": "People",
   "teams": "Teams",
   "servicePrincipals": "Service principals",

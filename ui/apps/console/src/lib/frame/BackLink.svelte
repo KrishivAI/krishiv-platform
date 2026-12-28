@@ -7,20 +7,12 @@
   import { createQuery } from "@tanstack/svelte-query";
   import * as a from "#lib/i18n/gen/admin.ts";
   import { consolePath } from "#lib/nav.ts";
-  import { lastWorkspace } from "#lib/prefs.ts";
   import { workspacesQuery } from "#lib/session.ts";
+  import { backTo as backToOf } from "./back-to.ts";
 
   const workspaces = createQuery(workspacesQuery);
 
-  // The workspace used last while the person still has it (past the list's first page it cannot be told, and its own
-  // page answers), else their first one.
-  const backTo = $derived.by((): string | undefined => {
-    const list = workspaces.data;
-    if (!list) return undefined;
-    const last = lastWorkspace();
-    if (last !== null && (list.next_page_token || list.items.some((w) => w.name === last))) return last;
-    return list.items[0]?.name;
-  });
+  const backTo = $derived(backToOf(workspaces.data));
 </script>
 
 {#if backTo !== undefined}

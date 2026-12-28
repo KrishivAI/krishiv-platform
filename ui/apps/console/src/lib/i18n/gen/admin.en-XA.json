@@ -1,6 +1,10 @@
 {
   "title": "[Ådmîñ · {organization} ·······]",
   "backToWorkspace": "[Báçk tö {ws} ···]",
+  "titleWorkspace": "[Ådmîñ · {ws} ···]",
+  "sideWorkspace": "[Wörkšpáçé ··]",
+  "sideInstallation": "[Îñštállátîöñ ···]",
+  "sides": "[Whát thé págé îš áböüt ·······]",
   "people": "[Péöplé ·]",
   "teams": "[Téámš ·]",
   "servicePrincipals": "[Šérvîçé prîñçîpálš ······]",
