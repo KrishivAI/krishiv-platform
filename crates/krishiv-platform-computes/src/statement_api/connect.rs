@@ -16,6 +16,9 @@
 //!
 //! The writes group's engine role may also run client code and write outside the workspace's catalogs, which only the
 //! no-paths session refuses: the two always go together ([`groups`]), and the mode is confirmed before every plan.
+//! **A person's agent** reads over the member's Flight SQL instead ([`StatementEngine::agent_query`]): the
+//! platform's MCP server's certificate, one read-only call, no operation to keep or release.
+//!
 //! A table load's session ([`SessionMode::Load`]) has neither refusal. It is no statement's: the client sends no text into
 //! one, and only a load's own row names one ([`crate::statements::submitting`]), which no statement route reads.
 //!
@@ -61,23 +64,25 @@
 //! Every call but the submit is bounded by its caller; the submit ends with its answer or its connection.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_api::trace;
+use krishiv_platform_engine_client::flight::{Named, QueryClient, QueryError};
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::cursor::{PageCursor, Position, position};
 use super::engine::{
-    CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
-    StatementSigner, Submission, Submitted, Target, own_task,
+    AgentQuery, CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress,
+    Queried, StatementEngine, StatementSigner, Submission, Submitted, Target, own_task,
 };
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
@@ -139,6 +144,8 @@ impl Kept {
 
 struct Inner {
     tls: Option<TlsSource>,
+    /// The platform's MCP server's certificate, per member ([`ConnectEngine::with_agent_tls`]).
+    agent_tls: OnceLock<TlsSource>,
     signer: Option<Arc<dyn StatementSigner>>,
     keep_every: Duration,
     result_life: Duration,
@@ -200,6 +207,7 @@ impl ConnectEngine {
     ) -> Self {
         Self(Arc::new(Inner {
             tls,
+            agent_tls: OnceLock::new(),
             signer,
             keep_every,
             result_life,
@@ -207,6 +215,36 @@ impl ConnectEngine {
             clients: Mutex::new(HashMap::new()),
             kept: Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// Runs [`StatementEngine::agent_query`] over Flight SQL, presenting `tls`'s material: the platform's MCP server's,
+    /// the one caller the member takes an agent's name from. Set once; a second call changes nothing.
+    #[must_use]
+    pub fn with_agent_tls(self, tls: TlsSource) -> Self {
+        let _ = self.0.agent_tls.set(tls);
+        self
+    }
+
+    async fn query(
+        tls: TlsMaterial,
+        address: &str,
+        who: Named<'_>,
+        sql: &str,
+        max_bytes: usize,
+        messages: &mpsc::Sender<Vec<u8>>,
+    ) -> Result<Queried, NoAnswer> {
+        let client = QueryClient::connect_lazy(address, Some(&tls)).map_err(no_answer)?;
+        Ok(match client.query(who, sql, max_bytes, messages).await {
+            Ok(cut) => Queried::Rows { cut },
+            Err(QueryError::TooLarge) => Queried::TooLarge,
+            Err(QueryError::Call(CallError::NotConfirmed(_))) => {
+                Queried::Refused(not_confirmed_failure())
+            }
+            Err(QueryError::Call(CallError::Engine(e))) => {
+                Queried::Refused(platform_words(as_failure(e, ErrorKept::default())))
+            }
+            Err(QueryError::Call(e)) => return Err(no_answer(e)),
+        })
     }
 
     fn client(&self, target: &Target) -> Result<EngineClient, NoAnswer> {
@@ -273,13 +311,50 @@ fn no_answer(e: CallError) -> NoAnswer {
 /// The refusal of a statement whose compute's engine does not confirm its session's mode: its text was not sent
 /// (the client asks first), or its answer was dropped unread.
 fn not_confirmed() -> Submitted {
-    Submitted::Refused(EngineFailure {
+    Submitted::Refused(not_confirmed_failure())
+}
+
+fn not_confirmed_failure() -> EngineFailure {
+    EngineFailure {
         class: ENGINE_NOT_READ_ONLY.to_owned(),
         sqlstate: None,
         start: None,
         stop: None,
         message: ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
-    })
+    }
+}
+
+/// The engine's error as a failure, with what it `kept` under the error's id.
+fn as_failure(e: EngineError, kept: ErrorKept) -> EngineFailure {
+    EngineFailure {
+        class: e
+            .class
+            .or(kept.class)
+            .unwrap_or_else(|| "INTERNAL_ERROR".to_owned()),
+        sqlstate: e.sqlstate.as_deref().and_then(Sqlstate::new),
+        start: kept.position.map(|p| p.0),
+        stop: kept.position.map(|p| p.1),
+        message: e.message,
+    }
+}
+
+/// `failure` in the platform's words: a refusal of the session's mode has the platform's own class and message;
+/// one of a place in the engine's files keeps its class.
+fn platform_words(mut failure: EngineFailure) -> EngineFailure {
+    if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
+        READ_ONLY.clone_into(&mut failure.class);
+        READ_ONLY_MESSAGE.clone_into(&mut failure.message);
+    } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
+        NOT_BY_NAME.clone_into(&mut failure.class);
+        NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
+    } else if failure.class == "KRISHIV_SESSION_LIMIT" {
+        SESSION_LIMIT_MESSAGE.clone_into(&mut failure.message);
+    } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
+        && failure.message.contains(" on path '")
+    {
+        NO_PATH_GRANT_MESSAGE.clone_into(&mut failure.message);
+    }
+    failure
 }
 
 /// The session is gone or was never opened (`INVALID_HANDLE.SESSION_NOT_FOUND`, `.SESSION_CLOSED`, ...).
@@ -294,47 +369,19 @@ const SESSION_LIMIT_MESSAGE: &str = "This compute holds as many sessions of your
     running statements and job tasks to end, or cancel some, then run this again.";
 
 impl ConnectEngine {
-    /// The engine's error as the row's failure: class, SQLSTATE, position and message. The class is the status's,
-    /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
-    /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
-    /// keeps its class.
+    /// The engine's error as the row's failure: class, SQLSTATE, position and message, in the platform's words
+    /// ([`platform_words`]). The class is the status's, or (long parameters leave it out there) the one the engine
+    /// kept under the `errorId`.
     pub(super) async fn failure(
         client: &EngineClient,
         ids: Ids<'_>,
         e: EngineError,
     ) -> EngineFailure {
-        let mut failure = Self::engine_failure(client, ids, e).await;
-        if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
-            READ_ONLY.clone_into(&mut failure.class);
-            READ_ONLY_MESSAGE.clone_into(&mut failure.message);
-        } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
-            NOT_BY_NAME.clone_into(&mut failure.class);
-            NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
-        } else if failure.class == "KRISHIV_SESSION_LIMIT" {
-            SESSION_LIMIT_MESSAGE.clone_into(&mut failure.message);
-        } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
-            && failure.message.contains(" on path '")
-        {
-            NO_PATH_GRANT_MESSAGE.clone_into(&mut failure.message);
-        }
-        failure
-    }
-
-    async fn engine_failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> EngineFailure {
         let kept = match &e.error_id {
             Some(id) => client.error_details(ids, id).await.unwrap_or_default(),
             None => ErrorKept::default(),
         };
-        EngineFailure {
-            class: e
-                .class
-                .or(kept.class)
-                .unwrap_or_else(|| "INTERNAL_ERROR".to_owned()),
-            sqlstate: e.sqlstate.as_deref().and_then(Sqlstate::new),
-            start: kept.position.map(|p| p.0),
-            stop: kept.position.map(|p| p.1),
-            message: e.message,
-        }
+        platform_words(as_failure(e, kept))
     }
 
     /// The failed operation's error: reattaches replay what the engine holds and end with it. An engine that no
@@ -490,6 +537,21 @@ impl StatementEngine for ConnectEngine {
 
     fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>> {
         Box::pin(self.cancel_inner(target))
+    }
+
+    fn agent_query<'a>(
+        &'a self,
+        member_id: Uuid,
+        address: &'a str,
+        who: Named<'a>,
+        sql: &'a str,
+        max_bytes: usize,
+        messages: mpsc::Sender<Vec<u8>>,
+    ) -> Option<AgentQuery<'a>> {
+        let source = self.0.agent_tls.get()?;
+        Some(Box::pin(async move {
+            Self::query(source(member_id)?, address, who, sql, max_bytes, &messages).await
+        }))
     }
 }
 

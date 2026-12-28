@@ -153,7 +153,7 @@ fn confirmed<T>(
 }
 
 /// URL-encodes what is not an unreserved character.
-fn encoded(text: &str) -> String {
+pub(crate) fn encoded(text: &str) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(text.len());
     for b in text.bytes() {
