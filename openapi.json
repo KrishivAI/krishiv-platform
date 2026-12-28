@@ -12461,7 +12461,11 @@
             "type": "string"
           },
           "detail": {
+            "additionalProperties": {},
             "description": "More about it, by its kind.",
+            "propertyNames": {
+              "type": "string"
+            },
             "type": "object"
           },
           "id": {

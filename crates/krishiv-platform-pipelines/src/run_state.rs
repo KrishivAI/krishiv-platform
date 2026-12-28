@@ -98,6 +98,23 @@ impl Asked {
     }
 }
 
+/// The condition that a row of `updates` was asked for every dataset, for the alias `$u`. Rows written before
+/// `every_dataset` was there, or by a server that does not know it yet, say it with two empty lists.
+macro_rules! asked_whole {
+    ($u:literal) => {
+        concat!(
+            "(",
+            $u,
+            ".every_dataset OR (",
+            $u,
+            ".requested_datasets = '{}' AND ",
+            $u,
+            ".full_refresh = '{}'))"
+        )
+    };
+}
+pub(crate) use asked_whole;
+
 /// What the engine is asked to compute: it computes the named datasets and no other.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -110,6 +127,15 @@ pub struct Selection {
 /// Whether a run can compute `member` by itself.
 pub(crate) fn runs(member: &Member) -> bool {
     member.class != DatasetClass::Removed && member.kind != DatasetKind::TemporaryView
+}
+
+/// The names of all the datasets of `run` that a run computes.
+pub(crate) fn every(run: &DryRun) -> Vec<String> {
+    run.members
+        .iter()
+        .filter(|member| runs(member))
+        .map(|member| member.name.clone())
+        .collect()
 }
 
 /// Finds what `asked` means in the deployed graph `run`.

@@ -433,7 +433,7 @@ pub struct PipelineEvent {
     #[schema(nullable = false)]
     pub dataset: Option<String>,
     /// More about it, by its kind.
-    #[schema(value_type = Object)]
+    #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
     pub detail: serde_json::Value,
 }
 

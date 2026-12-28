@@ -17,6 +17,7 @@ use crate::{
     api::PipelineEvent,
     checks::{after_of, bad_field, internal, sql_error},
     pipelines::{PageQuery, Pipelines, Which},
+    run_state::asked_whole,
     runs::time,
 };
 
@@ -34,16 +35,22 @@ const TRIM_ROUNDS: u32 = 20;
 /// together, which says how old the data is.
 macro_rules! old_runs {
     () => {
-        "FROM updates u WHERE u.ended_at < now() - make_interval(days => $1) \
+        concat!(
+            "FROM updates u WHERE u.ended_at < now() - make_interval(days => $1) \
          AND (u.engine_run_id IS NULL OR u.settled_at IS NOT NULL) \
          AND EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
              AND n.pipeline_id = u.pipeline_id AND (n.ended_at, n.id) > (u.ended_at, u.id)) \
-         AND (u.state <> 'completed' OR NOT u.every_dataset OR u.started_at IS NULL \
+         AND (u.state <> 'completed' OR NOT ",
+            asked_whole!("u"),
+            " OR u.started_at IS NULL \
              OR EXISTS (SELECT FROM updates n WHERE n.org_id = u.org_id AND n.workspace_id = u.workspace_id \
-                 AND n.pipeline_id = u.pipeline_id AND n.state = 'completed' AND n.every_dataset \
+                 AND n.pipeline_id = u.pipeline_id AND n.state = 'completed' AND ",
+            asked_whole!("n"),
+            " \
                  AND n.ended_at IS NOT NULL \
                  AND (n.started_at, n.id) > (u.started_at, u.id))) \
          ORDER BY u.ended_at LIMIT $2"
+        )
     };
 }
 

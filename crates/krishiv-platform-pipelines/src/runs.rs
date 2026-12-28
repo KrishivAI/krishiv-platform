@@ -38,7 +38,7 @@ use crate::{
     plan::Planned,
     record::By,
     routes::{RUN, STOP},
-    run_state::{Asked, runs, select, unconfirmed},
+    run_state::{Asked, asked_whole, every, select, unconfirmed},
     seams::{Queue, Runs},
     settle::{STANDING_COLUMNS, Version},
 };
@@ -295,8 +295,11 @@ impl Pipelines {
         }
 
         let mut waiting = sqlx::query(
-            "SELECT id, job_run_id, requested_datasets, include_downstream, full_refresh, every_dataset FROM updates \
-             WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
+            concat!(
+                "SELECT u.id, u.job_run_id, u.requested_datasets, u.include_downstream, u.full_refresh, ",
+                asked_whole!("u"),
+                " AS whole FROM updates u WHERE u.pipeline_id = $1 AND u.state IN ('queued', 'waiting') FOR UPDATE"
+            ),
         )
         .bind(row.id)
         .fetch_optional(&mut **tx)
@@ -320,16 +323,9 @@ impl Pipelines {
                     include_downstream: waiting.try_get("include_downstream").map_err(sql_error)?,
                     full_refresh: waiting.try_get("full_refresh").map_err(sql_error)?,
                 },
-                waiting.try_get("every_dataset").map_err(sql_error)?,
+                waiting.try_get("whole").map_err(sql_error)?,
                 wanted,
-                || {
-                    plan.run
-                        .members
-                        .iter()
-                        .filter(|m| runs(m))
-                        .map(|m| m.name.clone())
-                        .collect()
-                },
+                || every(&plan.run),
             );
             sqlx::query(
                 "UPDATE updates SET requested_datasets = $2, include_downstream = $3, full_refresh = $4, \

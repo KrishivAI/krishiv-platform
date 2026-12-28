@@ -9872,7 +9872,9 @@ export interface components {
             /** @description The dataset it is about. */
             dataset?: string;
             /** @description More about it, by its kind. */
-            detail: Record<string, never>;
+            detail: {
+                [key: string]: unknown;
+            };
             /** @description The run and the number in it: the list's last order field. */
             id: string;
             /** @description What happened, such as `queued`, `started`, `dataset_state` or `ended`. More words may come. */

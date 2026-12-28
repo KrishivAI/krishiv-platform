@@ -29,7 +29,7 @@ use crate::{
     pipelines::{Pipelines, Row, Target, Which, denied, find, not_by_project},
     record::By,
     routes::SET_TRIGGERS,
-    run_state::Asked,
+    run_state::{Asked, asked_whole},
     runs::Start,
     seams::Calendar,
 };
@@ -485,16 +485,16 @@ async fn has_open_run(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiErro
 /// as they were.
 async fn lag(tx: &mut TenantTx, pipeline: Uuid, seconds: i64) -> Result<Lag, ApiError> {
     let (now, fresh_from, p90, left_at) = sqlx::query_as(
-        "WITH whole AS (SELECT started_at, ended_at FROM updates WHERE pipeline_id = $1 AND state = 'completed' \
-             AND every_dataset AND started_at IS NOT NULL \
-             ORDER BY started_at DESC LIMIT 20), \
+        concat!("WITH whole AS (SELECT u.started_at, u.ended_at FROM updates u WHERE u.pipeline_id = $1 \
+             AND u.state = 'completed' AND ", asked_whole!("u"), " AND u.started_at IS NOT NULL \
+             ORDER BY u.started_at DESC LIMIT 20), \
          newest AS (SELECT state, ended_at FROM updates WHERE pipeline_id = $1 AND ended_at IS NOT NULL \
              ORDER BY ended_at DESC LIMIT 1) \
          SELECT (extract(epoch FROM now()) * 1000000)::bigint, \
              (SELECT (extract(epoch FROM max(started_at)) * 1000000)::bigint FROM whole), \
              (SELECT (percentile_cont(0.9) WITHIN GROUP (ORDER BY extract(epoch FROM ended_at - started_at)) \
                  * 1000000)::bigint FROM whole), \
-             (SELECT (extract(epoch FROM ended_at) * 1000000)::bigint FROM newest WHERE state <> 'completed')",
+             (SELECT (extract(epoch FROM ended_at) * 1000000)::bigint FROM newest WHERE state <> 'completed')"),
     )
     .bind(pipeline)
     .fetch_one(&mut **tx)

@@ -28,8 +28,6 @@ CREATE INDEX pipeline_triggers_due ON pipeline_triggers (next_fire_at) WHERE nex
 SELECT tenancy_apply('pipeline_triggers', 'workspace');
 
 -- Whether a run was asked for every dataset, also when a full refresh that joined it made `requested_datasets` name
--- each of them.
+-- each of them. A server that does not know the column yet leaves it false, so a reader also takes a run with two empty
+-- lists (`requested_datasets` and `full_refresh`) for one of every dataset.
 ALTER TABLE updates ADD COLUMN every_dataset boolean NOT NULL DEFAULT false;
-
--- Finds the runs that are too old to keep.
-CREATE INDEX updates_ended ON updates (ended_at) WHERE ended_at IS NOT NULL;

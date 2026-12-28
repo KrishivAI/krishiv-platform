@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send};
-use deployed::{Case, FILTERED};
+use deployed::{Case, FILTERED, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
@@ -29,8 +29,8 @@ use krishiv_platform_api::lineage::{
 use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
 use krishiv_platform_pipelines::run_state::RunEnd;
 use krishiv_platform_pipelines::seams::{
-    Calendar, DatasetRun, EngineRun, Generation, JobEnd, Queue, RunAsk, Runs, SeamFuture, Subject,
-    UsedName,
+    Calendar, DatasetClass, DatasetRun, EngineRun, Generation, JobEnd, Member, Queue, RunAsk, Runs,
+    SeamFuture, Subject, UsedName,
 };
 use krishiv_platform_pipelines::{
     AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
@@ -881,12 +881,13 @@ async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
 #[tokio::test]
 async fn old_runs_and_events_are_removed_and_what_is_still_needed_stays() -> Fallible {
     let it = Running::new().await?;
-    // The name of a run is its reason: its state, how many days ago it ended, and what else sets it apart.
+    // The name of a run is its reason: its state, how many days ago it ended, and what else sets it apart. The newest
+    // whole one is of a server that does not know `every_dataset`.
     it.sql(
         "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, state, trigger_kind, requested_by, \
              request_id, requested_datasets, every_dataset, engine_run_id, reason, queued_at, started_at, ended_at, settled_at) \
          SELECT p.org_id, p.workspace_id, gen_random_uuid(), p.id, gen_random_uuid(), r.state, 'manual', \
-             gen_random_uuid(), gen_random_uuid(), r.asked::text[], r.asked = '{}', r.engine, r.name, \
+             gen_random_uuid(), gen_random_uuid(), r.asked::text[], r.asked = '{}' AND r.name <> 'whole, newest', r.engine, r.name, \
              now() - make_interval(days => r.days), now() - make_interval(days => r.days), \
              now() - make_interval(days => r.days), \
              CASE WHEN r.settled THEN now() - make_interval(days => r.days) END \
@@ -1538,6 +1539,52 @@ async fn a_whole_run_that_a_full_refresh_joined_still_counts_as_whole() -> Falli
     it.work.says(0, "SUCCEEDED", vec![committed()])?;
     assert_eq!(it.step(job_run).await?, COMPLETED);
     assert_eq!(it.fire().await?, 0, "fresh");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_whole_run_of_a_server_that_does_not_mark_it_counts_as_whole() -> Fallible {
+    let unmarked = "UPDATE updates SET every_dataset = false";
+    let it = Running::new().await?;
+    it.triggered(json!([lag(3600)])).await?;
+    it.completed().await?;
+    it.sql(unmarked).await?;
+    assert_eq!(it.fire().await?, 0, "fresh");
+
+    let it = Running::new().await?;
+    it.queued().await?;
+    it.sql(unmarked).await?;
+    let full = json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"], "reason": "a late fix" });
+    let answer = it.run(&full).await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let asked = "SELECT concat_ws(' ', requested_datasets::text, every_dataset) FROM updates";
+    assert_eq!(it.texts(asked).await?, ["{orders} t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_whole_run_with_a_full_refresh_computes_what_is_live_when_it_starts() -> Fallible {
+    let it = Running::new().await?;
+    let deploys = async |fingerprint: &str, members: Vec<Member>| {
+        {
+            let mut world = it.case.fake.world();
+            world.fingerprint = fingerprint.to_owned();
+            world.members = members;
+        }
+        it.case.deployed().await
+    };
+    let orders = || member("orders", DatasetClass::Unchanged);
+    deploys("g2", vec![orders(), member("old", DatasetClass::Added)]).await?;
+    let job_run = it.queued().await?;
+    let full = json!({ "full_refresh": ["orders"], "confirm_data_loss": ["orders"], "reason": "a late fix" });
+    let answer = it.run(&full).await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    let asked = "SELECT requested_datasets::text FROM updates";
+    assert_eq!(it.texts(asked).await?, ["{orders,old}"]);
+
+    deploys("g3", vec![orders(), member("new", DatasetClass::Added)]).await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    assert_eq!(it.datasets().await?, ["new queued", "orders queued"]);
     Ok(())
 }
 

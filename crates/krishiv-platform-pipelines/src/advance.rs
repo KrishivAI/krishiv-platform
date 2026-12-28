@@ -26,7 +26,10 @@ use crate::{
     checks::{internal, principal, sql_error},
     deploy::{refused, subject_of, write_sources},
     pipelines::{Pipelines, Row, by_id},
-    run_state::{Asked, RunEnd, dataset_at_end, dataset_is_over, dataset_state, runs, select},
+    run_state::{
+        Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
+        select,
+    },
     runs::{event, live_plan},
     seams::{DatasetRun, EngineRun, Generation, JobEnd, RunAsk, Source, Subject},
 };
@@ -69,6 +72,8 @@ struct Run {
     state: String,
     wait_reason: Option<String>,
     asked: Asked,
+    /// Whether it was asked for every dataset, whatever `asked` names.
+    whole: bool,
     selected: Vec<String>,
     request: Uuid,
     engine_version: Option<i64>,
@@ -81,12 +86,16 @@ struct Run {
     error_message: Option<String>,
 }
 
-const RUN_COLUMNS: &str = "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, u.job_run_id, u.state, \
+const RUN_COLUMNS: &str = concat!(
+    "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, u.job_run_id, u.state, \
      u.wait_reason, u.requested_datasets, u.include_downstream, u.full_refresh, u.selected_datasets, u.request_id, \
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
      u.engine_run_id, u.compute_id, u.compute_generation, u.sources, \
-     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message FROM updates u";
+     u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, ",
+    asked_whole!("u"),
+    " AS whole FROM updates u"
+);
 
 impl Run {
     fn of(row: &PgRow) -> Result<Self, ApiError> {
@@ -105,6 +114,7 @@ impl Run {
                 include_downstream: row.try_get("include_downstream").map_err(sql_error)?,
                 full_refresh: row.try_get("full_refresh").map_err(sql_error)?,
             },
+            whole: row.try_get("whole").map_err(sql_error)?,
             selected: row.try_get("selected_datasets").map_err(sql_error)?,
             request: row.try_get("request_id").map_err(sql_error)?,
             engine_version: row.try_get("engine_version").map_err(sql_error)?,
@@ -510,7 +520,12 @@ impl Pipelines {
                 "a live pipeline version has no version of the engine",
             ));
         }
-        let selection = select(&plan.run, &run.asked)?;
+        let mut asked = run.asked.clone();
+        if run.whole && !asked.full_refresh.is_empty() {
+            // The names were those of the version that was live when the run was asked for.
+            asked.datasets = every(&plan.run);
+        }
+        let selection = select(&plan.run, &asked)?;
         let sources = deploys
             .sources
             .resolve_for_run(&mut tx, subject, &plan.run)
