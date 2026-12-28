@@ -53,6 +53,7 @@ use serde_json::Value;
 use crate::access_check::{ACCESS_CHECK, SessionAccess, check_access};
 use crate::act_as::{iceberg_internal, metric_views_internal};
 use crate::install_authority::InstallAuthority;
+use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::{NoCommits, iceberg_state};
 use crate::program_engine::Assertions;
 use crate::serve::ServeError;
@@ -98,6 +99,28 @@ pub fn router(
     router_over(
         iceberg_state(store.clone(), Arc::new(NoCommits)),
         SessionAccess::new(store.clone(), Arc::new(SystemClock), authority, metrics),
+        &IngestService::new(store.clone(), Arc::default()),
+        verifier,
+        frame,
+        None,
+    )
+}
+
+/// [`router`] committing through the managed storage at `root` (already [`StorageRoot::prepare`]d), as `serve`
+/// commits on a folder: a caller's writes are admitted or refused instead of failing for lack of a root.
+///
+/// # Errors
+/// As [`router`], and [`ServeError::Config`] when `root` needs an object store.
+pub fn router_committing(
+    store: &Store,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+    root: &StorageRoot,
+) -> Result<Router, ServeError> {
+    let commits = ManagedCommits::open(root, None, "", store)?;
+    router_over(
+        iceberg_state(store.clone(), Arc::new(commits)),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), None, Arc::default()),
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,

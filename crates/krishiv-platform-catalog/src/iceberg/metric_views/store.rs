@@ -33,17 +33,39 @@ pub(crate) async fn holder(
     schema_id: Uuid,
     name: &str,
 ) -> Result<Option<Holder>, sqlx::Error> {
+    relation(conn, schema_id, name, true).await
+}
+
+/// The relation of `name` in the schema, not locked.
+pub(crate) async fn find(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+) -> Result<Option<Holder>, sqlx::Error> {
+    relation(conn, schema_id, name, false).await
+}
+
+async fn relation(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+    lock: bool,
+) -> Result<Option<Holder>, sqlx::Error> {
     let Some(name) = Name::lookup(name) else {
         return Ok(None);
     };
-    let row = sqlx::query(
+    let query = if lock {
         "SELECT id, kind, name, owner_id, version FROM objects WHERE schema_id = $1 AND name_key = $2 \
-         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' FOR UPDATE",
-    )
-    .bind(schema_id)
-    .bind(&name.key)
-    .fetch_optional(&mut *conn)
-    .await?;
+         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' FOR UPDATE"
+    } else {
+        "SELECT id, kind, name, owner_id, version FROM objects WHERE schema_id = $1 AND name_key = $2 \
+         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live'"
+    };
+    let row = sqlx::query(query)
+        .bind(schema_id)
+        .bind(&name.key)
+        .fetch_optional(&mut *conn)
+        .await?;
     row.map(|row| {
         Ok(Holder {
             id: row.try_get("id")?,

@@ -16,6 +16,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use krishiv_platform_api::Caller;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -28,9 +29,10 @@ use super::routes::{
     Asked, Call, Caught, IcebergState, Params, Scope, Want, body, caller, json as answer,
     no_content, open_named_for, params, path,
 };
-use super::store::{SchemaRow, find_schema, find_table, resolve_catalog};
+use super::store::{SchemaRow, find_schema, find_table, no_nul, resolve_catalog};
 use super::trace::{self, Act, Subject};
-use super::views::store::find_view;
+use super::views::{admitted, store::find_view};
+use crate::api::browse::MAX_COMMENT;
 
 /// Most sources one metric view may name.
 const MAX_SOURCES: usize = 100;
@@ -153,6 +155,46 @@ fn sizes(request: &WriteRequest) -> Result<(), IcebergError> {
     Ok(())
 }
 
+/// Whether any key or string of `value` holds U+0000, which Postgres refuses.
+fn holds_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(entries) => entries.iter().any(holds_nul),
+        Value::Object(entries) => entries
+            .iter()
+            .any(|(key, entry)| key.contains('\0') || holds_nul(entry)),
+        _ => false,
+    }
+}
+
+/// Refuses text the catalog cannot store.
+fn texts(request: &WriteRequest) -> Result<(), IcebergError> {
+    no_nul(
+        "a metric view's texts",
+        [&request.yaml, &request.source_text]
+            .into_iter()
+            .chain(&request.comment),
+    )?;
+    let values = [
+        Some(&request.resolved_in),
+        request.parse_options.as_ref(),
+        Some(&request.fields),
+        Some(&request.schema_json),
+        request.properties.as_ref(),
+    ];
+    if values.into_iter().flatten().any(holds_nul) {
+        return Err(IcebergError::BadRequest(
+            "a metric view's texts hold no U+0000".to_owned(),
+        ));
+    }
+    if (request.comment.as_ref()).is_some_and(|c| c.chars().count() > MAX_COMMENT) {
+        return Err(IcebergError::BadRequest(format!(
+            "a comment holds at most {MAX_COMMENT} characters"
+        )));
+    }
+    Ok(())
+}
+
 /// The catalog, schema and name of the query string.
 fn address(mut params: BTreeMap<String, String>) -> Result<[String; 3], IcebergError> {
     let mut take = |key: &str| {
@@ -163,19 +205,19 @@ fn address(mut params: BTreeMap<String, String>) -> Result<[String; 3], IcebergE
     Ok([take("catalog")?, take("schema")?, take("name")?])
 }
 
-/// The scope and schema the address names.
+/// The caller, scope and schema the address names.
 async fn open_schema(
     want: &Want<'_>,
     caught: Caught,
     segment: Result<Path<Uuid>, PathRejection>,
     query: Result<Params, QueryRejection>,
-) -> Result<(Scope, SchemaRow, String), IcebergError> {
+) -> Result<(Caller, Scope, SchemaRow, String), IcebergError> {
     let (caller, cap) = caller(caught)?;
     let workspace = path(segment)?;
     let [catalog, schema, name] = address(params(query)?)?;
     let scope = open_named_for(want, caller, &cap, workspace, &catalog).await?;
     let (scope, schema) = scope.schema_for(want, &schema).await?;
-    Ok((scope, schema, name))
+    Ok((caller, scope, schema, name))
 }
 
 /// Whether the caller can see the relation that holds a name.
@@ -218,7 +260,8 @@ fn metric_view<'a>(
     }
 }
 
-/// The ids of the sources. One the caller cannot see answers as a missing one.
+/// The ids of the sources. One the caller cannot see answers as a missing one. No source row is locked: a commit
+/// locks its tables in id order, and a lock here in the request's order would deadlock with it.
 async fn source_ids(scope: &mut Scope, sources: &[Source]) -> Result<Vec<Uuid>, IcebergError> {
     let mut ids = Vec::with_capacity(sources.len());
     for source in sources {
@@ -244,7 +287,7 @@ async fn source_ids(scope: &mut Scope, sources: &[Source]) -> Result<Vec<Uuid>, 
         }) {
             return Err(absent());
         }
-        let held = store::holder(&mut scope.tx, schema.id, &source.name)
+        let held = store::find(&mut scope.tx, schema.id, &source.name)
             .await?
             .ok_or_else(absent)?;
         // `sees` reads the scope's catalog; a source may be in another.
@@ -253,6 +296,11 @@ async fn source_ids(scope: &mut Scope, sources: &[Source]) -> Result<Vec<Uuid>, 
         scope.catalog = own;
         if !seen? {
             return Err(absent());
+        }
+        if !matches!(held.kind.as_str(), "table" | "view") {
+            return Err(IcebergError::BadRequest(
+                "a metric view's sources are tables and views".to_owned(),
+            ));
         }
         ids.push(held.id);
     }
@@ -280,36 +328,26 @@ async fn write(
             },
             verb: Verb::Create(Kind::View),
         };
-        let (mut scope, schema, name) = open_schema(&want, caught, segment, query).await?;
+        let (caller, mut scope, schema, name) = open_schema(&want, caught, segment, query).await?;
         // Held until the transaction ends, so two replaces take turns.
         let held = store::holder(&mut scope.tx, schema.id, &name).await?;
         let visible = match &held {
             Some(held) => sees(&mut scope, &schema, held).await?,
             None => false,
         };
-        if let Some(held) = &held {
-            if held.kind == "metric_view"
-                && visible
-                && store::written_by(&mut scope.tx, held.id).await? == request.statement_id
-            {
-                return Ok(answer(json!({"id": held.id, "version": held.version})));
-            }
-            if request.if_not_exists {
-                return Ok(answer(json!({"created": false})));
-            }
-            if !(request.or_replace && held.kind == "metric_view" && visible) {
-                let existing_kind = visible.then_some(match held.kind.as_str() {
-                    "table" => "table",
-                    "view" => "view",
-                    _ => "metric_view",
-                });
-                return Err(IcebergError::NameTaken {
-                    name: format!("{}.{name}", schema.name),
-                    existing_kind,
-                });
-            }
+        if let Some(held) = &held
+            && held.kind == "metric_view"
+            && visible
+            && store::written_by(&mut scope.tx, held.id).await? == request.statement_id
+        {
+            return Ok(answer(json!({"id": held.id, "version": held.version})));
         }
-        let (verb, object, subject) = match &held {
+        // Replacing needs `MANAGE` on the view; anything else needs `CREATE` in the schema, before the name's holder
+        // is told.
+        let replaced = held.as_ref().filter(|held| {
+            !request.if_not_exists && request.or_replace && held.kind == "metric_view" && visible
+        });
+        let (verb, object, subject) = match replaced {
             Some(held) => (
                 Verb::Manage,
                 metric_view(&scope.catalog, &schema, held),
@@ -332,9 +370,38 @@ async fn write(
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
+        if let Some(held) = &held
+            && replaced.is_none()
+        {
+            if request.if_not_exists {
+                return Ok(answer(json!({"created": false})));
+            }
+            let existing_kind = visible.then_some(match held.kind.as_str() {
+                "table" => "table",
+                "view" => "view",
+                _ => "metric_view",
+            });
+            return Err(IcebergError::NameTaken {
+                name: format!("{}.{name}", schema.name),
+                existing_kind,
+            });
+        }
         if scope.catalog.read_only() {
             return Err(IcebergError::ReadOnlyCatalog);
         }
+        if scope.catalog.kind != "managed" {
+            return Err(IcebergError::NotOffered(
+                "writing a metric view in a catalog that is not managed",
+            ));
+        }
+        admitted(&state, &caller, &mut scope, &schema).await?;
+        if held.is_none() && request.if_version.is_some() {
+            return Err(IcebergError::VersionMoved(format!(
+                "{}.{name}",
+                schema.name
+            )));
+        }
+        texts(&request)?;
         let (dimensions, measures) = counts(&request.fields, &request.schema_json)?;
         sizes(&request)?;
         let source_ids = source_ids(&mut scope, &request.sources).await?;
@@ -401,7 +468,7 @@ async fn existing(
     query: Result<Params, QueryRejection>,
     what: &str,
 ) -> Result<(Scope, SchemaRow, Holder), IcebergError> {
-    let (mut scope, schema, name) = open_schema(want, caught, segment, query).await?;
+    let (_, mut scope, schema, name) = open_schema(want, caught, segment, query).await?;
     let absent = IcebergError::NoSuchView(format!("{}.{name}", schema.name));
     let Some(held) = store::holder(&mut scope.tx, schema.id, &name).await? else {
         return Err(absent);

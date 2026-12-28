@@ -163,7 +163,6 @@ impl Subject {
         }
     }
 
-    /// The table `id` by the name step 1 of a commit found it under.
     pub(crate) fn metric_view(
         catalog: &CatalogRow,
         schema: &SchemaRow,
@@ -177,6 +176,7 @@ impl Subject {
         }
     }
 
+    /// The table `id` by the name step 1 of a commit found it under.
     pub(crate) fn table_named(id: Uuid, full_name: &str) -> Self {
         Self {
             kind: "table",
