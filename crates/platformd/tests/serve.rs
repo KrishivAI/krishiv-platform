@@ -782,8 +782,8 @@ async fn bearer(db: &TestDb, org: Uuid, person: Uuid) -> Result<String, Box<dyn 
 }
 
 /// Behind serve's own gate (`RoleCheck`, then each handler's decision): the setup admin reads the role bindings and
-/// grants `USE` on the workspace; a grant on a compute that does not exist is `404` (no module resolves the
-/// compute kind yet either; drop or sharpen this case when one does).
+/// grants `USE` on the workspace. A compute is shared by its id: the grant adds its right for a member whose roles do
+/// not give it, and goes with the compute; one on a compute that does not exist is `404`.
 #[tokio::test]
 async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     let db = TestDb::new().await?;
@@ -806,6 +806,66 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
         format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
     let (status, _, body) = call(public, "POST", &grants, &auth, &on_compute).await?;
     assert_eq!(status, 404, "{body}");
+
+    let computes = format!("/api/v1/w/{ws}/computes");
+    let create = format!("{auth}Idempotency-Key: create-bi\r\n");
+    let new = r#"{"name":"bi","size":"XS"}"#;
+    let (status, _, body) = call(public, "POST", &computes, &create, new).await?;
+    assert_eq!(status, 201, "{body}");
+    let made: serde_json::Value = serde_json::from_str(&body)?;
+    let compute = made["id"].as_str().ok_or("a compute's id")?.to_owned();
+    let bi = format!("{computes}/bi");
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    // Outside the workspace the compute is absent to Ravi; a member with no role may use it.
+    let (status, _, body) = call(public, "GET", &bi, &ravi, "").await?;
+    assert_eq!(status, 404, "{body}");
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    // Ravi's rights on the compute, read alone and in the list: the two must agree.
+    let rights = async || -> Result<serde_json::Value, Box<dyn Error>> {
+        let (status, _, body) = call(public, "GET", &bi, &ravi, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let one: serde_json::Value = serde_json::from_str(&body)?;
+        let (status, _, body) = call(public, "GET", &computes, &ravi, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let page: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(page["items"][0]["privileges"], one["privileges"], "{body}");
+        Ok(one["privileges"].clone())
+    };
+    assert_eq!(rights().await?, serde_json::json!(["USE"]));
+    let on_compute =
+        format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
+    let (status, _, body) = call(public, "POST", &grants, &auth, &on_compute).await?;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(rights().await?, serde_json::json!(["USE", "RUN"]));
+    let of_compute = format!("{grants}?object=compute/{compute}");
+    let (status, _, body) = call(public, "GET", &of_compute, &auth, "").await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&grantee.to_string()), "{body}");
+    // `RUN` is not the right to share it further.
+    let (status, _, body) = call(public, "POST", &grants, &ravi, &on_compute).await?;
+    assert_eq!(status, 403, "{body}");
+
+    let (status, _, body) = call(public, "DELETE", &bi, &auth, "").await?;
+    assert_eq!(status, 204, "{body}");
+    let (status, _, body) = call(public, "GET", &of_compute, &auth, "").await?;
+    assert_eq!(status, 404, "{body}");
+    let id: ComputeId = compute.parse()?;
+    let mut tx = db.store.workspace(acme.org, ws.as_uuid()).await?;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM grants WHERE object_id = $1")
+        .bind(id.as_uuid().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(left, 0, "a deleted compute keeps no grant");
     running.stop().await
 }
 

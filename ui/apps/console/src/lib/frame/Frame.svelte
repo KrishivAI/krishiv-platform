@@ -17,12 +17,12 @@
   import { tick, type Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { PROPOSAL_EVENTS, waitingQuery } from "#lib/approvals/queries.ts";
   import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
+  import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
   import { capabilitiesQuery, meQuery, versionQuery, workspacesQuery } from "#lib/session.ts";
   import { applyTheme, asTheme, type Theme, THEMES } from "#lib/theme.ts";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -32,6 +32,7 @@
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, loadPart, openPath } from "#lib/nav.ts";
   import { groupLabel, menuLabel } from "./labels";
+  import { PROPOSAL_EVENTS, REQUEST_EVENTS, requestsWaitingQuery, waitingQuery } from "./waits.ts";
   import {
     type Area,
     currentEntry,
@@ -122,6 +123,14 @@
   const waiting = createQuery(() => ({ ...waitingQuery(ws ?? ""), enabled: ws !== undefined && asksWait }));
   const live = getLive();
   $effect(() => (asksWait ? live?.watch([...PROPOSAL_EVENTS]) : undefined));
+  // The access requests count too: the first page is enough here.
+  const requestsWait = $derived(ACCESS_REQUESTS_SERVED && caps.isSuccess && nav.entries.some((e) => e.id === "access"));
+  const requests = createQuery(() => ({
+    ...requestsWaitingQuery(ws ?? "", me.data?.id ?? ""),
+    enabled: ws !== undefined && me.isSuccess && requestsWait,
+  }));
+  $effect(() => (requestsWait ? live?.watch(REQUEST_EVENTS) : undefined));
+  const waits = $derived((waiting.data ?? 0) + (requests.data?.count ?? 0));
 
   const label = $derived(area.kind === "org" ? area.label : menuLabel);
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
@@ -365,16 +374,18 @@
     <ul>
       {#each nav.entries as e, i (e.id)}
         {@const heading = e.group === nav.entries[i - 1]?.group ? undefined : groupLabel(e.group)}
-        {@const count = e.id === "access" ? (waiting.data ?? 0) : 0}
+        {@const count = e.id === "access" ? waits : 0}
         {#if heading}<li class="grp"><span>{heading}</span></li>{/if}
         <li>
           <a
             href={base + e.path}
             aria-current={current === e.id ? "page" : undefined}
-            aria-label={count ? `${label(e.id)}, ${m.waiting({ count })}` : label(e.id)}
+            aria-label={count
+              ? `${label(e.id)}, ${requests.data?.more ? m.waitingMore({ count }) : m.waiting({ count })}`
+              : label(e.id)}
           >
             <Icon name={e.icon} /><span class="t">{label(e.id)}</span>
-            {#if count}<span class="count" aria-hidden="true">{count}</span>{/if}
+            {#if count}<span class="count" aria-hidden="true">{count}{requests.data?.more ? "+" : ""}</span>{/if}
           </a>
         </li>
       {/each}
