@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { ME, NOW, OBJECT_ORDER, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import { ME, NOW, OBJECT_ORDER, stubApi, WORKSPACE, WORKSPACES, WS_MEMBERS, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PAGE = "/w/acme/catalog/main/sales/order";
@@ -323,6 +323,21 @@ test("Copy link leaves the open dialog out of the address, and shows it without 
   await dialog(page).getByRole("button", { name: "Copy link" }).click();
   await expect(dialog(page).getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
 });
+
+for (const [several, words] of [
+  [false, "from the workspace"],
+  [true, "from acme"],
+] as const) {
+  test(`access given on the workspace is ${words} with ${several ? "two workspaces" : "one"}`, async ({ page }) => {
+    const items = several ? WORKSPACES.items : [WORKSPACE];
+    await open(
+      page,
+      { [TABLE]: [row(ENG, "READ", { inherited_from: `workspace/${WORKSPACE.id}` })] },
+      { overrides: { "GET /api/v1/org/workspaces": { json: { items } } } },
+    );
+    await expect(dialog(page).getByText(words)).toBeVisible();
+  });
+}
 
 test("the dialog passes axe and fits a phone", async ({ page }) => {
   await open(page, {

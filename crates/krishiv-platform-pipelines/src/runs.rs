@@ -33,11 +33,12 @@ use crate::{
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
+    pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
     record::By,
     routes::{RUN, STOP},
-    run_state::{Asked, runs, select},
+    run_state::{Asked, asked_whole, every, select, unconfirmed},
     seams::{Queue, Runs},
     settle::{STANDING_COLUMNS, Version},
 };
@@ -47,6 +48,8 @@ pub const RUN_UNAVAILABLE: &str = "KRISHIV_PIPELINE_RUN_UNAVAILABLE";
 
 /// The class of a refusal because the pipeline has a run that is not over.
 pub const RUN_ACTIVE: &str = "KRISHIV_PIPELINE_RUN_ACTIVE";
+/// The class of a full refresh that can lose rows and was not confirmed.
+pub const MAY_LOSE_DATA: &str = "KRISHIV_PIPELINE_FULL_REFRESH_MAY_LOSE_DATA";
 /// The class of a refusal of a run of a pipeline that was never deployed.
 pub const NOT_DEPLOYED: &str = "KRISHIV_PIPELINE_NOT_DEPLOYED";
 
@@ -56,6 +59,25 @@ pub(crate) struct Working {
     pub(crate) runs: Arc<dyn Runs>,
     pub(crate) queue: Arc<dyn Queue>,
     pub(crate) lineage: Arc<dyn LineageSink>,
+}
+
+/// What a run is started for.
+pub(crate) struct Start<'a> {
+    /// The kind of its trigger, such as `manual`.
+    pub(crate) trigger: &'static str,
+    pub(crate) asked: Asked,
+    /// The datasets that may lose rows by their full refresh.
+    pub(crate) confirmed: &'a [String],
+    pub(crate) reason: Option<&'a str>,
+}
+
+/// The run that a start queued or joined.
+pub(crate) struct Started {
+    pub(crate) id: Uuid,
+    /// The number of the version that is live.
+    pub(crate) version: i32,
+    /// What the run is for now, with what it was already for.
+    pub(crate) wanted: Asked,
 }
 
 const RUN_SELECT: &str = "SELECT u.id, u.state, u.wait_reason, u.trigger_kind, u.requested_by, u.run_as, \
@@ -70,9 +92,9 @@ const RUN_SELECT: &str = "SELECT u.id, u.state, u.wait_reason, u.trigger_kind, u
      AND v.id = u.pipeline_version_id WHERE u.pipeline_id = $1";
 
 /// What a caller may see of the runs of a pipeline.
-struct Sight {
+pub(crate) struct Sight {
     /// The datasets the caller may see; `None` for every one.
-    datasets: Option<BTreeSet<String>>,
+    pub(crate) datasets: Option<BTreeSet<String>>,
     /// Whether the caller may read the errors' texts, which can hold values of rows: it takes the right to read every
     /// source, and a pipeline that reads a connection shows them to nobody.
     messages: bool,
@@ -180,95 +202,43 @@ impl Pipelines {
         if full && reason.is_none() {
             return Err(bad_field("reason", "is required with full_refresh"));
         }
-        let working = self.working()?;
-        let (version, plan) = live_plan(tx, row.id).await?;
-        let mut wanted = Asked {
-            datasets: asked.datasets,
-            include_downstream: asked.include_downstream,
-            full_refresh: asked.full_refresh,
-        };
-        select(&plan.run, &wanted)?;
-
-        let mut waiting = sqlx::query(
-            "SELECT id, job_run_id, requested_datasets, include_downstream, full_refresh FROM updates \
-             WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
-        )
-        .bind(row.id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-        // One whose job run is over will never start: joining it would lose this request.
-        if let Some(left) = &waiting {
-            let job_run: Uuid = left.try_get("job_run_id").map_err(sql_error)?;
-            if let Some(end) = working.queue.ended(tx, job_run).await? {
-                let left: Uuid = left.try_get("id").map_err(sql_error)?;
-                end_unstarted(tx, left, &Ending::of_job(&end)).await?;
-                waiting = None;
-            }
+        if asked
+            .confirm_data_loss
+            .iter()
+            .any(|name| !asked.full_refresh.contains(name))
+        {
+            return Err(bad_field(
+                "confirm_data_loss",
+                "names a dataset that is not in full_refresh",
+            ));
         }
-        let id = if let Some(waiting) = waiting {
-            let id: Uuid = waiting.try_get("id").map_err(sql_error)?;
-            wanted = joined(
-                Asked {
-                    datasets: waiting.try_get("requested_datasets").map_err(sql_error)?,
-                    include_downstream: waiting.try_get("include_downstream").map_err(sql_error)?,
-                    full_refresh: waiting.try_get("full_refresh").map_err(sql_error)?,
+        let started = self
+            .start(
+                tx,
+                &by.caller,
+                ws,
+                &row,
+                Start {
+                    trigger: "manual",
+                    asked: Asked {
+                        datasets: asked.datasets,
+                        include_downstream: asked.include_downstream,
+                        full_refresh: asked.full_refresh,
+                    },
+                    confirmed: &asked.confirm_data_loss,
+                    reason,
                 },
-                wanted,
-                || {
-                    plan.run
-                        .members
-                        .iter()
-                        .filter(|m| runs(m))
-                        .map(|m| m.name.clone())
-                        .collect()
-                },
-            );
-            sqlx::query(
-                "UPDATE updates SET requested_datasets = $2, include_downstream = $3, full_refresh = $4, \
-                 reason = CASE WHEN $6 THEN $5 ELSE coalesce(reason, $5) END WHERE id = $1",
             )
-            .bind(id)
-            .bind(&wanted.datasets)
-            .bind(wanted.include_downstream)
-            .bind(&wanted.full_refresh)
-            .bind(reason)
-            // The first reason stays, except that a full refresh is always explained by its own.
-            .bind(full)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            id
-        } else {
-            let subject = subject_of(by.caller.org_id, ws, &row);
-            let job_run = working.queue.enqueue(tx, &by.caller, &subject).await?;
-            let id = Uuid::now_v7();
-            sqlx::query(
-                "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
-                 requested_datasets, include_downstream, full_refresh, reason, request_id) \
-                 VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7, $8, $9, $10, $11)",
-            )
-            .bind(by.caller.org_id)
-            .bind(ws)
-            .bind(id)
-            .bind(row.id)
-            .bind(job_run)
-            .bind(by.caller.principal_id)
-            .bind(&wanted.datasets)
-            .bind(wanted.include_downstream)
-            .bind(&wanted.full_refresh)
-            .bind(reason)
-            .bind(Uuid::now_v7())
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            event(tx, (by.caller.org_id, ws, id), "queued", None, &json!({})).await?;
-            id
-        };
+            .await?;
+        let Started {
+            id,
+            version,
+            wanted,
+        } = started;
 
         let run_id = PipelineUpdateId::from_uuid(id).to_string();
         let owner = principal(row.owner, row.owner_kind.as_deref(), None).id;
-        let number = version.number.to_string();
+        let number = version.to_string();
         let datasets = wanted.datasets.join(", ");
         let full_refresh = wanted.full_refresh.join(", ");
         let mut details = vec![
@@ -296,6 +266,117 @@ impl Pipelines {
         let sight = self.sight(tx, &by.caller, ws, &row).await?;
         let body = one(tx, row.id, id, &sight).await?;
         store(tx, reservation, StatusCode::ACCEPTED, &body).await
+    }
+
+    /// Queues a run of a pipeline, or joins the one that waits, whoever or whatever asks. The caller has checked the
+    /// rights and writes the audit record.
+    pub(crate) async fn start(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        row: &Row,
+        start: Start<'_>,
+    ) -> Result<Started, ApiError> {
+        let working = self.working()?;
+        let (version, plan) = live_plan(tx, row.id).await?;
+        may_start(row)?;
+        let Start {
+            trigger,
+            asked: mut wanted,
+            confirmed,
+            reason,
+        } = start;
+        let full = !wanted.full_refresh.is_empty();
+        select(&plan.run, &wanted)?;
+        let open = unconfirmed(&plan.run, &wanted.full_refresh, confirmed);
+        if !open.is_empty() {
+            return Err(may_lose_data(&open));
+        }
+
+        let mut waiting = sqlx::query(
+            concat!(
+                "SELECT u.id, u.job_run_id, u.requested_datasets, u.include_downstream, u.full_refresh, ",
+                asked_whole!("u"),
+                " AS whole FROM updates u WHERE u.pipeline_id = $1 AND u.state IN ('queued', 'waiting') FOR UPDATE"
+            ),
+        )
+        .bind(row.id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        // One whose job run is over will never start: joining it would lose this request.
+        if let Some(left) = &waiting {
+            let job_run: Uuid = left.try_get("job_run_id").map_err(sql_error)?;
+            if let Some(end) = working.queue.ended(tx, job_run).await? {
+                let left: Uuid = left.try_get("id").map_err(sql_error)?;
+                end_unstarted(tx, left, &Ending::of_job(&end)).await?;
+                waiting = None;
+            }
+        }
+        let id = if let Some(waiting) = waiting {
+            let id: Uuid = waiting.try_get("id").map_err(sql_error)?;
+            let whole;
+            (wanted, whole) = joined(
+                Asked {
+                    datasets: waiting.try_get("requested_datasets").map_err(sql_error)?,
+                    include_downstream: waiting.try_get("include_downstream").map_err(sql_error)?,
+                    full_refresh: waiting.try_get("full_refresh").map_err(sql_error)?,
+                },
+                waiting.try_get("whole").map_err(sql_error)?,
+                wanted,
+                || every(&plan.run),
+            );
+            sqlx::query(
+                "UPDATE updates SET requested_datasets = $2, include_downstream = $3, full_refresh = $4, \
+                 reason = CASE WHEN $6 THEN $5 ELSE coalesce(reason, $5) END, every_dataset = $7 WHERE id = $1",
+            )
+            .bind(id)
+            .bind(&wanted.datasets)
+            .bind(wanted.include_downstream)
+            .bind(&wanted.full_refresh)
+            .bind(reason)
+            // The first reason stays, except that a full refresh is always explained by its own.
+            .bind(full)
+            .bind(whole)
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+            id
+        } else {
+            let subject = subject_of(caller.org_id, ws, row);
+            let job_run = working.queue.enqueue(tx, caller, &subject).await?;
+            let id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
+                 requested_datasets, include_downstream, full_refresh, reason, request_id, every_dataset) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+            )
+            .bind(caller.org_id)
+            .bind(ws)
+            .bind(id)
+            .bind(row.id)
+            .bind(job_run)
+            .bind(trigger)
+            .bind(caller.principal_id)
+            .bind(&wanted.datasets)
+            .bind(wanted.include_downstream)
+            .bind(&wanted.full_refresh)
+            .bind(reason)
+            .bind(Uuid::now_v7())
+            .bind(wanted.whole())
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+            event(tx, (caller.org_id, ws, id), "queued", None, &json!({})).await?;
+            id
+        };
+
+        Ok(Started {
+            id,
+            version: version.number,
+            wanted,
+        })
     }
 
     /// Stops the run under way and the one that waits.
@@ -356,22 +437,7 @@ impl Pipelines {
             let job_run: Uuid = run.try_get("job_run_id").map_err(sql_error)?;
             let text = PipelineUpdateId::from_uuid(id).to_string();
             if matches!(state.as_str(), "queued" | "waiting") {
-                sqlx::query(
-                    "UPDATE updates SET state = 'cancelled', wait_reason = NULL, cancel_requested_at = now(), \
-                     ended_at = now() WHERE id = $1",
-                )
-                .bind(id)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-                event(
-                    tx,
-                    (by.caller.org_id, ws, id),
-                    "ended",
-                    None,
-                    &json!({"state": "cancelled"}),
-                )
-                .await?;
+                cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
                 stopped.cancelled = Some(text);
             } else {
                 sqlx::query(
@@ -521,7 +587,7 @@ impl Pipelines {
 
     /// What `caller` may see of the runs of `row`: someone who may change the pipeline knows its code, and with it
     /// its datasets; the texts of errors need every source.
-    async fn sight(
+    pub(crate) async fn sight(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -572,6 +638,29 @@ impl Pipelines {
     }
 }
 
+/// Cancels a run that has not started. The caller cancels its job run.
+pub(crate) async fn cancel_waiting(
+    tx: &mut TenantTx,
+    (org, ws, id): (Uuid, Uuid, Uuid),
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE updates SET state = 'cancelled', wait_reason = NULL, cancel_requested_at = now(), \
+         ended_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    event(
+        tx,
+        (org, ws, id),
+        "ended",
+        None,
+        &json!({"state": "cancelled"}),
+    )
+    .await
+}
+
 /// The live version of a pipeline and its plan; a conflict where nothing is deployed.
 pub(crate) async fn live_plan(
     tx: &mut TenantTx,
@@ -597,11 +686,28 @@ pub(crate) async fn live_plan(
     Ok((version, Planned::of(plan)?))
 }
 
+fn may_lose_data(datasets: &BTreeSet<&str>) -> ApiError {
+    let mut facts = serde_json::Map::new();
+    facts.insert("datasets".to_owned(), json!(datasets));
+    ApiError::new(
+        ErrorCode::Conflict,
+        "A full refresh empties a streaming table first, and rows that its sources no longer have are lost.",
+    )
+    .with_class(MAY_LOSE_DATA, None)
+    .with_hint("To go on, name each dataset of `datasets` in `confirm_data_loss` too.")
+    .with_facts(facts)
+}
+
 /// What both ask for. `every` names all the datasets that run: asking for all of them and for a full refresh of some
-/// cannot be said with an empty list, which then stands for the ones to refresh in full alone.
-fn joined(first: Asked, second: Asked, every: impl FnOnce() -> Vec<String>) -> Asked {
-    let all = |a: &Asked| a.datasets.is_empty() && a.full_refresh.is_empty();
-    let whole = all(&first) || all(&second);
+/// cannot be said with an empty list, which then stands for the ones to refresh in full alone. So whether the first is
+/// for all of them is given apart, and whether both together are is returned.
+fn joined(
+    first: Asked,
+    first_whole: bool,
+    second: Asked,
+    every: impl FnOnce() -> Vec<String>,
+) -> (Asked, bool) {
+    let whole = first_whole || second.whole();
     let union = |a: Vec<String>, b: Vec<String>| -> Vec<String> {
         a.into_iter()
             .chain(b)
@@ -615,11 +721,12 @@ fn joined(first: Asked, second: Asked, every: impl FnOnce() -> Vec<String>) -> A
         (true, false) => every(),
         (false, _) => union(first.datasets, second.datasets),
     };
-    Asked {
+    let asked = Asked {
         datasets,
         include_downstream: first.include_downstream || second.include_downstream,
         full_refresh,
-    }
+    };
+    (asked, whole)
 }
 
 /// Writes down that something happened in a run. The caller holds the run's row.
@@ -755,9 +862,8 @@ mod tests {
     }
 
     fn both(first: Asked, second: Asked) -> (Vec<String>, Vec<String>) {
-        let made = joined(first, second, || {
-            vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]
-        });
+        let whole = first.whole();
+        let (made, _) = joined(first, whole, second, || names(&["a", "b", "c"]));
         (made.datasets, made.full_refresh)
     }
 
@@ -785,6 +891,19 @@ mod tests {
             both(asked(&[], &[]), asked(&[], &["b"])),
             (names(&["a", "b", "c"]), names(&["b"]))
         );
+    }
+
+    #[test]
+    fn a_run_of_all_of_them_that_names_each_stays_one() {
+        let every = || names(&["a", "b", "c"]);
+        let (named, whole) = joined(asked(&[], &[]), true, asked(&[], &["b"]), every);
+        assert!(whole);
+        assert_eq!(named.datasets, every());
+        let (named, whole) = joined(named, whole, asked(&["a"], &[]), every);
+        assert!(whole);
+        assert_eq!(named.datasets, every());
+        let (_, whole) = joined(asked(&["a"], &[]), false, asked(&["b"], &[]), every);
+        assert!(!whole);
     }
 
     #[test]

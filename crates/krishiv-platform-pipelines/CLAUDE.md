@@ -21,6 +21,9 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/settle.rs`: what became of an open deploy, from the engine's live version.
 - `src/sweeper.rs`: ends the deploys whose process is gone.
 - `src/runs.rs`: ask for a run, stop it, and read what the runs did. A run is a job run of the pipeline's hidden job.
+- `src/pause.rs`: pause and resume. A paused pipeline starts no run; every way to start one asks `may_start`.
+- `src/events.rs`: the event log of the runs, and the removal of old runs and events.
+- `src/graph.rs`: the graph of the live version, as the caller may see it.
 - `src/advance.rs`: carries a run out, one step for each time the job run's task asks.
 - `src/run_state.rs`: what a run is asked to compute, and what the engine's words about it mean.
 - `src/left.rs`: ends the runs whose job run is over and that nothing carries on.

@@ -14,7 +14,7 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { breakWord, notDone, type Policy, rules } from "#lib/compute-policies/model.ts";
   import { complianceQuery, deletePolicy, policiesKey, policiesQuery } from "#lib/compute-policies/queries.ts";
-  import { computeSizesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/compute-policies.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";

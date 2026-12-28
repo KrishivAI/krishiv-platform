@@ -1,22 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 #
-# The images are named once, under `images`; `platformd.image`, `operator.image` and `operator.collectorImage`
-# replace one of them, for example to pin a digest.
+# The image is named once, under `images`; `platformd.image` replaces it, for example to pin a digest.
 
-# This install's id (TA4.11). The operator watches only KrishivCompute objects labelled
-# `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects.
+# This install's id (TA4.11): the value of the `krishiv.ai/install` label on this chart's own objects.
 # Required: the chart refuses an empty value.
 installId: ""
 
 # The namespace compute members run in, of this install only: their KrishivCluster objects, Pods, Services,
-# Secrets and ConfigMaps. The operator's and platformd's Roles are made there. It is made by the cluster's operator,
-# with Pod Security `restricted` enforced, never by this chart; keep platformd and this chart's operator out of it
-# (their own namespace is the release's). The engine's operator, a chart of its own, must run in it.
+# Secrets and ConfigMaps. platformd's Role is made there. The namespace is made by whoever runs the cluster, with Pod
+# Security `restricted` enforced, never by this chart; keep platformd out of it (its own namespace is the release's).
+# The engine's operator, a chart of its own, must run in it.
 computeNamespace: krishiv-computes
 
-# Where the release's images are: `<registry>/platformd`, `<registry>/operator` and `<registry>/collector`, all at one
-# tag. The registry is the one the release workflow signs and pushes to; a mirror of it goes here.
+# Where the release's image is: `<registry>/platformd`. The registry is the one the release workflow signs and
+# pushes to; a mirror of it goes here.
 images:
   registry: ghcr.io/krishivai
   # Empty: the chart's appVersion.
@@ -41,25 +39,6 @@ platformd:
   persistence:
     size: 1Gi
     storageClassName: ""
-
-operator:
-  # Empty: `<registry>/operator:<tag>`. It must be under imagePrefixes.
-  image: ""
-  # Registry prefixes a KrishivCompute's `spec.image` must start with. An object naming another image gets
-  # `SpecAccepted=False`, phase `Refused`, and no Pod. Empty: `<registry>/`.
-  imagePrefixes: []
-  # The first engine release whose `server` takes every setting platformd writes. A member whose image tag is an
-  # older version, or that has no version tag, is refused with `EngineTooOld` and gets no Pod.
-  engineMinVersion: "0.4.0"
-  # The most entries (files, directories, links) the environment fetch unpacks (`krishiv-operator fetch`, run from
-  # the operator's own image in each member Pod that has an environment).
-  fetchMaxEntries: 500000
-  # The image of the collector sidecar in every member Pod; it must be under imagePrefixes. Empty:
-  # `<registry>/collector:<tag>`.
-  collectorImage: ""
-  resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 256Mi}
 
 # The router comes later: it reaches platformd over `platformd_socket`, a unix socket, so two
 # router copies apart from platformd's pod need a decision first (chart open points).

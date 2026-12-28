@@ -14,8 +14,10 @@ import {
   lineagePage,
   NARROW,
   NO_IMPACT,
+  NO_USE,
   NOTHING,
   STEP,
+  USED_BY,
   WITH_COPIES,
 } from "./stubs-lineage";
 
@@ -137,7 +139,7 @@ test("the connections of one object can be shown alone", async ({ page }) => {
   const pick = graph(page).getByRole("button", { name: "Connections of main.sales.daily_revenue" });
   await pick.click();
   await expect(pick).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator(".l-rows tbody tr")).toHaveCount(2);
   await page.getByRole("button", { name: "Show all connections" }).click();
   await expect(page.getByRole("row").filter({ hasText: "raw_orders" })).toBeVisible();
 });
@@ -239,4 +241,55 @@ test("a table is renamed, and its page moves to the new name", async ({ page }) 
   expect(stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":rename"))?.request.postDataJSON()).toEqual({
     name: "orders",
   });
+});
+
+const uses = (page: Page) => page.getByRole("region", { name: "Used by" });
+
+test("what uses the table is listed from the definitions, with a link to each", async ({ page }) => {
+  const stubs = await open(page);
+  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toHaveAttribute(
+    "href",
+    "/w/acme/catalog/main/finance/v_board",
+  );
+  await expect(uses(page).getByRole("row").filter({ hasText: "weekly_orders" })).toContainText("Materialized view");
+  await expect(uses(page)).toContainText(/From the definitions, not from what has run\. The oldest .*3.*2026/);
+  await expect(uses(page)).toContainText("Not looked at: saved queries, dashboards, jobs");
+  await expect(uses(page)).toContainText("There may be uses you cannot see.");
+  const asked = stubs.sent.filter((s) => s.path === `${API}/lineage/used-by`).map((s) => new URL(s.request.url()));
+  expect(asked.map((u) => u.searchParams.get("node"))).toEqual(["table:tbl_order"]);
+});
+
+test("no use found says what was not looked at", async ({ page }) => {
+  await open(page, { [`GET ${API}/lineage/used-by`]: { json: NO_USE } });
+  await expect(uses(page)).toContainText("No use found in the definitions that were analysed");
+  await expect(uses(page)).toContainText("Not fully analysed, so a use may be missing: main.finance.v_broken.");
+  await expect(uses(page)).toContainText("And 2 more.");
+  await expect(uses(page)).toContainText("Not looked at: saved queries");
+  await expect(uses(page)).toContainText("There may be uses you cannot see.");
+});
+
+test("a second page of uses is read on request, and the first stays when it fails", async ({ page }) => {
+  const [first, second] = USED_BY.items;
+  const stubs = await open(page, {
+    [`GET ${API}/lineage/used-by`]: [
+      { json: { ...USED_BY, items: [first], next_page_token: "page2" } },
+      refusal(503, "Unavailable"),
+      { json: { ...USED_BY, items: [second] } },
+    ],
+  });
+  await uses(page).getByRole("button", { name: "Show more" }).click();
+  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toBeVisible();
+  await uses(page).getByRole("button", { name: "Try again" }).click();
+  await expect(uses(page).getByRole("link", { name: "main.finance.weekly_orders" })).toBeVisible();
+  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toBeVisible();
+  await expect(uses(page).getByRole("button", { name: "Show more" })).toHaveCount(0);
+  const last = stubs.sent.filter((s) => s.path === `${API}/lineage/used-by`).at(-1);
+  expect(new URL(last?.request.url() ?? "").searchParams.get("page_token")).toBe("page2");
+});
+
+test("uses that cannot be read are said, and the graph stays", async ({ page }) => {
+  await open(page, { [`GET ${API}/lineage/used-by`]: [refusal(503, "Unavailable"), { json: USED_BY }] });
+  await expect(graph(page).getByRole("link", { name: "raw_orders" })).toBeVisible();
+  await uses(page).getByRole("button", { name: "Try again" }).click();
+  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toBeVisible();
 });

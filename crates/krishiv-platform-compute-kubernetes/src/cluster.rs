@@ -16,8 +16,7 @@ use kube::{Api, Client};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::crd::{FIELD_MANAGER, INSTALL_LABEL};
-use crate::engine_cluster::KrishivCluster;
+use crate::engine_cluster::{FIELD_MANAGER, INSTALL_LABEL, KrishivCluster};
 
 /// The bound of one API call.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);

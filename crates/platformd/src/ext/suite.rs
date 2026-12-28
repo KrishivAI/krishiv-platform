@@ -126,8 +126,10 @@ async fn install(store: &Store) -> Result<Installed, SuiteError> {
         output: LinkOutput::Plain,
         region: None,
         cell: None,
+        secrets: Vec::new(),
+        replace: krishiv_platform_store::program_secret::Replace::Never,
     };
-    let (identity, _, link) = init::write(store, &args).await.map_err(step("init"))?;
+    let (identity, _, link, _) = init::write(store, &args).await.map_err(step("init"))?;
     let link = link.ok_or_else(|| SuiteError::Failed("init made no setup link".to_owned()))?;
     let password = format!("suite-{}", Uuid::new_v4());
     let redeemed = redeem(

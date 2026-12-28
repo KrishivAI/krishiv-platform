@@ -284,6 +284,8 @@ pub const RULES: &[TableRule] = &[
     table("budget_alerts", Rule::Drop),
     // The trigger loop records times up to the release as missed and runs none of them.
     table("job_triggers", Rule::Next),
+    // A schedule that came due more than the catch-up time before the release is left out; its next time is after it.
+    table("pipeline_triggers", Rule::Next),
     // An evaluation that was open is made again; one that is due after the release runs once.
     table("alert_states", Rule::Next).restore(&[
         "UPDATE alert_states SET statement_id = NULL, started_at = NULL, alert_version = NULL WHERE \
@@ -389,6 +391,7 @@ pub const RULES: &[TableRule] = &[
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
+    table("ingest_loads", Rule::Keep),
     table("ingest_positions", Rule::Keep),
     table("install_audit_records", Rule::Keep),
     table("install_denial_counts", Rule::Keep),

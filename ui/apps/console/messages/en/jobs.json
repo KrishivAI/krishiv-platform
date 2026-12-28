@@ -87,6 +87,7 @@
   "kindSql": "SQL",
   "kindPython": "Python",
   "kindCondition": "Condition",
+  "kindIngest": "Ingest",
   "kindRunJob": "Run a job",
   "kindForEach": "For each",
   "statementsLine": "Statements: {count}",

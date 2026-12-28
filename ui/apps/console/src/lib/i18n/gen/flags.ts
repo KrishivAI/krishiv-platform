@@ -61,6 +61,7 @@ export const save = (): string => msg("flags", "save", "Save");
 export const saved = (values: { flag: string | number }): string => msg("flags", "saved", "{flag} is saved.", values);
 export const rules = (): string => msg("flags", "rules", "Set for the organization or a workspace");
 export const rulesHelp = (): string => msg("flags", "rulesHelp", "A workspace’s own value comes first, then the organization’s, then the default.");
+export const theWorkspace = (): string => msg("flags", "theWorkspace", "The workspace");
 export const rulesEmpty = (): string => msg("flags", "rulesEmpty", "Nothing is set: the default applies everywhere.");
 export const rulesLabel = (values: { flag: string | number }): string => msg("flags", "rulesLabel", "Where {flag} is set", values);
 export const colPlace = (): string => msg("flags", "colPlace", "Where");

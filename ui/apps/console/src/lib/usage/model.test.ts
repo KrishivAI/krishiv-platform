@@ -118,7 +118,7 @@ describe("the rows", () => {
       ["job_1", true],
     ]);
   });
-  it("show a person's name, the id without one, and what is not a person", () => {
+  it("show a person's name, an unknown one with their id, and what is not a person", () => {
     const rows = rowsOf(
       [
         group({ queries: 3, person: "usr_a", person_name: "Asha Rao", person_kind: "person" }),
@@ -130,7 +130,7 @@ describe("the rows", () => {
     expect(rows.map((r) => [r.name, r.note])).toEqual([
       ["Asha Rao", ""],
       ["nightly", "Service principal"],
-      ["usr_gone", ""],
+      ["Unknown person", "usr_gone"],
     ]);
   });
   it("keep a tag value that reads like a special row apart from it, and in its place", () => {

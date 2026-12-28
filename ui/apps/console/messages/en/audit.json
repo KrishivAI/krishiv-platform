@@ -1,6 +1,6 @@
 {
   "title": "Audit",
-  "intro": "Who did what in {ws}.",
+  "intro": "Who did what in this workspace.",
   "help": "You see your own records; a workspace admin sees everyone's. Reading another person's records is itself recorded.",
   "orgIntro": "Who changed people, teams, sign-in, workspaces and settings.",
   "orgHelp": "What happens inside a workspace is in that workspace's own Audit. Reading another person's records is itself recorded.",
@@ -9,6 +9,7 @@
   "personAll": "Everyone I can see",
   "personMe": "Me ({name})",
   "action": "Action",
+  "actionAny": "All actions",
   "actionHelp": "A whole name, or a start that ends in a dot.",
   "outcome": "Outcome",
   "outcomeAny": "Any outcome",

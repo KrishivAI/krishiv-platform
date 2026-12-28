@@ -15,7 +15,7 @@ mod common;
 mod deployed;
 
 use axum::http::StatusCode;
-use common::{Answer, Fallible, pipelines, send};
+use common::{ALL, Answer, Fallible, Workspace, pipelines, send};
 use deployed::Case;
 use krishiv_platform_types::{PipelineUpdateId, PlatformId as _};
 use serde_json::Value;
@@ -367,6 +367,36 @@ async fn the_use_is_asked_for_1_to_90_days() -> Fallible<()> {
     ] {
         let answer = get(&case, &format!("usage?days={days}")).await?;
         assert_eq!(answer.status, expected, "{days}: {:?}", answer.body);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_organization_reads_no_page_of_a_dataset() -> Fallible<()> {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    let update = refreshed(&case, 1, "completed").await?;
+    let other = Workspace::make(&case.db, "other").await?;
+    // The catalog of this test knows the table for everyone, so only the organization stands between.
+    let theirs = case.fake.app(&case.db, other.person(), ALL)?;
+    let one = format!("refreshes/{update}");
+    for rest in ["state", "refreshes", one.as_str(), "usage"] {
+        let own = get(&case, rest).await?;
+        assert_eq!(own.status, StatusCode::OK, "{rest}: {:?}", own.body);
+        // By the address in their own workspace, and by the one in ours.
+        let there = other.path("").replace("/pipelines", "/datasets");
+        for path in [
+            format!("{there}/main.sales.orders/{rest}"),
+            page(&case, rest),
+        ] {
+            let read = send(&theirs, "GET", &path, None).await?;
+            assert_eq!(
+                read.status,
+                StatusCode::NOT_FOUND,
+                "{path}: {:?}",
+                read.body
+            );
+        }
     }
     Ok(())
 }

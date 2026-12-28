@@ -72,6 +72,10 @@ export function suggestions(actions: readonly { action: string }[]): string[] {
 
 export const partyName = (p: AuditParty): string => p.name || p.id;
 
+/** The name of what was acted on: the record's own, else today's name of a person or team, which records keep by id. */
+export const objectName = (e: AuditEntry, names: ReadonlyMap<string, string>): string =>
+  e.object?.name || names.get(e.object?.id ?? "") || "";
+
 /** Who acted: the person, else what the platform or the engine did itself; a refused sign-in has nobody. */
 export function whoText(e: AuditEntry): string {
   if (e.principal) return partyName(e.principal);

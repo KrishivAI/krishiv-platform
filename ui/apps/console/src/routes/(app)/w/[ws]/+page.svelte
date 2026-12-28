@@ -6,6 +6,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import { type Onboarding, onboardingKey, onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
@@ -51,7 +52,7 @@
   });
 </script>
 
-<svelte:head><title>{m.menuHome()} · {page.params.ws} · {m.productName()}</title></svelte:head>
+<svelte:head><title>{m.menuHome()} · {inWorkspace(page.params.ws)}{m.productName()}</title></svelte:head>
 <div class="k-page">
   <div class="k-page-head">
     <h1>{greeting}</h1>
