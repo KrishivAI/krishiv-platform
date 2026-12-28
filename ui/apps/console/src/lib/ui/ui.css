@@ -154,11 +154,6 @@ code {
     display: none !important;
   }
 }
-@media (min-width: 768px) {
-  .only-phone {
-    display: none !important;
-  }
-}
 
 /* ---------- Frame: top bar, menu, page ---------- */
 .k-app {
@@ -297,22 +292,6 @@ code {
   color: var(--muted);
   font-weight: 400;
 }
-.k-trial {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  white-space: nowrap;
-  font-size: 13px;
-}
-.k-trial strong {
-  color: var(--text);
-  font-weight: 600;
-}
-.k-trial a {
-  color: var(--text);
-}
 .k-avatar {
   width: 32px;
   height: 32px;
@@ -325,10 +304,6 @@ code {
   color: var(--text);
   font-weight: 700;
   font-size: 13px;
-}
-.k-strip {
-  grid-area: strip;
-  display: none;
 }
 .k-nav {
   grid-area: nav;
@@ -377,11 +352,6 @@ code {
   width: 3px;
   border-radius: 2px;
   background: var(--gold);
-}
-.k-nav .sep {
-  height: 1px;
-  background: var(--border);
-  margin: var(--space-3) 10px;
 }
 .k-nav .grp {
   padding: 0 10px;
@@ -446,13 +416,6 @@ code {
 /* Its menu is over the page beside it. */
 .k-nav:has(.k-dd-menu) {
   z-index: var(--z-pop);
-}
-.k-nav .k-nav-foot {
-  margin-top: var(--space-6);
-  padding: 10px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 18px;
 }
 .k-main {
   grid-area: main;
@@ -654,8 +617,7 @@ code {
   .k-nav .grp span,
   .k-nav-ws--one,
   .k-nav-ws .t,
-  .k-nav-ws-btn .t + svg,
-  .k-nav .k-nav-foot {
+  .k-nav-ws-btn .t + svg {
     display: none;
   }
   .k-nav-ws-btn {
@@ -685,15 +647,11 @@ code {
   .k-search {
     width: 200px;
   }
-  .k-trial .long,
   .k-compute .meta {
     display: none;
   }
 }
 @media (max-width: 1023px) {
-  .k-trial .long {
-    display: none;
-  }
   .k-search {
     width: auto;
   }
@@ -715,7 +673,6 @@ code {
     gap: 4px;
     padding: 0 var(--space-2);
   }
-  .k-top .k-trial,
   .k-top .k-compute,
   .k-top .k-new .t {
     display: none;
@@ -742,22 +699,6 @@ code {
   }
   .k-back .t {
     display: none;
-  }
-  .k-strip {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: 6px var(--space-4);
-    font-size: 13px;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-subtle);
-    color: var(--muted);
-    overflow-x: auto;
-    white-space: nowrap;
-  }
-  .k-strip strong {
-    color: var(--text);
-    font-weight: 600;
   }
   .k-nav {
     position: fixed;
@@ -789,9 +730,6 @@ code {
   }
   .k-nav-ws--one {
     display: flex;
-  }
-  .k-nav .k-nav-foot {
-    display: revert;
   }
   .k-nav-ws-btn {
     justify-content: flex-start;
@@ -945,20 +883,6 @@ code {
   font-family: var(--font-mono);
   font-weight: 500;
   font-size: 12px;
-}
-.k-btn-group {
-  display: inline-flex;
-}
-.k-btn-group .k-btn:first-child {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-.k-btn-group .k-btn:last-child {
-  min-width: var(--ctl-h);
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-  border-left-color: color-mix(in srgb, var(--on-primary) 25%, var(--primary));
-  padding: 0 8px;
 }
 .k-spin {
   width: 16px;
@@ -1144,11 +1068,22 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-select {
   appearance: none;
   padding-right: 30px;
-  background-image: none;
+  /* The arrow, for a select whose `.k-select-wrap` has no icon or that has none: two short strokes that meet at the bottom. */
+  background-image:
+    linear-gradient(45deg, transparent 42%, var(--muted) 42% 58%, transparent 58%),
+    linear-gradient(-45deg, transparent 42%, var(--muted) 42% 58%, transparent 58%);
+  background-position:
+    right 15px center,
+    right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
 }
 .k-select-wrap {
   position: relative;
   display: block;
+}
+.k-select-wrap:has(> svg) .k-select {
+  background-image: none;
 }
 .k-select-wrap svg {
   position: absolute;
@@ -1360,11 +1295,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   color: var(--info);
   background: var(--info-bg);
   border-color: transparent;
-}
-.k-badge--gold {
-  color: var(--gold);
-  background: var(--surface-2);
-  border-color: var(--border-strong);
 }
 .k-badge--live::before {
   animation: k-pulse 1.6s ease-in-out infinite;
@@ -1671,10 +1601,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-grid a:hover {
   text-decoration: underline;
-}
-.k-grid--dense th,
-.k-grid--dense td {
-  height: var(--row-h-compact);
 }
 /* A grid that becomes a list of cards on a phone (the engine console's responsive-table). */
 @media (max-width: 767px) {
@@ -2091,63 +2017,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   }
 }
 
-/* ---------- Split panes ---------- */
-.k-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  min-height: 0;
-  min-width: 0;
-}
-@media (pointer: coarse), (max-width: 767px) {
-  .k-handle {
-    display: none;
-  }
-  .k-split--v {
-    grid-template-rows: auto auto !important;
-  }
-}
-.k-split--v {
-  grid-template-rows: minmax(120px, 1fr) 8px minmax(160px, 1.2fr);
-}
-.k-handle {
-  position: relative;
-  background: transparent;
-  border: 0;
-  padding: 0;
-  cursor: row-resize;
-}
-.k-handle::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 3px;
-  height: 1px;
-  background: var(--border);
-}
-.k-handle:hover::after,
-.k-handle:focus-visible::after {
-  height: 2px;
-  background: var(--gold-bright);
-}
-.k-handle--h {
-  cursor: col-resize;
-}
-.k-handle--h::after {
-  left: 3px;
-  right: auto;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  height: auto;
-}
-.k-handle--h:hover::after,
-.k-handle--h:focus-visible::after {
-  width: 2px;
-  height: auto;
-}
-
-/* ---------- Code and the editor shell ---------- */
+/* ---------- Code ---------- */
 .k-code {
   margin: 0;
   padding: 12px 14px;
@@ -2157,52 +2027,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   overflow-x: auto;
   font: 400 13px/21px var(--font-mono);
   color: var(--syn-base);
-}
-.k-editor {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  background: var(--bg-subtle);
-  font: 400 13.5px/22px var(--font-mono);
-  overflow: auto;
-  min-height: 0;
-}
-.k-editor .gut {
-  padding: 10px 10px 10px 14px;
-  color: var(--muted);
-  text-align: right;
-  user-select: none;
-  border-right: 1px solid var(--border);
-}
-.k-editor pre {
-  margin: 0;
-  padding: 10px 14px;
-  color: var(--syn-base);
-  white-space: pre;
-}
-.k-editor .cur {
-  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
-  display: inline-block;
-  min-width: 100%;
-}
-.k-editor .caret {
-  display: inline-block;
-  width: 2px;
-  height: 17px;
-  vertical-align: -3px;
-  background: var(--gold-bright);
-}
-.kw {
-  color: var(--syn-kw);
-  font-weight: 600;
-}
-.str {
-  color: var(--syn-str);
-}
-.nu {
-  color: var(--syn-num);
-}
-.fn {
-  color: var(--syn-fn);
 }
 .com {
   color: var(--syn-com);
@@ -2229,11 +2053,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   gap: var(--space-2) var(--space-3);
   padding: var(--space-4) 0;
   max-width: none;
-}
-.k-empty--center {
-  justify-items: center;
-  text-align: center;
-  margin: 0 auto;
 }
 .k-empty .ic {
   width: 40px;
@@ -2275,9 +2094,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-skel.w80 {
   width: 80%;
-}
-.k-skel.h20 {
-  height: 20px;
 }
 @keyframes k-shimmer {
   to {
@@ -2451,59 +2267,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font-size: 12px;
   font-weight: 600;
 }
-.k-tip {
-  display: inline-block;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: var(--text);
-  color: var(--bg);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  box-shadow: var(--shadow-pop);
-}
-.k-toasts {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  display: grid;
-  gap: 8px;
-  z-index: var(--z-toast);
-  width: min(380px, calc(100vw - 32px));
-}
-.k-toast {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  gap: 4px 10px;
-  align-items: start;
-  padding: 12px 12px 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-pop);
-}
-.k-toast > svg {
-  margin-top: 2px;
-}
-.k-toast--ok > svg {
-  color: var(--ok);
-}
-.k-toast--err > svg {
-  color: var(--err);
-}
-.k-toast--info > svg {
-  color: var(--info);
-}
-.k-toast strong {
-  color: var(--text);
-  display: block;
-}
-.k-toast .acts {
-  grid-column: 2;
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
-}
 .k-dialog {
   width: min(520px, 100%);
   background: var(--surface);
@@ -2633,19 +2396,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   color: var(--muted);
   font-size: 12px;
   flex-wrap: wrap;
-}
-.k-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-dialog);
-  display: none;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 12vh 16px 16px;
-  background: var(--scrim);
-}
-.k-overlay[data-open="true"] {
-  display: flex;
 }
 
 /* ---------- Progress, meters, heat ---------- */
@@ -2799,22 +2549,6 @@ progress.k-heat::-webkit-progress-value {
 }
 
 /* ---------- Charts (inline SVG; sizes are attributes, so they pass style-src 'self') ---------- */
-.k-chart {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-.k-chart .ax {
-  stroke: var(--border);
-}
-.k-chart .tick {
-  fill: var(--muted);
-  font: 500 11px var(--font-mono);
-}
-.k-chart .lab {
-  fill: var(--text-2);
-  font: 500 12px var(--font-text);
-}
 .s1 {
   fill: var(--series-1);
 }
@@ -2833,88 +2567,8 @@ progress.k-heat::-webkit-progress-value {
 .s6 {
   fill: var(--series-6);
 }
-.k-legend {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.k-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.k-legend i {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-  display: inline-block;
-}
-.k-legend i.s1 {
-  background: var(--series-1);
-}
-.k-legend i.s2 {
-  background: var(--series-2);
-}
-.k-legend i.s3 {
-  background: var(--series-3);
-}
-.k-legend i.s4 {
-  background: var(--series-4);
-}
-.k-legend i.s5 {
-  background: var(--series-5);
-}
-.k-legend i.s6 {
-  background: var(--series-6);
-}
 
-/* ---------- Business area frame: no compute picker, no + New ---------- */
-.k-app--ask .k-top .k-compute,
-.k-app--ask .k-top .k-new,
-.k-app--ask .k-strip > span:last-child {
-  display: none;
-}
-
-/* ---------- Side sheet (Sarathi panel, details) ---------- */
-.k-sheet {
-  position: fixed;
-  top: var(--topbar-h);
-  right: 0;
-  bottom: 0;
-  width: min(440px, 100vw);
-  z-index: var(--z-drawer);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-left: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-pop);
-}
-.k-sheet > header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px 10px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.k-sheet > header h2 {
-  font: var(--t-section);
-}
-.k-sheet .sb {
-  flex: 1;
-  overflow: auto;
-  padding: 14px 16px;
-  display: grid;
-  gap: 14px;
-  align-content: start;
-}
-.k-sheet > footer {
-  padding: 10px 12px;
-  border-top: 1px solid var(--border);
-  display: grid;
-  gap: 8px;
-}
+/* ---------- Diff ---------- */
 .k-diff {
   margin: 0;
   font: 400 12.5px/20px var(--font-mono);
@@ -2946,13 +2600,6 @@ progress.k-heat::-webkit-progress-value {
 }
 .k-diff .ctx::before {
   content: "  ";
-}
-@media (max-width: 767px) {
-  .k-sheet {
-    top: 0;
-    width: 100vw;
-    border-left: 0;
-  }
 }
 
 /* From (the sign-in card), same provenance. The page is the visible viewport

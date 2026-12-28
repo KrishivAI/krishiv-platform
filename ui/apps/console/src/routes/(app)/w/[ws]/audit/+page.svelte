@@ -10,13 +10,14 @@
   import Trail from "#lib/audit/Trail.svelte";
   import * as m from "#lib/i18n/gen/audit.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
-  import { meQuery } from "#lib/session.ts";
+  import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const me = createQuery(() => meQuery());
   // Only for the names the Person field offers: the search works without them.
   const members = createQuery(() => membersQuery(ws));
+  const caps = createQuery(() => capabilitiesQuery(ws));
 
   const self = $derived(me.data && { id: me.data.id, name: me.data.name });
   const people = $derived(
@@ -25,6 +26,11 @@
       .filter((p) => p.id !== self?.id && /^(usr|sp)_/.test(p.id))
       .sort((a, b) => a.name.localeCompare(b.name)),
   );
+  const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
+  const personHref = (id: string) =>
+    mayOpenAccess && /^(usr|sp)_/.test(id)
+      ? resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: id })
+      : undefined;
 </script>
 
 <svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
@@ -39,6 +45,7 @@
       path={resolve("/(app)/w/[ws]/audit", { ws })}
       {people}
       me={self}
+      {personHref}
     />
   {/key}
 </div>

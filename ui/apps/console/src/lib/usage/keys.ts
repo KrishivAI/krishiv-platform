@@ -6,4 +6,5 @@ export const usageKeys = {
   costTags: () => ["org", "cost-tags"] as const,
   budgets: (ws: string) => ["w", ws, "budgets"] as const,
   budgetStatus: (ws: string, budget: string) => ["w", ws, "budgets", budget, "status"] as const,
+  budgetStatuses: (ws: string, budgets: string[]) => ["w", ws, "budgets", "statuses", budgets] as const,
 };

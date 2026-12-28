@@ -521,6 +521,16 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         } else if !names.contains(&name) {
             // Served here but not under this workspace's setting: say so, run nothing, and record the refusal.
             Err(tool_disabled(name, token.data_tools.as_str()))
+        // TODO(MCP-E3): a `sarathi` token gets handles to sample rows, not this refusal.
+        } else if token.data_tools != DataTools::On
+            && args
+                .get("sample_rows")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n > 0)
+        {
+            Err(invalid_argument(
+                "`sample_rows` must be 0: this workspace allows metadata only".to_owned(),
+            ))
         } else {
             match name {
                 "server_status" => {
