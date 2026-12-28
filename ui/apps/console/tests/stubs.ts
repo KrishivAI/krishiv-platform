@@ -2067,11 +2067,17 @@ export const JOBS = {
   ],
 };
 
-/** `GET …/jobs?failing=true` as the server answers it: the jobs whose last run failed or timed out. */
-export const jobsFor = (params: URLSearchParams) =>
-  params.get("failing") === "true"
-    ? { items: JOBS.items.filter((j) => ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? "")) }
-    : JOBS;
+/** The compute a definition names; without one it runs on automatic compute. */
+const computeOf = (definition: object) => ("compute" in definition ? definition.compute : "auto");
+
+/** `GET …/jobs?q=&failing=true&compute=` as the server answers it: the names that start so in any case, the jobs whose
+ * last run failed or timed out, and the jobs whose definition names exactly this compute. */
+export const jobsFor = (params: URLSearchParams) => ({
+  items: JOBS.items
+    .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
+    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
+    .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
+});
 
 /** A coming fire as `GET …/jobs/fires` lists it. */
 const jobFire = (name: string, fire_time: string, paused = false) => ({
@@ -2183,6 +2189,41 @@ export const RUN_212_TASKS = {
       ended_at: "2026-11-27T02:04:06Z",
     },
   ],
+};
+
+/** `GET …/runs/run_211/tasks`: both tasks ran at the first attempt, one after the other. */
+export const RUN_211_TASKS = {
+  items: ["extract", "aggregate"].map((task_key, i) => ({
+    ...RUN_212_TASKS.items[1],
+    id: `att_211_${i}`,
+    task_key,
+    attempt: 1,
+    state: "succeeded",
+    query_ids: [],
+    error_class: null,
+    started_at: `2026-11-27T02:0${2 * i}:05Z`,
+    ended_at: `2026-11-27T02:0${2 * i + 2}:05Z`,
+  })),
+};
+
+/** `GET …/runs/run_212/logs?task=extract`: what each attempt wrote. */
+export const logFor = (params: URLSearchParams) => {
+  const attempt = Number(params.get("attempt") ?? 2);
+  const after = Number(params.get("after") ?? 0);
+  const line = (n: number, more: object) => ({
+    offset: n * 100,
+    line: JSON.stringify({ time: `2026-11-27T02:0${attempt}:0${n}Z`, source: "statement", level: "info", ...more }),
+  });
+  const last =
+    attempt === 1
+      ? { message: "The table main.ops.readings does not exist.", error_class: "TABLE_OR_VIEW_NOT_FOUND" }
+      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO", query_id: "q_8a02" };
+  const items = [
+    line(1, { message: "Statement 1 started", statement: 1, sql: "SELECT 1" }),
+    line(2, { message: "Statement 1 finished: 1 row", statement: 1 }),
+    line(3, { ...last, level: "error", statement: 2, sql: "SELECT 2" }),
+  ].filter((l) => l.offset > after);
+  return { items, next_after: 300, repair_pass: 0, attempt, ended: true };
 };
 
 export const JOB_RUNS = {
@@ -2578,6 +2619,23 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
         return RUN_212_TASKS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/logs":
+        return logFor(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211/tasks":
+        return RUN_211_TASKS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats/versions":
+        return {
+          items: [
+            {
+              id: "jv_3",
+              number: 3,
+              source: "ui",
+              definition: DAILY.definition,
+              created_at: "2026-11-27T10:00:00Z",
+              created_by: ASHA,
+            },
+          ],
+        };
     }
     const project = projectAnswer(path, url.searchParams);
     if (project) return project;

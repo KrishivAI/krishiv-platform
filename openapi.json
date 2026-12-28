@@ -17351,9 +17351,7 @@
           "rows": {
             "description": "The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.",
             "items": {
-              "items": {
-                "type": "object"
-              },
+              "items": {},
               "type": "array"
             },
             "type": [
