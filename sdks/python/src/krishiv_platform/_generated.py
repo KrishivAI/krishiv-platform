@@ -3489,7 +3489,7 @@ class ReportToken(TypedDict):
 
 
 class ReportTokens(TypedDict):
-    """The tokens of a compute that were not revoked, the newest first, and what it reported."""
+    """The tokens of a compute that were not revoked, the live ones first, and what it reported."""
 
     items: Required[list["ReportToken"]]
     reports: Required["ReportsSeen"]

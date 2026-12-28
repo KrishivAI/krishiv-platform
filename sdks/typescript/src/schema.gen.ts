@@ -11571,7 +11571,7 @@ export interface components {
             /** @description The last report made with it, to the minute; `null` before the first. */
             last_used_at?: string | null;
         };
-        /** @description The tokens of a compute that were not revoked, the newest first, and what it reported. */
+        /** @description The tokens of a compute that were not revoked, the live ones first, and what it reported. */
         ReportTokens: {
             /** @description The tokens; an expired one stays here until it is revoked. */
             items: components["schemas"]["ReportToken"][];
