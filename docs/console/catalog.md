@@ -24,10 +24,11 @@ drop is not made again, and renaming the workspace does not rename its catalog.
 ## Browse
 
 **Catalog** in the menu lists the catalogs you may see, each with its type, its owner, how many schemas it has and when
-it was created. An owner of **You** means the catalog is yours. Tick **Mine** to see only those, or choose a **Type**.
-Both are kept in the address, so a link opens the same list. If you may create catalogs, **New catalog** asks for a name
-and an optional comment, makes a catalog that belongs to you, and opens its page. If you may create tables,
-**Load data** starts from a file, see [Load data](load-data.md).
+it was created. The number of schemas is empty for an external database, and when it could not be read. A number with
+"or more" means that the catalog has more schemas than were counted. An owner of **You** means the catalog is yours.
+Tick **Mine** to see only those, or choose a **Type**. Both are kept in the address, so a link opens the same list. If
+you may create catalogs, **New catalog** asks for a name and an optional comment, makes a catalog that belongs to you,
+and opens its page. If you may create tables, **Load data** starts from a file, see [Load data](load-data.md).
 
 Open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under **Go to**,
 for example `main.sales.orders`.

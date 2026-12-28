@@ -110,6 +110,7 @@ krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client
 krishiv-platform-external-postgres = { path = "crates/krishiv-platform-external-postgres" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-jobs = { path = "crates/krishiv-platform-jobs" }
+krishiv-platform-loads = { path = "crates/krishiv-platform-loads" }
 krishiv-platform-kernel-relay = { path = "crates/krishiv-platform-kernel-relay" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }

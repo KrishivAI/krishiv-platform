@@ -7284,7 +7284,7 @@ export interface components {
       /** @description Unique in the job. */
       key: string;
       /** @enum {string} */
-      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container";
+      kind: "sql" | "python" | "condition" | "run_job" | "for_each" | "container" | "ingest";
       /** @description A SQL task's statements, in order. */
       statements?: string[];
       /** @description A Python task's file. */
@@ -7303,6 +7303,10 @@ export interface components {
       parameters?: {
         [key: string]: string;
       };
+      /** @description An ingest task's source, target and streams. */
+      ingest?: {
+        [key: string]: unknown;
+      } | null;
       /** @description A for_each task's items: a list of strings, or `{task, value}`, the task value of a task in `after`. */
       items?: unknown;
       /** @description A for_each task's items at once, 1 by default. */

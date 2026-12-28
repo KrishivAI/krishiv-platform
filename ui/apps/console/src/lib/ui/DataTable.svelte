@@ -7,6 +7,7 @@
 
      Every example is a page under `src/parts/table-*`. -->
 <script lang="ts" generics="T">
+  import { MediaQuery } from "svelte/reactivity";
   import { goto } from "$app/navigation";
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import * as m from "#lib/i18n/gen/table.ts";
@@ -58,6 +59,8 @@
       ? sortRows(list.rows, sortColumn, sort.desc, locale())
       : list.rows,
   );
+  // There the headers are not drawn and the "Sort" menu takes the place of their buttons; a screen reader has the names.
+  const phone = new MediaQuery("(max-width: 767px)");
   const canSort = $derived(columns.filter((c) => sortable(c, loaded)));
 
   let chosen: Chosen = $derived(id ? parseChosen(chosenColumns(id)) : NOT_CHOSEN);
@@ -204,7 +207,7 @@
             {#each visible as c (c.id)}
               {@const can = sortable(c, loaded)}
               <th scope="col" class={classes(c)} aria-sort={ariaSort(c.id, sort, can)}>
-                {#if can}
+                {#if can && !phone.current}
                   <button type="button" class="k-sort" onclick={() => setSort(pressed(c, sort))}>
                     {c.name}<span class={["dir", sort?.id === c.id && (sort.desc ? "desc" : "asc")]}>
                       <Icon name="cd" small />

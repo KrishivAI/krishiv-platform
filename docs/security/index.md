@@ -58,6 +58,15 @@ The platform records actions with who did them, on what and with which result. R
 Administrators read all records, others their own, under **Audit** or over the API at `/api/v1/w/{workspace}/audit`.
 When someone reads another person's record, that leaves a record as well.
 
+The **Audit** page opens with the last 24 hours. You can search by person, action, outcome and time, and under **More
+filters** by object and by agent or service. A change in the form does nothing until you choose **Search**. One search
+covers at most 31 days. An action is a whole name, or a start that ends in a dot: `grant.` finds the grants that were
+added or removed in the workspace. Open a record to see what changed, how the request was decided and which program
+sent it. The address of the page holds the search, so you can share it as a link.
+
+Records of a workspace and of the organization are kept for 90 days by default; see
+[Retention and deletion](../operations/retention-and-deletion.md).
+
 ## Hardening list
 
 - [ ] Keep the install folder closed: `~/krishiv/secrets` holds the passwords of the database and the object store. A

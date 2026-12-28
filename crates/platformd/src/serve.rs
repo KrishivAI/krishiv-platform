@@ -789,6 +789,7 @@ async fn finish(
     )?;
     let keys = PlatformKeys::new();
     let install_id = install_id(&store).await?;
+    let relay_notebooks = crate::notebooks_mount::notebooks(&store, signer.clone());
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.
@@ -805,6 +806,7 @@ async fn finish(
         install_id,
         authority.as_ref().map(|authority| authority.install_id()),
         router_routes.as_ref(),
+        &relay_notebooks,
     )?;
     let spool = match &config.mcp_spool_dir {
         Some(dir) => {
