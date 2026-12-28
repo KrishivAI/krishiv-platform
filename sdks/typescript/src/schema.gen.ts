@@ -2515,6 +2515,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/connections/{con}:cdc-script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection. */
+        post: operations["cdc_setup_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/connectors": {
         parameters: {
             query?: never;
@@ -6261,6 +6278,26 @@ export interface components {
              */
             count: number;
         };
+        /** @description The script. */
+        CdcScript: {
+            /** @description One transaction. The admin puts a password in it where it says so. */
+            script: string;
+        };
+        /** @description What the script sets up. */
+        CdcScriptRequest: {
+            /** @description Whether the script makes the role. `true` unless given; `false` when an earlier stream's script made it. */
+            new_role?: boolean | null;
+            /** @description Who makes the publication. `provided` unless given. */
+            publication?: components["schemas"]["PublicationOwner"];
+            /** @description The publication's name. */
+            publication_name: string;
+            /** @description The role that follows changes. It is never the role that the connection queries with. */
+            role: string;
+            /** @description Where the source runs. `self_managed` unless given. */
+            service?: components["schemas"]["SourceService"];
+            /** @description The tables to follow: 1 to 1000. */
+            tables: components["schemas"]["CdcTable"][];
+        };
         /** @description A replication slot of a source that the platform keeps an eye on. */
         CdcSlot: {
             /** @description Whether a reader was connected at the last check. */
@@ -6305,6 +6342,13 @@ export interface components {
             wal_rate?: number | null;
             /** @description What Postgres says of the slot's log: `reserved`, `extended`, `unreserved` or `lost`. */
             wal_status?: string | null;
+        };
+        /** @description A table of the source, with each name exactly as the source stores it. */
+        CdcTable: {
+            /** @description Its schema. */
+            schema: string;
+            /** @description Its name. */
+            table: string;
         };
         /** @description The certification of one object. */
         Certification: {
@@ -10456,6 +10500,11 @@ export interface components {
             checks: components["schemas"]["ProviderCheck"][];
         };
         /**
+         * @description Who makes the publication.
+         * @enum {string}
+         */
+        PublicationOwner: "provided" | "managed";
+        /**
          * @description `POST /{catalogs|schemas|objects}/{id}:purge` answer: what is gone for good. The rows are out of the trash for every
          *     reader once this is answered; the sweeper deletes their files and rows after it.
          */
@@ -11403,6 +11452,11 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
+        /**
+         * @description Where the source runs.
+         * @enum {string}
+         */
+        SourceService: "self_managed" | "amazon_rds" | "other";
         /** @description As whom somebody suspends or resumes an agent. An organization admin who also owns it acts as an admin. */
         Standing: ("owner" | "org_admin") | string;
         /** @description What `POST /jobs/{job}:backfill` takes. */
@@ -21470,6 +21524,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cdc_setup_script: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CdcScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description The script. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CdcScript"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

@@ -600,6 +600,23 @@ class CauseCount(TypedDict):
     count: Required[int]
 
 
+class CdcScript(TypedDict):
+    """The script."""
+
+    script: Required[str]
+
+
+class CdcScriptRequest(TypedDict):
+    """What the script sets up."""
+
+    new_role: NotRequired[Union[bool, None]]
+    publication: NotRequired["PublicationOwner"]
+    publication_name: Required[str]
+    role: Required[str]
+    service: NotRequired["SourceService"]
+    tables: Required[list["CdcTable"]]
+
+
 class CdcSlot(TypedDict):
     """A replication slot of a source that the platform keeps an eye on."""
 
@@ -618,6 +635,13 @@ class CdcSlot(TypedDict):
     wal_bound: NotRequired[Union[int, None]]
     wal_rate: NotRequired[Union[int, None]]
     wal_status: NotRequired[Union[str, None]]
+
+
+class CdcTable(TypedDict):
+    """A table of the source, with each name exactly as the source stores it."""
+
+    schema: Required[str]
+    table: Required[str]
 
 
 class Certification(TypedDict):
@@ -4418,6 +4442,8 @@ ProposalPayload: TypeAlias = dict[str, Any]
 
 ProposalState: TypeAlias = Union[Literal["open", "approved", "applying", "applied", "failed", "rejected", "withdrawn", "expired"], str]
 
+PublicationOwner: TypeAlias = Literal["provided", "managed"]
+
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
@@ -4445,6 +4471,8 @@ SessionId: TypeAlias = str
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
+
+SourceService: TypeAlias = Literal["self_managed", "amazon_rds", "other"]
 
 Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
 
@@ -4570,7 +4598,10 @@ __all__ = [
     "CatalogCreate",
     "CatalogItem",
     "CauseCount",
+    "CdcScript",
+    "CdcScriptRequest",
     "CdcSlot",
+    "CdcTable",
     "Certification",
     "CertificationBody",
     "CertificationPage",
@@ -4905,6 +4936,7 @@ __all__ = [
     "ProposalState",
     "ProviderCheck",
     "ProviderTest",
+    "PublicationOwner",
     "PurgeAnswer",
     "QueryPhase",
     "QueryRecord",
@@ -4969,6 +5001,7 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "SourceService",
     "Standing",
     "StartBackfill",
     "StatementBody",
@@ -5090,6 +5123,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "cdc_setup_script": ("POST", "/api/v1/w/{ws}/connections/{con}:cdc-script"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
     "check_job_definition": ("POST", "/api/v1/w/{ws}/job-definitions/check"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
