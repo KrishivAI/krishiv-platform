@@ -690,7 +690,14 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
     tx.commit().await?;
     let mut theirs = definition(Uuid::new_v4());
     theirs["or_replace"] = json!(true);
-    for (method, body) in [("GET", None), ("PUT", Some(theirs)), ("DELETE", None)] {
+    // The last two repeat asha's statements, an earlier one and the current one: a retry needs the write's rights too.
+    for (method, body) in [
+        ("GET", None),
+        ("PUT", Some(theirs)),
+        ("DELETE", None),
+        ("PUT", Some(create.clone())),
+        ("PUT", Some(replace.clone())),
+    ] {
         let (status, refused) = metric(&app, &w, bob, method, "revenue", body).await?;
         assert_eq!(status, StatusCode::FORBIDDEN, "{method} {refused}");
         assert!(!refused.to_string().contains("secret_"), "{refused}");
@@ -701,7 +708,7 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
         .bind(w.ws)
         .fetch_one(&mut *tx)
         .await?;
-    assert_eq!(after, before + 3);
+    assert_eq!(after, before + 5);
     sqlx::query("UPDATE console_statements SET owner_principal = $1 WHERE org_id = $2 AND workspace_id = $3")
         .bind(w.asha)
         .bind(w.org)
@@ -879,6 +886,14 @@ async fn a_metric_view_write_is_checked_before_it_answers() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::CONFLICT, "{taken}");
     assert_eq!(taken["error"]["details"]["existing_kind"], Value::Null);
+    // His first create with `or_replace` needs only that `CREATE`; its retry finds the view, which he owns.
+    let mut own = definition(Uuid::new_v4());
+    own["or_replace"] = json!(true);
+    let (status, made) = metric(app, w, bob, "PUT", "his", Some(own.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["version"], 1);
+    let (status, again) = metric(app, w, bob, "PUT", "his", Some(own)).await?;
+    assert_eq!((status, again), (StatusCode::OK, made));
     Ok(())
 }
 

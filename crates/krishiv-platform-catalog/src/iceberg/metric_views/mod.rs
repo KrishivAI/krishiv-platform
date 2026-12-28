@@ -335,13 +335,6 @@ async fn write(
             Some(held) => sees(&mut scope, &schema, held).await?,
             None => false,
         };
-        if let Some(held) = &held
-            && held.kind == "metric_view"
-            && visible
-            && store::wrote(&mut scope.tx, scope.writer, held.id, request.statement_id).await?
-        {
-            return Ok(answer(json!({"id": held.id, "version": held.version})));
-        }
         // Replacing needs `MANAGE` on the view; anything else needs `CREATE` in the schema, before the name's holder
         // is told.
         let replaced = held.as_ref().filter(|held| {
@@ -369,6 +362,14 @@ async fn write(
                 subject,
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
+        // A retry writes nothing, and answers only a caller who may do the write it repeats.
+        if let Some(held) = &held
+            && held.kind == "metric_view"
+            && visible
+            && store::wrote(&mut scope.tx, scope.writer, held.id, request.statement_id).await?
+        {
+            return Ok(answer(json!({"id": held.id, "version": held.version})));
         }
         // `if_not_exists` over a taken name writes nothing, but only answers once the request has passed the checks a
         // write of it would.
