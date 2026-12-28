@@ -287,7 +287,7 @@ async fn source_ids(scope: &mut Scope, sources: &[Source]) -> Result<Vec<Uuid>, 
         }) {
             return Err(absent());
         }
-        let held = store::find(&mut scope.tx, schema.id, &source.name)
+        let held = store::find(&mut scope.tx, scope.writer, schema.id, &source.name)
             .await?
             .ok_or_else(absent)?;
         // `sees` reads the scope's catalog; a source may be in another.
@@ -330,18 +330,11 @@ async fn write(
         };
         let (caller, mut scope, schema, name) = open_schema(&want, caught, segment, query).await?;
         // Held until the transaction ends, so two replaces take turns.
-        let held = store::holder(&mut scope.tx, schema.id, &name).await?;
+        let held = store::holder(&mut scope.tx, scope.writer, schema.id, &name).await?;
         let visible = match &held {
             Some(held) => sees(&mut scope, &schema, held).await?,
             None => false,
         };
-        if let Some(held) = &held
-            && held.kind == "metric_view"
-            && visible
-            && store::written_by(&mut scope.tx, held.id).await? == request.statement_id
-        {
-            return Ok(answer(json!({"id": held.id, "version": held.version})));
-        }
         // Replacing needs `MANAGE` on the view; anything else needs `CREATE` in the schema, before the name's holder
         // is told.
         let replaced = held.as_ref().filter(|held| {
@@ -370,12 +363,21 @@ async fn write(
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
+        // A retry writes nothing, and answers only a caller who may do the write it repeats.
         if let Some(held) = &held
-            && replaced.is_none()
+            && held.kind == "metric_view"
+            && visible
+            && store::wrote(&mut scope.tx, scope.writer, held.id, request.statement_id).await?
         {
-            if request.if_not_exists {
-                return Ok(answer(json!({"created": false})));
-            }
+            return Ok(answer(json!({"id": held.id, "version": held.version})));
+        }
+        // `if_not_exists` over a taken name writes nothing, but only answers once the request has passed the checks a
+        // write of it would.
+        let taken = held.is_some() && replaced.is_none();
+        if let Some(held) = &held
+            && taken
+            && !request.if_not_exists
+        {
             let existing_kind = visible.then_some(match held.kind.as_str() {
                 "table" => "table",
                 "view" => "view",
@@ -404,7 +406,23 @@ async fn write(
         texts(&request)?;
         let (dimensions, measures) = counts(&request.fields, &request.schema_json)?;
         sizes(&request)?;
+        if request.spec_version != "0.1"
+            || !matches!(request.source_type.as_str(), "asset" | "sql")
+            || !request.resolved_in.is_object()
+            || request
+                .parse_options
+                .as_ref()
+                .is_some_and(|v| !v.is_object())
+            || request.properties.as_ref().is_some_and(|v| !v.is_object())
+        {
+            return Err(IcebergError::BadRequest(
+                "the metric view's definition is not one this catalog stores".to_owned(),
+            ));
+        }
         let source_ids = source_ids(&mut scope, &request.sources).await?;
+        if taken {
+            return Ok(answer(json!({"created": false})));
+        }
         let definition = Definition {
             yaml: request.yaml,
             spec_version: request.spec_version,
@@ -419,16 +437,6 @@ async fn write(
             comment: request.comment,
             statement_id: request.statement_id,
         };
-        if definition.spec_version != "0.1"
-            || !matches!(definition.source_type.as_str(), "asset" | "sql")
-            || !definition.resolved_in.is_object()
-            || !definition.parse_options.is_object()
-            || !definition.properties.is_object()
-        {
-            return Err(IcebergError::BadRequest(
-                "the metric view's definition is not one this catalog stores".to_owned(),
-            ));
-        }
         let mut facts = vec![
             ("dimensions", Value::from(dimensions)),
             ("measures", Value::from(measures)),
@@ -440,7 +448,7 @@ async fn write(
                     schema.name, held.name
                 )));
             }
-            let version = store::replace(&mut scope.tx, held.id, &definition).await?;
+            let version = store::replace(&mut scope.tx, scope.writer, held.id, &definition).await?;
             facts.push(("changed", json!(["definition"])));
             (Act::ReplaceView, held.id, held.name, version)
         } else {
@@ -470,7 +478,7 @@ async fn existing(
 ) -> Result<(Scope, SchemaRow, Holder), IcebergError> {
     let (_, mut scope, schema, name) = open_schema(want, caught, segment, query).await?;
     let absent = IcebergError::NoSuchView(format!("{}.{name}", schema.name));
-    let Some(held) = store::holder(&mut scope.tx, schema.id, &name).await? else {
+    let Some(held) = store::holder(&mut scope.tx, scope.writer, schema.id, &name).await? else {
         return Err(absent);
     };
     if held.kind != "metric_view" || !sees(&mut scope, &schema, &held).await? {
@@ -505,7 +513,9 @@ async fn load(
         };
         let what = "reading this metric view";
         let (mut scope, _, held) = existing(&want, caught, segment, query, what).await?;
-        Ok(answer(store::load(&mut scope.tx, held.id).await?))
+        Ok(answer(
+            store::load(&mut scope.tx, scope.writer, held.id).await?,
+        ))
     }
     .await;
     state.answer_as(&support_id, result)
