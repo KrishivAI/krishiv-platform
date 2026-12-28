@@ -39670,7 +39670,7 @@
         "type": "object"
       },
       "ReportTokens": {
-        "description": "The tokens of a compute that were not revoked, the newest first, and what it reported.",
+        "description": "The tokens of a compute that were not revoked, the live ones first, and what it reported.",
         "properties": {
           "items": {
             "description": "The tokens; an expired one stays here until it is revoked.",
