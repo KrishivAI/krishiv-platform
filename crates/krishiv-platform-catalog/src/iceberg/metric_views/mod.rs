@@ -405,10 +405,23 @@ async fn write(
         texts(&request)?;
         let (dimensions, measures) = counts(&request.fields, &request.schema_json)?;
         sizes(&request)?;
+        if request.spec_version != "0.1"
+            || !matches!(request.source_type.as_str(), "asset" | "sql")
+            || !request.resolved_in.is_object()
+            || request
+                .parse_options
+                .as_ref()
+                .is_some_and(|v| !v.is_object())
+            || request.properties.as_ref().is_some_and(|v| !v.is_object())
+        {
+            return Err(IcebergError::BadRequest(
+                "the metric view's definition is not one this catalog stores".to_owned(),
+            ));
+        }
+        let source_ids = source_ids(&mut scope, &request.sources).await?;
         if taken {
             return Ok(answer(json!({"created": false})));
         }
-        let source_ids = source_ids(&mut scope, &request.sources).await?;
         let definition = Definition {
             yaml: request.yaml,
             spec_version: request.spec_version,
@@ -423,16 +436,6 @@ async fn write(
             comment: request.comment,
             statement_id: request.statement_id,
         };
-        if definition.spec_version != "0.1"
-            || !matches!(definition.source_type.as_str(), "asset" | "sql")
-            || !definition.resolved_in.is_object()
-            || !definition.parse_options.is_object()
-            || !definition.properties.is_object()
-        {
-            return Err(IcebergError::BadRequest(
-                "the metric view's definition is not one this catalog stores".to_owned(),
-            ));
-        }
         let mut facts = vec![
             ("dimensions", Value::from(dimensions)),
             ("measures", Value::from(measures)),

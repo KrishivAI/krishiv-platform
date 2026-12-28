@@ -587,6 +587,24 @@ async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
     bad_quiet["schema_json"]["fields"] = json!([{"id": 1}]);
     let (status, refused) = metric(&app, &w, w.asha, "PUT", "revenue", Some(bad_quiet)).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    for (field, value) in [
+        ("spec_version", json!("9")),
+        (
+            "sources",
+            json!([{"catalog": "main", "schema": "sales", "name": "nothing"}]),
+        ),
+    ] {
+        let mut bad_quiet = definition(Uuid::new_v4());
+        bad_quiet["if_not_exists"] = json!(true);
+        bad_quiet[field] = value;
+        let (status, refused) = metric(&app, &w, w.asha, "PUT", "revenue", Some(bad_quiet)).await?;
+        let expected = if field == "sources" {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::BAD_REQUEST
+        };
+        assert_eq!(status, expected, "{field}: {refused}");
+    }
     let mut short = definition(Uuid::new_v4());
     short["schema_json"]["fields"] = json!([{"id": 1}]);
     let (status, refused) = metric(&app, &w, w.asha, "PUT", "other", Some(short)).await?;
