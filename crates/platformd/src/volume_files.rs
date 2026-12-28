@@ -30,6 +30,8 @@
 //! in a folder it runs the one that clears the table loads' files ([`LoadSweep`]) over either store: loads bring
 //! their source to that root.
 
+use crate::notebooks_mount::notebook_contents;
+use krishiv_platform_notebooks::seams::Contents;
 use std::error::Error;
 use std::fmt;
 use std::future::Future;
@@ -179,7 +181,7 @@ impl VolumeStore {
         self,
         router: ApiRouter<S>,
         store: &Store,
-    ) -> Result<(ApiRouter<S>, VolumeCopies, Option<Arc<dyn SourceFiles>>), ServeError> {
+    ) -> Result<Mounted<S>, ServeError> {
         let key = step("the volumes' copy key", async {
             let mut tx = store.cross_organization().await?;
             let key = volume_copy_key(&mut tx).await?;
@@ -199,9 +201,16 @@ impl VolumeStore {
                 let to_make = make.then(|| files.clone());
                 let backend = Arc::new(StaticBackend::new(*files));
                 let sources = scratch.clone().map(|s| source_files(&backend, s));
+                let contents = notebook_contents(store, &backend);
                 let (router, work) =
                     BucketWork::over(backend, to_make, scratch, keys, router, store, None)?;
-                (router, VolumeCopies::Bucket(Box::new(work)), sources)
+                let copies = VolumeCopies::Bucket(Box::new(work));
+                Mounted {
+                    router,
+                    copies,
+                    sources,
+                    contents,
+                }
             }
             Self::Bucket {
                 store: files,
@@ -230,26 +239,55 @@ impl VolumeStore {
                 let backend = Arc::new(backend);
                 let unprobed = Some(Arc::clone(&backend));
                 let sources = scratch.clone().map(|s| source_files(&backend, s));
+                let contents = notebook_contents(store, &backend);
                 let (router, work) =
                     BucketWork::over(backend, to_make, scratch, keys, router, store, Some(client))?;
                 let work = Box::new(work);
-                (router, VolumeCopies::StsBucket { work, unprobed }, sources)
+                Mounted {
+                    router,
+                    copies: VolumeCopies::StsBucket { work, unprobed },
+                    sources,
+                    contents,
+                }
             }
             Self::Folder { backend, scratch } => {
                 let backend = Arc::new(backend);
                 let sources = source_files(&backend, scratch.clone());
                 let loads = Box::new(load_sweep(&backend, scratch, store));
+                let contents = notebook_contents(store, &backend);
                 let (router, copies) = over(backend, keys, router, store, None)?;
-                (
+                let copies = VolumeCopies::Folder {
+                    copies: Box::new(copies),
+                    loads,
+                };
+                Mounted {
                     router,
-                    VolumeCopies::Folder {
-                        copies: Box::new(copies),
-                        loads,
-                    },
-                    Some(sources),
-                )
+                    copies,
+                    sources: Some(sources),
+                    contents,
+                }
             }
         })
+    }
+}
+
+/// What [`VolumeStore::mount`] makes.
+pub struct Mounted<S> {
+    /// The router with the files routes.
+    pub router: ApiRouter<S>,
+    /// The worker that must run beside them.
+    pub copies: VolumeCopies,
+    /// The files of table loads, when this process has a folder to bring them to.
+    pub sources: Option<Arc<dyn SourceFiles>>,
+    /// The bytes of notebook files, for the relay.
+    pub contents: Arc<dyn Contents>,
+}
+
+impl<S> std::fmt::Debug for Mounted<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mounted")
+            .field("copies", &self.copies)
+            .finish_non_exhaustive()
     }
 }
 

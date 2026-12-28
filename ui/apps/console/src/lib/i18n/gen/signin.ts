@@ -87,6 +87,12 @@ export const methods = (): string => msg("signin", "methods", "How people sign i
 export const methodPassword = (): string => msg("signin", "methodPassword", "Password and a second step");
 export const methodPasskey = (): string => msg("signin", "methodPasskey", "Passkey only");
 export const methodSso = (): string => msg("signin", "methodSso", "Single sign-on only");
+export const steps = (): string => msg("signin", "steps", "Second steps");
+export const stepsHelp = (): string => msg("signin", "stepsHelp", "What people may use after their password. Someone who has only a step you leave out cannot sign in until an admin resets their second step.");
+export const stepPasskey = (): string => msg("signin", "stepPasskey", "Passkey");
+export const stepApp = (): string => msg("signin", "stepApp", "Authenticator app");
+export const stepRecovery = (): string => msg("signin", "stepRecovery", "Recovery codes");
+export const stepsNone = (): string => msg("signin", "stepsNone", "Choose a passkey, an authenticator app or both. Recovery codes alone are not enough.");
 export const limits = (): string => msg("signin", "limits", "Sessions and tokens");
 export const idle = (): string => msg("signin", "idle", "A console session ends when not used for");
 export const idleHelp = (): string => msg("signin", "idleHelp", "A session ends after 7 days even in use.");
