@@ -19,6 +19,7 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
   import MaintenancePanel from "#lib/maintenance/MaintenancePanel.svelte";
   import { keys } from "#lib/query.ts";
@@ -242,7 +243,7 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <PageHead title={m.title()} lead={m.lead({ ws })} help={m.help()}>
+    <PageHead title={m.title()} lead={m.lead()} help={m.help()}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
           <Icon name="layers" />{m.openTags()}
@@ -275,11 +276,13 @@
     {:else}
       <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
-        <fieldset class="stack" disabled={save.isPending}>
+        <fieldset class="k-flow" disabled={save.isPending}>
           <section class="k-panel" aria-labelledby="{id}-g">
             <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("name", m.name(), m.nameHelp(), changed.includes("name") ? m.nameLinks() : undefined)}
+              {#if severalWorkspaces()}
+                {@render input("name", m.name(), m.nameHelp(), changed.includes("name") ? m.nameLinks() : undefined)}
+              {/if}
               <Field id="{id}-compute" label={m.compute()} help={m.computeHelp()} error={problems.compute}>
                 {#snippet control(at)}
                   <span class="k-select-wrap">

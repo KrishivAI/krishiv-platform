@@ -6,7 +6,8 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import { kindWord, PICKER_LIMIT } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { PICKER_LIMIT } from "#lib/access/model.ts";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/share.ts";
@@ -135,7 +136,7 @@
     <ErrorState error={search.error} onRetry={() => search.refetch()} />
   {/if}
   <p class="muted" role="status">
-    {#if debounced !== "" && search.isSuccess && found.length === 0}{m.addNone({ ws })}
+    {#if debounced !== "" && search.isSuccess && found.length === 0}{m.addNone()}
     {:else if found.length >= PICKER_LIMIT}{m.addMore()}
     {:else}{said}{/if}
   </p>

@@ -12,8 +12,10 @@
 
 pub mod api;
 pub mod backfill;
+pub mod charge;
 pub mod check;
 pub mod condition;
+mod cost;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
@@ -23,12 +25,14 @@ pub mod feed;
 pub mod fires;
 pub mod granted;
 mod held;
+pub mod ingest_loads;
 pub mod jobs;
 pub mod logs;
 pub mod loops;
 pub mod managed;
 mod metrics;
 pub mod model;
+mod new_run;
 pub mod outcome;
 pub mod output;
 pub mod outside_task;

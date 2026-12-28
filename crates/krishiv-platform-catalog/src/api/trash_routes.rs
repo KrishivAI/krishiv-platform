@@ -497,6 +497,11 @@ fn undrop_refused(refused: &TrashError) -> ApiError {
             format!("Not undropped: {refused}."),
         )
         .with_hint("Drop what is not needed there, then undrop again."),
+        TrashError::OverQuota(_) => ApiError::new(
+            ErrorCode::QuotaExceeded,
+            format!("Not undropped: {refused}."),
+        )
+        .with_hint("Delete files in your personal schemas, or ask an admin for a higher limit."),
         TrashError::Store(e) => failure(e),
     }
 }

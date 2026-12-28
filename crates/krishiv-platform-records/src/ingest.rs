@@ -61,6 +61,19 @@ pub struct Window {
     pub oldest_kept: Option<Date>,
 }
 
+impl Window {
+    /// Whether a record of this time is written; one that is not is counted under its reason.
+    pub(crate) fn takes(&self, ms: i64, counts: &mut IngestCounts) -> bool {
+        match day_of(ms) {
+            None => counts.invalid += 1,
+            Some(day) if self.oldest_kept.is_some_and(|oldest| day < oldest) => counts.too_old += 1,
+            Some(day) if is_ahead(day, self.today) => counts.clock_ahead += 1,
+            Some(_) => return true,
+        }
+        false
+    }
+}
+
 /// One record ingest writes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Accepted {
@@ -166,13 +179,8 @@ pub fn prepare(
             counts.duplicates += 1;
             continue;
         }
-        match day_of(event.emitted_at_ms) {
-            None => counts.invalid += 1,
-            Some(day) if window.oldest_kept.is_some_and(|oldest| day < oldest) => {
-                counts.too_old += 1
-            }
-            Some(day) if is_ahead(day, window.today) => counts.clock_ahead += 1,
-            Some(_) => records.push(Accepted { at, event }),
+        if window.takes(event.emitted_at_ms, &mut counts) {
+            records.push(Accepted { at, event });
         }
     }
     let position = match stored {
@@ -203,7 +211,7 @@ fn count_unread(
 }
 
 /// The compute an event names when it is none of `compute_names`: its query's, or its usage record's.
-fn other_compute<'e>(event: &'e QueryEvent, compute_names: &[&str]) -> Option<&'e str> {
+pub(crate) fn other_compute<'e>(event: &'e QueryEvent, compute_names: &[&str]) -> Option<&'e str> {
     if !compute_names.contains(&event.query.compute_id.as_str()) {
         return Some(&event.query.compute_id);
     }

@@ -5,9 +5,11 @@
 <script lang="ts">
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { endText } from "#lib/access/ends.ts";
-  import { kindWord, roleWord } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { roleWord } from "#lib/access/model.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { grantsQuery } from "#lib/access/objects.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import { meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -43,7 +45,9 @@
     if (typeof from === "object" && "role" in from) return { text: m.fromRole({ role: roleWord(from.role) }) };
     if (typeof from !== "object" || !("inherited_from" in from)) return { text: m.fromOther() };
     const ref = from.inherited_from;
-    if (kindOf(ref) === "workspace") return { text: m.fromParent({ parent: ws }) };
+    if (kindOf(ref) === "workspace") {
+      return { text: severalWorkspaces() ? m.fromParent({ parent: ws }) : m.fromOnlyWorkspace() };
+    }
     const parent = parents.data?.find((p) => p.object === ref);
     if (!parent) return { text: m.fromParent({ parent: kindName(kindOf(ref)) }) };
     return { text: m.fromParent({ parent: parent.name }), href: pageOf(ws, parent.kind, parent.name) };

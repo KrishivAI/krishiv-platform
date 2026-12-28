@@ -19,7 +19,7 @@
   import FormError from "#lib/auth/FormError.svelte";
   import SecondStep from "#lib/auth/SecondStep.svelte";
   import { httpsUrl } from "#lib/auth/ceremony.ts";
-  import { AUTHENTICATOR_APP_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
@@ -59,6 +59,8 @@
   );
   // A reset of someone's sign-in uses the same link and is never worded as "you were added".
   const reset = $derived(inv?.purpose === "reset");
+  // Someone new who sets a password goes through three pages, as in setup: the account, the second step, the codes.
+  const numbered = $derived(mode === "password" && !reset);
   // A reset of the second step only: the password stays, and the page asks for the one the person has.
   const keeps = $derived(inv?.keeps_password === true);
   const until = $derived(
@@ -153,11 +155,12 @@
     <Enrol
       kind={mode === "passkey" ? "passkey" : undefined}
       app={inv?.methods.authenticator_app}
+      steps={numbered}
       onDone={signedIn}
       onSessionEnded={sessionEnded}
     />
   {:else if stage?.kind === "second_step"}
-    <SecondStep {onStep} />
+    <SecondStep {onStep} steps={stage.steps} />
   {:else if stage?.kind === "unknown"}
     <h1>{m.titleNoOrg()}</h1>
     <p role="alert">{auth.unknownStep()}</p>
@@ -171,7 +174,10 @@
     <h1>{m.titleNoOrg()}</h1>
     <ErrorState error={invitation.error} onRetry={() => invitation.refetch()} />
   {:else if inv && mode}
-    <AuthHead title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}>
+    <AuthHead
+      title={reset ? m.resetTitle() : m.title({ organization: inv.organization })}
+      step={numbered ? (RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()) : undefined}
+    >
       <p class="muted">
         {reset ? m.resetBy({ inviter: inv.inviter, organization: inv.organization }) : m.by({ inviter: inv.inviter })}
         {#if until}{reset ? m.resetUntil({ date: until }) : m.until({ date: until })}{/if}

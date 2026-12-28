@@ -10,6 +10,7 @@
   import { canManage, choiceLabel, fieldLabel, kindName, optionsOf } from "#lib/catalog/connectors.ts";
   import { connectionQuery, connectionSessionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
@@ -87,7 +88,9 @@
   });
 </script>
 
-<svelte:head><title>{connection.data?.name ?? m.connections()} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head>
+  <title>{connection.data?.name ?? m.connections()} · {inWorkspace(ws)}{f.productName()}</title>
+</svelte:head>
 <div class="k-page">
   {#if connection.isPending}
     <Loading lines={5} />

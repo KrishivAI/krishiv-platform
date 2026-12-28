@@ -14,6 +14,7 @@
     keepPreviousData,
     useQueryClient,
   } from "@tanstack/svelte-query";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/pipelines-list.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -127,7 +128,7 @@
   {#if p.description}<span class="pl-about">{p.description}</span>{/if}
 {/snippet}
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <PageHead title={m.title()} help={m.help()}>
     {#snippet actions()}

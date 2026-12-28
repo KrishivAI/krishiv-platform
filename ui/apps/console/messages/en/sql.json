@@ -91,6 +91,13 @@
   "newQuery": "New query",
   "tabsLabel": "Result",
   "tabResults": "Results",
+  "tabChart": "Chart",
+  "chartAcross": "Across",
+  "chartUp": "Up",
+  "chartTitle": "{up} by {across}",
+  "chartFirst": "Drawn from the first {rows} rows.",
+  "chartNoRows": "No rows to draw.",
+  "chartNone": "A chart needs a number column and one more column.",
   "tabPlan": "Plan",
   "tabMessages": "Messages",
   "planLoading": "Reading the plan…",
@@ -141,5 +148,13 @@
   "showCatalog": "Catalog",
   "hideCatalog": "Hide",
   "errorClass": "Error class {class}",
-  "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}"
+  "errorClassSqlstate": "Error class {class}, SQLSTATE {sqlstate}",
+  "closeCatalog": "Close the catalog",
+  "shareQuery": "Share the query",
+  "schedule": "Schedule",
+  "shareBody": "The other person gets this text, not your result. They run it with their own access and may see other rows.",
+  "shareText": "The query they get",
+  "shareCopy": "Copy the query",
+  "shareCopied": "Copied. Paste it in a message.",
+  "shareCopyFailed": "Copying did not work. Select the text above and copy it."
 }

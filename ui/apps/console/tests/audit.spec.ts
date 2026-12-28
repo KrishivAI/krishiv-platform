@@ -245,6 +245,17 @@ test("a record that is not there leaves the list as it is and says so", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
+test("a role set on a team names the team, in the list and in the record", async ({ page }) => {
+  const team = "team_01jde6x3rgf8xsrbaebxn7q36c";
+  const entry = { ...AUDIT_FIRST[0]!, action: "role_binding.set", object: { kind: "principal", id: team } };
+  await open(page, "", { [`GET ${WS}/audit`]: { json: { items: [entry] } } });
+  const row = rows(page).filter({ hasText: "role_binding.set" });
+  await expect(row).toContainText("analytics");
+  await expect(row).not.toContainText(team);
+  await row.getByRole("link", { name: /^Open the record role_binding\.set/ }).click();
+  await expect(page.getByRole("dialog", { name: "role_binding.set" })).toContainText(`principal · analytics · ${team}`);
+});
+
 test("what the page is about is said on a press", async ({ page }) => {
   await open(page);
   const help = page.getByText("Reading another person's records is itself recorded.");

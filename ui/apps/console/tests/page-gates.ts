@@ -3,13 +3,14 @@
 // U6's page gates on every page, against the built files under the production header: at 4 widths x 2 themes, no
 // sideways scroll, nothing off-screen, clipped or overlapping, axe WCAG 2.0-2.2 A and AA, no CSP violation or
 // console error, touch targets at 390; long text (the en-XA pseudo-locale) at 390 and 1440 with the same layout
-// checks; every other supported screen size, phone to 32:9, with the page in the middle (`SCREENS`); keyboard focus
+// checks; every other supported screen size, phone to 32:9, with the page filling its area (`SCREENS`); keyboard focus
 // that reaches every control in order, visibly, and leaves the page after the last; no animation under reduced motion.
+// An installation with one workspace never says its name on any page.
 // A new page is added to its area's own `u6-<area>.spec.ts` with the number of controls it has (a radio group counts
 // once); a new area gets a file of its own. This file holds no pages, so two features never edit the same list.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -38,6 +39,9 @@ const LONG_TEXT_WIDTHS = [390, 1440];
 const THEMES = ["light", "dark"] as const;
 const MIN_TARGET = 40; // U6: a control under 40 px fails (44 px goal)
 const PSEUDO = /^\[.*\]$/;
+// The name of the only workspace, as a word of its own.
+const NAME = new RegExp(`(?<![\\w/.@-])${WORKSPACE.name}(?![\\w/.@-])`);
+const ONE_WORKSPACE = { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } };
 
 async function open(
   page: Page,
@@ -137,7 +141,8 @@ async function layoutProblems(page: Page): Promise<string[]> {
   });
 }
 
-/** On any screen: the page in the middle of its area (or as wide as it), tabs in one row, lines that can be read. */
+/** On any screen: the page as wide as its area (a sign-in page in the middle of it), the top bar's search in the middle
+ *  of the window, tabs in one row, lines that can be read. */
 async function screenProblems(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const out: string[] = [];
@@ -150,7 +155,16 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (!area) continue;
       const left = r.left - area.left;
       const right = area.right - r.right;
-      if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
+      if (el.matches(".k-page") && Math.max(left, right) > 8)
+        out.push(`leaves room: ${el.className} ${left} left, ${right} right`);
+      else if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
+    }
+    // Below 1024 px the search is an icon among the bar's other buttons.
+    const search = document.querySelector<HTMLElement>(".k-top > .k-search");
+    if (search && visible(search) && window.innerWidth >= 1024) {
+      const r = search.getBoundingClientRect();
+      const off = (r.left + r.right) / 2 - document.documentElement.clientWidth / 2;
+      if (Math.abs(off) > 1) out.push(`search ${off} px from the middle of the window`);
     }
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
       // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
@@ -205,7 +219,7 @@ export function pageGates(pages: GatedPage[]): void {
         const [first = PHONE] = sizes;
         test.describe(`${path} ${theme} screens from ${first[0]}`, () => {
           test.use({ viewport: { width: first[0], height: first[1] }, colorScheme: theme });
-          test("nothing off-screen, clipped or overlapping; the page in the middle", async ({ page }) => {
+          test("nothing off-screen, clipped or overlapping; the page fills its area", async ({ page }) => {
             const problems = await open(page, path, ready, overrides, part);
             for (const [width, height] of sizes) {
               await page.setViewportSize({ width, height });
@@ -388,6 +402,27 @@ export function pageGates(pages: GatedPage[]): void {
         ]);
         expect(started).toEqual([]);
       });
+    });
+
+    // Not in the title, the text, or a label or hint. `/` with no workspace has no name to say, and the pages that
+    // manage workspaces are not there (`frame-workspaces.spec.ts`).
+    if (path === "/" || path.startsWith("/org/workspaces")) continue;
+    test(`${path} does not name the only workspace`, async ({ page }) => {
+      // Before the list is answered no name is shown for any number of workspaces, so that would prove nothing.
+      // A page without the top bar (sign-in, an invitation) reads no list.
+      let listed = false;
+      page.on("response", (r) => (listed ||= new URL(r.url()).pathname === "/api/v1/org/workspaces"));
+      await open(page, path, ready, { ...overrides, ...ONE_WORKSPACE }, part);
+      if ((await page.getByRole("banner").count()) > 0) await expect.poll(() => listed).toBe(true);
+      const said = await page.evaluate(() => [
+        document.title,
+        ...[...document.querySelectorAll("body, body *")].flatMap((el) => [
+          ...[...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE).map((n) => n.textContent ?? ""),
+          ...["aria-label", "title", "placeholder", "alt"].map((a) => el.getAttribute(a) ?? ""),
+        ]),
+      ]);
+      expect(said.filter((t) => NAME.test(t))).toEqual([]);
+      await expect(page.locator('a[href="/org/workspaces"]')).toHaveCount(0);
     });
   }
 }

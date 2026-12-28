@@ -12,7 +12,7 @@
 
 .de-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) max(320px, var(--w-side));
   gap: 24px;
   align-items: start;
 }

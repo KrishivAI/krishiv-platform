@@ -4,7 +4,8 @@
      principals. It finds active people only, at most 20 at a time. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { kindWord, PICKER_LIMIT } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { PICKER_LIMIT } from "#lib/access/model.ts";
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/compute-policies.ts";
   import { keys } from "#lib/query.ts";

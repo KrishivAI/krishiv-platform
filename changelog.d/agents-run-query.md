@@ -5,4 +5,7 @@
 - Added: `KRISHIV_MCP_COMPUTE_STARTING`. A stopped compute is started by the call; when it isn't ready in the
   call's time, nothing ran and the answer says to try again.
 - Changed: a missing `RUN` is recorded on the one `mcp_statement.run` audit record, with the grants that were
-  checked. An agent or a service principal cannot run `run_query` yet.
+  checked. A service principal cannot run `run_query` yet.
+- Changed: a person's agent reads over Flight SQL, on the member's Spark Connect port, unless the member takes its
+  statements under a signed act-as token. A new member turns Flight SQL on and accepts `platformd`'s
+  `platform-mcp` certificate for it.

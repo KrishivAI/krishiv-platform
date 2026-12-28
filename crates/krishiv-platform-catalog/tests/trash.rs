@@ -589,9 +589,13 @@ async fn a_dropped_metric_view_comes_back_within_seven_days_and_is_purged_after_
     .await?;
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     assert_eq!(state(&mut tx, "objects", id).await?, None);
-    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM metric_views")
-        .fetch_one(&mut *tx)
-        .await?;
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM metric_views WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_one(&mut *tx)
+    .await?;
     assert_eq!(rows, 0);
     Ok(())
 }

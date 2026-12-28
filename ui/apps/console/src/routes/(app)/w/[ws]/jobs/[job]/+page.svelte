@@ -13,6 +13,7 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as share from "#lib/i18n/gen/share-tab.ts";
@@ -141,7 +142,7 @@
     verb === "run" ? m.runFailed() : verb === "pause" ? m.pauseFailed() : m.resumeFailed();
 </script>
 
-<svelte:head><title>{j?.name ?? name} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{j?.name ?? name} · {m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 {#snippet badge()}
   {#if j?.paused}<span class="k-badge">{m.paused()}</span>{/if}
   {#if j && isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}

@@ -79,6 +79,7 @@ describe("entries without a page in this build", () => {
       "catalog",
       "sql",
       "dashboards",
+      "files",
       "activity",
       "computes",
       "access",
@@ -100,8 +101,8 @@ describe("entries without a page in this build", () => {
   });
 
   // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one. Files: no server route makes a volume yet, so the page would be empty.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines", "files"];
+  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one.
+  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     for (const e of flatPages(WORKSPACE_MENU)) {
@@ -154,11 +155,11 @@ describe("the organization menu", () => {
     for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
   });
 
-  it("marks the entry a path is under, and none at the organization root", () => {
+  it("marks the entry a path is under, and Overview at the organization root", () => {
     expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
     expect(currentEntry("/org/service-principals/sp1/tokens", "/org", ORG_MENU)).toBe("service-principals");
-    expect(currentEntry("/org", "/org", ORG_MENU)).toBeUndefined();
+    expect(currentEntry("/org", "/org", ORG_MENU)).toBe("overview");
     expect(currentEntry("/organization/people", "/org", ORG_MENU)).toBeUndefined();
     expect(currentEntry("/me", "/org", ORG_MENU)).toBeUndefined();
   });

@@ -21,6 +21,44 @@ class Accepted(TypedDict):
     state: NotRequired["SignInState"]
 
 
+class AccessRequest(TypedDict):
+    """A person's request for verbs on an object."""
+
+    created_at: Required[str]
+    decided_at: NotRequired[str]
+    decided_by: NotRequired["PrincipalRef"]
+    id: Required[str]
+    message: Required[str]
+    name: Required[str]
+    object: Required[str]
+    requester: Required["PrincipalRef"]
+    state: Required["AccessRequestState"]
+    verbs: Required[list[str]]
+    version: Required[int]
+
+
+class AccessRequestApprove(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/access-requests/{request}:approve`."""
+
+    verbs: Required[list[str]]
+
+
+class AccessRequestCreate(TypedDict):
+    """The body of `POST /api/v1/w/{ws}/access-requests`."""
+
+    message: NotRequired[str]
+    object: Required[str]
+    verbs: Required[list[str]]
+
+
+class AccessRequestPage(TypedDict):
+    """`GET /api/v1/w/{ws}/access-requests`: one page."""
+
+    items: Required[list["AccessRequest"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: NotRequired[bool]
+
+
 class AddedPerson(TypedDict):
     """The answer of an add: the person and the invitation's code."""
 
@@ -217,6 +255,13 @@ class Attempt(TypedDict):
     task_kind: Required[str]
 
 
+class Attention(TypedDict):
+    """Something that needs an admin's attention."""
+
+    count: NotRequired[int]
+    kind: Required["AttentionKind"]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -242,6 +287,22 @@ AuditChange = TypedDict(
         "to": "NotRequired[Union[str, None]]",
     },
 )
+
+
+class AuditDigest(TypedDict):
+    """One digest."""
+
+    row_count: Required[int]
+    sha256: Required[str]
+
+
+class AuditDigestDay(TypedDict):
+    """The digests of one day."""
+
+    day: Required[str]
+    organization: Required["AuditDigest"]
+    previous_sha256: NotRequired[Union[str, None]]
+    workspaces: Required[list["WorkspaceAuditDigest"]]
 
 
 class AuditEntry(TypedDict):
@@ -600,6 +661,23 @@ class CauseCount(TypedDict):
     count: Required[int]
 
 
+class CdcScript(TypedDict):
+    """The script."""
+
+    script: Required[str]
+
+
+class CdcScriptRequest(TypedDict):
+    """What the script sets up."""
+
+    new_role: NotRequired[Union[bool, None]]
+    publication: NotRequired["PublicationOwner"]
+    publication_name: Required[str]
+    role: Required[str]
+    service: NotRequired["SourceService"]
+    tables: Required[list["CdcTable"]]
+
+
 class CdcSlot(TypedDict):
     """A replication slot of a source that the platform keeps an eye on."""
 
@@ -618,6 +696,13 @@ class CdcSlot(TypedDict):
     wal_bound: NotRequired[Union[int, None]]
     wal_rate: NotRequired[Union[int, None]]
     wal_status: NotRequired[Union[str, None]]
+
+
+class CdcTable(TypedDict):
+    """A table of the source, with each name exactly as the source stores it."""
+
+    schema: Required[str]
+    table: Required[str]
 
 
 class Certification(TypedDict):
@@ -1214,8 +1299,10 @@ class CreateExternalLocation(TypedDict):
 class CreateJob(TypedDict):
     """`POST /jobs`."""
 
+    cost_tags: NotRequired[dict[str, str]]
     definition: Required[dict[str, Any]]
     name: Required[str]
+    owner_team_id: NotRequired[Union[str, None]]
     run_as: NotRequired[Union[str, None]]
 
 
@@ -1234,6 +1321,12 @@ class CreatePipeline(TypedDict):
     name: Required[str]
 
 
+class CreateReportToken(TypedDict):
+    """The body of a create."""
+
+    expires_at: NotRequired[Union[str, None]]
+
+
 class CreateSavedQuery(TypedDict):
     document: Required["SavedQuery"]
     name: Required[str]
@@ -1246,6 +1339,13 @@ class CreateStorageCredential(TypedDict):
     cloud: Required[str]
     identity: Required["StorageIdentity"]
     name: Required[str]
+
+
+class CreatedReportToken(TypedDict):
+    """A token just made: its text is in this answer once, and never again."""
+
+    secret: Required["Secret"]
+    token: Required["ReportToken"]
 
 
 class CreatedToken(TypedDict):
@@ -1764,6 +1864,21 @@ class GrantWarning(TypedDict):
     grantee: Required["PrincipalRef"]
 
 
+class GraphDataset(TypedDict):
+    """One dataset of a graph."""
+
+    kind: Required["DatasetKind"]
+    name: Required[str]
+    reads: Required[list["GraphRead"]]
+
+
+class GraphRead(TypedDict):
+    """Something that a dataset reads."""
+
+    dataset: Required[bool]
+    name: Required[str]
+
+
 class GridPos(TypedDict):
     """A panel's place on the grid, in grid columns and rows."""
 
@@ -1865,6 +1980,7 @@ class IssuedToken(TypedDict):
 class Job(TypedDict):
     """A job as the API answers it."""
 
+    cost_tags: Required[dict[str, str]]
     created_at: Required[str]
     current_version: Required[int]
     definition: Required[dict[str, Any]]
@@ -1873,6 +1989,7 @@ class Job(TypedDict):
     name: Required[str]
     next_run_at: NotRequired[Union[str, None]]
     owner: Required["JobPrincipal"]
+    owner_team: NotRequired["JobTeam"]
     paused: Required[bool]
     recent_runs: Required[list["RunBrief"]]
     run_as: Required["JobPrincipal"]
@@ -1903,6 +2020,13 @@ class JobPrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: NotRequired[str]
+
+
+class JobTeam(TypedDict):
+    """The team a job's cost belongs to."""
+
+    id: Required[str]
+    name: Required[str]
 
 
 class JobVersion(TypedDict):
@@ -2033,6 +2157,42 @@ class LineageImpactGroup(TypedDict):
 
     kind: Required[str]
     nodes: Required[list["LineageGraphNode"]]
+
+
+class LineageIncompleteDefinition(TypedDict):
+    """A definition whose uses are not all known."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+
+
+class LineageUse(TypedDict):
+    """A definition that uses the node."""
+
+    access: Required[str]
+    analysed_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+    part: NotRequired[Union[str, None]]
+
+
+class LineageUsedByAnswer(TypedDict):
+    """What uses a node."""
+
+    coverage: Required["LineageUsedByCoverage"]
+    items: Required[list["LineageUse"]]
+    next_page_token: NotRequired[Union["PageToken", None]]
+    notice: Required[str]
+
+
+class LineageUsedByCoverage(TypedDict):
+    """What an answer about uses does not cover."""
+
+    incomplete: Required[list["LineageIncompleteDefinition"]]
+    incomplete_total: Required[int]
+    not_recorded: Required[list[str]]
 
 
 class ListedKernel(Kernel):
@@ -2442,6 +2602,18 @@ class NotebookTicketRequest(TypedDict):
     take_over: NotRequired[Union[bool, None]]
 
 
+class Notice(TypedDict):
+    """A notice: a change that concerns the caller (`api.md` section 3)."""
+
+    created_at: Required[str]
+    dismissed_at: NotRequired[str]
+    id: Required["NoticeId"]
+    kind: Required[str]
+    subject_id: Required[str]
+    subject_kind: Required[str]
+    workspace: NotRequired["WorkspaceId"]
+
+
 class ObjectAuthor(TypedDict):
     """Who made an object or saved a version."""
 
@@ -2649,6 +2821,85 @@ class Organization(TypedDict):
     version: Required[int]
 
 
+class Overview(TypedDict):
+    """`GET /api/v1/org/overview`: the organization on one screen. A section whose module this install does not have is
+    absent, never empty."""
+
+    administrators: Required["OverviewAdministrators"]
+    attention: Required[list["Attention"]]
+    organization: Required["OverviewOrganization"]
+    people: Required["OverviewPeople"]
+    sign_in: Required["OverviewSignIn"]
+    system: NotRequired["OverviewSystem"]
+    workspaces: Required["OverviewWorkspaces"]
+
+
+class OverviewAdministrators(TypedDict):
+    """The overview's administrators."""
+
+    items: Required[list["PrincipalRef"]]
+    total: Required[int]
+
+
+class OverviewOrganization(TypedDict):
+    """The overview's organization."""
+
+    created_at: Required[str]
+    edition: Required["Edition"]
+    name: Required[str]
+    version: Required[str]
+
+
+class OverviewPeople(TypedDict):
+    """The overview's counts of people and of what acts for them."""
+
+    active: Required[int]
+    active_tokens: Required[int]
+    deactivated: Required[int]
+    invitations_expired: Required[int]
+    invitations_expiring: Required[int]
+    invited: Required[int]
+    needs_reset: Required[int]
+    service_principals: Required[int]
+    teams: Required[int]
+
+
+class OverviewProvider(TypedDict):
+    """An OIDC provider as the overview names it."""
+
+    enabled: Required[bool]
+    name: Required[str]
+
+
+class OverviewSignIn(TypedDict):
+    """The overview's sign-in section."""
+
+    methods: Required[str]
+    oidc_providers: Required[list["OverviewProvider"]]
+    oidc_providers_total: Required[int]
+
+
+class OverviewSystem(TypedDict):
+    """The overview's system section; `GET /api/v1/org/system/health` has the parts."""
+
+    state: Required["HealthState"]
+
+
+class OverviewWorkspace(TypedDict):
+    """A workspace as the overview names it."""
+
+    id: Required["WorkspaceId"]
+    name: Required[str]
+    state: Required["WorkspaceState"]
+
+
+class OverviewWorkspaces(TypedDict):
+    """The overview's workspaces."""
+
+    items: Required[list["OverviewWorkspace"]]
+    total: Required[int]
+
+
 class OwnedObject(TypedDict):
     """One object a person owns."""
 
@@ -2757,8 +3008,10 @@ class PatchJob(TypedDict):
     """`PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
     into the old one) and makes a new version."""
 
+    cost_tags: NotRequired[dict[str, Union[str, None]]]
     definition: NotRequired[Union[dict[str, Any], None]]
     name: NotRequired[Union[str, None]]
+    owner_team_id: NotRequired[Union[str, None]]
     run_as: NotRequired[Union[str, None]]
 
 
@@ -2803,6 +3056,7 @@ class Pipeline(TypedDict):
     name: Required[str]
     owner: Required["PipelinePrincipal"]
     run_as: Required["PipelinePrincipal"]
+    state: NotRequired[str]
     storage: Required[str]
     updated_at: Required[str]
     version: Required[int]
@@ -2817,11 +3071,32 @@ class PipelineChanges(TypedDict):
     version: Required[int]
 
 
+class PipelineEvent(TypedDict):
+    """Something that happened in a run."""
+
+    at: Required[str]
+    dataset: NotRequired[str]
+    detail: Required[dict[str, Any]]
+    id: Required[str]
+    kind: Required[str]
+    run: Required[str]
+    seq: Required[int]
+    source: Required[str]
+
+
 class PipelineFile(TypedDict):
     """One file of a pipeline."""
 
     content: Required[str]
     path: Required[str]
+
+
+class PipelineGraph(TypedDict):
+    """The graph of the deployed version."""
+
+    datasets: Required[list["GraphDataset"]]
+    hidden: Required[bool]
+    version: Required[int]
 
 
 class PipelinePlan(TypedDict):
@@ -2864,6 +3139,21 @@ class PipelineRun(TypedDict):
     trigger: Required[str]
     version: NotRequired[int]
     wait_reason: NotRequired[str]
+
+
+class PipelineTriggerState(TypedDict):
+    """A trigger and how it does."""
+
+    attainable: NotRequired[bool]
+    last_error: NotRequired[str]
+    next_run_at: NotRequired[str]
+    trigger: Required["CurrentPipelineTrigger"]
+
+
+class PipelineTriggers(TypedDict):
+    """The triggers of a pipeline."""
+
+    triggers: Required[list["PipelineTriggerState"]]
 
 
 class PipelineVersion(TypedDict):
@@ -3123,6 +3413,7 @@ class QueryRecord(TypedDict):
     principal_name: NotRequired[Union[str, None]]
     query_id: Required[str]
     queued_ns: NotRequired[Union[int, None]]
+    reported_by: Required[str]
     result_cache_hit: NotRequired[Union[bool, None]]
     rows_read: NotRequired[Union[int, None]]
     rows_written: NotRequired[Union[int, None]]
@@ -3133,6 +3424,7 @@ class QueryRecord(TypedDict):
     started_at: NotRequired[Union[str, None]]
     state: Required[str]
     statement_class: NotRequired[Union[str, None]]
+    statement_hidden: Required[bool]
     statement_id: NotRequired[Union[str, None]]
     statement_text: NotRequired[Union[str, None]]
     submitted_at: NotRequired[Union[str, None]]
@@ -3187,6 +3479,42 @@ class RepairRun(TypedDict):
     version: NotRequired["RepairVersion"]
 
 
+class ReportToken(TypedDict):
+    """A token a compute reports with, without its text."""
+
+    created_at: Required[str]
+    expires_at: NotRequired[Union[str, None]]
+    id: Required[str]
+    last_used_at: NotRequired[Union[str, None]]
+
+
+class ReportTokens(TypedDict):
+    """The tokens of a compute that were not revoked, the live ones first, and what it reported."""
+
+    items: Required[list["ReportToken"]]
+    reports: Required["ReportsSeen"]
+
+
+class ReportedByCompute(TypedDict):
+    """What the engine of a registered compute reported of its own queries."""
+
+    cpu_ns: NotRequired[Union[int, None]]
+    id: Required[str]
+    name: Required[str]
+    queries: Required[int]
+
+
+class ReportsSeen(TypedDict):
+    """What a compute reported so far."""
+
+    gaps: Required[int]
+    last_report_at: NotRequired[Union[str, None]]
+    lost_bytes: Required[int]
+    not_taken_today: Required[int]
+    path: Required[str]
+    taken_today: Required[int]
+
+
 class ResourceBody(TypedDict):
     """One resolved resource."""
 
@@ -3229,7 +3557,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "replication slot", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "backfill", "tag policy"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "connection", "replication slot", "storage credential", "external location", "oidc provider", "grant", "job", "job trigger", "run", "pipeline", "pipeline version", "pipeline run", "catalog", "table", "volume", "file", "file write handle", "webhook", "statement", "compute", "budget", "saved query", "dashboard", "alert", "backup", "sandbox", "project deployment", "notebook session", "kernel", "project plan", "branch", "trust rule", "tag", "tag assignment", "compute policy", "report token", "backfill", "tag policy", "access request", "notice"], str]]
 
 
 class RestoreRequest(TypedDict):
@@ -3302,6 +3630,7 @@ class Run(TypedDict):
     `unknown`."""
 
     actor: NotRequired[Union["JobPrincipal", None]]
+    cost: NotRequired[Union[int, None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
     first_job_version: NotRequired[Union[int, None]]
@@ -3354,6 +3683,7 @@ class RunJob(TypedDict):
 class RunPipeline(TypedDict):
     """Starts a run."""
 
+    confirm_data_loss: NotRequired[list[str]]
     datasets: NotRequired[list[str]]
     full_refresh: NotRequired[list[str]]
     include_downstream: NotRequired[bool]
@@ -3524,6 +3854,12 @@ class SessionPrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: Required[str]
+
+
+class SetPipelineTriggers(TypedDict):
+    """Replaces the triggers of a pipeline."""
+
+    triggers: Required[list["PipelineTrigger"]]
 
 
 class Setting(TypedDict):
@@ -4083,6 +4419,7 @@ UsageBody = TypedDict(
         "job_attribution": "Required[\"JobAttribution\"]",
         "not_metered_computes": "Required[list[\"NotMetered\"]]",
         "other_keys": "Required[list[str]]",
+        "reported_by_computes": "Required[list[\"ReportedByCompute\"]]",
         "scope": "Required[\"UsageScope\"]",
         "to": "Required[str]",
         "totals": "Required[\"Figures\"]",
@@ -4091,6 +4428,17 @@ UsageBody = TypedDict(
         "workspace_id": "Required[str]",
     },
 )
+
+
+class UsageForecast(TypedDict):
+    """What the present month has cost and is expected to cost."""
+
+    cost_missing_sizes: Required[list[str]]
+    expected: NotRequired[Union[int, None]]
+    month: Required[str]
+    pace_days: NotRequired[Union[int, None]]
+    reason: NotRequired[Union["NoForecast", None]]
+    spent: NotRequired[Union[int, None]]
 
 
 class Variable(TypedDict):
@@ -4175,6 +4523,14 @@ class VizText(TypedDict):
     type: Required[Literal["text"]]
 
 
+class VolumeCreate(TypedDict):
+    """`POST /schemas/{sch}/volumes` body: a new managed volume."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
+    versions: NotRequired[bool]
+
+
 class WatchCdcSlot(TypedDict):
     """A slot to watch."""
 
@@ -4214,6 +4570,14 @@ class Workspace(TypedDict):
     version: Required[int]
 
 
+class WorkspaceAuditDigest(TypedDict):
+    """A workspace's digest."""
+
+    row_count: Required[int]
+    sha256: Required[str]
+    workspace_id: Required[str]
+
+
 class WorkspaceFlags(TypedDict):
     """The flags' values in a workspace."""
 
@@ -4225,6 +4589,31 @@ class WorkspaceNamed(TypedDict):
     workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case)."""
 
     name: Required[str]
+
+
+class WorkspaceQuota(TypedDict):
+    """One holder's quota in a workspace, or the workspace's default."""
+
+    holder: Required[str]
+    holder_kind: Required[Union[str, None]]
+    in_use: Required[Union[int, None]]
+    limit: Required[Union[int, None]]
+    quota: Required[str]
+    state: Required[Union[str, None]]
+    unit: Required[str]
+    version: Required[int]
+
+
+class WorkspaceQuotaValue(TypedDict):
+    """The body that sets a holder's limit, or the default."""
+
+    limit: Required[Union[int, None]]
+
+
+class WorkspaceQuotas(TypedDict):
+    """The quotas of a workspace that the caller sees."""
+
+    quotas: Required[list["WorkspaceQuota"]]
 
 
 class WorkspaceRole(TypedDict):
@@ -4244,6 +4633,8 @@ class WriteContextItem(TypedDict):
     source: Required[str]
     tables: NotRequired[list["TableId"]]
 
+AccessRequestState: TypeAlias = Union[Literal["open", "approved", "declined", "withdrawn"], str]
+
 AgentCredentialId: TypeAlias = str
 
 AgentOwnerKind: TypeAlias = Literal["person", "team"]
@@ -4251,6 +4642,8 @@ AgentOwnerKind: TypeAlias = Literal["person", "team"]
 AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
 
 AlertKind: TypeAlias = Union[Literal["threshold", "forecast", "anomaly", "incomplete"], str]
+
+AttentionKind: TypeAlias = Union[Literal["system", "single_administrator", "needs_reset", "invitations_expired", "invitations_expiring"], str]
 
 BackupId: TypeAlias = str
 
@@ -4300,11 +4693,15 @@ CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recove
 
 CredentialsMode: TypeAlias = Literal["read", "write_files", "delete_files"]
 
+CurrentPipelineTrigger: TypeAlias = dict[str, Any]
+
 DatasetClass: TypeAlias = Union[Literal["unchanged", "options_changed", "format_changed", "added", "removed", "definition_changed", "key_changed"], str]
 
 DatasetKind: TypeAlias = Union[Literal["materialized_view", "streaming_table", "sink", "temporary_view"], str]
 
 Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
+
+Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
 
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
 
@@ -4372,6 +4769,10 @@ McpClientId: TypeAlias = str
 
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
 
+NoForecast: TypeAlias = Union[Literal["no_rate", "month_too_young", "too_little_history"], str]
+
+NoticeId: TypeAlias = str
+
 ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
 
 OidcProviderId: TypeAlias = str
@@ -4406,6 +4807,8 @@ PersonState: TypeAlias = Union[Literal["pending", "active", "deactivated"], str]
 
 PinnedField: TypeAlias = Union[Literal["idle_timeout", "concurrency"], str]
 
+PipelineTrigger: TypeAlias = dict[str, Any]
+
 PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", "agent"], str]
 
 Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
@@ -4417,6 +4820,8 @@ ProposalKind: TypeAlias = Union[Literal["api", "diff"], str]
 ProposalPayload: TypeAlias = dict[str, Any]
 
 ProposalState: TypeAlias = Union[Literal["open", "approved", "applying", "applied", "failed", "rejected", "withdrawn", "expired"], str]
+
+PublicationOwner: TypeAlias = Literal["provided", "managed"]
 
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
@@ -4445,6 +4850,8 @@ SessionId: TypeAlias = str
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
+
+SourceService: TypeAlias = Literal["self_managed", "amazon_rds", "other"]
 
 Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
 
@@ -4503,6 +4910,11 @@ __all__ = [
     "OPERATIONS",
     "AcceptInvitation",
     "Accepted",
+    "AccessRequest",
+    "AccessRequestApprove",
+    "AccessRequestCreate",
+    "AccessRequestPage",
+    "AccessRequestState",
     "AddedPerson",
     "AdmitAgent",
     "Agent",
@@ -4523,9 +4935,13 @@ __all__ = [
     "AlertRule",
     "AlertRuleChange",
     "Attempt",
+    "Attention",
+    "AttentionKind",
     "AuditActionInfo",
     "AuditActions",
     "AuditChange",
+    "AuditDigest",
+    "AuditDigestDay",
     "AuditEntry",
     "AuditFieldInfo",
     "AuditObject",
@@ -4570,7 +4986,10 @@ __all__ = [
     "CatalogCreate",
     "CatalogItem",
     "CauseCount",
+    "CdcScript",
+    "CdcScriptRequest",
     "CdcSlot",
+    "CdcTable",
     "Certification",
     "CertificationBody",
     "CertificationPage",
@@ -4643,8 +5062,10 @@ __all__ = [
     "CreateJob",
     "CreateNotebookSession",
     "CreatePipeline",
+    "CreateReportToken",
     "CreateSavedQuery",
     "CreateStorageCredential",
+    "CreatedReportToken",
     "CreatedToken",
     "CreatedTrustRule",
     "CreatedWebhook",
@@ -4656,6 +5077,7 @@ __all__ = [
     "CredentialsAnswer",
     "CredentialsMode",
     "CredentialsRequest",
+    "CurrentPipelineTrigger",
     "Dashboard",
     "DashboardObject",
     "DashboardRun",
@@ -4677,6 +5099,7 @@ __all__ = [
     "DropAnswer",
     "DroppedList",
     "DroppedObject",
+    "Edition",
     "Effective",
     "Endpoints",
     "EndpointsNote",
@@ -4718,6 +5141,8 @@ __all__ = [
     "GrantType",
     "GrantWarning",
     "GrantWarningCode",
+    "GraphDataset",
+    "GraphRead",
     "GridPos",
     "Group",
     "HandleRequest",
@@ -4740,6 +5165,7 @@ __all__ = [
     "JobAttribution",
     "JobFire",
     "JobPrincipal",
+    "JobTeam",
     "JobVersion",
     "Kernel",
     "KernelList",
@@ -4760,6 +5186,10 @@ __all__ = [
     "LineageGraphNode",
     "LineageImpactAnswer",
     "LineageImpactGroup",
+    "LineageIncompleteDefinition",
+    "LineageUse",
+    "LineageUsedByAnswer",
+    "LineageUsedByCoverage",
     "ListedKernel",
     "LoadColumn",
     "LoadEncoding",
@@ -4808,6 +5238,7 @@ __all__ = [
     "NewToken",
     "NewTrustRule",
     "NewWebhook",
+    "NoForecast",
     "NotMetered",
     "NotebookHandover",
     "NotebookPerson",
@@ -4815,6 +5246,8 @@ __all__ = [
     "NotebookSession",
     "NotebookTicket",
     "NotebookTicketRequest",
+    "Notice",
+    "NoticeId",
     "ObjectAuthor",
     "ObjectDiff",
     "ObjectExport",
@@ -4847,6 +5280,15 @@ __all__ = [
     "OrgQuotas",
     "Organization",
     "OutputState",
+    "Overview",
+    "OverviewAdministrators",
+    "OverviewOrganization",
+    "OverviewPeople",
+    "OverviewProvider",
+    "OverviewSignIn",
+    "OverviewSystem",
+    "OverviewWorkspace",
+    "OverviewWorkspaces",
     "OwnedObject",
     "PageToken",
     "Panel",
@@ -4873,10 +5315,15 @@ __all__ = [
     "PinnedField",
     "Pipeline",
     "PipelineChanges",
+    "PipelineEvent",
     "PipelineFile",
+    "PipelineGraph",
     "PipelinePlan",
     "PipelinePrincipal",
     "PipelineRun",
+    "PipelineTrigger",
+    "PipelineTriggerState",
+    "PipelineTriggers",
     "PipelineVersion",
     "PlanChange",
     "PlanDrift",
@@ -4905,6 +5352,7 @@ __all__ = [
     "ProposalState",
     "ProviderCheck",
     "ProviderTest",
+    "PublicationOwner",
     "PurgeAnswer",
     "QueryPhase",
     "QueryRecord",
@@ -4918,6 +5366,10 @@ __all__ = [
     "RenameRequest",
     "RepairRun",
     "RepairVersion",
+    "ReportToken",
+    "ReportTokens",
+    "ReportedByCompute",
+    "ReportsSeen",
     "ResourceBody",
     "ResourceGroup",
     "ResourceGroupList",
@@ -4959,6 +5411,7 @@ __all__ = [
     "Session",
     "SessionId",
     "SessionPrincipal",
+    "SetPipelineTriggers",
     "Setting",
     "SettingValue",
     "Setup",
@@ -4969,6 +5422,7 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "SourceService",
     "Standing",
     "StartBackfill",
     "StatementBody",
@@ -5037,6 +5491,7 @@ __all__ = [
     "UploadState",
     "UsageBasis",
     "UsageBody",
+    "UsageForecast",
     "UsageScope",
     "Variable",
     "VariableKind",
@@ -5052,15 +5507,20 @@ __all__ = [
     "VizNumber",
     "VizTable",
     "VizText",
+    "VolumeCreate",
     "WatchCdcSlot",
     "Webhook",
     "WebhookChange",
     "WebhookDelivery",
     "WireState",
     "Workspace",
+    "WorkspaceAuditDigest",
     "WorkspaceFlags",
     "WorkspaceId",
     "WorkspaceNamed",
+    "WorkspaceQuota",
+    "WorkspaceQuotaValue",
+    "WorkspaceQuotas",
     "WorkspaceRole",
     "WorkspaceState",
     "WriteContextItem",
@@ -5081,6 +5541,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_totp_begin": ("POST", "/api/v1/me/credentials/totp:begin"),
     "add_totp_finish": ("POST", "/api/v1/me/credentials/totp:finish"),
     "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
+    "approve_access_request": ("POST", "/api/v1/w/{ws}/access-requests/{request}:approve"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "assign_tag": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
@@ -5090,10 +5551,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "cdc_setup_script": ("POST", "/api/v1/w/{ws}/connections/{con}:cdc-script"),
     "change_my_password": ("POST", "/api/v1/me/credentials/password:change"),
     "check_job_definition": ("POST", "/api/v1/w/{ws}/job-definitions/check"),
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
+    "create_access_request": ("POST", "/api/v1/w/{ws}/access-requests"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_alert": ("POST", "/api/v1/w/{ws}/alerts"),
@@ -5104,6 +5567,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_compute_policy": ("POST", "/api/v1/w/{ws}/compute-policies"),
+    "create_compute_report_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "create_compute_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/tokens"),
     "create_connection": ("POST", "/api/v1/w/{ws}/connections"),
     "create_context_item": ("POST", "/api/v1/w/{ws}/context"),
@@ -5125,12 +5589,14 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_tag_policy": ("POST", "/api/v1/w/{ws}/tags/{tag}/policies"),
     "create_team": ("POST", "/api/v1/org/teams"),
     "create_trust_rule": ("POST", "/api/v1/org/service-principals/{service_principal}/trust-rules"),
+    "create_volume": ("POST", "/api/v1/w/{ws}/schemas/{sch}/volumes"),
     "create_webhook": ("POST", "/api/v1/w/{ws}/webhooks"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "declare_cost_tags": ("PUT", "/api/v1/org/cost-tags"),
+    "decline_access_request": ("POST", "/api/v1/w/{ws}/access-requests/{request}:decline"),
     "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
     "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
     "delete_alert": ("DELETE", "/api/v1/w/{ws}/alerts/{alert}"),
@@ -5168,6 +5634,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
+    "dismiss_my_notice": ("POST", "/api/v1/me/notices/{notice}:dismiss"),
     "dismiss_onboarding": ("POST", "/api/v1/w/{ws}/onboarding:dismiss"),
     "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
     "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
@@ -5206,11 +5673,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
+    "get_install_audit_record": ("GET", "/api/v1/org/system/audit/{record}"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_job": ("GET", "/api/v1/w/{ws}/jobs/{job}"),
     "get_limits": ("GET", "/api/v1/limits"),
     "get_lineage_graph": ("GET", "/api/v1/w/{ws}/lineage/graph"),
     "get_lineage_impact": ("GET", "/api/v1/w/{ws}/lineage/impact"),
+    "get_lineage_used_by": ("GET", "/api/v1/w/{ws}/lineage/used-by"),
     "get_me": ("GET", "/api/v1/me"),
     "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
@@ -5219,14 +5688,18 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_onboarding": ("GET", "/api/v1/w/{ws}/onboarding"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
+    "get_org_audit_digests": ("GET", "/api/v1/org/audit/digests/{day}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
+    "get_org_overview": ("GET", "/api/v1/org/overview"),
     "get_org_setting": ("GET", "/api/v1/org/settings/{key}"),
     "get_organization": ("GET", "/api/v1/org"),
     "get_organization_quotas": ("GET", "/api/v1/org/quotas"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_pipeline": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}"),
+    "get_pipeline_graph": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/graph"),
     "get_pipeline_plan": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/plan"),
+    "get_pipeline_triggers": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/triggers"),
     "get_pipeline_update": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}"),
     "get_pipeline_version": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}"),
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
@@ -5257,6 +5730,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_trust_roots": ("GET", "/api/v1/w/{ws}/trust-roots.pem"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
+    "get_usage_forecast": ("GET", "/api/v1/w/{ws}/usage/forecast"),
     "get_version": ("GET", "/api/v1/version"),
     "get_volume_credentials": ("POST", "/api/v1/w/{ws}/volumes/{vol}:credentials"),
     "get_webhook": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}"),
@@ -5268,6 +5742,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
+    "list_access_requests": ("GET", "/api/v1/w/{ws}/access-requests"),
     "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
     "list_agents": ("GET", "/api/v1/org/agents"),
     "list_alert_evaluations": ("GET", "/api/v1/w/{ws}/alerts/{alert}/evaluations"),
@@ -5286,6 +5761,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_report_tokens": ("GET", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
@@ -5306,6 +5782,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
     "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_credentials": ("GET", "/api/v1/me/credentials"),
+    "list_my_notices": ("GET", "/api/v1/me/notices"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -5314,6 +5791,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_events": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/events"),
     "list_pipeline_updates": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates"),
     "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),
     "list_pipelines": ("GET", "/api/v1/w/{ws}/pipelines"),
@@ -5344,6 +5822,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_webhook_deliveries": ("GET", "/api/v1/w/{ws}/webhooks/{webhook}/deliveries"),
     "list_webhooks": ("GET", "/api/v1/w/{ws}/webhooks"),
     "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
+    "list_workspace_quotas": ("GET", "/api/v1/w/{ws}/quotas"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "load_table": ("POST", "/api/v1/w/{ws}/table-loads"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
@@ -5354,6 +5833,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
+    "pause_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:pause"),
     "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
     "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
@@ -5377,6 +5857,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rename_my_credential": ("POST", "/api/v1/me/credentials/{credential}:rename"),
     "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
+    "report_compute_events": ("POST", "/api/v1/w/{ws}/computes/{compute}/events:report"),
     "reset_person_credentials": ("POST", "/api/v1/org/people/{person}:reset-credentials"),
     "reset_person_second_step": ("POST", "/api/v1/org/people/{person}:reset-second-step"),
     "resize_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:resize"),
@@ -5388,8 +5869,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "resume_agent": ("POST", "/api/v1/org/agents/{agent}:resume"),
     "resume_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:resume"),
+    "resume_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume"),
     "resume_pipeline_deploy": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:resume-deploy"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
+    "revoke_compute_report_token": ("DELETE", "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
@@ -5397,6 +5880,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "run_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "search_audit": ("GET", "/api/v1/w/{ws}/audit"),
+    "search_install_audit": ("GET", "/api/v1/org/system/audit"),
     "search_names": ("GET", "/api/v1/w/{ws}/search"),
     "search_org_audit": ("GET", "/api/v1/org/audit"),
     "send_product_events": ("POST", "/api/v1/me/product-events"),
@@ -5405,9 +5889,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
+    "set_pipeline_triggers": ("PUT", "/api/v1/w/{ws}/pipelines/{pipeline}/triggers"),
     "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_table_maintenance": ("PUT", "/api/v1/w/{ws}/tables/{id}/maintenance"),
     "set_workspace_maintenance": ("PUT", "/api/v1/w/{ws}/maintenance"),
+    "set_workspace_quota": ("PUT", "/api/v1/w/{ws}/quotas/{quota}/{holder}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
     "sign_in_oidc_begin": ("POST", "/api/v1/auth/oidc/{provider}:begin"),

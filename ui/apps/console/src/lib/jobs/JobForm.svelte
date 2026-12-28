@@ -28,10 +28,11 @@
   import { zoneChoices, zoneName } from "#lib/zones.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
   import JobSummary from "./JobSummary.svelte";
-  import Lazy from "#lib/states/Lazy.svelte";
 
   let {
     values = $bindable(),
@@ -62,6 +63,7 @@
     condition: em.kindCondition,
     run_job: em.kindRunJob,
     for_each: em.kindForEach,
+    ingest: em.kindIngest,
   };
   /** The one text field of each task type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
@@ -163,7 +165,7 @@
   }
 </script>
 
-<form class="stack jb-form" novalidate onsubmit={submit} bind:this={form}>
+<form class="stack jb-form k-measure--side" novalidate onsubmit={submit} bind:this={form}>
   {#if general}<ErrorState {error} />{/if}
   {#if tried && Object.keys(problems).length > 0}
     <div class="k-callout k-callout--warn" role="alert">
@@ -234,7 +236,8 @@
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
                   <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
-                       only a task saved as one of these (it has a file, an expression, a job or items) shows the type. -->
+                       only a task saved as one of these (it has a file, an expression, a job or items) shows the type. An ingest
+                       task likewise, and the form sends its definition back as it was saved. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -242,7 +245,7 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined)) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined) || (k === "ingest" && task.saved?.ingest)) as k (k)}
                       <option value={k}>
                         {KIND_LABEL[k]()}
                       </option>
@@ -285,6 +288,8 @@
                     <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
                   {/if}
                 </div>
+              {:else if task.kind === "ingest"}
+                <p class="help">{em.formIngestKept()}</p>
               {:else if task.kind === "for_each"}
                 <p class="help">{em.formForEachHelp()}</p>
               {:else}
@@ -374,7 +379,8 @@
                   {em.formRemoveSchedule({ n: i + 1 })}
                 </button>
               </div>
-              <Lazy load={scheduleFields}>
+              <!-- Loaded with the first schedule: a new job has none (U6's page budget). -->
+              <Lazy load={scheduleFields} loading={Loading}>
                 {#snippet children(ScheduleFields)}
                   <ScheduleFields
                     {ws}

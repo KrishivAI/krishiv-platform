@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Computes, their policies and tokens, and the statements they run.
 
-use krishiv_platform_types::{ComputePolicyId, PlatformId as _};
+use krishiv_platform_types::{ComputePolicyId, PlatformId as _, ReportTokenId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -30,6 +30,10 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_compute_policy_compliance", [403, 403, 404, 200]),
     ("update_compute_policy", [403, 403, 404, 404]),
     ("create_compute", [403, 403, 404, 201]),
+    // A compute the platform runs reports nothing itself.
+    ("create_compute_report_token", [403, 403, 404, 409]),
+    ("list_compute_report_tokens", [403, 403, 404, 409]),
+    ("revoke_compute_report_token", [403, 403, 404, 409]),
     ("create_compute_token", [404, 503, 404, 503]),
     // No member of the compute runs, so the admin's answer is `409 STATEMENTS_UNAVAILABLE` (reason `no_member`).
     ("create_statement_token", [404, 409, 404, 409]),
@@ -75,6 +79,10 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         ran["id"].as_str().ok_or_else(|| ran.to_string())?,
     );
     w.name("policy", ComputePolicyId::from_uuid(Uuid::new_v4()));
+    w.name(
+        "revoke_compute_report_token.token",
+        ReportTokenId::from_uuid(Uuid::new_v4()),
+    );
     Ok(())
 }
 
@@ -87,6 +95,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         // The compute has no member here: waiting for the statement would spend the default 10 seconds on each
         // caller it takes, of the 60 the test has.
         "run_statement" => json!({"compute": "etl", "text": "SELECT 1", "wait_timeout": 0}),
+        "create_compute_report_token" => json!({}),
         "create_compute_policy" => json!({"subject": w.named["person"], "max_size": "S"}),
         "update_compute_policy" => json!({"max_size": "XS"}),
         _ => return None,

@@ -148,20 +148,6 @@ export const jobFiresQuery = (ws: string, job?: string) => ({
   staleTime: 60_000,
 });
 
-/** The next five fires of a schedule not saved yet, from the server's own cron evaluator. */
-export const firePreviewQuery = (ws: string, expression: string, zone: string) => ({
-  queryKey: jobKeys.firePreview(ws, expression, zone),
-  queryFn: async () =>
-    body(
-      await api.GET("/api/v1/w/{ws}/jobs/fires/preview", {
-        params: { path: { ws }, query: { expression, time_zone: zone, count: 5 } },
-      }),
-    ),
-  enabled: expression.trim() !== "",
-  retry: false,
-  staleTime: 60_000,
-});
-
 /** Deletes a job with its versions and schedules; its runs stay. Refused (409) while a run is active. */
 export async function deleteJob(ws: string, job: Pick<Job, "id" | "version">): Promise<void> {
   await api.DELETE("/api/v1/w/{ws}/jobs/{job}", {

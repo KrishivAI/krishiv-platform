@@ -104,6 +104,11 @@ pub const RULES: &[TableRule] = &[
         "UPDATE agent_credentials SET expires_at = least(expires_at, e.restored_to) \
          FROM restore_epoch e WHERE e.released_at IS NULL",
     ]),
+    // Never before it was made, which the table refuses.
+    table("compute_report_tokens", Rule::Suspend).restore(&[
+        "UPDATE compute_report_tokens SET expires_at = greatest(created_at + interval '1 microsecond', \
+         least(expires_at, e.restored_to)) FROM restore_epoch e WHERE e.released_at IS NULL",
+    ]),
     // Its refresh tokens go with it, and the token ids it gave.
     table("oauth_consents", Rule::Suspend).restore(&[
         "DELETE FROM oauth_consents",
@@ -284,6 +289,8 @@ pub const RULES: &[TableRule] = &[
     table("budget_alerts", Rule::Drop),
     // The trigger loop records times up to the release as missed and runs none of them.
     table("job_triggers", Rule::Next),
+    // A schedule that came due more than the catch-up time before the release is left out; its next time is after it.
+    table("pipeline_triggers", Rule::Next),
     // An evaluation that was open is made again; one that is due after the release runs once.
     table("alert_states", Rule::Next).restore(&[
         "UPDATE alert_states SET statement_id = NULL, started_at = NULL, alert_version = NULL WHERE \
@@ -353,6 +360,7 @@ pub const RULES: &[TableRule] = &[
     table("file_versions", Rule::Check),
     table("commit_log", Rule::Check),
     table("_sqlx_migrations", Rule::Keep),
+    table("access_requests", Rule::Keep),
     table("agent_activity", Rule::Keep),
     table("agent_suspensions", Rule::Keep),
     table("agent_workspace_limits", Rule::Keep),
@@ -362,6 +370,7 @@ pub const RULES: &[TableRule] = &[
     table("alert_rules", Rule::Keep),
     table("alerts", Rule::Keep),
     table("audit_denial_counts", Rule::Keep),
+    table("audit_digests", Rule::Keep),
     table("audit_records", Rule::Keep),
     table("branch_tables", Rule::Keep),
     table("budgets", Rule::Keep),
@@ -371,6 +380,9 @@ pub const RULES: &[TableRule] = &[
     table("compute_auto_decisions", Rule::Keep),
     table("compute_events", Rule::Keep),
     table("compute_policies", Rule::Keep),
+    // What was read after the backup is gone: the next report shows it as a gap.
+    table("compute_report_positions", Rule::Keep),
+    table("compute_report_state", Rule::Keep),
     table("compute_size_vcpus", Rule::Keep),
     table("compute_wakes", Rule::Keep),
     table("connections", Rule::Keep),
@@ -387,6 +399,7 @@ pub const RULES: &[TableRule] = &[
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
+    table("ingest_loads", Rule::Keep),
     table("ingest_positions", Rule::Keep),
     table("install_audit_records", Rule::Keep),
     table("install_denial_counts", Rule::Keep),
@@ -405,6 +418,7 @@ pub const RULES: &[TableRule] = &[
     table("member_preferences", Rule::Keep),
     table("metric_views", Rule::Keep),
     table("notebook_snapshots", Rule::Keep),
+    table("notices", Rule::Keep),
     table("oauth_clients", Rule::Keep),
     table("object_versions", Rule::Keep),
     table("oidc_providers", Rule::Keep),
@@ -435,6 +449,8 @@ pub const RULES: &[TableRule] = &[
     table("query_diagnoses", Rule::Keep),
     table("query_diagnoses_first_pass", Rule::Keep),
     table("query_history", Rule::Keep),
+    table("quota_usage", Rule::Keep),
+    table("quotas", Rule::Keep),
     table("records_partitioned_tables", Rule::Keep),
     table("records_retention_defaults", Rule::Keep),
     table("refused_commits", Rule::Keep),

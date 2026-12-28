@@ -238,6 +238,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     }
 }
 
@@ -394,27 +395,27 @@ async fn the_manager_certificate_manages_the_member_and_acts_for_nobody() -> Tes
 
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
-async fn a_member_serves_no_flight_sql() -> TestResult {
+async fn a_member_serves_flight_sql_to_the_clients_it_knows() -> TestResult {
     let now = SystemTime::now();
     let authority = Authority::create("install-test", now)?;
     let server = start(&authority, MEMBER, now).await?;
-    // The same member with Flight SQL on: the call runs there, so the refusal comes from the setting.
+    // The same member with Flight SQL off: the call has no service there, so the answer comes from the setting.
     let mut trust = authority.member_trust(AdminTrust::Both);
     let (_, enabled) = trust
         .settings
         .iter_mut()
         .find(|(key, _)| key == "krishiv.flightSql.enabled")
         .ok_or("the member trust does not set Flight SQL")?;
-    "true".clone_into(enabled);
-    let serving = start_with(&authority, MEMBER, now, trust).await?;
-    // Both are clients the engine knows, so the answer is that there is no such service, not a refused caller.
+    "false".clone_into(enabled);
+    let off = start_with(&authority, MEMBER, now, trust).await?;
+    // Both are clients the engine knows, so neither answer is a refused caller.
     for role in [ROLE_STATEMENTS, ROLE_MANAGER] {
         let cert = authority.issue_program(role, now)?;
         let path = "/arrow.flight.protocol.FlightService/ListActions";
         let status = status_of(&authority, &cert, server.address, path).await?;
-        assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
-        let status = status_of(&authority, &cert, serving.address, path).await?;
         assert_eq!(status, Some(tonic::Code::Ok), "{role}");
+        let status = status_of(&authority, &cert, off.address, path).await?;
+        assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
     }
     Ok(())
 }
@@ -478,6 +479,7 @@ async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult 
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     let answer = engine.submit(&submission).await?;
     if !matches!(answer, Submitted::Accepted { .. }) {

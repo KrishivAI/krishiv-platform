@@ -7,9 +7,11 @@
 use std::error::Error;
 
 use krishiv_platform_store::install::link_hash;
+use krishiv_platform_store::program_secret::Replace;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use platformd::init::{InitArgs, InitError, LinkOutput, fold_admin, parse_args, run};
+use platformd::program_secret::{Admin, admin, parse_admin};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -64,6 +66,15 @@ async fn recover_records(db: &TestDb) -> Result<Vec<RecordRow>, Box<dyn Error>> 
         "SELECT org_id, action, object_id, principal_id, concat_ws(' via ', details->>'link', details->>'via') \
          FROM org_audit_records \
          WHERE action LIKE 'organization.%' ORDER BY at",
+    )
+    .fetch_all(&mut admin)
+    .await?)
+}
+
+async fn secret_records(db: &TestDb) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_scalar(
+        "SELECT action FROM org_audit_records WHERE action LIKE 'program_secret.%' ORDER BY at",
     )
     .fetch_all(&mut admin)
     .await?)
@@ -254,7 +265,9 @@ fn arguments() {
             recover: false,
             output: LinkOutput::Plain,
             region: None,
-            cell: None
+            cell: None,
+            secrets: Vec::new(),
+            replace: Replace::Never,
         })
     );
     assert_eq!(
@@ -263,7 +276,9 @@ fn arguments() {
             recover: true,
             output: LinkOutput::PrintLink,
             region: Some("eu".to_owned()),
-            cell: Some("c".to_owned())
+            cell: Some("c".to_owned()),
+            secrets: Vec::new(),
+            replace: Replace::Never,
         })
     );
     assert_eq!(
@@ -298,4 +313,129 @@ fn admin_init_folds_to_init() {
     ] {
         assert_eq!(fold(kept), kept, "{kept:?} changed");
     }
+}
+
+async fn command(db: &TestDb, words: &[&str]) -> Result<String, Box<dyn Error>> {
+    let words: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
+    let command: Admin = parse_admin(&words)?;
+    let mut out = Vec::new();
+    admin(&db.store, &command, &mut out).await?;
+    Ok(String::from_utf8(out)?)
+}
+
+#[tokio::test]
+async fn a_program_secret_is_written_rotated_and_removed() -> TestResult {
+    let db = TestDb::new().await?;
+    let path = std::env::temp_dir().join(format!("secret-{}", Uuid::new_v4()));
+    let flag = format!("krishiv-router:default:{}", path.display());
+    let base = ["--no-link", "--program-secret", flag.as_str()];
+
+    init(&db, &base).await?.result?;
+    let first = std::fs::read_to_string(&path)?;
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&path)?.permissions());
+    assert_eq!(mode & 0o777, 0o440);
+
+    let again = init(&db, &base).await?;
+    assert!(
+        matches!(again.result, Err(InitError::Refused(_))),
+        "{:?}",
+        again.result
+    );
+    assert_eq!(std::fs::read_to_string(&path)?, first);
+
+    let rotate = [&base[..], &["--rotate"]].concat();
+    init(&db, &rotate).await?.result?;
+    init(&db, &rotate).await?.result?;
+    assert_ne!(std::fs::read_to_string(&path)?, first);
+    let listed = command(&db, &["list"]).await?;
+    assert_eq!(
+        listed.matches("krishiv-router:default previous").count(),
+        2,
+        "{listed}"
+    );
+
+    // Before `setup` there is no organization to hold an audit record.
+    assert!(secret_records(&db).await?.is_empty());
+    create_org(&db, stored_org(&db).await?).await?;
+    init(&db, &[&rotate[..], &["--now"]].concat())
+        .await?
+        .result?;
+    let listed = command(&db, &["list"]).await?;
+    assert_eq!(listed, "krishiv-router:default current\n");
+
+    command(&db, &["remove", "krishiv-router:default"]).await?;
+    assert_eq!(command(&db, &["list"]).await?, "");
+    assert!(
+        command(&db, &["remove", "krishiv-router:default"])
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        secret_records(&db).await?,
+        ["program_secret.set", "program_secret.remove"]
+    );
+    std::fs::remove_file(&path)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unwritable_secret_file_still_shows_the_link_and_writes_the_others() -> TestResult {
+    let db = TestDb::new().await?;
+    let missing = std::env::temp_dir().join(format!("no-dir-{}/secret", Uuid::new_v4()));
+    let path = std::env::temp_dir().join(format!("secret-{}", Uuid::new_v4()));
+    let first = format!("krishiv-router:default:{}", missing.display());
+    let second = format!("krishiv-collector:default:{}", path.display());
+
+    let ran = init(
+        &db,
+        &[
+            "--print-link",
+            "--program-secret",
+            &first,
+            "--program-secret",
+            &second,
+        ],
+    )
+    .await?;
+    let error = ran.result.err().ok_or("the run succeeded")?.to_string();
+    assert!(error.contains(&missing.display().to_string()), "{error}");
+    assert!(!error.contains(&path.display().to_string()), "{error}");
+    assert!(!secret_of(&ran.stdout).is_empty());
+    assert!(!std::fs::read_to_string(&path)?.is_empty());
+    std::fs::remove_file(&path)?;
+    Ok(())
+}
+
+#[test]
+fn program_secret_flags_that_do_not_go_together_are_refused() {
+    let one = "krishiv-router:default:/tmp/a";
+    let refused: &[&[&str]] = &[
+        &["--program-secret", one, "--now"],
+        &["--rotate"],
+        &["--program-secret", one, "--program-secret", one],
+        &[
+            "--program-secret",
+            one,
+            "--program-secret",
+            "krishiv-collector:default:/tmp/a",
+        ],
+    ];
+    for words in refused {
+        assert!(
+            parse_args(words.iter().map(|w| (*w).to_owned())).is_err(),
+            "{words:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn platformd_has_no_program_secret() -> TestResult {
+    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    for value in ["platformd:default", "krishiv-router:files"] {
+        let flag = format!("{value}:/tmp/never");
+        let refused = parse_args(words(&["--program-secret", &flag]));
+        assert!(refused.is_err_and(|e| e.to_string().contains("program_secret_refused")));
+        assert!(parse_admin(&words(&["remove", value])).is_err());
+    }
+    Ok(())
 }

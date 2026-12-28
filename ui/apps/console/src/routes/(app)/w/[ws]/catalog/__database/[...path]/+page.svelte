@@ -11,6 +11,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { catalogQuery, lookupQuery } from "#lib/catalog/objects.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as c from "#lib/i18n/gen/catalog.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -71,7 +72,7 @@
   ]);
 </script>
 
-<svelte:head><title>{parts.at(-1)} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{parts.at(-1)} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
   {#snippet kind()}<span class="k-badge">{m.external()}</span>{/snippet}
   {#snippet query()}
