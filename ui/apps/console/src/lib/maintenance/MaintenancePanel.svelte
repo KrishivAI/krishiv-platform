@@ -195,7 +195,7 @@
 {/snippet}
 
 {#if !hidden}
-  <section class="k-panel mt-panel" aria-labelledby="{id}-t">
+  <section class="k-panel mt-panel k-measure" aria-labelledby="{id}-t">
     <div class="k-panel-head">
       <h2 id="{id}-t">{m.title()}</h2>
     </div>
@@ -258,7 +258,6 @@
 
 <style>
   .mt-panel {
-    max-width: 44rem;
     margin-top: var(--space-4);
   }
   .mt-panel p {

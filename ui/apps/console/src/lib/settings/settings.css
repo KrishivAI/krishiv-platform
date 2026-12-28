@@ -1,9 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* Workspace settings (wireframe settings.html): one column of panels, read at a comfortable width. */
-.s-form {
-  max-width: 44rem;
-}
+/* Workspace settings (wireframe settings.html): panels side by side where they fit (.k-flow). */
 .s-form fieldset {
   border: 0;
   margin: 0;

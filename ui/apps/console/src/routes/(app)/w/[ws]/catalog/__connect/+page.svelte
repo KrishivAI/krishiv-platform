@@ -186,7 +186,6 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
     gap: var(--space-3);
-    max-width: 64rem;
     margin: var(--space-3) 0 0;
     padding: 0;
     list-style: none;

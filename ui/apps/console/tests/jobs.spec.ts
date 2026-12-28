@@ -1226,8 +1226,8 @@ test.describe("across a change of the clocks", () => {
   });
 });
 
-// On a wide screen only a page that is one form gets the form's width: the job's page keeps its own when "Run now"
-// asks for parameters, and the notice after it is a box as wide as the page, not a line of text.
+// The job's page fills the main area, and keeps that width when "Run now" asks for parameters; the notice after it
+// is a box as wide as the page, not a line of text.
 test("a job's page keeps its width when Run now asks for parameters", async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const job = { ...DAILY, definition: { ...DAILY.definition, parameters: { day: "today" } } };
@@ -1239,10 +1239,13 @@ test("a job's page keeps its width when Run now asks for parameters", async ({ p
     },
   });
   const width = async (selector: string) => (await page.locator(selector).boundingBox())?.width;
+  await expect(page.getByRole("button", { name: "Run now" })).toBeVisible();
+  const before = await width(".k-page");
+  expect(before).toBeGreaterThan(1320);
   await page.getByRole("button", { name: "Run now" }).click();
   const form = page.getByRole("form", { name: "Parameters of this run" });
   await expect(form).toBeVisible();
-  expect(await width(".k-page")).toBe(1320);
+  expect(await width(".k-page")).toBe(before);
   await form.getByRole("button", { name: "Start the run" }).click();
   await expect(page.getByRole("status").filter({ hasText: "queued" })).toHaveText("Run run_213 queued.");
   expect(await width("p.k-callout")).toBe(await width(".k-page-head"));

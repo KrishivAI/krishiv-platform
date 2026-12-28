@@ -153,7 +153,7 @@
 <style>
   .f-comment {
     margin: 0 0 var(--space-4);
-    max-width: 60rem;
+    max-width: var(--w-text);
     overflow-wrap: anywhere;
   }
 </style>

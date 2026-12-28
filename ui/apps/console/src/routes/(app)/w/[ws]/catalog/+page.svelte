@@ -100,7 +100,7 @@
 </script>
 
 <svelte:head><title>{m.explorerTitle()} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
-<div class="k-page k-page--wide">
+<div class="k-page">
   <PageHead title={m.explorerTitle()}>
     {#snippet actions()}
       {#if canLoad}

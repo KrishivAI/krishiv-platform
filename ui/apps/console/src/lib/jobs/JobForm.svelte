@@ -165,7 +165,7 @@
   }
 </script>
 
-<form class="stack jb-form" novalidate onsubmit={submit} bind:this={form}>
+<form class="stack jb-form k-measure--side" novalidate onsubmit={submit} bind:this={form}>
   {#if general}<ErrorState {error} />{/if}
   {#if tried && Object.keys(problems).length > 0}
     <div class="k-callout k-callout--warn" role="alert">

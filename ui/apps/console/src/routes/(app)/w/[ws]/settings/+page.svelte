@@ -276,7 +276,7 @@
     {:else}
       <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
-        <fieldset class="stack" disabled={save.isPending}>
+        <fieldset class="k-flow" disabled={save.isPending}>
           <section class="k-panel" aria-labelledby="{id}-g">
             <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
             <div class="k-panel-body stack">
