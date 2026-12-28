@@ -3,6 +3,8 @@
   "crumb": "Jobs",
   "kindPython": "Python",
   "kindCondition": "Condition",
+  "kindIngest": "Ingest",
+  "formIngestKept": "This task's source and tables are kept as saved.",
   "kindRunJob": "Run a job",
   "kindForEach": "For each",
   "formForEachHelp": "The items, the number at once and the task run for each are set through the API. Saving here keeps them.",

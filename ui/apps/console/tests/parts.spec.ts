@@ -34,6 +34,21 @@ test("the page's help opens from the keyboard, fits every screen, and Escape giv
   await expect(button).toBeFocused();
 });
 
+test("the help stands at its button also when the page moves just as it opens", async ({ page }) => {
+  await open(page, "/w/acme/catalog/__branches", NONE);
+  const button = page.getByRole("button", { name: "Help: Branches" });
+  // In one task: the panel shows, and the page is laid out anew before the browser sends the panel's toggle event.
+  await button.evaluate((el: HTMLElement) => {
+    el.click();
+    el.style.marginLeft = "100px";
+    window.dispatchEvent(new Event("resize"));
+  });
+  const panel = page.getByRole("dialog", { name: "Help: Branches" });
+  await expect(panel).toBeVisible();
+  const left = async (of: typeof panel) => Math.round((await of.boundingBox())?.x ?? -1);
+  await expect.poll(async () => (await left(panel)) - (await left(button))).toBe(0);
+});
+
 test("a field's help opens inside its dialog, and Escape closes the help first", async ({ page }) => {
   await open(page, "/w/acme/catalog/__branches", NONE);
   await page.getByRole("button", { name: "New branch" }).click();

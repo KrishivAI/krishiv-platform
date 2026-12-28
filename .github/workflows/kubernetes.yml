@@ -1,11 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The KrishivCompute smoke test on a kind cluster: the generated CRD, a sample
-# object and the operator's Pod and Service against a live API server with Pod Security `restricted`
-# (.github/scripts/k8s-smoke.sh, the same script a local kind cluster runs). GitHub-hosted only: a cluster
-# never starts on vps2's shared runners, and a fork's pull request runs here like ours.
-# `chart-install` installs both charts with platformd and the operator built from this commit
-# (.github/scripts/k8s-install.sh).
+# Installs the chart on a kind cluster, with platformd built from this commit and Pod Security `restricted` on the
+# computes' namespace (.github/scripts/k8s-install.sh, the same script a local kind cluster runs). GitHub-hosted only: a
+# cluster never starts on vps2's shared runners, and a fork's pull request runs here like ours.
 # kubernetes-main.yml calls it on a push to main, and ci.yml (job `kubernetes`) nightly and on a ready pull
 # request that changes a path of .github/scripts/k8s-paths.sh; `gates-ready` requires it there. The merge queue does not
 # run it (owner, 2026-12-27), so a change elsewhere that breaks the install shows on main, not before.
@@ -26,39 +23,6 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  kind-smoke:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Harden runner
-        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
-        with:
-          egress-policy: audit
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: kind and kubectl (checksummed)
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSLo "$RUNNER_TEMP/bin/kind" "https://kind.sigs.k8s.io/dl/$KIND_VERSION/kind-linux-amd64"
-          curl -fsSLo "$RUNNER_TEMP/bin/kubectl" "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl"
-          (cd "$RUNNER_TEMP/bin" && printf '%s  kind\n%s  kubectl\n' "$KIND_SHA256" "$KUBECTL_SHA256" | sha256sum -c -)
-          chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Charts render
-        run: |
-          helm template crds charts/krishiv-crds >/dev/null
-          helm template ci charts/krishiv --set installId=ci \
-            --set platformd.consoleUrl=https://console.example \
-            --set platformd.allowPlainHttpInCluster=true >/dev/null
-      - name: Cluster
-        run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-smoke --wait 5m
-      - name: Smoke test
-        run: .github/scripts/k8s-smoke.sh
-      - name: Cluster state on failure
-        if: failure()
-        run: kubectl get all,events -A | tail -100
-
   chart-install:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -78,19 +42,24 @@ jobs:
           (cd "$RUNNER_TEMP/bin" && printf '%s  kind\n%s  kubectl\n' "$KIND_SHA256" "$KUBECTL_SHA256" | sha256sum -c -)
           chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # In the release's build image: the images' base is Debian 12 (glibc 2.36), older than the runner's.
-      - name: platformd and the operator (pinned container)
+      - name: The chart renders
+        run: |
+          helm template ci charts/krishiv --set installId=ci \
+            --set platformd.consoleUrl=https://console.example \
+            --set platformd.allowPlainHttpInCluster=true >/dev/null
+      # In the release's build image: the image's base is Debian 12 (glibc 2.36), older than the runner's.
+      - name: platformd (pinned container)
         env:
           IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: |
           mkdir -p "$RUNNER_TEMP/build" "$RUNNER_TEMP/programs"
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/build:/build" -w /src \
             -e CARGO_HOME=/build/cargo -e CARGO_TARGET_DIR=/build/target -e CARGO_PROFILE_DEV_DEBUG=0 \
-            -e CARGO_TERM_COLOR "$IMAGE" cargo build --locked -p platformd -p krishiv-operator --bins
-          cp "$RUNNER_TEMP/build/target/debug/"{platformd,krishiv-operator} "$RUNNER_TEMP/programs/"
+            -e CARGO_TERM_COLOR "$IMAGE" cargo build --locked -p platformd --bins
+          cp "$RUNNER_TEMP/build/target/debug/platformd" "$RUNNER_TEMP/programs/"
       - name: Cluster
         run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-install --wait 5m
-      - name: Install the charts
+      - name: Install the chart
         env:
           KIND_CLUSTER: krishiv-install
         run: .github/scripts/k8s-install.sh "$RUNNER_TEMP/programs"
