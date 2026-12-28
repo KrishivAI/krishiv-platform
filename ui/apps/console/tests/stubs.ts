@@ -1285,6 +1285,32 @@ export const TAGGED = {
     },
   ],
 } satisfies components["schemas"]["TagAssignmentPage"];
+/** What the tag's policies do: a mask for one value that leaves a team out, and a row filter for every value. */
+export const TAG_POLICIES = {
+  items: [
+    {
+      id: "tgp_mask",
+      tag: "tag_level",
+      key: "sensitivity",
+      kind: "mask",
+      value: "personal data",
+      expression: "concat(left(col, 2), '***')",
+      except_teams: [{ kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36c", name: "analytics" }],
+      created_by: { kind: "person", id: "usr_asha", name: "Asha Rao" },
+      created_at: "2026-11-22T09:00:00Z",
+    },
+    {
+      id: "tgp_rows",
+      tag: "tag_level",
+      key: "sensitivity",
+      kind: "row_filter",
+      expression: "array_contains(:groups, region)",
+      except_teams: [],
+      created_by: { kind: "person", id: "usr_ben", name: "Ben Ito" },
+      created_at: "2026-11-23T09:00:00Z",
+    },
+  ],
+} satisfies { items: components["schemas"]["TagPolicy"][] };
 
 /** The workspace's compute policies: a team's, a service principal's, and one for someone who is no member. */
 export const COMPUTE_POLICIES = {
@@ -2579,6 +2605,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return TAGS.items[0];
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/assignments":
         return TAGGED;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tags/tag_level/policies":
+        return TAG_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies":
         return COMPUTE_POLICIES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-policies/compliance":
