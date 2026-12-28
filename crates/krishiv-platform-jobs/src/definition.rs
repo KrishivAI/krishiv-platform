@@ -205,6 +205,7 @@ impl NestedTask {
             image: None,
             command: Vec::new(),
             expression: None,
+            ingest: None,
             job: self.job,
             parameters: self.parameters,
             items: None,
@@ -364,7 +365,8 @@ fn check_for_each(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) 
         | TaskKind::Condition
         | TaskKind::ForEach
         | TaskKind::Container
-        | TaskKind::PipelineRefresh => {
+        | TaskKind::PipelineRefresh
+        | TaskKind::Ingest => {
             at(
                 "task/kind",
                 String::from("the nested task is `sql` or `run_job`"),
