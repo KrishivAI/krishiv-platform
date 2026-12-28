@@ -45,6 +45,15 @@ pub enum QueryError {
     TooLarge,
 }
 
+/// A query's result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fetched {
+    /// One Arrow IPC stream.
+    pub ipc: Vec<u8>,
+    /// The read stopped at the byte limit: the stream holds the batches before it, and the statement is ended.
+    pub cut: bool,
+}
+
 /// Whom a query is for. The engine refuses a call that names only some of the three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Named<'a> {
@@ -101,18 +110,19 @@ impl QueryClient {
         Ok(grpc)
     }
 
-    /// Runs one statement and returns its result as an Arrow IPC stream of at most `max_bytes`. Bounded in time by
-    /// the caller, which cancels it by dropping the future.
+    /// Runs one statement and returns its result as an Arrow IPC stream of at most `max_bytes` (its end marker
+    /// aside), cut at a batch's edge when the result is larger. Bounded in time by the caller, which cancels it by
+    /// dropping the future.
     ///
     /// # Errors
     /// [`QueryError::Call`] for the engine's refusal, no answer or an answer that does not confirm a read-only
-    /// session; [`QueryError::TooLarge`].
+    /// session; [`QueryError::TooLarge`] when the schema alone passes `max_bytes`.
     pub async fn query(
         &self,
         who: Named<'_>,
         sql: &str,
         max_bytes: usize,
-    ) -> Result<Vec<u8>, QueryError> {
+    ) -> Result<Fetched, QueryError> {
         let command = Any {
             type_url: COMMAND_TYPE_URL.to_owned(),
             value: CommandStatementQuery {
@@ -137,7 +147,8 @@ impl QueryClient {
 
         let mut out = Vec::new();
         let mut schema = false;
-        for ticket in info.endpoint.into_iter().filter_map(|e| e.ticket) {
+        let mut cut = false;
+        'read: for ticket in info.endpoint.into_iter().filter_map(|e| e.ticket) {
             let mut stream = confirmed(
                 self.grpc()
                     .await?
@@ -154,8 +165,14 @@ impl QueryClient {
                 let skip = first && schema;
                 first = false;
                 if !skip {
-                    append(&mut out, &data, max_bytes)?;
-                    schema = true;
+                    match append(&mut out, &data, max_bytes) {
+                        Ok(()) => schema = true,
+                        Err(QueryError::TooLarge) if schema => {
+                            cut = true;
+                            break 'read;
+                        }
+                        Err(e) => return Err(e),
+                    }
                 }
             }
         }
@@ -164,7 +181,7 @@ impl QueryClient {
         }
         out.extend_from_slice(&CONTINUATION);
         out.extend_from_slice(&0_u32.to_le_bytes());
-        Ok(out)
+        Ok(Fetched { ipc: out, cut })
     }
 }
 

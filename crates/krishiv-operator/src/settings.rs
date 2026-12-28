@@ -581,7 +581,7 @@ mod tests {
             assert!(
                 trust
                     .settings
-                    .contains(&("krishiv.flightSql.enabled".to_owned(), "false".to_owned()))
+                    .contains(&("krishiv.flightSql.enabled".to_owned(), "true".to_owned()))
             );
             let text = k8s_settings::engine_conf(&trust.settings);
             let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;

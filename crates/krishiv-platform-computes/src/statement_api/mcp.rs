@@ -7,6 +7,10 @@
 //! Who may run on the compute is decided by the caller, before. The statement is a row of `console_statements` with
 //! origin `mcp` or `lineage`: the public statement routes never show it, and nothing is kept to read later.
 //!
+//! A person's `run_query` goes to the member over Flight SQL, as their agent: one call that returns the whole result,
+//! which the engine stops when the call is dropped, so it leaves no session to release. Flight SQL carries no
+//! signed act-as token, so a member that takes one, an agent's own call and an analysis use Spark Connect.
+//!
 //! `run_query` asks for the compute's start and waits for it. An analysis does not: on a compute that serves nothing at
 //! that moment it answers [`McpRefused::NotServing`] and leaves no row open.
 //!
@@ -23,15 +27,17 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 use uuid::Uuid;
 
+use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 
 use super::engine::{
-    ActAs, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead, Progress,
-    Submission, Submitted, Target,
+    ActAs, AgentQuery, CANCEL_CALL, CancelAnswer, EngineFailure, NoAnswer, PageLimits, PageRead,
+    Progress, Queried, Submission, Submitted, Target,
 };
 use super::read::release;
+use super::rows::{self, RowError};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, READ_ONLY};
 use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_before};
 use super::{StatementApi, internal, store_internal};
@@ -46,6 +52,10 @@ use crate::statements::{
 /// the answer still has to arrive.
 const PAGE_SLACK: Duration = Duration::from_secs(2);
 
+/// The most bytes of Arrow a Flight SQL result is read for. Well past the most an answer shows, since a batch is
+/// larger in Arrow than the rows taken from it.
+const FLIGHT_BYTES: usize = 8 << 20;
+
 /// What a statement is read for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadFor {
@@ -53,6 +63,8 @@ pub enum ReadFor {
     Tool {
         /// The token's `jti`.
         jti: String,
+        /// The agent's client id, when a person's agent calls; `None` when the principal calls itself.
+        actor: Option<String>,
     },
     /// The analysis of a view for its lineage. It never starts a compute.
     Lineage {
@@ -256,6 +268,28 @@ impl Work {
                 return;
             }
         };
+        if let ReadFor::Tool {
+            jti,
+            actor: Some(actor),
+        } = &self.statement.read_for
+            && act_as.is_none()
+        {
+            let user = self.owner.principal.to_string();
+            let who = Named {
+                user_id: &user,
+                actor,
+                token_id: jti,
+            };
+            let text = &self.statement.text;
+            if let Some(query) =
+                self.api
+                    .engine
+                    .agent_query(member_id, &address, who, text, FLIGHT_BYTES)
+            {
+                self.over_flight(member_id, query, answer).await;
+                return;
+            }
+        }
         let (catalog, schema) = match &self.statement.read_for {
             ReadFor::Tool { .. } => (None, None),
             ReadFor::Lineage { catalog, schema } => (Some(catalog.clone()), Some(schema.clone())),
@@ -322,6 +356,98 @@ impl Work {
         self.close(&target, stopped).await;
     }
 
+    /// Runs the statement over Flight SQL and answers. The call is sent only once the row says `running`, and
+    /// dropping it ends the statement, so nothing is left to cancel or release.
+    async fn over_flight(&self, member_id: Uuid, mut query: AgentQuery<'_>, mut answer: Answer) {
+        let recorded = statements::submitted(
+            &self.api.store,
+            &self.owner,
+            self.id,
+            member_id,
+            None,
+            self.api.clock.now(),
+        )
+        .await;
+        match recorded {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = answer.send(Err(McpRefused::NoAnswer(Cause::new(
+                    "the statement was ended while it was submitted",
+                ))));
+                return;
+            }
+            Err(e) => {
+                let _ = answer.send(Err(McpRefused::store(e)));
+                self.finish(&End::NotStarted).await;
+                return;
+            }
+        }
+        let queried = tokio::select! {
+            biased;
+            queried = &mut query => Some(queried),
+            () = self.over(&mut answer) => None,
+        };
+        drop(query);
+        let (result, end) = match queried {
+            None => (Ok(self.nothing_in_time()), End::Cancelled),
+            Some(Ok(Queried::Rows { ipc, cut })) => self.shown(&ipc, cut),
+            Some(Ok(Queried::TooLarge)) => {
+                let mut read = self.nothing_in_time();
+                read.timed_out = false;
+                read.bytes_cut = true;
+                (Ok(read), End::Cancelled)
+            }
+            Some(Ok(Queried::Refused(failure))) => {
+                let end = failed_end(&failure);
+                (Err(McpRefused::engine(failure)), end)
+            }
+            Some(Err(NoAnswer(cause))) => (Err(McpRefused::NoAnswer(cause)), outcome_unknown()),
+        };
+        let _ = answer.send(result);
+        self.finish(&end).await;
+    }
+
+    /// The rows of a Flight SQL result within the statement's bounds, and the row's end.
+    fn shown(&self, ipc: &[u8], cut: bool) -> (Result<McpRows, McpRefused>, End) {
+        let refused = |e: RowError| {
+            let refused = match e {
+                RowError::NotShown(what) => McpRefused::NotShown(what),
+                RowError::Broken(cause) => McpRefused::NoAnswer(cause),
+            };
+            (Err(refused), End::Cancelled)
+        };
+        let batch = match rows::decode(ipc, None) {
+            Ok(batch) => batch,
+            Err(e) => return refused(e),
+        };
+        let max_rows = usize::try_from(self.statement.max_rows).unwrap_or(usize::MAX);
+        let mut read = self.nothing_in_time();
+        read.timed_out = false;
+        read.columns = batch.columns.iter().map(|c| c.name.clone()).collect();
+        let mut used = 0_u64;
+        for k in 0..batch.len() {
+            if read.rows.len() == max_rows {
+                read.more = true;
+                return (Ok(read), End::Succeeded);
+            }
+            let Some(row) = batch.row(k) else {
+                break;
+            };
+            let (row, _) = match row {
+                Ok(row) => row,
+                Err(e) => return refused(e),
+            };
+            used = used.saturating_add(size(&row));
+            if used > self.statement.max_bytes {
+                read.bytes_cut = true;
+                return (Ok(read), End::Succeeded);
+            }
+            read.rows.push(row.into_iter().map(text).collect());
+        }
+        read.bytes_cut = cut;
+        (Ok(read), End::Succeeded)
+    }
+
     /// Writes the row, asks for the compute's start and waits for a member: until the statement's time, or until
     /// the client hangs up. A row that gets no member ends here.
     async fn reach(
@@ -333,7 +459,7 @@ impl Work {
         let new = NewStatement {
             id: self.id,
             origin: match &self.statement.read_for {
-                ReadFor::Tool { jti } => Origin::Mcp { jti: jti.clone() },
+                ReadFor::Tool { jti, .. } => Origin::Mcp { jti: jti.clone() },
                 ReadFor::Lineage { .. } => Origin::Lineage,
             },
             compute_id: self.statement.compute_id,
@@ -648,11 +774,15 @@ impl Work {
 
 /// The engine's own failure: the answer and the row's end.
 fn failed(failure: EngineFailure) -> (Result<McpRows, McpRefused>, Stopped) {
-    let end = End::Failed {
+    let end = failed_end(&failure);
+    (Err(McpRefused::engine(failure)), Stopped::Ended(end))
+}
+
+fn failed_end(failure: &EngineFailure) -> End {
+    End::Failed {
         class: failure.class.clone(),
         error: Some(failure.detail()),
-    };
-    (Err(McpRefused::engine(failure)), Stopped::Ended(end))
+    }
 }
 
 pub(super) fn outcome_unknown() -> End {

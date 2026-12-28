@@ -305,6 +305,15 @@ fn runs_as(request: &StatementRequest) -> Result<Uuid, ApiError> {
     }
 }
 
+/// The client id of the agent that calls for a person; `None` when an agent calls for itself, which the member
+/// takes over Spark Connect only.
+fn agent_of(request: &StatementRequest) -> Option<String> {
+    match principal_row(&request.principal) {
+        Some((_, _, _, AuditKind::Person)) => Some(request.client_id.clone()),
+        _ => None,
+    }
+}
+
 /// The live compute `named` (an id or a name) of the workspace.
 async fn named_compute(
     store: &Store,
@@ -463,6 +472,7 @@ impl StatementComputes for StoreComputes {
                 principal,
                 read_for: ReadFor::Tool {
                     jti: request.jti.clone(),
+                    actor: agent_of(request),
                 },
                 compute_id,
                 text,

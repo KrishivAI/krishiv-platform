@@ -35,7 +35,7 @@ async fn a_query_names_who_it_is_for_on_every_call_and_returns_an_ipc_stream() -
     expected.extend([1; 8]);
     expected.extend([2; 8]);
     expected.extend([0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0]);
-    assert_eq!(out, expected);
+    assert_eq!((out.ipc, out.cut), (expected, false));
 
     let state = fake.lock();
     assert_eq!(state.statements, ["SELECT 1"]);
@@ -50,6 +50,24 @@ async fn a_query_names_who_it_is_for_on_every_call_and_returns_an_ipc_stream() -
         assert_eq!(sent("x-krishiv-act-as-groups"), None);
         assert_eq!(sent("cookie"), None);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_result_past_the_bytes_is_cut_at_a_message() -> TestResult {
+    let (fake, client) = serve().await?;
+    {
+        let mut state = fake.lock();
+        let again = state.messages.clone();
+        state.messages.extend(again);
+    }
+    // Room for one message of the two.
+    let out = client.query(WHO, "SELECT 1", 24).await?;
+    let mut expected = vec![0xFF, 0xFF, 0xFF, 0xFF, 8, 0, 0, 0];
+    expected.extend([1; 8]);
+    expected.extend([2; 8]);
+    expected.extend([0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0]);
+    assert_eq!((out.ipc, out.cut), (expected, true));
     Ok(())
 }
 
@@ -77,6 +95,7 @@ async fn a_refusal_and_a_result_past_the_limit_are_errors() -> TestResult {
         }
         other => return Err(format!("{other:?}").into()),
     }
+    // Not even the schema fits.
     let answer = client.query(WHO, "SELECT 1", 16).await;
     assert_eq!(answer, Err(QueryError::TooLarge));
     Ok(())
