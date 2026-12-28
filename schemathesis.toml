@@ -53,6 +53,7 @@ include-name = [
   "GET /api/v1/w/{ws}/jobs/fires",
   "GET /api/v1/w/{ws}/jobs/{job}/backfills",
   "GET /api/v1/w/{ws}/jobs/{job}/versions",
+  "GET /api/v1/w/{ws}/lineage/used-by",
   "GET /api/v1/w/{ws}/members",
   "GET /api/v1/w/{ws}/pipelines",
   "GET /api/v1/w/{ws}/pipelines/{pipeline}/updates",
