@@ -97,6 +97,22 @@ fn refused(datasets: usize) -> ApiError {
     )
 }
 
+/// Takes [`LOCATIONS`] for the organization shared, until `tx` ends: a deploy and the start of a run hold it while they
+/// read which filters and masks apply to their sources, so that none is put on one in between.
+///
+/// # Errors
+/// The store failed.
+pub async fn share_locations(tx: &mut TenantTx) -> Result<(), ApiError> {
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text || current_setting('krishiv.org_id'), 0))",
+    )
+    .bind(LOCATIONS)
+    .execute(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
 async fn lock(tx: &mut TenantTx) -> Result<(), ApiError> {
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text || current_setting('krishiv.org_id'), 0))",

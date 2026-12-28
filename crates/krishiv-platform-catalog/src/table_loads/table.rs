@@ -458,7 +458,7 @@ fn history(metadata: &Map<String, Value>, key: &str, after: Option<i64>) -> Look
 }
 
 /// A catalog refusal as the platform's API answers it.
-pub(super) fn api_error(error: IcebergError) -> ApiError {
+pub(crate) fn api_error(error: IcebergError) -> ApiError {
     let code = match error.status() {
         400 | 422 | 501 => ErrorCode::InvalidRequest,
         401 => ErrorCode::Unauthenticated,
