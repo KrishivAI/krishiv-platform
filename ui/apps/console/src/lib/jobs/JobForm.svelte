@@ -57,7 +57,13 @@
   const id = $props.id();
   // A job starts with no schedule: a schedule's fields load when there is one to show.
   const scheduleFields = () => import("./ScheduleFields.svelte");
-  const KIND_LABEL = { sql: em.kindSql, python: em.kindPython, condition: em.kindCondition, run_job: em.kindRunJob };
+  const KIND_LABEL = {
+    sql: em.kindSql,
+    python: em.kindPython,
+    condition: em.kindCondition,
+    run_job: em.kindRunJob,
+    for_each: em.kindForEach,
+  };
   /** The one text field of each task type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
     python: ["file", em.formFile, em.formFileHelp],
@@ -229,7 +235,7 @@
                 <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                   <label for="{id}-t{i}-kind">{em.formKind()}</label>
                   <!-- The server does not run Python tasks yet, and the form cannot set the branches of a condition task:
-                       only a task saved as one of these (it has a file, an expression or a job) shows the type. -->
+                       only a task saved as one of these (it has a file, an expression, a job or items) shows the type. -->
                   <select
                     id="{id}-t{i}-kind"
                     class="k-select"
@@ -237,7 +243,7 @@
                     aria-invalid={invalid(`${at}/kind`)}
                     aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
                   >
-                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "")) as k (k)}
+                    {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || (k === "python" && task.file !== "") || (k === "condition" && task.expression !== "") || (k === "run_job" && task.job !== "") || (k === "for_each" && task.saved?.items !== undefined)) as k (k)}
                       <option value={k}>
                         {KIND_LABEL[k]()}
                       </option>
@@ -280,6 +286,8 @@
                     <p class="k-field-msg" id="{id}-t{i}-st-e">{problemsUnder(problems, sp).join(" ")}</p>
                   {/if}
                 </div>
+              {:else if task.kind === "for_each"}
+                <p class="help">{em.formForEachHelp()}</p>
               {:else}
                 {@const [f, label, help] = ONE_FIELD[task.kind]}
                 {@const fp = `${at}/${f}`}

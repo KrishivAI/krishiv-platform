@@ -28,6 +28,9 @@
 //! FD-2: [`rule_coverage`], how many failures a week the diagnosis rules explained.
 //!
 //! LI-1a: [`lineage`], the sink that stores what a run read and wrote, and what a workspace's lineage covers.
+//!
+//! LI-1c: [`lineage_graph`], the graph and impact API, which shows a reader only what they may see.
+//! LI-3a so far: [`openlineage`], a finished run as OpenLineage events.
 //! LI-1d: [`system_lineage`], the stored events as rows of `system.lineage.tables`.
 //! LI-1e: [`view_lineage`], what the views read, and whether that is known.
 
@@ -46,6 +49,9 @@ pub mod ingest;
 mod job;
 pub mod late;
 pub mod lineage;
+pub mod lineage_graph;
+mod lineage_walk;
+pub mod openlineage;
 pub mod queries;
 pub mod rule_coverage;
 pub mod serve;

@@ -320,6 +320,12 @@
         <p>{m.unreachableNote({ reason: healthText(c.health_reason ?? "not_checked") })}</p>
       </div>
     {/if}
+    {#if c.records_reason === "records_buffer_full"}
+      <div class="k-callout k-callout--warn" role="status">
+        <Icon name="warn" />
+        <p>{m.recordsBufferFullNote()}</p>
+      </div>
+    {/if}
     {#if failed}
       <ErrorState
         error={failed.error}

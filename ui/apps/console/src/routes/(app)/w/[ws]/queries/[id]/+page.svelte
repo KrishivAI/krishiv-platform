@@ -11,6 +11,8 @@
   import { page } from "$app/state";
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { isNotServed } from "#lib/frame/absence.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import { badgeClass } from "#lib/computes/model.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/queries.ts";
@@ -58,6 +60,9 @@
       ? detailOf(record.data, ran?.name, !computes.data || ran !== undefined || live(record.data.state))
       : undefined,
   );
+  // The person's name leads to their page in Access when the viewer may open it.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const people = $derived(isNotServed(caps.error) || (caps.data?.menu.includes("access") ?? false));
   const offer = $derived(record.data ? undefined : offerOf(record.error));
   const notFound = $derived(record.error instanceof ApiError && record.error.status === 404);
 

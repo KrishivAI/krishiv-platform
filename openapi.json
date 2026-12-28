@@ -3005,6 +3005,111 @@
         ],
         "type": "object"
       },
+      "CdcSlot": {
+        "description": "A replication slot of a source that the platform keeps an eye on.",
+        "properties": {
+          "active": {
+            "description": "Whether a reader was connected at the last check.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "description": "When the slot was last checked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection_id": {
+            "description": "The connection of its source.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When it was recorded.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "last_check_error": {
+            "description": "Why the last check failed, if it did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "description": "`managed` for a slot that the platform made, `watched` for one that someone else made.",
+            "type": "string"
+          },
+          "publication": {
+            "description": "The publication it is read with, when the platform knows it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retained_wal_bytes": {
+            "description": "The bytes of write-ahead log that the source keeps for it.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "safe_wal_size": {
+            "description": "The bytes that can still be written before the source drops the log that the slot needs.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slot_name": {
+            "description": "Its name in the source.",
+            "type": "string"
+          },
+          "state": {
+            "description": "Where it is in its life.",
+            "type": "string"
+          },
+          "wal_bound": {
+            "description": "The source's limit on the log kept for a slot, in bytes.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wal_rate": {
+            "description": "The bytes of log written per second, from the last checks.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wal_status": {
+            "description": "What Postgres says of the slot's log: `reserved`, `extended`, `unreserved` or `lost`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "connection_id",
+          "slot_name",
+          "origin",
+          "state",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "Certification": {
         "description": "The certification of one object.",
         "properties": {
@@ -3704,6 +3809,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "records_reason": {
+            "description": "`records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so\nrecords arrive late; null otherwise.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -8172,6 +8284,10 @@
             "description": "The inviter's name.",
             "type": "string"
           },
+          "keeps_password": {
+            "description": "A reset of the second step only: `password` is the person's current password, which stays.",
+            "type": "boolean"
+          },
           "methods": {
             "$ref": "#/components/schemas/SignInMethods",
             "description": "What `:accept` will take."
@@ -8918,6 +9034,179 @@
         ],
         "description": "What happened to a line.",
         "x-krishiv-open": true
+      },
+      "LineageCoveredSource": {
+        "description": "A source of lineage that is recorded.",
+        "properties": {
+          "since": {
+            "description": "Since when it is recorded.",
+            "type": "string"
+          },
+          "source": {
+            "description": "`engine`, `pipeline`, `ingest`, `view` or `sync`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "since"
+        ],
+        "type": "object"
+      },
+      "LineageGraphAnswer": {
+        "description": "The graph around a node.",
+        "properties": {
+          "coverage": {
+            "description": "What is recorded: an edge that is missing may be one that nothing records.",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            },
+            "type": "array"
+          },
+          "edges": {
+            "description": "The edges between them.",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            },
+            "type": "array"
+          },
+          "nodes": {
+            "description": "The nodes the reader may see, the one asked about among them.",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            },
+            "type": "array"
+          },
+          "through_hidden": {
+            "description": "Pairs of nodes joined only through objects the reader cannot see.",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphEdge"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether nodes the reader may see were left out because the answer was full.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "through_hidden",
+          "truncated",
+          "coverage"
+        ],
+        "type": "object"
+      },
+      "LineageGraphEdge": {
+        "description": "An edge of an answer: data goes from `source` to `target`.",
+        "properties": {
+          "source": {
+            "description": "The id of the node the data comes from.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The id of the node the data goes to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target"
+        ],
+        "type": "object"
+      },
+      "LineageGraphNode": {
+        "description": "A node of an answer.",
+        "properties": {
+          "branch_id": {
+            "description": "The branch the node is of; absent for the main table.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dropped": {
+            "description": "Whether the object is gone.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "The node's key, as `node` takes it.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`table`, `view`, `materialized_view`, `streaming_table`, `metric_view` or `volume`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its full name; for a dropped object, the name it was last recorded under.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "dropped"
+        ],
+        "type": "object"
+      },
+      "LineageImpactAnswer": {
+        "description": "What a change to a node would reach. Advisory.",
+        "properties": {
+          "coverage": {
+            "description": "What is recorded.",
+            "items": {
+              "$ref": "#/components/schemas/LineageCoveredSource"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "description": "The downstream nodes the reader may see, by kind.",
+            "items": {
+              "$ref": "#/components/schemas/LineageImpactGroup"
+            },
+            "type": "array"
+          },
+          "notice": {
+            "description": "That there may be effects on objects the reader cannot see. The same on every answer.",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "Whether nodes the reader may see were left out because the answer was full.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "groups",
+          "notice",
+          "truncated",
+          "coverage"
+        ],
+        "type": "object"
+      },
+      "LineageImpactGroup": {
+        "description": "The nodes of one kind that a change would reach.",
+        "properties": {
+          "kind": {
+            "description": "The kind of the nodes.",
+            "type": "string"
+          },
+          "nodes": {
+            "description": "The nodes.",
+            "items": {
+              "$ref": "#/components/schemas/LineageGraphNode"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "nodes"
+        ],
+        "type": "object"
       },
       "ListedKernel": {
         "allOf": [
@@ -10118,6 +10407,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -11368,6 +11664,20 @@
         ],
         "description": "A setup step's name.",
         "x-krishiv-open": true
+      },
+      "OneTimeCode": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/auth/totp`: the second step by a one-time code, or by one of the recovery codes.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "Six digits, or a recovery code (each works once)."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
       },
       "OneUseCode": {
         "description": "A one-use code shown once to the admin: an invitation or a reset.",
@@ -14255,6 +14565,7 @@
                   "proposal",
                   "context item",
                   "connection",
+                  "replication slot",
                   "storage credential",
                   "external location",
                   "oidc provider",
@@ -15792,6 +16103,10 @@
       "SignInMethods": {
         "description": "What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set.",
         "properties": {
+          "authenticator_app": {
+            "description": "Whether an authenticator app can be added: the install can seal its seed.",
+            "type": "boolean"
+          },
           "device": {
             "description": "Whether the device flow is on.",
             "type": "boolean"
@@ -15815,6 +16130,7 @@
         "required": [
           "password",
           "passkey",
+          "authenticator_app",
           "oidc",
           "device"
         ],
@@ -17200,6 +17516,48 @@
         "description": "What a token may do: a cap on its holder's grants, never wider.",
         "x-krishiv-open": true
       },
+      "TotpConfirm": {
+        "additionalProperties": false,
+        "description": "`…/totp:finish`: one code from the app.",
+        "properties": {
+          "challenge_id": {
+            "description": "The enrolment's id from its `:begin`.",
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "Six digits."
+          }
+        },
+        "required": [
+          "challenge_id",
+          "code"
+        ],
+        "type": "object"
+      },
+      "TotpEnrolment": {
+        "description": "A one-time code app being enrolled: the secret is shown once.",
+        "properties": {
+          "challenge_id": {
+            "description": "Names this enrolment in its `:finish`.",
+            "type": "string"
+          },
+          "secret": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The shared secret, base 32."
+          },
+          "uri": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The `otpauth://` address for a QR code."
+          }
+        },
+        "required": [
+          "challenge_id",
+          "secret",
+          "uri"
+        ],
+        "type": "object"
+      },
       "TransferAgent": {
         "additionalProperties": false,
         "description": "`POST /org/agents/{agent}:transfer`.",
@@ -18258,6 +18616,20 @@
             "type": "object"
           }
         ]
+      },
+      "WatchCdcSlot": {
+        "additionalProperties": false,
+        "description": "A slot to watch.",
+        "properties": {
+          "slot_name": {
+            "description": "The slot's name in the source: 1 to 63 lower-case letters, digits and underscores.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot_name"
+        ],
+        "type": "object"
       },
       "Webhook": {
         "description": "An endpoint as the API answers it.",
@@ -19738,6 +20110,62 @@
         "summary": "Redeems an approved device code or a browser flow's code for the CLI's token, or exchanges a service principal's outside token (RFC 8693) for a short `kxat_` token under one of its trust rules; a device code not redeemed answers `400` `invalid_request` with `error.class` `KRISHIV_AUTHORIZATION_PENDING` (poll again after the interval), `KRISHIV_SLOW_DOWN` (add 5 seconds to the interval), `KRISHIV_ACCESS_DENIED`, `KRISHIV_EXPIRED_TOKEN`, `KRISHIV_INVALID_GRANT` or `KRISHIV_UNSUPPORTED_GRANT_TYPE`; an exchange not accepted answers `400` `invalid_request` with `KRISHIV_INVALID_SUBJECT_TOKEN` (one answer for every reason), `KRISHIV_INVALID_SCOPE` for a scope wider than the rule's, and `503` when the issuer's keys could not be fetched and no other rule matched."
       }
     },
+    "/api/v1/auth/totp": {
+      "post": {
+        "operationId": "sign_in_totp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OneTimeCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignIn"
+                }
+              }
+            },
+            "description": "Where the sign-in stands.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The second step by a one-time code or a recovery code; answers `signed_in`."
+      }
+    },
     "/api/v1/limits": {
       "get": {
         "operationId": "get_limits",
@@ -20468,6 +20896,162 @@
           }
         },
         "summary": "Makes ten new recovery codes and ends the old ones; the codes are shown once. A console session only: a token is `403 session_required`. Without a passkey or one-time code it is `409 no_second_step`.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/credentials/totp:begin": {
+      "post": {
+        "operationId": "add_totp_begin",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrolment"
+                }
+              }
+            },
+            "description": "The secret.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts enrolling a one-time code app: its secret, shown once.",
+        "x-krishiv-needs": {
+          "resource_kind": "principal",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/me/credentials/totp:finish": {
+      "post": {
+        "operationId": "add_totp_finish",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Enrolled"
+                }
+              }
+            },
+            "description": "Enrolled.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Confirms the app with one code; a restricted session becomes full.",
         "x-krishiv-needs": {
           "resource_kind": "principal",
           "verb": "use"
@@ -25030,6 +25614,88 @@
           }
         },
         "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}:reset-second-step": {
+      "post": {
+        "operationId": "reset_person_second_step",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneUseCode"
+                }
+              }
+            },
+            "description": "The reset code.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -32592,6 +33258,104 @@
         }
       }
     },
+    "/api/v1/w/{ws}/cdc/slots": {
+      "get": {
+        "operationId": "list_cdc_slots",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/CdcSlot"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The slots.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the replication slots of the connections that the caller sees, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/certifications": {
       "get": {
         "operationId": "list_certifications",
@@ -35247,6 +36011,188 @@
           }
         },
         "summary": "Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/slots": {
+      "post": {
+        "operationId": "watch_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchCdcSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CdcSlot"
+                }
+              }
+            },
+            "description": "It is watched.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
+      "delete": {
+        "operationId": "unwatch_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is no longer watched.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
@@ -39374,6 +40320,208 @@
         }
       }
     },
+    "/api/v1/w/{ws}/lineage/graph": {
+      "get": {
+        "operationId": "get_lineage_graph",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it.",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which way to walk; absent, both.",
+            "in": "query",
+            "name": "direction",
+            "required": false,
+            "schema": {
+              "enum": [
+                "up",
+                "down",
+                "both"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "How many edges to walk, 1 to 10; absent, 3.",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` adds the edges that only copy pipelines recorded.",
+            "in": "query",
+            "name": "copies",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageGraphAnswer"
+                }
+              }
+            },
+            "description": "The graph.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The lineage around a node, as far as the caller may see it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/lineage/impact": {
+      "get": {
+        "operationId": "get_lineage_impact",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The node's key: `table:<id>` or `volume:<id>`, as a lineage answer names it.",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The change being considered.",
+            "in": "query",
+            "name": "change",
+            "required": false,
+            "schema": {
+              "enum": [
+                "drop",
+                "rename",
+                "drop_column"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "The column, with `change=drop_column` only.",
+            "in": "query",
+            "name": "column",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineageImpactAnswer"
+                }
+              }
+            },
+            "description": "The downstream nodes by kind.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What a change to a node would reach, as far as the caller may see it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/lookup": {
       "get": {
         "operationId": "lookup_name",
@@ -39829,6 +40977,19 @@
                 "person",
                 "team",
                 "service_principal"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": [
+                "team_members"
               ],
               "type": "string",
               "x-krishiv-open": true

@@ -193,7 +193,10 @@ pub struct Ticket {
 /// The kinds `kind` takes in the member and principal searches (agents are service principals).
 pub(crate) const MEMBER_KINDS: &[&str] = &["person", "team", "service_principal"];
 
-/// `GET /api/v1/w/{ws}/members?q=&kind=`.
+/// What `include` adds to the member list.
+pub(crate) const MEMBER_INCLUDES: &[&str] = &["team_members"];
+
+/// `GET /api/v1/w/{ws}/members?q=&kind=&include=`.
 pub static MEMBERS: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/members",
@@ -205,6 +208,11 @@ pub static MEMBERS: RouteEntry = RouteEntry::new(
 .query(&[
     QueryParam::optional("q", "A prefix of the name or the address."),
     QueryParam::one_of("kind", "Only members of this kind.", MEMBER_KINDS),
+    QueryParam::one_of(
+        "include",
+        "Also the principals that are members only through a team; `through` names the teams.",
+        MEMBER_INCLUDES,
+    ),
 ])
 .doc(Doc {
     operation_id: "list_members",

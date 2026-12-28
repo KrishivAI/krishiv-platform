@@ -1,0 +1,1 @@
+- Internal: the menu tests wait for the opened query instead of an address the SQL page replaces at once.

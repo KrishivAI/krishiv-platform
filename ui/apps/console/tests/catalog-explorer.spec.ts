@@ -22,6 +22,7 @@ test.describe("Catalog explorer and object pages", () => {
       "History",
       "Health",
       "Branches",
+      "Lineage",
       "Permissions",
       "Details",
     ]);
