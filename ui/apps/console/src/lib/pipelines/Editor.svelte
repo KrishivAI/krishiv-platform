@@ -301,9 +301,9 @@
   let outline: Outline | undefined = $state();
   const members = $derived(plan ? membersOf(plan) : []);
   const drawn = $derived(
-    graphOf(members, ({ dataset: d }) =>
-      !d ? m.outside() : d.change === "unchanged" ? kindText(d.kind) : changeText(d.change),
-    ),
+    graphOf(members, ({ dataset: d }) => ({
+      under: !d ? m.outside() : d.change === "unchanged" ? kindText(d.kind) : changeText(d.change),
+    })),
   );
   const graphShown = $derived(graph && members.length > 0);
   const stale = $derived(plan !== undefined && (dirty || plan.version !== base.current_version));

@@ -8,6 +8,7 @@ pageGates([
   { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
   { path: "/w/acme/pipelines", ready: "Pipelines", controls: 23 },
   { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 23 },
+  { path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, longReady: /./, controls: 23 },
   {
     path: "/w/acme/pipelines/pl_orders?tab=settings",
     ready: "orders_daily",
