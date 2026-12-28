@@ -91,7 +91,7 @@ pub struct TaskOutput {
     pub columns: Option<Vec<CapturedColumn>>,
     /// The result's first rows, each cell as a page of a statement's result has it; not given with `rows=false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Vec<Vec<Object>>>)]
+    #[schema(value_type = Option<Vec<Vec<Value>>>)]
     pub rows: Option<Vec<Vec<Value>>>,
     /// How many rows the result has, those left out included.
     pub row_count: u64,
