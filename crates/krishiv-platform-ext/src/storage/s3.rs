@@ -491,7 +491,12 @@ impl<T: S3Transport> S3Store<T> {
                 latest,
             });
         }
-        let next = if xml::first(doc, "IsTruncated").as_deref() == Some("true") {
+        let truncated = match xml::first(doc, "IsTruncated").as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => return Err(bad("a page does not say whether it is truncated")),
+        };
+        let next = if truncated {
             let marker = xml::first(doc, "NextKeyMarker")
                 .filter(|m| !m.is_empty())
                 .ok_or(bad("a truncated page has no key marker"))?;

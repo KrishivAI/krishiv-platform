@@ -141,11 +141,35 @@ pub struct VersionPage {
     pub next: Option<VersionCursor>,
 }
 
-/// Where a version listing continues; only [`StorageBackend::list_versions`] makes one.
+/// Where a version listing continues: [`StorageBackend::list_versions`] gives one with each page but the last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionCursor {
     pub(crate) key_marker: String,
     pub(crate) version_id_marker: Option<String>,
+}
+
+impl VersionCursor {
+    /// The cursor after `key_marker` (and `version_id_marker`, when the listing stopped inside a key), for a backend
+    /// outside this crate.
+    #[must_use]
+    pub const fn new(key_marker: String, version_id_marker: Option<String>) -> Self {
+        Self {
+            key_marker,
+            version_id_marker,
+        }
+    }
+
+    /// The key the next page starts at.
+    #[must_use]
+    pub fn key_marker(&self) -> &str {
+        &self.key_marker
+    }
+
+    /// The version of that key the next page starts after.
+    #[must_use]
+    pub fn version_id_marker(&self) -> Option<&str> {
+        self.version_id_marker.as_deref()
+    }
 }
 
 /// What [`StorageBackend::stat`] finds at one exact key (reads (i) and (ii)).

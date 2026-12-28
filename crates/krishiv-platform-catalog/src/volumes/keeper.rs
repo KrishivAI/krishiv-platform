@@ -74,6 +74,8 @@ struct Walk<'a, B> {
     location: String,
     /// When the walk started, by the database's clock.
     snapshot: String,
+    /// How many outside writes were given a row's time.
+    stamped: i64,
     /// The rows whose version the walk listed.
     seen: Vec<Uuid>,
     kept: Kept,
@@ -112,6 +114,7 @@ pub async fn keep<B: StorageBackend>(
         volume_id,
         location,
         snapshot,
+        stamped: 0,
         seen: Vec::new(),
         kept: Kept::default(),
     };
@@ -253,12 +256,16 @@ impl<B: StorageBackend> Walk<'_, B> {
         if !self.copy(version, &key).await {
             return Ok(());
         }
+        // The store lists a key's versions newest first: each row is made a microsecond before the one listed
+        // before it, so that the trim by age removes the oldest.
+        self.stamped += 1;
         let mut tx = self.tx().await?;
         let added = sqlx::query(
             "INSERT INTO file_versions (org_id, workspace_id, id, file_id, kind, kept, state, store_key, \
-                                        store_version_id, versions_key, keeper_seen_at, keeper_decided_at) \
+                                        store_version_id, versions_key, keeper_seen_at, keeper_decided_at, \
+                                        created_at) \
              SELECT org_id, workspace_id, $2, id, 'outside', true, 'in_versions', $3, $4, $5, $6::timestamptz, \
-                    clock_timestamp() \
+                    clock_timestamp(), $6::timestamptz - $7 * interval '1 microsecond' \
              FROM volume_files WHERE id = $1 ON CONFLICT DO NOTHING",
         )
         .bind(file_id)
@@ -267,6 +274,7 @@ impl<B: StorageBackend> Walk<'_, B> {
         .bind(&version.version_id)
         .bind(&key)
         .bind(&self.snapshot)
+        .bind(self.stamped)
         .execute(&mut *tx)
         .await?
         .rows_affected();

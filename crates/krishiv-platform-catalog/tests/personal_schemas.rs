@@ -105,6 +105,24 @@ impl Ws {
         Ok(())
     }
 
+    /// Returns once a session of this database waits on a lock.
+    async fn blocked(&self) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        for _ in 0..400 {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(&mut admin)
+            .await?;
+            if waiting > 0 {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        Err("nothing waited on a lock".into())
+    }
+
     async fn run(&self, sql: &'static str, id: Uuid) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(sql).bind(id).execute(&mut *tx).await?;
@@ -214,12 +232,10 @@ async fn a_deactivation_under_way_is_waited_for() -> TestResult {
         .await?;
     let joining = w.joined(asha);
     tokio::pin!(joining);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), &mut joining)
-            .await
-            .is_err(),
-        "the member step did not wait for the deactivation"
-    );
+    tokio::select! {
+        _ = &mut joining => return Err("the member step did not wait for the deactivation".into()),
+        blocked = w.blocked() => blocked?,
+    }
     tx.commit().await?;
     joining.await?;
     assert_eq!(w.schemas().await?, Vec::<Schema>::new());
@@ -298,12 +314,10 @@ async fn a_member_removed_while_the_backfill_runs_gets_nothing() -> TestResult {
     // The pass still lists them, and waits for the removal before it keeps what it made.
     let filling = w.backfill();
     tokio::pin!(filling);
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), &mut filling)
-            .await
-            .is_err(),
-        "the backfill did not wait for the removal"
-    );
+    tokio::select! {
+        _ = &mut filling => return Err("the backfill did not wait for the removal".into()),
+        blocked = w.blocked() => blocked?,
+    }
     tx.commit().await?;
     assert_eq!(filling.await?, 0);
     assert_eq!(w.schemas().await?, Vec::<Schema>::new());

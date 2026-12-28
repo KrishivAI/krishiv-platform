@@ -1311,6 +1311,11 @@ async fn drop_namespace(
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
+        if schema.personal_of.is_some() {
+            return Err(IcebergError::Forbidden(
+                "A person's own schema is never dropped.".to_owned(),
+            ));
+        }
         let version = store::drop_schema(
             &mut scope.tx,
             scope.writer,

@@ -1030,14 +1030,29 @@ async fn a_version_listing_refuses_what_it_cannot_read() {
         "<Version><Key>root/v/a</Key><VersionId>a</VersionId><Size>1</Size></Version>",
         "<Version><Key>elsewhere/a</Key><VersionId>a</VersionId><IsLatest>true</IsLatest>\
          <Size>1</Size></Version>",
-        "<IsTruncated>true</IsTruncated>",
-    ] {
-        let script = script(vec![versions_page(None, body)]);
+    ]
+    .map(|entries| versions_page(None, entries))
+    .into_iter()
+    .chain(
+        [
+            "<IsTruncated>true</IsTruncated>",
+            "<IsTruncated>yes</IsTruncated>",
+            "",
+        ]
+        .map(|tail| {
+            answer(
+                200,
+                &[],
+                &format!("<ListVersionsResult>{tail}</ListVersionsResult>"),
+            )
+        }),
+    ) {
+        let script = script(vec![body]);
         let backend = StaticBackend::new(store(&script));
         let refused = backend.list_versions(&volume, None).await.unwrap_err();
         assert!(
             matches!(refused, StorageError::BadResponse { .. }),
-            "{body}: {refused}"
+            "{refused}"
         );
     }
     let script = script(vec![answer(

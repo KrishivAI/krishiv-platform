@@ -782,12 +782,16 @@ async fn minio_an_upload_s_later_calls_need_its_path() -> TestResult {
     let done = post(&whole, &v, "complete", "k4", &complete).await?;
     assert_eq!(done.status, StatusCode::OK, "{}", done.body);
 
-    // Under its own folder, an abort takes the new file's row away; its repeat is still decided on the path.
+    // Under its own folder, an abort takes the new file's row away: a repeat with its key is answered as before,
+    // another key finds no upload.
     let own = started(&folder, &v, "k5", &plan("in/new", &bodies)).await?;
     let abort = json!({"handle": own.handle});
-    for _ in 0..2 {
+    for replayed in [false, true] {
         let got = post(&folder, &v, "abort", "k6", &abort).await?;
         assert_eq!(got.status, StatusCode::NO_CONTENT, "{}", got.body);
+        assert_eq!(got.replayed, replayed);
     }
+    let other = post(&folder, &v, "abort", "k7", &abort).await?;
+    assert_eq!(other.status, StatusCode::NOT_FOUND, "{}", other.body);
     Ok(())
 }

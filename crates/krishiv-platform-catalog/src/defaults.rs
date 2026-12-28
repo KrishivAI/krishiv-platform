@@ -238,6 +238,18 @@ impl Backfill {
         let Some(name) = name else {
             return Ok(0);
         };
+        // So may the owner have been deactivated: locked, as a person's schema locks its owner.
+        let owner: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM principals WHERE org_id = $1 AND id = $2 AND state <> 'deactivated' FOR SHARE",
+        )
+        .bind(workspace.org_id)
+        .bind(workspace.owner_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if owner.is_none() {
+            // The next pass picks another.
+            return Ok(0);
+        }
         let workspace = Workspace {
             name: &name,
             ..workspace

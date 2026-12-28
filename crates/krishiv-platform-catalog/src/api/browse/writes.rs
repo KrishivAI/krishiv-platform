@@ -363,8 +363,10 @@ impl BrowseRoutes {
             .await?
             .ok_or_else(ApiError::not_found)?;
         let schema_name = row.s_name.as_deref().ok_or_else(ApiError::not_found)?;
+        // Found by name: it must be the schema the rights were checked on, not one made under that name since.
         let schema = find_schema(&mut tx, catalog.id, schema_name)
             .await?
+            .filter(|s| s.id == write.id)
             .ok_or_else(ApiError::not_found)?;
         let writer = Writer {
             org_id: write.caller.org_id,
