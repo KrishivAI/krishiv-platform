@@ -81,7 +81,7 @@ test("after a save the list shows the new value (the whole compute branch is rea
   await page.getByRole("radio", { name: /^Never/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
-  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Computes" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Computes", exact: true }).click();
   await expect(row.getByRole("cell").nth(4)).toHaveText("Never");
 });
 

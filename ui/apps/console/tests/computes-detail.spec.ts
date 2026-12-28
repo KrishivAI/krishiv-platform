@@ -5,15 +5,14 @@ import { expect, test } from "@playwright/test";
 import { SERVED } from "../src/lib/computes/served";
 import { COMPUTES } from "./stubs";
 import { fitsEverywhere } from "./widths";
-import { notYet, open } from "./computes-page";
+import { notYet, open, tabOf } from "./computes-page";
 
 test("compute detail: header, state and the Connect snippets without a password", async ({ page }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page, "/w/acme/computes/etl-m");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("etl-m");
-  await expect(page.getByRole("group", { name: "Compute details" })).toHaveText(
-    /Running\s*M, 16 vCPU, 64 GiB\s*Engine 0\.4\.0/,
-  );
+  await expect(page.locator(".k-title-row")).toContainText("Running");
+  await expect(page.locator(".k-facts")).toHaveText(/Size\s*M, 16 vCPU, 64 GiB\s*Queries.*Engine\s*0\.4\.0/s);
   await expect(page.getByText("3 h 39 min")).toBeVisible();
   await expect(page.getByText("1 running, 1 queued")).toBeVisible();
   const snippet = page.getByLabel("PySpark snippet");
@@ -139,8 +138,8 @@ test("a registered compute out of reach: why, its registered address, no Workloa
   ).toBeVisible();
   await expect(page.getByText("registered no Flight SQL address", { exact: false })).toBeVisible();
   await expect(page.getByLabel("PySpark snippet")).toContainText("spark.corp.example:15002");
-  await expect(page.getByRole("tab", { name: "Workload" })).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  await expect(tabOf(page, "Workload")).toHaveCount(0);
+  await expect(tabOf(page, "Overview")).toHaveAttribute("aria-current", "page");
   // Says why a tab is missing only for the tabs a managed compute has.
   await expect(page.getByText("does not read a registered server's Sessions", { exact: false })).toHaveCount(
     SERVED.sessions ? 1 : 0,
@@ -163,27 +162,50 @@ test("no client address: the panel says why and offers no snippet", async ({ pag
   await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(0);
 });
 
+test("a stopped compute says it is stopped, not that its engine is too old", async ({ page }) => {
+  notYet("sessions");
+  await open(page, "/w/acme/computes/bi?tab=sessions", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi/capabilities": {
+      json: {
+        views: { sessions: { available: false, since: "0.5.0" }, workload: { available: false, since: "0.5.0" } },
+      },
+    },
+  });
+  await expect(page.getByText("It is stopped, so it has no sessions.")).toBeVisible();
+  await expect(page.getByText("engine 0.5.0 adds it", { exact: false })).toHaveCount(0);
+});
+
 test("events list what happened", async ({ page }) => {
   notYet("events");
   await open(page, "/w/acme/computes/etl-m");
-  await page.getByRole("tab", { name: "Events" }).click();
+  await tabOf(page, "Events").click();
   await expect(page).toHaveURL(/\?tab=events$/);
   const grid = page.getByRole("region", { name: "Events" });
   await expect(grid.getByRole("row")).toHaveCount(3);
   await expect(grid.getByRole("row").nth(1)).toContainText("Started");
 });
 
-test("tabs move with the arrow keys, around the ends", async ({ page }) => {
-  await open(page, "/w/acme/computes/etl-m");
-  const tabs = page.getByRole("tab");
-  const last = (await tabs.count()) - 1;
-  await tabs.first().focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(tabs.nth(1)).toBeFocused();
-  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowLeft");
-  await expect(tabs.nth(last)).toBeFocused();
+test("a tab is a link: its address opens it, and the open one is marked", async ({ page }) => {
+  await open(page, "/w/acme/computes/etl-m?tab=settings");
+  await expect(tabOf(page, "Settings")).toHaveAttribute("aria-current", "page");
+  await expect(tabOf(page, "Overview")).toHaveAttribute("href", "/w/acme/computes/etl-m");
+  await tabOf(page, "Overview").press("Enter");
+  await expect(page).toHaveURL(/\/computes\/etl-m$/);
+  await expect(tabOf(page, "Overview")).toHaveAttribute("aria-current", "page");
+  await expect(tabOf(page, "Overview")).toBeFocused();
+});
+
+test("the Queries tab lists this compute's queries and leads to all of them", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/computes/etl-m?tab=queries");
+  await expect(tabOf(page, "Queries")).toHaveAttribute("aria-current", "page");
+  const all = page.getByRole("link", { name: "All queries, with filters" });
+  await expect(all).toHaveAttribute("href", /\/w\/acme\/queries\?compute=/);
+  const reads = stubs.sent
+    .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
+    .map((s) => new URL(s.request.url()).searchParams.get("compute"));
+  expect(reads.length).toBeGreaterThan(0);
+  expect(new Set(reads).size).toBe(1);
+  expect(reads[0]).toBeTruthy();
 });
 
 test("a part the server does not answer yet has no tab, and its address opens Overview without a read", async ({
@@ -192,17 +214,18 @@ test("a part the server does not answer yet has no tab, and its address opens Ov
   const closed = (["sessions", "workload", "events"] as const).filter((part) => !SERVED[part]);
   for (const part of closed) {
     const stubs = await open(page, `/w/acme/computes/etl-m?tab=${part}`);
-    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tab", { name: new RegExp(`^${part}`, "i") })).toHaveCount(0);
+    await expect(tabOf(page, "Overview")).toHaveAttribute("aria-current", "page");
+    await expect(tabOf(page, new RegExp(`^${part}`, "i"))).toHaveCount(0);
     expect(stubs.sent.filter((s) => s.path.endsWith(`/etl-m/${part}`))).toEqual([]);
   }
 });
 
 test("delete asks for the name first", async ({ page }) => {
-  const stubs = await open(page, "/w/acme/computes/bi?tab=settings", {
+  const stubs = await open(page, "/w/acme/computes/bi", {
     "DELETE /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi": { status: 204 },
   });
-  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "More actions: bi" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete bi?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
@@ -234,9 +257,9 @@ test("a tab whose code does not load says so without reloading the page, and off
     return route.abort();
   });
   await open(page, "/w/acme/computes/etl-m");
-  await expect(page.getByRole("tab", { name: "Workload" })).toBeVisible();
+  await expect(tabOf(page, "Workload")).toBeVisible();
   failing = true;
-  await page.getByRole("tab", { name: "Workload" }).click();
+  await tabOf(page, "Workload").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
   expect(refused).toBe(1);
   failing = false;

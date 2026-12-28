@@ -364,12 +364,44 @@ impl<B: StorageBackend> Files<B> {
         })
     }
 
+    /// The download URL of one file for another module's route, good for `seconds`, with the record a download
+    /// leaves. The caller of this has already checked that `caller` may read the volume's files: this does not.
+    ///
+    /// # Errors
+    /// As `GET /volumes/{vol}/files/{path}`.
+    pub async fn download(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &str,
+        seconds: u32,
+        recorder: &Recorder,
+    ) -> Result<FileRead, ApiError> {
+        self.read_for(caller, workspace_id, volume_id, path, seconds, recorder)
+            .await
+    }
+
     async fn read(
         &self,
         caller: Caller,
         workspace_id: Uuid,
         volume_id: Uuid,
         path: &str,
+        recorder: &Recorder,
+    ) -> Result<FileRead, ApiError> {
+        let seconds = MAX_PART_URL_SECS;
+        self.read_for(caller, workspace_id, volume_id, path, seconds, recorder)
+            .await
+    }
+
+    async fn read_for(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &str,
+        seconds: u32,
         recorder: &Recorder,
     ) -> Result<FileRead, ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
@@ -406,7 +438,7 @@ impl<B: StorageBackend> Files<B> {
         let file_name = path.as_str().rsplit('/').next().unwrap_or_default();
         let url = self
             .backend
-            .read_url(&request, &key, file_name, MAX_PART_URL_SECS)
+            .read_url(&request, &key, file_name, seconds)
             .await
             .map_err(|e| match e {
                 StorageError::Unsupported { .. } => ApiError::new(

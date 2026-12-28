@@ -203,6 +203,45 @@ impl World {
         Ok(())
     }
 
+    /// A view of `boss`, which its analysis has not reached yet.
+    async fn view(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = self.object("view", name).await?;
+        self.run(
+            "INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
+             SELECT $1, $2, $3, '{\"spark\": \"SELECT 1\"}', created_by FROM objects \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            id,
+        )
+        .await?;
+        Ok(id)
+    }
+
+    /// The analysis of `view` found that it reads the `kind` with this id, at the node `source`.
+    async fn reads(&self, view: Uuid, kind: &str, id: Uuid, source: &str) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, \
+                 source_kind, source_id, source_catalog, source_schema, source_object) \
+             VALUES ($1, $2, $3, 1, $4, $5, $6, 'main', 'sales', 'a')",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(view)
+        .bind(source)
+        .bind(kind)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        self.run(
+            "UPDATE lineage_views SET incomplete = false, reason = NULL, view_version = 1, analysed_at = now(), \
+                 next_attempt_at = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND view_id = $3",
+            view,
+        )
+        .await
+    }
+
     fn app(&self, who: Uuid) -> Result<Router, Box<dyn Error>> {
         let table = RouteTable::new(lineage_entries()).map_err(|p| format!("{p:?}"))?;
         let store = self.db.store.clone();
@@ -531,6 +570,45 @@ async fn the_lineage_of_another_workspace_or_organization_is_in_no_answer() -> T
             .execute(&mut *tx)
             .await?;
         }
+        // And a view over there that reads this table, with its analysis done, and one without.
+        let [person, catalog, schema, done, due] = std::array::from_fn(|_| Uuid::new_v4());
+        for sql in [
+            format!(
+                "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+                 SELECT $1, '{person}', 'person', 'p', '{person}', '{person}@example.com', '{person}@example.com' \
+                 WHERE $2::uuid IS NOT NULL"
+            ),
+            format!(
+                "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+                 VALUES ($1, $2, '{catalog}', 'main', 'main', 'managed', 'workspace', '{person}', '{person}')"
+            ),
+            format!(
+                "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+                 VALUES ($1, $2, '{schema}', '{catalog}', 'sales', 'sales', '{person}', '{person}')"
+            ),
+            format!(
+                "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                      created_by) \
+                 SELECT $1, $2, id, '{schema}', 'view', 'relation', id::text, id::text, '{person}', '{person}' \
+                 FROM unnest('{{{done},{due}}}'::uuid[]) AS id"
+            ),
+            format!(
+                "INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
+                 SELECT $1, $2, id, '{{\"spark\": \"SELECT 1\"}}', '{person}' \
+                 FROM unnest('{{{done},{due}}}'::uuid[]) AS id"
+            ),
+            format!(
+                "INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, \
+                     source_kind, source_id, source_catalog, source_schema, source_object) \
+                 VALUES ($1, $2, '{done}', 1, 'table:{a}', 'table', '{a}', 'main', 'sales', 'a')"
+            ),
+        ] {
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .bind(org)
+                .bind(ws)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
 
         for who in [w.boss, w.reader] {
@@ -538,6 +616,9 @@ async fn the_lineage_of_another_workspace_or_organization_is_in_no_answer() -> T
             assert_eq!(nodes(&body), keys(&[a]), "same organization: {same_org}");
             assert_eq!(body["edges"], json!([]));
             assert_eq!(body["through_hidden"], json!([]));
+            let body = w.ok(who, &format!("used-by?node={}", key(a))).await?;
+            assert_eq!(body["items"], json!([]), "same organization: {same_org}");
+            assert_eq!(body["coverage"]["incomplete_total"], 0);
             assert_eq!(
                 w.get(who, &format!("graph?node={}", key(other))).await?.0,
                 404
@@ -587,6 +668,159 @@ async fn a_full_answer_counts_only_what_the_reader_may_see() -> TestResult {
     Ok(())
 }
 
+/// The names of an answer's uses, in its order.
+fn users(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["name"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn used_by_names_the_views_the_reader_may_see_and_counts_no_other() -> TestResult {
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    let (shown, hidden, gone) = (
+        w.view("shown").await?,
+        w.view("hidden").await?,
+        w.view("gone").await?,
+    );
+    for view in [shown, hidden, gone] {
+        w.reads(view, "table", a, &key(a)).await?;
+    }
+    for view in [shown, gone] {
+        w.grant("READ", "view", view).await?;
+    }
+    w.run(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        gone,
+    )
+    .await?;
+
+    let what = format!("used-by?node={}", key(a));
+    let body = w.ok(w.reader, &what).await?;
+    assert_eq!(users(&body), ["main.sales.shown"], "{body}");
+    let item = &body["items"][0];
+    assert_eq!(
+        (&item["kind"], &item["id"], &item["access"]),
+        (&json!("view"), &json!(shown), &json!("read"))
+    );
+    assert!(item["analysed_at"].is_string(), "{item}");
+    assert!(!body.to_string().contains(&hidden.to_string()));
+    assert_eq!(body["coverage"]["incomplete_total"], 0);
+    assert!(
+        body["coverage"]["not_recorded"]
+            .as_array()
+            .is_some_and(|kinds| kinds.contains(&json!("jobs")))
+    );
+
+    let body = w.ok(w.boss, &what).await?;
+    assert_eq!(users(&body), ["main.sales.hidden", "main.sales.shown"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn used_by_tells_a_hidden_node_from_a_missing_one_to_nobody() -> TestResult {
+    let w = world().await?;
+    let hidden = w.table("secret", false).await?;
+    let view = w.view("v").await?;
+    w.reads(view, "table", hidden, &key(hidden)).await?;
+    w.grant("READ", "view", view).await?;
+    let ask = async |id| w.get(w.reader, &format!("used-by?node={}", key(id))).await;
+    let (hidden, missing) = (told(ask(hidden).await?), told(ask(Uuid::new_v4()).await?));
+    assert_eq!(hidden.0, 404);
+    assert_eq!(hidden, missing);
+    Ok(())
+}
+
+#[tokio::test]
+async fn used_by_answers_admins_for_a_dropped_node_that_lineage_names() -> TestResult {
+    let w = world().await?;
+    let gone = w.table("gone", true).await?;
+    w.reads(w.view("v").await?, "table", gone, &key(gone))
+        .await?;
+    w.run(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        gone,
+    )
+    .await?;
+
+    let what = format!("used-by?node={}", key(gone));
+    assert_eq!(users(&w.ok(w.boss, &what).await?), ["main.sales.v"]);
+    assert_eq!(w.get(w.reader, &what).await?.0, 404);
+    // An id that lineage never named is unknown to an admin too.
+    let unknown = format!("used-by?node={}", key(Uuid::new_v4()));
+    assert_eq!(w.get(w.boss, &unknown).await?.0, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn used_by_goes_on_where_the_page_before_ended() -> TestResult {
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    for name in ["v3", "v1", "v2"] {
+        w.reads(w.view(name).await?, "table", a, &key(a)).await?;
+    }
+    let what = format!("used-by?node={}&page_size=2", key(a));
+    let first = w.ok(w.boss, &what).await?;
+    assert_eq!(users(&first), ["main.sales.v1", "main.sales.v2"]);
+    let token = first["next_page_token"].as_str().ok_or("no next page")?;
+    let last = w.ok(w.boss, &format!("{what}&page_token={token}")).await?;
+    assert_eq!(users(&last), ["main.sales.v3"]);
+    assert!(last["next_page_token"].is_null(), "{last}");
+
+    // A token belongs to the node it was given for.
+    let b = w.table("b", true).await?;
+    let other = format!("used-by?node={}&page_size=2&page_token={token}", key(b));
+    assert_eq!(w.get(w.boss, &other).await?.0, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn used_by_says_which_definitions_it_does_not_know_to_those_who_may_read_them() -> TestResult
+{
+    let w = world().await?;
+    let a = w.table("a", true).await?;
+    let (read, used) = (w.view("read").await?, w.view("used").await?);
+    w.grant("READ", "view", read).await?;
+    // `USE` shows the view and not its definition.
+    w.grant("USE", "view", used).await?;
+
+    let what = format!("used-by?node={}", key(a));
+    let body = w.ok(w.reader, &what).await?;
+    assert_eq!(body["items"], json!([]));
+    assert_eq!(body["coverage"]["incomplete_total"], 1);
+    assert_eq!(
+        body["coverage"]["incomplete"],
+        json!([{"kind": "view", "id": read, "name": "main.sales.read"}])
+    );
+    let body = w.ok(w.boss, &what).await?;
+    assert_eq!(body["coverage"]["incomplete_total"], 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_view_of_a_path_uses_the_whole_volume() -> TestResult {
+    let w = world().await?;
+    let volume = w.object("volume", "files").await?;
+    w.reads(
+        w.view("v").await?,
+        "volume",
+        volume,
+        &format!("volume:{volume}/in"),
+    )
+    .await?;
+    let body = w
+        .ok(w.boss, &format!("used-by?node=volume:{volume}"))
+        .await?;
+    assert_eq!(users(&body), ["main.sales.v"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_request_that_says_too_little_or_too_much_is_refused() -> TestResult {
     let w = world().await?;
@@ -600,6 +834,10 @@ async fn a_request_that_says_too_little_or_too_much_is_refused() -> TestResult {
         format!("impact?node={node}"),
         format!("impact?node={node}&change=drop_column"),
         format!("impact?node={node}&change=drop&column=x"),
+        "used-by".to_owned(),
+        format!("used-by?node={node}&page_size=0"),
+        format!("used-by?node={node}&page_token=x"),
+        format!("used-by?node={node}&extra=1"),
     ] {
         assert_eq!(w.get(w.reader, &what).await?.0, 400, "{what}");
     }

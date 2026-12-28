@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
+import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED, USED_BY_SERVED } from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
@@ -175,6 +175,12 @@ describe("the routes the console calls", () => {
     const routes = ["GET /w/{}/lineage/graph", "GET /w/{}/lineage/impact"];
     expect(routes.filter((c) => !called.has(c))).toEqual([]);
     expect(LINEAGE_SERVED).toBe(routes.every((c) => served.has(c)));
+  });
+
+  it("show what uses an object exactly when the server answers it", () => {
+    const route = "GET /w/{}/lineage/used-by";
+    expect(called.has(route)).toBe(true);
+    expect(USED_BY_SERVED).toBe(served.has(route));
   });
 
   it("offer to register a database exactly when a new catalog can name a connection", () => {
