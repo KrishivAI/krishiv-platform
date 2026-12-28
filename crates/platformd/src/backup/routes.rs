@@ -744,7 +744,9 @@ fn no_keys() -> HttpError {
             "Backups are not set up on this install.",
         )
         .with_class(NOT_SET_UP_CLASS, None)
-        .with_hint("Run `platformd backup init` on the host."),
+        .with_hint(
+            "Run `bin/krishiv-host backup init KIT_FILE` in the install folder on the host.",
+        ),
     )
 }
 
@@ -754,7 +756,7 @@ fn no_worker() -> HttpError {
             .with_class(NOT_SET_UP_CLASS, None)
             .with_hint(
                 "Start `platformd backup-worker` on the host. If backups were never set up there, run \
-                 `platformd backup init` first.",
+                 `bin/krishiv-host backup init KIT_FILE` in the install folder first.",
             ),
     )
 }

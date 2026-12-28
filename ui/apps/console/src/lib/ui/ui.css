@@ -1243,6 +1243,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     justify-content: space-between;
     min-height: 44px;
   }
+  .k-filter:has(> input[type="checkbox"]) {
+    justify-content: flex-start;
+  }
   .k-filter .k-select {
     width: 60%;
   }
