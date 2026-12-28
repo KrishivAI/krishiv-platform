@@ -1,6 +1,6 @@
 [package]
 name = "krishiv-platform-engine-client"
-description = "The statement path's Spark Connect client of a member's engine (computes spec 10, HQ1-1, layer 1)."
+description = "The clients of a member's engine: Spark Connect (statements), Flight SQL (agents' queries) and admin (layer 1)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
