@@ -271,11 +271,11 @@ test.describe("register an external Postgres and browse it", () => {
     const list = page.getByRole("table", { name: "Connections" });
     await expect(list).toContainText(CONNECTION.options.host);
     await expect(list).toContainText(CONNECTION.options.database);
+    await page.getByRole("button", { name: "More actions: Catalog" }).click();
     await expect(
-      page.getByRole("main").getByRole("link", {
-        name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
-      }),
+      page.getByRole("menuitem", { name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection" }),
     ).toHaveAttribute("href", "/w/acme/catalog/__connect");
+    await page.keyboard.press("Escape");
     await list.getByRole("link", { name: CONNECTION.name }).click();
     await expect(page).toHaveURL(/__connections\/con_crm$/);
   });

@@ -43,7 +43,12 @@ If somebody else saved while you were typing, the editor says so and keeps your 
 
 **Check** asks the engine what the saved files define, without changing a table. With unsaved changes the button is
 **Save and check**. **Problems** then lists what is wrong, and an entry with a known place opens the file at that line.
-**Datasets** lists what the files define and what each dataset reads.
+**Datasets** lists what the files define and the tables they read from outside the pipeline. Open one to see what
+changes, what it reads and what reads it; a table that exists has a link to the catalog.
+
+**Dataset graph** shows the same as cards with a line from each table to what reads it, or as a table. A card opens its
+dataset. Press the button again, or open a file, to go back to the text. The graph is of the last check, so it is there
+once a check has found no problems.
 
 ## Deploy it
 

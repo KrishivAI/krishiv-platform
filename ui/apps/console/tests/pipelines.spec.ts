@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Pipelines: the list, a pipeline with its versions and settings, and the editor with its dry run and deploy.
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, NOW, stubApi, type Overrides } from "./stubs";
 import { FILES, GONE, ORDERS, PIPELINES, PLAN, VERSIONS, version } from "./stubs-pipelines";
@@ -325,6 +326,70 @@ test.describe("the editor", () => {
     await page.getByRole("button", { name: "Check", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "No problems found." })).toBeVisible();
     await expect(page.getByRole("region", { name: "Datasets" })).toContainText("main.sales.orders_by_day");
+  });
+
+  test("the dataset graph opens a dataset, what it reads and what reads it", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, EDIT, { [`POST ${ONE}:validate`]: { json: PLAN } });
+    const show = page.getByRole("button", { name: "Dataset graph" });
+    await expect(show).toHaveCount(0);
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    await show.click();
+    await expect(show).toHaveAttribute("aria-pressed", "true");
+    await expect(editorText(page, "sql/orders.sql")).toBeHidden();
+
+    const graph = page.getByRole("region", { name: /^Datasets of / });
+    await expect(graph.getByRole("button")).toHaveCount(4);
+    await expect(graph.getByRole("button", { name: /^orders\b.*Not in this pipeline/ })).toBeVisible();
+    const card = graph.getByRole("button", { name: /^orders_by_day/ });
+    await expect(card).toContainText("Definition changed");
+    await card.click();
+
+    const datasets = page.getByRole("region", { name: "Datasets", exact: true });
+    const row = datasets.getByRole("button", { name: /^main\.sales\.orders_by_day/ });
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    await expect(datasets).toContainText("The query changed.");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await datasets.getByRole("button", { name: "orders_raw", exact: true }).click();
+    await expect(datasets.getByRole("button", { name: /^main\.sales\.orders_raw/ })).toBeFocused();
+    await expect(graph.getByRole("button", { name: /^orders_raw/ })).toHaveAttribute("aria-pressed", "true");
+    await datasets.getByRole("button", { name: "orders", exact: true }).click();
+    await expect(datasets.getByRole("link", { name: "Open in the catalog" })).toHaveAttribute(
+      "href",
+      "/w/acme/catalog/main/sales/orders",
+    );
+
+    await page.keyboard.press("Escape");
+    await expect(datasets).toBeHidden();
+    await expect(card).toBeFocused();
+    await files(page)
+      .getByRole("button", { name: /orders\.sql/ })
+      .click();
+    await expect(graph).toBeHidden();
+    await expect(editorText(page, "sql/orders.sql")).toBeVisible();
+  });
+
+  test("the dataset graph keeps unsaved text, and is a table on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await open(page, EDIT, { [`POST ${ONE}:validate`]: { json: PLAN } });
+    await page.getByRole("button", { name: "Check", exact: true }).click();
+    const show = page.getByRole("button", { name: "Dataset graph" });
+    await editorText(page, "sql/orders.sql").pressSequentially("-- mine ");
+    await show.click();
+    await expect(page.getByText("From the last check. The files have changed since.").first()).toBeVisible();
+    const table = page.getByRole("table", { name: /^Datasets of / });
+    await expect(table.getByRole("row", { name: /^orders_by_day/ })).toContainText("orders_raw");
+    await expect(table.getByRole("rowheader", { name: /^orders_by_day/ })).toContainText("Definition changed");
+    await expect(table.getByRole("rowheader", { name: /^orders\b.*Not in this pipeline/ })).toBeVisible();
+    await fitsEverywhere(page, page.getByRole("main"));
+    await page.setViewportSize({ width: 360, height: 780 });
+    await table.getByRole("button", { name: "orders_by_day" }).click();
+    await expect(page.getByRole("button", { name: /^main\.sales\.orders_by_day/ })).toBeFocused();
+    await page.getByRole("button", { name: "Close datasets" }).click();
+    await expect(table.getByRole("button", { name: "orders_by_day" })).toBeFocused();
+    await show.click();
+    await expect(editorText(page, "sql/orders.sql")).toContainText("-- mine");
   });
 
   test("the wait for a dry run can be stopped", async ({ page }) => {

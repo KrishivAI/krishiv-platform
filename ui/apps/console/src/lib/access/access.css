@@ -4,6 +4,7 @@
    address, what each role may do, and the chain of an explanation. */
 .a-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   margin-block-start: var(--space-4);
 }
@@ -33,6 +34,9 @@
   .a-ends {
     justify-content: flex-end;
   }
+}
+.a-panel > .a-grants {
+  margin-block-start: var(--space-2);
 }
 .a-form-row {
   align-items: start;
@@ -126,4 +130,25 @@
   align-items: center;
   gap: 4px var(--space-2);
   min-width: 0;
+}
+/* On a phone a person's menu sits beside the name, so a card is three lines and not five. */
+@media (max-width: 767px) {
+  .a-members tr {
+    position: relative;
+  }
+  .a-members td {
+    align-items: center;
+  }
+  .a-members td.lead {
+    padding-right: 52px;
+  }
+  .a-members td.a-act {
+    position: absolute;
+    top: 8px;
+    right: 14px;
+    width: auto;
+  }
+  .a-members td.a-act::before {
+    content: none;
+  }
 }

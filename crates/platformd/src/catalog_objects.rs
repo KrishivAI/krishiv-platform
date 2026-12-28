@@ -82,7 +82,7 @@ impl CatalogObject {
 }
 
 /// The path of `one` from its workspace down; `None` when the access model has no word for a kind on it.
-fn named(workspace: Uuid, one: &Securable) -> Option<Vec<Named>> {
+pub(crate) fn named(workspace: Uuid, one: &Securable) -> Option<Vec<Named>> {
     let mut path = vec![workspace_named(workspace)];
     for step in &one.path {
         let kind = match node_kind(step.kind)? {

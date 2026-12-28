@@ -290,6 +290,20 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(pipeline)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "WITH u AS (INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
+         request_id) VALUES ($1, $2, $3, $3, gen_random_uuid(), 'manual', $4, gen_random_uuid())), \
+         t AS (INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state) \
+         VALUES ($1, $2, $3, 'd', 'queued')) \
+         INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
+         VALUES ($1, $2, $3, 1, 'update.state', 'platform')",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(pipeline)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let mut tx = f.db.store.organization(f.org).await?;
     sqlx::query(
@@ -355,6 +369,9 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "pipeline_versions",
         "pipeline_files",
         "dataset_sources",
+        "updates",
+        "table_refreshes",
+        "pipeline_events",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");
