@@ -30,17 +30,19 @@ use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::statement_api::{
     McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
-    run_read_only,
+    is_one_query, run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE};
 use krishiv_platform_mcp::errors::{
-    compute_starting, read_only_unavailable, statement_not_allowed,
+    compute_starting, invalid_argument, read_only_unavailable, statement_not_allowed,
 };
 use krishiv_platform_mcp::internal::{
     AUDIT_ACTION, BackendFuture, ComputeRef, McpTokenRows, StatementAudit, StatementBackends,
     StatementCaps, StatementComputes, StatementOutcome, StatementRecord, StatementRows, no_compute,
 };
-use krishiv_platform_mcp::{ActivityRequest, ActivityWritten, McpActivity, StatementRequest};
+use krishiv_platform_mcp::{
+    ActivityRequest, ActivityWritten, McpActivity, StatementForm, StatementRequest,
+};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::onboarding::{PersonStep, turns_done};
 use krishiv_platform_store::records::activity::write_activity;
@@ -454,6 +456,7 @@ impl StatementComputes for StoreComputes {
         Box::pin(async move {
             let principal = runs_as(request)?;
             let (org_id, workspace_id, compute_id) = ids(request, compute)?;
+            let text = engine_text(request)?;
             let statement = McpStatement {
                 org_id,
                 workspace_id,
@@ -462,7 +465,7 @@ impl StatementComputes for StoreComputes {
                     jti: request.jti.clone(),
                 },
                 compute_id,
-                text: request.sql.clone(),
+                text,
                 outside: self.access.outside_of(org_id).await?,
                 max_rows: u32::try_from(caps.max_rows).unwrap_or(u32::MAX),
                 max_bytes: caps.max_bytes,
@@ -481,6 +484,20 @@ impl StatementComputes for StoreComputes {
             })
         })
     }
+}
+
+/// The statement the engine gets. A plan's words are put before one query only: `explain` with `ANALYZE SELECT …`
+/// would otherwise run what it says it only explains.
+fn engine_text(request: &StatementRequest) -> Result<String, ApiError> {
+    let prefix = match request.form {
+        None | Some(StatementForm::Sample) => return Ok(request.sql.clone()),
+        Some(StatementForm::Explain) => "EXPLAIN",
+        Some(StatementForm::ExplainAnalyze) => "EXPLAIN ANALYZE",
+    };
+    if !is_one_query(&request.sql) {
+        return Err(invalid_argument("`sql` must be one query".to_owned()));
+    }
+    Ok(format!("{prefix} {}", request.sql))
 }
 
 /// [`StatementAudit`] over the workspace's audit records; a refusal is counted in `clock`'s minute
@@ -635,7 +652,53 @@ mod tests {
     use jiff::Timestamp;
     use serde_json::json;
 
-    use super::never_gets_a_partition;
+    use krishiv_platform_mcp::{StatementForm, StatementRequest};
+    use krishiv_platform_types::{PrincipalKind, PrincipalRef};
+
+    use super::{engine_text, never_gets_a_partition};
+
+    #[test]
+    fn explain_prefixes_one_query_and_refuses_the_rest() {
+        let mut request = StatementRequest {
+            org_id: "org_1".into(),
+            workspace_id: "ws_1".into(),
+            principal: PrincipalRef {
+                kind: PrincipalKind::Agent,
+                id: "agt_1".into(),
+                name: None,
+            },
+            client_id: "c".into(),
+            jti: "j".into(),
+            compute: None,
+            sql: "SELECT 1".into(),
+            max_rows: None,
+            max_bytes: None,
+            max_seconds: None,
+            allow_heavy: false,
+            form: None,
+        };
+        for (form, sent) in [
+            (None, "SELECT 1"),
+            (Some(StatementForm::Sample), "SELECT 1"),
+            (Some(StatementForm::Explain), "EXPLAIN SELECT 1"),
+            (
+                Some(StatementForm::ExplainAnalyze),
+                "EXPLAIN ANALYZE SELECT 1",
+            ),
+        ] {
+            request.form = form;
+            assert_eq!(
+                engine_text(&request).ok().as_deref(),
+                Some(sent),
+                "{form:?}"
+            );
+        }
+        for sql in ["ANALYZE SELECT 1", "DELETE FROM t", "SELECT 1; SELECT 2"] {
+            request.sql = sql.into();
+            request.form = Some(StatementForm::Explain);
+            assert!(engine_text(&request).is_err(), "{sql}");
+        }
+    }
 
     #[test]
     fn only_a_day_nine_days_back_is_never_made_again() -> Result<(), jiff::Error> {

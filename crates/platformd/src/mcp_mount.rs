@@ -275,7 +275,10 @@ mod tests {
                 |ConnectInfo(peer): ConnectInfo<UnixPeer>,
                  Json(request): Json<StatementRequest>| async move {
                     assert_eq!(peer.uid, Some(rustix::process::geteuid().as_raw()));
-                    Json(StatementText { text: request.sql })
+                    Json(StatementText {
+                        text: request.sql,
+                        result: None,
+                    })
                 },
             ),
         );
@@ -314,7 +317,10 @@ mod tests {
             post(|| async {
                 // The internal route's own deadline.
                 tokio::time::sleep(Duration::from_secs(45)).await;
-                Json(StatementText { text: TEXT.into() })
+                Json(StatementText {
+                    text: TEXT.into(),
+                    result: None,
+                })
             }),
         );
         let role = Arc::new(InProcess { programs });
