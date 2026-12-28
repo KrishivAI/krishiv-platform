@@ -183,7 +183,8 @@ bin/krishiv-host backup init /path/to/krishiv-backup-kit
 
 It gives the database role `krishiv_platform_backup` a password, makes the keys, writes the **kit** to the file you name
 (which must not exist) and starts the container `backup-worker`, which makes the backups. From then on a backup is made
-every day at 02:00 UTC, and the newest seven are kept. An organization's admin changes that with
+every day at 02:00 UTC, and the newest seven are kept. An organization's admin changes that in
+the console (**Admin → System health → Backups**, which also shows the commands of a restore) or with
 `PUT /api/v1/org/system/backup-schedule`, asks for a backup now with `POST /api/v1/org/system/backups` and lists them
 with `GET /api/v1/org/system/backups`. The system health page says when backups are not set up, fail or are overdue.
 

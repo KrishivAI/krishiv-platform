@@ -11,6 +11,7 @@ catalog, computes and identity goes through the traits of `src/seams.rs`, which 
   load and store it.
 - `src/tickets.rs`: the 60 second ticket of the data plane's notebook paths.
 - `src/housekeeping.rs`: ends idle sessions and deletes old rows.
+- `src/internal.rs`: the program-internal routes of the data plane's relay (ticket keys).
 - `src/routes.rs`: the route entries and the mount. `src/common.rs`: what the others share.
 
 Tables: `20261218110000_notebooks_tables.sql` of the store crate. **Lock order: the person's advisory lock, the session row,
