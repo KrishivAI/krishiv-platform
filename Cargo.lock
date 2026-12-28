@@ -2833,6 +2833,7 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-agent",
  "krishiv-platform-api",
+ "krishiv-platform-cdc-setup",
  "krishiv-platform-ext",
  "krishiv-platform-ext-tests",
  "krishiv-platform-store",

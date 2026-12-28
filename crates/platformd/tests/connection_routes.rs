@@ -865,3 +865,31 @@ async fn a_slot_made_elsewhere_is_watched_and_never_dropped() -> TestResult {
     assert!(!w.outcomes("cdc_slot.unwatch").await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn the_change_stream_script_is_written_for_who_manages_the_connection() -> TestResult {
+    let w = world().await?;
+    let path = format!("{}:cdc-script", w.made().await?);
+    let body = |role: &str| {
+        Some(json!({
+            "role": role,
+            "publication_name": "shop",
+            "tables": [{"schema": "public", "table": "orders"}],
+        }))
+    };
+
+    let written = w
+        .send(w.maker, "POST", &path, None, body("krishiv_cdc"))
+        .await?;
+    assert_eq!(written.status, 200, "{}", written.body);
+    let script = written.body["script"].as_str().ok_or("no script")?;
+    assert!(script.contains(r#"CREATE PUBLICATION "shop""#), "{script}");
+
+    let query_role = w.send(w.maker, "POST", &path, None, body("reader")).await?;
+    assert_eq!(code(&query_role), (400, "invalid_request"));
+    let hidden = w
+        .send(w.other, "POST", &path, None, body("krishiv_cdc"))
+        .await?;
+    assert_eq!(hidden.status, 404, "{}", hidden.body);
+    Ok(())
+}
