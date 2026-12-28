@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # The nightly run on main: the whole PR gate with every test, the integration tests a pull request
-# leaves out included, the `ui` gate with its Playwright run (ci.yml calls ui.yml), rust-docs and the Kubernetes
-# smoke test and chart install (ci.yml calls kubernetes.yml). It is the workflow itself,
+# leaves out included, the `ui` gate with its Playwright run (ci.yml calls ui.yml), rust-docs and the
+# chart install on kind (ci.yml calls kubernetes.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
 # Two jobs of its own run tests no pull request runs: `real-engine` (they need an engine binary) and `mcp-clients`
