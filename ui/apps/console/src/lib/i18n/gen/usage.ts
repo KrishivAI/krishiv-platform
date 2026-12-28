@@ -59,6 +59,9 @@ export const costLine = (): string => msg("usage", "costLine", "Cost is at today
 export const notFinal = (): string => msg("usage", "notFinal", "The last hours of this period can still change.");
 export const coresMissing = (values: { sizes: string | number }): string => msg("usage", "coresMissing", "Some core hours are missing, because the cores of these sizes are not known: {sizes}.", values);
 export const costMissing = (values: { sizes: string | number }): string => msg("usage", "costMissing", "Some cost is missing, because these sizes have no rate: {sizes}.", values);
+export const expected = (values: { amount: string | number }): string => msg("usage", "expected", "Expected cost this month: about {amount}", values);
+export const expectedHow = (values: { days: string | number }): string => msg("usage", "expectedHow", "From the median daily cost of the last {days} days, times the days left, at the rates set now. Days without usage count as 0. Today's remaining hours are not counted.", values);
+export const expectedNoRate = (values: { sizes: string | number }): string => msg("usage", "expectedNoRate", "The expected cost of this month is not known, because these sizes have no rate: {sizes}.", values);
 export const jobHours = (values: { kinds: string | number }): string => msg("usage", "jobHours", "Compute time is known by job for these kinds of task only: {kinds}. All other time is under no job.", values);
 export const jobNoHours = (): string => msg("usage", "jobNoHours", "Compute time is not measured by job yet: all of it is under no job.");
 export const tooOldTitle = (values: { group: string | number }): string => msg("usage", "tooOldTitle", "This period is too old to group by {group}", values);
