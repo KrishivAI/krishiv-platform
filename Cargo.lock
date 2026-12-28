@@ -4204,7 +4204,7 @@ dependencies = [
  "chrono",
  "half",
  "hashbrown 0.17.2",
- "num-bigint 0.5.1",
+ "num-bigint",
  "num-integer",
  "num-traits",
  "seq-macro",
