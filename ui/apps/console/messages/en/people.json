@@ -1,8 +1,8 @@
 {
   "title": "People",
   "intro": {
-    "one": "{count} person in the organization.",
-    "other": "{count} people in the organization."
+    "one": "{count} person.",
+    "other": "{count} people."
   },
   "help": "Nobody joins on their own: an admin invites them.",
   "invite": "Invite",
