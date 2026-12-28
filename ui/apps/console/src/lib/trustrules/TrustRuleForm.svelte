@@ -131,7 +131,7 @@
   </div>
 {/snippet}
 
-<form class="k-card t-form stack" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
+<form class="k-card t-form stack k-measure" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
   <h3 id="{id}-f">{m.newRule()}</h3>
   {#if error}<ErrorState {error} title={errorTitle} />{/if}
   <div class="k-field">

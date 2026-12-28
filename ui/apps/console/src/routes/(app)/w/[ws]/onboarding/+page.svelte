@@ -338,11 +338,11 @@
     margin-left: auto;
   }
   .ob-intro {
-    max-width: 72ch;
+    max-width: var(--w-text);
   }
   .ob-done {
     margin-top: 16px;
-    max-width: 88ch;
+    max-width: var(--w-form);
   }
   .ob-count {
     margin-top: 16px;
@@ -352,10 +352,10 @@
     margin: 24px 0;
     padding: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 34rem), 1fr));
+    align-items: start;
     gap: 16px;
     counter-reset: ob;
-    max-width: 88ch;
   }
   .ob-steps > li {
     counter-increment: ob;

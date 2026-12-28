@@ -46,7 +46,7 @@
   }
 </script>
 
-<section class="ask" aria-labelledby="{id}-t">
+<section class="ask k-measure" aria-labelledby="{id}-t">
   {#if ask.isSuccess}
     <!-- The form and its focused button are gone: the answer takes the focus, which also reads it out. -->
     <svelte:element this={`h${heading}`} id="{id}-t" tabindex="-1" {@attach (node: HTMLElement) => node.focus()}>
@@ -100,7 +100,6 @@
   .ask {
     display: grid;
     gap: var(--space-3);
-    max-width: 36rem;
   }
   .title {
     overflow-wrap: anywhere;

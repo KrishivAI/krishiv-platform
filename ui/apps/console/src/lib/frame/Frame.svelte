@@ -231,29 +231,31 @@
 <a class="k-skip" href="#main">{m.skipToContent()}</a>
 <div class="k-app" data-nav={navOpen ? "open" : undefined}>
   <header class="k-top">
-    <button
-      class="k-btn k-btn--icon k-menu-btn"
-      aria-label={navOpen ? m.menuClose() : m.menuOpen()}
-      aria-expanded={navOpen}
-      aria-controls="k-nav"
-      bind:this={menuButton}
-      onclick={toggleNav}
-    >
-      <Icon name="menu" />
-    </button>
-    <div class="k-brand">
-      <svg class="k-mark" viewBox="-12 -12 714 609" aria-hidden="true">
-        <path class="s" d="M0 0H212V50L0 262Z" /><path class="s" d="M0 420L420 0H620L35 585H0Z" /><path
-          class="b"
-          d="M298 432L425 305L688 568L671 585H451Z"
-        />
-      </svg>
-      {#if head}
-        {@render head()}
-      {:else}
-        <span class={["k-ws", ws === undefined ? "k-ws--area" : "k-ws--menu"]} title={areaName}>{areaName}</span>
-        {@render back?.()}
-      {/if}
+    <div class="k-top-side">
+      <button
+        class="k-btn k-btn--icon k-menu-btn"
+        aria-label={navOpen ? m.menuClose() : m.menuOpen()}
+        aria-expanded={navOpen}
+        aria-controls="k-nav"
+        bind:this={menuButton}
+        onclick={toggleNav}
+      >
+        <Icon name="menu" />
+      </button>
+      <div class="k-brand">
+        <svg class="k-mark" viewBox="-12 -12 714 609" aria-hidden="true">
+          <path class="s" d="M0 0H212V50L0 262Z" /><path class="s" d="M0 420L420 0H620L35 585H0Z" /><path
+            class="b"
+            d="M298 432L425 305L688 568L671 585H451Z"
+          />
+        </svg>
+        {#if head}
+          {@render head()}
+        {:else}
+          <span class={["k-ws", ws === undefined ? "k-ws--area" : "k-ws--menu"]} title={areaName}>{areaName}</span>
+          {@render back?.()}
+        {/if}
+      </div>
     </div>
     {#if !head}
       <button class="k-search" aria-label={m.commandsPlaceholder()} onclick={() => (paletteOpen = true)}>
@@ -261,79 +263,81 @@
       </button>
     {/if}
     <span class="spacer"></span>
-    {#if ws !== undefined}
-      <!-- Loaded after the page, like the computes it lists. Without it the page still works: no word on a failure. -->
-      {#await loadPart(computePicker) then { default: ComputePicker }}<ComputePicker {ws} />{:catch}{/await}
-    {/if}
-    {#if kinds.length}
-      <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" ready={readyNew} bind:this={newMenu}>
-        {#snippet button()}<Icon name="plus" /><span class="t">{m.newMenu()}</span>{/snippet}
+    <div class="k-top-side">
+      {#if ws !== undefined}
+        <!-- Loaded after the page, like the computes it lists. Without it the page still works: no word on a failure. -->
+        {#await loadPart(computePicker) then { default: ComputePicker }}<ComputePicker {ws} />{:catch}{/await}
+      {/if}
+      {#if kinds.length}
+        <Dropdown label={m.newMenu()} buttonClass="k-btn k-new" ready={readyNew} bind:this={newMenu}>
+          {#snippet button()}<Icon name="plus" /><span class="t">{m.newMenu()}</span>{/snippet}
+          {#snippet items(close)}
+            {#if NewItems}
+              <NewItems {kinds} {base} {close} />
+            {:else}
+              <Lazy load={newItems}>
+                {#snippet children(Items)}<Items {kinds} {base} {close} />{/snippet}
+              </Lazy>
+            {/if}
+          {/snippet}
+        </Dropdown>
+      {/if}
+      <Dropdown label={m.help()}>
+        {#snippet button()}<Icon name="help" />{/snippet}
         {#snippet items(close)}
-          {#if NewItems}
-            <NewItems {kinds} {base} {close} />
-          {:else}
-            <Lazy load={newItems}>
-              {#snippet children(Items)}<Items {kinds} {base} {close} />{/snippet}
-            </Lazy>
+          <div class="lbl">
+            {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
+          </div>
+          {#if ONBOARDING_SERVED && ws !== undefined}
+            <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
           {/if}
-        {/snippet}
-      </Dropdown>
-    {/if}
-    <Dropdown label={m.help()}>
-      {#snippet button()}<Icon name="help" />{/snippet}
-      {#snippet items(close)}
-        <div class="lbl">
-          {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
-        </div>
-        {#if ONBOARDING_SERVED && ws !== undefined}
-          <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
-        {/if}
-        {#if !head}
-          <button
-            role="menuitem"
-            onclick={() => {
-              close();
-              paletteOpen = true;
-            }}
-          >
-            {m.commandsPlaceholder()}
-          </button>
-        {/if}
-        <a role="menuitem" href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener" onclick={close}>
-          {m.helpNotices()}
-        </a>
-      {/snippet}
-    </Dropdown>
-    <Dropdown label={m.profile({ name: me.data?.name ?? "" })} buttonClass="k-btn k-btn--icon k-avatar-btn">
-      {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
-      {#snippet items(close)}
-        {#if me.data}<div class="lbl">{me.data.email}</div>{/if}
-        <a role="menuitem" href={consolePath("/me")} onclick={close}>{m.myProfile()}</a>
-        <a role="menuitem" href={consolePath("/me/tokens")} onclick={close}>{m.myTokens()}</a>
-        {#if me.data?.organization_admin}
-          <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
-        {/if}
-        <hr />
-        <div role="group" aria-label={m.theme()}>
-          <div class="lbl" aria-hidden="true">{m.theme()}</div>
-          {#each THEMES as t (t)}
+          {#if !head}
             <button
-              role="menuitemradio"
-              aria-checked={t === theme}
+              role="menuitem"
               onclick={() => {
                 close();
-                void setTheme(t);
+                paletteOpen = true;
               }}
             >
-              {themeLabel(t)}
+              {m.commandsPlaceholder()}
             </button>
-          {/each}
-        </div>
-        <hr />
-        <button role="menuitem" onclick={() => signOut(false)}>{m.signOut()}</button>
-        <button role="menuitem" class="danger" onclick={() => signOut(true)}>{m.signOutEverywhere()}</button>
-      {/snippet}
-    </Dropdown>
+          {/if}
+          <a role="menuitem" href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noopener" onclick={close}>
+            {m.helpNotices()}
+          </a>
+        {/snippet}
+      </Dropdown>
+      <Dropdown label={m.profile({ name: me.data?.name ?? "" })} buttonClass="k-btn k-btn--icon k-avatar-btn">
+        {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
+        {#snippet items(close)}
+          {#if me.data}<div class="lbl">{me.data.email}</div>{/if}
+          <a role="menuitem" href={consolePath("/me")} onclick={close}>{m.myProfile()}</a>
+          <a role="menuitem" href={consolePath("/me/tokens")} onclick={close}>{m.myTokens()}</a>
+          {#if me.data?.organization_admin}
+            <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
+          {/if}
+          <hr />
+          <div role="group" aria-label={m.theme()}>
+            <div class="lbl" aria-hidden="true">{m.theme()}</div>
+            {#each THEMES as t (t)}
+              <button
+                role="menuitemradio"
+                aria-checked={t === theme}
+                onclick={() => {
+                  close();
+                  void setTheme(t);
+                }}
+              >
+                {themeLabel(t)}
+              </button>
+            {/each}
+          </div>
+          <hr />
+          <button role="menuitem" onclick={() => signOut(false)}>{m.signOut()}</button>
+          <button role="menuitem" class="danger" onclick={() => signOut(true)}>{m.signOutEverywhere()}</button>
+        {/snippet}
+      </Dropdown>
+    </div>
   </header>
   <nav
     class="k-nav"

@@ -61,7 +61,7 @@
 </script>
 
 <svelte:head><title>{p?.name ?? l.title()} · {ws} · {frame.productName()}</title></svelte:head>
-<div class="k-page k-page--wide">
+<div class="k-page">
   {#if missing}
     <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="pipe">
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]/pipelines", { ws })}>
@@ -163,7 +163,7 @@
 
 <style>
   .pp-about {
-    max-width: 72ch;
+    max-width: var(--w-text);
     margin-bottom: var(--space-4);
     color: var(--muted);
     overflow-wrap: anywhere;

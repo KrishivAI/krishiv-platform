@@ -109,7 +109,7 @@
   {#if wrong[field]}<p class="k-field-msg" id="{id}-{field}-e">{wrong[field]}</p>{/if}
 {/snippet}
 
-<form class="k-panel bu-form" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
+<form class="k-panel bu-form k-measure" bind:this={form} onsubmit={submit} aria-labelledby="{id}-f" novalidate>
   <h2 id="{id}-f">{base ? m.editTitle({ name: base.name }) : m.newBudget()}</h2>
   {#if refused}
     <div class="k-callout k-callout--warn" role="alert">
