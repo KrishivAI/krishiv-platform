@@ -164,6 +164,7 @@ describe("a run's attempts", () => {
   });
   it("says why a run waits, and shows a newer reason as sent", () => {
     expect(waitReasonText("overlap")).toBe("the previous run");
+    expect(waitReasonText("dataset_held")).toBe("another run that refreshes the same view or table");
     expect(waitReasonText("new_reason")).toBe("new_reason");
   });
   it("shows first the earliest task whose last attempt failed, never an upstream-failed one", () => {

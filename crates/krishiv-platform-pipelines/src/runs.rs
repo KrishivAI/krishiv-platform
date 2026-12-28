@@ -684,7 +684,7 @@ async fn one(
     shown(&row, sight)
 }
 
-fn time(row: &PgRow, column: &str) -> Result<Option<String>, ApiError> {
+pub(crate) fn time(row: &PgRow, column: &str) -> Result<Option<String>, ApiError> {
     row.try_get::<Option<i64>, _>(column)
         .map_err(sql_error)?
         .map(time_text)

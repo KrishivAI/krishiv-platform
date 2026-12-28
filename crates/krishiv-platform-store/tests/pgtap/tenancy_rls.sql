@@ -320,6 +320,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-000000001da1'', 2, ''run.state'', ''platform'')',
          'kind = ''renamed''', false, NULL, false, NULL),
+        -- A dataset of `pl_wa`; its hold and its day of use are made with a dataset of their own.
+        ('pipeline_datasets', 'org_id', 'workspace',
+         'INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''own'', ''materialized_view'')',
+         'last_method = ''renamed''', false, NULL, false, NULL),
+        ('dataset_holds', 'org_id', 'workspace',
+         'WITH d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, '
+         '{ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''held'', ''materialized_view'') '
+         'RETURNING id) INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id) SELECT {org}, {ws}, '
+         'id, ''00000000-0000-4000-8000-000000001da1'' FROM d',
+         'held_at = now()', false, NULL, false, NULL),
+        ('dataset_usage_daily', 'org_id', 'workspace',
+         'WITH d AS (INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind) VALUES ({org}, '
+         '{ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''used'', ''materialized_view'') '
+         'RETURNING id) INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads) SELECT {org}, '
+         '{ws}, id, current_date, 1 FROM d',
+         'reads = 2', false, NULL, false, NULL),
         -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
         ('jobs', 'org_id', 'workspace',
          'INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, creat'
@@ -1053,6 +1070,15 @@ BEGIN
     INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('upd_' || w), 1, 'run.state', 'platform'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Per pipeline a dataset, held by the pipeline's run, with a day of use.
+    INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'd', 'materialized_view'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO dataset_holds (org_id, workspace_id, dataset_id, update_id)
+    SELECT d.org_id, d.workspace_id, d.id, tap_tests.id('upd_' || w)
+    FROM (VALUES ('wa'), ('wa2'), ('wb')) AS f (w) JOIN pipeline_datasets d ON d.workspace_id = tap_tests.id(w);
+    INSERT INTO dataset_usage_daily (org_id, workspace_id, dataset_id, day, reads)
+    SELECT org_id, workspace_id, id, current_date, 1 FROM pipeline_datasets;
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.
     INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, created_by)

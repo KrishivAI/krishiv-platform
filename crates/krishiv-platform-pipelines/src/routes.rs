@@ -25,6 +25,7 @@ use crate::api::{
     PipelineRun, PipelineVersion, RunPipeline, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
+use crate::dataset_pages::{DatasetRefreshEntry, DatasetState, DatasetUsage, UsageQuery};
 use crate::pipelines::{ListQuery, PageQuery, Pipelines};
 use crate::record::By;
 
@@ -307,6 +308,76 @@ pub(crate) static UPDATE: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The run.", schema::<PipelineRun>)],
 });
 
+pub(crate) static DATASET_STATE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/datasets/{full_name}/state",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_dataset_state",
+    summary: "Get how a materialized view or a streaming table stands",
+    request: None,
+    answers: &[Answer::json(200, "How it stands.", schema::<DatasetState>)],
+});
+
+pub(crate) static DATASET_REFRESHES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["queued_at, newest first", "id"])
+.doc(Doc {
+    operation_id: "list_dataset_refreshes",
+    summary: "List the refreshes of a materialized view or a streaming table of the last 30 days",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of refreshes.",
+        page_of::<DatasetRefreshEntry>,
+    )],
+});
+
+pub(crate) static DATASET_REFRESH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/datasets/{full_name}/refreshes/{refresh}",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_dataset_refresh",
+    summary: "Get one refresh of a materialized view or a streaming table",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The refresh.",
+        schema::<DatasetRefreshEntry>,
+    )],
+});
+
+pub(crate) static DATASET_USAGE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/datasets/{full_name}/usage",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.query(&[QueryParam::optional("days", "integer")])
+.doc(Doc {
+    operation_id: "get_dataset_usage",
+    summary: "Get the daily use of a materialized view or a streaming table",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The days that are known.",
+        schema::<DatasetUsage>,
+    )],
+});
+
 pub(crate) static PLAN: RouteEntry = RouteEntry::new(
     Method::Get,
     "/api/v1/w/{ws}/pipelines/{pipeline}/plan",
@@ -345,6 +416,10 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &STOP,
         &UPDATES,
         &UPDATE,
+        &DATASET_STATE,
+        &DATASET_REFRESHES,
+        &DATASET_REFRESH,
+        &DATASET_USAGE,
     ]
 }
 
@@ -388,7 +463,7 @@ where
         pipelines.clone(),
         pipelines.clone(),
     );
-    router
+    mount_datasets(router, pipelines)?
         .mount(
             &LIST,
             move |caller: Option<Extension<Caller>>,
@@ -602,6 +677,78 @@ where
                     .update(&caller, ws, &pipeline, &id)
                     .await
                     .map(|run| ApiJson(run).into_response())
+                    .map_err(HttpError)
+            },
+        )
+}
+
+/// Mounts the routes of a dataset by its own name.
+fn mount_datasets<S>(
+    router: ApiRouter<S>,
+    pipelines: &Pipelines,
+) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let (state, refreshes, refresh, usage) = (
+        pipelines.clone(),
+        pipelines.clone(),
+        pipelines.clone(),
+        pipelines.clone(),
+    );
+    router
+        .mount(
+            &DATASET_STATE,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, name)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                state
+                    .dataset_state(&caller, ws, &name)
+                    .await
+                    .map(|state| ApiJson(state).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &DATASET_REFRESHES,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, name)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                refreshes
+                    .dataset_refreshes(&caller, ws, &name, &query, raw.as_deref())
+                    .await
+                    .map(|page| ApiJson(page).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &DATASET_REFRESH,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, name, id)): Path<(String, String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                refresh
+                    .dataset_refresh(&caller, ws, &name, &id)
+                    .await
+                    .map(|refresh| ApiJson(refresh).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &DATASET_USAGE,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, name)): Path<(String, String)>,
+                  ApiQuery(query): ApiQuery<UsageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                usage
+                    .dataset_usage(&caller, ws, &name, &query)
+                    .await
+                    .map(|usage| ApiJson(usage).into_response())
                     .map_err(HttpError)
             },
         )

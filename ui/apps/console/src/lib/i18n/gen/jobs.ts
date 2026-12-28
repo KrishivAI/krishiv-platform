@@ -166,6 +166,7 @@ export const waitComputeRefused = (): string => msg("jobs", "waitComputeRefused"
 export const waitUpstream = (): string => msg("jobs", "waitUpstream", "an upstream task");
 export const waitApproval = (): string => msg("jobs", "waitApproval", "an approval");
 export const waitComputeUnreachable = (): string => msg("jobs", "waitComputeUnreachable", "the compute, which does not answer");
+export const waitDatasetHeld = (): string => msg("jobs", "waitDatasetHeld", "another run that refreshes the same view or table");
 export const newJob = (): string => msg("jobs", "newJob", "New job");
 export const editJob = (): string => msg("jobs", "editJob", "Edit");
 export const backfill = (): string => msg("jobs", "backfill", "Backfill");

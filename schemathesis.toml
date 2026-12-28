@@ -47,6 +47,7 @@ include-name = [
   "GET /api/v1/w/{ws}/context",
   "GET /api/v1/w/{ws}/dashboards",
   "GET /api/v1/w/{ws}/dashboards/{dashboard}/versions",
+  "GET /api/v1/w/{ws}/datasets/{full_name}/refreshes",
   "GET /api/v1/w/{ws}/dropped",
   "GET /api/v1/w/{ws}/external-locations",
   "GET /api/v1/w/{ws}/jobs",
