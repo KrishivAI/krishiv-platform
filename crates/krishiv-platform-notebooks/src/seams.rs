@@ -8,8 +8,9 @@ use std::pin::Pin;
 
 use jiff::Timestamp;
 use krishiv_platform_api::Caller;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use crate::shapes::TicketRight;
@@ -22,6 +23,8 @@ pub type SeamFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + 
 pub struct FileFacts {
     /// The file.
     pub id: Uuid,
+    /// The volume that holds it. Rights are decided per volume.
+    pub volume: Uuid,
     /// Its path, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     pub path: String,
     /// Whether the caller may also write it.
@@ -55,6 +58,43 @@ pub trait Files: Send + Sync + 'static {
         handle: Uuid,
         now: Timestamp,
     ) -> SeamFuture<'a, bool>;
+}
+
+/// A file's bytes, as the storage holds them.
+pub trait Contents: Send + Sync + 'static {
+    /// A URL that reads the file's current bytes for `seconds`, recorded as a download by `caller`. The caller of
+    /// this has already checked that `caller` may read `file`; a file that has left `file.volume` since is not found.
+    fn read_url<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+        seconds: u32,
+        recorder: &'a Recorder,
+    ) -> SeamFuture<'a, String>;
+}
+
+/// An install with no store for file bytes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct NoContents;
+
+impl Contents for NoContents {
+    fn read_url<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
+        _seconds: u32,
+        _recorder: &'a Recorder,
+    ) -> SeamFuture<'a, String> {
+        Box::pin(async {
+            Err(ApiError::new(
+                ErrorCode::NotReady,
+                "This install has no file storage, so notebooks cannot be opened.",
+            )
+            .with_hint("Ask the person who runs the install to give it an object store."))
+        })
+    }
 }
 
 /// Which compute is asked for.
@@ -114,7 +154,20 @@ pub struct TicketClaims {
     pub expires_at: i64,
 }
 
-/// Signs tickets.
+/// What a presented ticket for a notebook proves. Its right is not repeated: every right reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Presented {
+    /// The organization.
+    pub org: Uuid,
+    /// The workspace.
+    pub workspace: Uuid,
+    /// The notebook's file.
+    pub file: Uuid,
+    /// Whose ticket it is.
+    pub person: Uuid,
+}
+
+/// Signs and checks tickets.
 pub trait TicketMint: Send + Sync + 'static {
     /// The signed ticket.
     ///
@@ -127,4 +180,10 @@ pub trait TicketMint: Send + Sync + 'static {
     /// # Errors
     /// `503 unavailable` while the installation has no signing key yet.
     fn key_set(&self) -> Result<String, ApiError>;
+
+    /// What the ticket proves, if this install signed it, it is for a notebook's file and it has not ended at `now`.
+    ///
+    /// # Errors
+    /// `403 permission_denied` for any other ticket; `503 unavailable` while there is no signing key.
+    fn verify(&self, ticket: &str, now: Timestamp) -> Result<Presented, ApiError>;
 }

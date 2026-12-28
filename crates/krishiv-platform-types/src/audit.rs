@@ -523,7 +523,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,
-        ..action("file.download", &["read_file"])
+        ..action("file.download", &["read_file", "authorize_notebook_file"])
     },
     action("file.move", &["move_file"]),
     action("file.restore", &["restore_file"]),
