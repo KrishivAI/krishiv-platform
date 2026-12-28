@@ -76,8 +76,8 @@ CI on a pull request runs clippy (over every target), the unit tests (`--lib --b
 when `openapi.json` is stale; the integration tests, the tenant-isolation and row-security ones among them, run in the
 merge queue and nightly, in four shards (`.github/workflows/ci.yml`, job `rust-tests`). A release pull request also runs the integration tests, without the slow
 database and compute binaries. CI also skips the console's Playwright run (policy, page gates, screenshots) and the rustdoc
-build. They run in the merge queue, nightly, and on a ready pull request into `release/*`. The Kubernetes tests (the kind
-smoke test and the chart install) run on a ready pull request that changes a chart or operator path, on every push to
+build. They run in the merge queue, nightly, and on a ready pull request into `release/*`. The Kubernetes test (the
+chart install on kind) runs on a ready pull request that changes the chart or the Kubernetes backend, on every push to
 `main` and nightly, not in the merge queue. A failure in the queue takes your pull request out
 of the queue, so when you change `ui/`, run `pnpm test:e2e:container` in `ui/apps/console` before you mark it ready, and
 when you change public Rust items or their doc comments, run `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`.
@@ -105,12 +105,13 @@ sign-off. It stops only on a conflict in a hand-written file: resolve it, `git a
 it and run the script again. Never resolve a generated file by hand.
 The console's `openapi.stub.json` and its message files are merged key by key, so two branches that add a key at the
 same place do not conflict. `.gitattributes` says which files are merged in which way; a plain `git merge` does not
-use it. `sync-main.sh --unattended` is for a job that updates many branches: when hand-written files conflict it
-undoes the merge, names them and exits with 2. Such a job runs its own copy of the script from `main`, without secrets
+use it. `sync-main.sh --unattended` is for a job that updates many branches: when hand-written files conflict,
+or when the merge would drop an update your branch made only in `Cargo.lock`, it undoes the merge, names the files and
+exits with 2. Such a job runs its own copy of the script from `main`, without secrets
 in its environment: the generators it starts are the branch's code. Without Node, set `SYNC_MAIN_PNPM` to a command that runs `pnpm` in
 a container.
-Main's `Cargo.lock` replaces yours: if your branch had bumped a dependency in the lock file only, run
-`cargo update -p <crate>` again.
+Main's `Cargo.lock` replaces yours: if your branch had updated a dependency in the lock file only, the script ends
+with the `cargo update` commands that make the lost updates again. Run them and commit the result.
 
 ### Benchmarks
 
