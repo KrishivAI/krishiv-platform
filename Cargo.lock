@@ -3013,6 +3013,7 @@ dependencies = [
  "futures-util",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-loads",
  "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",

@@ -320,6 +320,35 @@ describe("a condition task and a task on its branch", () => {
   });
 });
 
+describe("an ingest task", () => {
+  const ingest = {
+    source: { connection: "shop_db" },
+    into: "main.shop",
+    streams: [{ table: "public.orders", mode: "full" }],
+  };
+  const job: Job = { ...JOB, definition: { tasks: [{ key: "load_shop", kind: "ingest", ingest }] } };
+
+  it("keeps its kind and its definition through the form", () => {
+    const v = jobForm(job);
+    expect(v.tasks[0]?.kind).toBe("ingest");
+    expect(check(v)).toEqual({});
+    expect(definitionOf(v).tasks[0]).toMatchObject({ kind: "ingest", ingest });
+    expect(patchOf(v, job)).toEqual({});
+  });
+
+  it("drops the definition when the task becomes another kind", () => {
+    const v = jobForm(job);
+    const [task] = v.tasks;
+    if (task) Object.assign(task, { kind: "sql", statements: ["SELECT 1"] });
+    expect(definitionOf(v).tasks[0]).not.toHaveProperty("ingest");
+  });
+
+  it("leaves the server's problems under the definition to be shown above the form", () => {
+    const p = { "/definition/tasks/0/ingest/into": "name the target schema" };
+    expect(unclaimed(p, jobForm(job))).toEqual(Object.entries(p));
+  });
+});
+
 describe("a saved for_each task", () => {
   it("is sent back with its items, concurrency and nested task", () => {
     const each = {

@@ -387,6 +387,7 @@ pub const RULES: &[TableRule] = &[
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
+    table("ingest_loads", Rule::Keep),
     table("ingest_positions", Rule::Keep),
     table("install_audit_records", Rule::Keep),
     table("install_denial_counts", Rule::Keep),
