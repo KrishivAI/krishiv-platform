@@ -125,10 +125,13 @@
 <div class="a-bar">
   <label class="k-filter" for="{id}-f">
     <span>{m.grantee()}</span>
-    <select id="{id}-f" class="k-select" bind:value={filter}>
-      <option value="">{m.granteeAny()}</option>
-      {#each members.data ?? [] as mb (mb.id)}<option value={mb.id}>{mb.name}</option>{/each}
-    </select>
+    <span class="k-select-wrap">
+      <select id="{id}-f" class="k-select" bind:value={filter}>
+        <option value="">{m.granteeAny()}</option>
+        {#each members.data ?? [] as mb (mb.id)}<option value={mb.id}>{mb.name}</option>{/each}
+      </select>
+      <Icon name="cd" small />
+    </span>
   </label>
   {#if manage && grants.isSuccess}
     <button class="k-btn" onclick={() => askGive(object)}><Icon name="plus" />{m.give()}</button>

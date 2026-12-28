@@ -22,9 +22,19 @@ test.describe("the Query page", () => {
     const connected = page.getByRole("complementary", { name: "Connected" });
     await expect(connected.getByRole("link", { name: "default" })).toHaveAttribute("href", "/w/acme/computes/default");
     await expect(connected.getByRole("link")).toHaveCount(1);
+    await expect(connected.getByRole("listitem")).toHaveCSS("padding-left", "16px");
     // The engine's profile and plan have no served route yet: nothing stands in for them.
     await expect(page.getByRole("heading", { name: "Profile" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Plan" })).toHaveCount(0);
+  });
+
+  test("a query without a title or a comment is headed by its first words", async ({ page }) => {
+    await open(page, "/w/acme/queries/q_7f3a91", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
+        json: { ...QUERY_RECORD, title: null, statement_text: "SELECT device_id,\n  max(at)\nFROM readings" },
+      },
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("SELECT device_id, max(at) FROM readings");
   });
 
   test("a job's query links the run it belongs to", async ({ page }) => {

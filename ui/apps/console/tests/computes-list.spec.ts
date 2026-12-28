@@ -142,3 +142,10 @@ test("a list of two pages shows every compute: the list, the filter and the pick
 });
 
 /** Answers `tab`'s list on etl-m page by page: `pages` maps the token sent ("" for none) to the answers in turn. */
+
+test("the list's load header is in the text font", async ({ page }) => {
+  await open(page, "/w/acme/computes");
+  const font = (name: string) =>
+    page.getByRole("columnheader", { name }).evaluate((th) => getComputedStyle(th).fontFamily);
+  expect(await font("Running, queued")).toBe(await font("Compute"));
+});

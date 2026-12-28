@@ -67,13 +67,23 @@ export function shareText(share: number, locale?: string): string {
   }).format(share);
 }
 
-/** The page's title: the record's title, else the text's first comment line, else the id. */
+/** The most characters of a statement a title shows. */
+const TITLE_CHARS = 80;
+
+/** The page's title: the record's title, else the text's first comment line, else its first words, else the id. */
 export function titleOf(q: { id: string; title?: string | null; text?: string | null }): string {
   if (q.title) return q.title;
-  const first = (q.text ?? "")
+  // A bare `--` line says nothing: the comment or the words start after it.
+  const lines = (q.text ?? "")
     .split("\n")
     .map((l) => l.trim())
-    .find((l) => l !== "");
-  const comment = first?.startsWith("--") ? first.slice(2).trim() : "";
-  return comment || q.id;
+    .filter((l) => l !== "" && l !== "--");
+  if (lines[0]?.startsWith("--")) return lines[0].slice(2).trim();
+  const words = lines.join(" ").replace(/\s+/g, " ");
+  if (words === "") return q.id;
+  const chars = [...words];
+  if (chars.length <= TITLE_CHARS) return words;
+  const cut = chars.slice(0, TITLE_CHARS).join("");
+  const space = cut.lastIndexOf(" ");
+  return `${space > 0 ? cut.slice(0, space) : cut}…`;
 }

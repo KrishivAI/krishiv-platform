@@ -67,13 +67,13 @@
     </button>
   </div>
   {#if loading && versions.length === 0}
-    <div class="k-panel-body"><Loading lines={3} /></div>
+    <div class="k-panel-body k-panel-body--text"><Loading lines={3} /></div>
   {:else if error !== undefined && versions.length === 0}
-    <div class="k-panel-body">
+    <div class="k-panel-body k-panel-body--text">
       <ErrorState read title={m.versionsFailed()} {error} onRetry={() => void load()} />
     </div>
   {:else if versions.length <= 1}
-    <p class="k-panel-body nb-quiet">{m.versionsNone()}</p>
+    <p class="k-panel-body k-panel-body--text nb-quiet">{m.versionsNone()}</p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.versionsTitle()}>
@@ -118,10 +118,10 @@
       </table>
     </div>
     {#if error !== undefined}
-      <p class="k-panel-body" role="alert">{m.versionsFailed()}</p>
+      <p class="k-panel-body k-panel-body--text" role="alert">{m.versionsFailed()}</p>
     {/if}
     {#if next}
-      <p class="k-panel-body">
+      <p class="k-panel-body k-panel-body--text">
         <button type="button" class="k-btn k-btn--sm" disabled={loading} onclick={() => void load(true)}>
           {m.versionsMore()}
         </button>

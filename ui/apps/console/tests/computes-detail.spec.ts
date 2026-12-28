@@ -153,15 +153,22 @@ test("no client address: the panel says why and offers no snippet", async ({ pag
 
 test("a stopped compute says it is stopped, not that its engine is too old", async ({ page }) => {
   notYet("sessions");
-  await open(page, "/w/acme/computes/bi?tab=sessions", {
+  const old = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi/capabilities": {
       json: {
         views: { sessions: { available: false, since: "0.5.0" }, workload: { available: false, since: "0.5.0" } },
       },
     },
-  });
-  await expect(page.getByText("It is stopped, so it has no sessions.")).toBeVisible();
+  };
+  await open(page, "/w/acme/computes/bi?tab=sessions", old);
+  const said = page.getByText("It is stopped, so it has no sessions.");
+  await expect(said).toBeVisible();
   await expect(page.getByText("engine 0.5.0 adds it", { exact: false })).toHaveCount(0);
+  // The words keep the card's padding: only a table touches its edge.
+  await expect(page.locator(".k-panel-body", { has: said })).toHaveCSS("padding-left", "16px");
+  if (!SERVED.workload) return;
+  await open(page, "/w/acme/computes/bi?tab=workload", old);
+  await expect(page.getByText("It is stopped, so no queries are admitted.")).toBeVisible();
 });
 
 test("events list what happened", async ({ page }) => {

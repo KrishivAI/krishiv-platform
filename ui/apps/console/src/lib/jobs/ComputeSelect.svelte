@@ -8,6 +8,7 @@
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { computeChoices } from "#lib/jobs/compute-choice.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  import Icon from "#lib/ui/Icon.svelte";
 
   let {
     ws,
@@ -26,26 +27,29 @@
 
 <div class="k-field" class:k-field--error={problem}>
   <label for={id}>{em.formCompute()}</label>
-  <select
-    {id}
-    class="k-select"
-    bind:value={() => value, onchange}
-    aria-invalid={problem ? "true" : undefined}
-    aria-describedby={[problem ? `${id}-e` : "", unread ? `${id}-h` : ""].filter(Boolean).join(" ") || undefined}
-  >
-    <option value="auto">{em.computeAuto()}</option>
-    {#if choices.other !== null}<option value={choices.other}>{choices.other}</option>{/if}
-    {#if choices.shared.length > 0}
-      <optgroup label={em.computeShared()}>
-        {#each choices.shared as c (c.value)}<option value={c.value}>{c.name}</option>{/each}
-      </optgroup>
-    {/if}
-    {#if choices.sizes.length > 0}
-      <optgroup label={em.computeSizes()}>
-        {#each choices.sizes as c (c.value)}<option value={c.value}>{c.name}</option>{/each}
-      </optgroup>
-    {/if}
-  </select>
+  <span class="k-select-wrap">
+    <select
+      {id}
+      class="k-select"
+      bind:value={() => value, onchange}
+      aria-invalid={problem ? "true" : undefined}
+      aria-describedby={[problem ? `${id}-e` : "", unread ? `${id}-h` : ""].filter(Boolean).join(" ") || undefined}
+    >
+      <option value="auto">{em.computeAuto()}</option>
+      {#if choices.other !== null}<option value={choices.other}>{choices.other}</option>{/if}
+      {#if choices.shared.length > 0}
+        <optgroup label={em.computeShared()}>
+          {#each choices.shared as c (c.value)}<option value={c.value}>{c.name}</option>{/each}
+        </optgroup>
+      {/if}
+      {#if choices.sizes.length > 0}
+        <optgroup label={em.computeSizes()}>
+          {#each choices.sizes as c (c.value)}<option value={c.value}>{c.name}</option>{/each}
+        </optgroup>
+      {/if}
+    </select>
+    <Icon name="cd" small />
+  </span>
   {#if unread}<p class="help" id="{id}-h">{em.computeUnread()}</p>{/if}
   {#if problem}<p class="k-field-msg" id="{id}-e">{problem}</p>{/if}
 </div>
