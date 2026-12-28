@@ -11,7 +11,10 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode, header};
 use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
 use krishiv_platform_api::{ErrorLine, ErrorLog, FrameConfig};
-use platformd::compute_internal::{ICEBERG_ROOT, NoVerifier, router};
+use platformd::compute_internal::{
+    ICEBERG_ROOT, METRIC_VIEWS_ROOT, NoVerifier, router, router_committing,
+};
+use platformd::managed::StorageRoot;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -410,5 +413,465 @@ async fn the_platform_key_set_admits_the_signers_member_token_once_published() -
     let forged = format!("{head}.e30.{signature}");
     let (status, body) = call(&app, Some(&forged), Some(w.asha)).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "forged claims: {body}");
+    Ok(())
+}
+
+/// One metric view request as `principal`.
+async fn metric(
+    app: &Router,
+    w: &World,
+    principal: Uuid,
+    method: &str,
+    name: &str,
+    body: Option<Value>,
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let verb = if method == "GET" { ":load" } else { "" };
+    let request = HttpRequest::builder()
+        .method(method)
+        .uri(format!(
+            "{METRIC_VIEWS_ROOT}/{}/metric-views{verb}?catalog=main&schema=sales&name={name}",
+            w.ws
+        ))
+        .header(header::AUTHORIZATION, "Bearer good")
+        .header(ACT_AS_USER, principal.to_string())
+        .header(header::CONTENT_TYPE, "application/json");
+    let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
+    let response = app.clone().oneshot(request.body(body)?).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 20).await?;
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body)?
+    };
+    Ok((status, body))
+}
+
+fn definition(statement: Uuid) -> Value {
+    json!({
+        "yaml": "version: 0.1\nsecret_expression", "spec_version": "0.1",
+        "source_type": "asset", "source_text": "main.sales.orders", "sources": [],
+        "resolved_in": {"catalog": "main", "schema": "sales"},
+        "fields": {"dimensions": [{"name": "day", "expr": "d"}],
+                   "measures": [{"name": "total", "expr": "sum(secret_column)"}]},
+        "schema_json": {"type": "struct", "fields": [{"id": 1}, {"id": 2}]},
+        "statement_id": statement,
+    })
+}
+
+/// A world with a managed catalog `main`, a schema `sales` and a second member bob, who holds no grant.
+struct MetricWorld {
+    w: World,
+    app: Router,
+    bob: Uuid,
+    catalog: Uuid,
+    schema: Uuid,
+}
+
+async fn metric_world() -> Result<MetricWorld, Box<dyn std::error::Error>> {
+    let w = world(&[("running", Uuid::new_v4())]).await?;
+    let bob = Uuid::new_v4();
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'b', 'b', 'b@x', 'b@x')",
+    )
+    .bind(w.org)
+    .bind(bob)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (catalog, schema) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE workspaces SET state = 'active' WHERE id = $1")
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE console_statements SET writes = true WHERE idempotency_key = 'k0'")
+        .execute(&mut *tx)
+        .await?;
+    for member in [w.asha, bob] {
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(member)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'main', 'main', 'managed', 'workspace', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(w.asha)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 'sales', 'sales', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(w.asha)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let folder = std::env::temp_dir().join(format!("krishiv-metric-{}", Uuid::new_v4()));
+    let root = StorageRoot::parse(&format!("file://{}", folder.display()))?;
+    root.prepare()?;
+    let app = router_committing(
+        &w.db.store,
+        fixed(&w, "compute"),
+        FrameConfig::default(),
+        &root,
+    )?;
+
+    Ok(MetricWorld {
+        w,
+        app,
+        bob,
+        catalog,
+        schema,
+    })
+}
+
+/// Create, retry, replace, load and drop by name; a caller without grants sees nothing of the view, and the audit
+/// record holds counts and no expression.
+#[tokio::test]
+async fn a_metric_view_is_written_loaded_and_dropped_by_name() -> TestResult {
+    let MetricWorld {
+        w,
+        app,
+        bob,
+        catalog,
+        schema,
+    } = metric_world().await?;
+
+    let statement = Uuid::new_v4();
+    let create = definition(statement);
+    let (status, made) = metric(&app, &w, w.asha, "PUT", "revenue", Some(create.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(made["version"], 1);
+    let (status, again) = metric(&app, &w, w.asha, "PUT", "revenue", Some(create.clone())).await?;
+    assert_eq!((status, &again), (StatusCode::OK, &made));
+    let (status, taken) = metric(
+        &app,
+        &w,
+        w.asha,
+        "PUT",
+        "revenue",
+        Some(definition(Uuid::new_v4())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(taken["error"]["details"]["existing_kind"], "metric_view");
+    let mut quiet = definition(Uuid::new_v4());
+    quiet["if_not_exists"] = json!(true);
+    let (status, kept) = metric(&app, &w, w.asha, "PUT", "revenue", Some(quiet)).await?;
+    assert_eq!((status, kept), (StatusCode::OK, json!({"created": false})));
+    let mut short = definition(Uuid::new_v4());
+    short["schema_json"]["fields"] = json!([{"id": 1}]);
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "other", Some(short)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let mut unseen = definition(Uuid::new_v4());
+    unseen["sources"] = json!([{"catalog": "main", "schema": "sales", "name": "nothing"}]);
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "other", Some(unseen)).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+
+    let mut replace = definition(Uuid::new_v4());
+    replace["or_replace"] = json!(true);
+    replace["if_version"] = json!(7);
+    let (status, moved) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace.clone())).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{moved}");
+    replace["if_version"] = json!(1);
+    let (status, next) = metric(&app, &w, w.asha, "PUT", "revenue", Some(replace)).await?;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!((&next["id"], &next["version"]), (&made["id"], &json!(2)));
+    let (status, loaded) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::OK, "{loaded}");
+    assert_eq!(loaded["yaml"], create["yaml"]);
+    assert_eq!(loaded["schema_json"], create["schema_json"]);
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: String =
+        sqlx::query_scalar("SELECT coalesce(string_agg(a::text, ' '), '') FROM audit_records a")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert!(records.contains("dimensions"), "{records}");
+    assert!(!records.contains("secret_"), "{records}");
+    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+        .bind(bob)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for method in ["GET", "DELETE"] {
+        let (status, hidden) = metric(&app, &w, bob, method, "revenue", None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {hidden}");
+    }
+
+    // `WRITE` shows bob the metric view and neither reads nor manages it: each refusal is recorded.
+    let denied = "SELECT count(*) FROM audit_records a WHERE a::text LIKE '%denied%'";
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id = made["id"].as_str().ok_or("an id")?.to_owned();
+    for (verb, on, object) in [
+        ("USE", "catalog", catalog.to_string()),
+        ("USE", "schema", schema.to_string()),
+        ("WRITE", "metric_view", id),
+    ] {
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, '', $6, $7)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(on)
+        .bind(object)
+        .bind(verb)
+        .bind(bob)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let before: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    let mut theirs = definition(Uuid::new_v4());
+    theirs["or_replace"] = json!(true);
+    for (method, body) in [("GET", None), ("PUT", Some(theirs)), ("DELETE", None)] {
+        let (status, refused) = metric(&app, &w, bob, method, "revenue", body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method} {refused}");
+        assert!(!refused.to_string().contains("secret_"), "{refused}");
+    }
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let after: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    assert_eq!(after, before + 3);
+    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let (status, gone) = metric(&app, &w, w.asha, "DELETE", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{gone}");
+    let (status, gone) = metric(&app, &w, w.asha, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+
+    // A statement that only reads may not write one, and the refusal is recorded.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let before: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    sqlx::query("UPDATE console_statements SET writes = false")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let body = definition(Uuid::new_v4());
+    let (status, refused) = metric(&app, &w, w.asha, "PUT", "readonly", Some(body)).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let after: i64 = sqlx::query_scalar(denied).fetch_one(&mut *tx).await?;
+    assert_eq!(after, before + 1);
+    tx.commit().await?;
+
+    // The member's token is for its own workspace: another one is absent.
+    let other = World {
+        ws: Uuid::new_v4(),
+        ..w
+    };
+    let (status, absent) = metric(&app, &other, other.asha, "GET", "revenue", None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{absent}");
+    Ok(())
+}
+
+/// Grants one verb on one object of the world's workspace.
+async fn grant(m: &MetricWorld, on: &str, object: Uuid, verb: &str, kind: &str) -> TestResult {
+    let mut tx = m.w.db.store.workspace(m.w.org, m.w.ws).await?;
+    sqlx::query(
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+         granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, $6, $7, $8)",
+    )
+    .bind(m.w.org)
+    .bind(m.w.ws)
+    .bind(on)
+    .bind(object.to_string())
+    .bind(verb)
+    .bind(kind)
+    .bind(m.bob)
+    .bind(m.w.asha)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Runs one statement with the schema's id as `$1`, in the workspace.
+async fn change(m: &MetricWorld, sql: &'static str) -> TestResult {
+    let mut tx = m.w.db.store.workspace(m.w.org, m.w.ws).await?;
+    sqlx::query(sql).bind(m.schema).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A write is refused for its rights, its catalog, its sources and its texts before it stores anything, and a name's
+/// holder is told only to a caller who may create there.
+#[tokio::test]
+async fn a_metric_view_write_is_checked_before_it_answers() -> TestResult {
+    let m = metric_world().await?;
+    let MetricWorld { w, app, bob, .. } = &m;
+    let (bob, asha) = (*bob, w.asha);
+    let (status, made) = metric(
+        app,
+        w,
+        asha,
+        "PUT",
+        "revenue",
+        Some(definition(Uuid::new_v4())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+
+    let mut free = definition(Uuid::new_v4());
+    free["or_replace"] = json!(true);
+    free["if_version"] = json!(1);
+    let (status, moved) = metric(app, w, asha, "PUT", "nothing", Some(free)).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{moved}");
+
+    // A metric view is no source, of another one or of itself.
+    for name in ["second", "revenue"] {
+        let mut of_metric = definition(Uuid::new_v4());
+        of_metric["or_replace"] = json!(true);
+        of_metric["sources"] = json!([{"catalog": "main", "schema": "sales", "name": "revenue"}]);
+        let (status, refused) = metric(app, w, asha, "PUT", name, Some(of_metric)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name} {refused}");
+    }
+
+    for (field, value) in [
+        ("comment", json!("c".repeat(4_001))),
+        ("comment", json!("a\u{0}b")),
+        ("yaml", json!("a\u{0}b")),
+        ("properties", json!({"a": ["b\u{0}"]})),
+    ] {
+        let mut bad = definition(Uuid::new_v4());
+        bad[field] = value;
+        let (status, refused) = metric(app, w, asha, "PUT", "other", Some(bad)).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{field} {refused}");
+    }
+
+    // A name a view holds.
+    change(
+        &m,
+        "WITH o AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+         owner_id, created_by) SELECT org_id, workspace_id, gen_random_uuid(), id, 'view', 'relation', 'daily', \
+         'daily', owner_id, owner_id FROM schemas WHERE id = $1 RETURNING org_id, workspace_id, id, owner_id) \
+         INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
+         SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', owner_id FROM o",
+    )
+    .await?;
+    let mut over = definition(Uuid::new_v4());
+    over["or_replace"] = json!(true);
+    let (status, taken) = metric(app, w, asha, "PUT", "daily", Some(over)).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(taken["error"]["details"]["existing_kind"], "view");
+
+    // Bob uses the schema and may not create in it: a taken name and a free one answer alike.
+    // The statement is now bob's.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE console_statements SET owner_principal = $1")
+        .bind(bob)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    grant(&m, "catalog", m.catalog, "USE", "").await?;
+    grant(&m, "schema", m.schema, "USE", "").await?;
+    for (name, or_replace) in [("revenue", false), ("revenue", true), ("free", false)] {
+        let mut theirs = definition(Uuid::new_v4());
+        theirs["or_replace"] = json!(or_replace);
+        let (status, refused) = metric(app, w, bob, "PUT", name, Some(theirs)).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name} {refused}");
+    }
+    // With `CREATE` he is told the name is taken, and not by what he cannot see.
+    grant(&m, "schema", m.schema, "CREATE", "view").await?;
+    let (status, taken) = metric(
+        app,
+        w,
+        bob,
+        "PUT",
+        "revenue",
+        Some(definition(Uuid::new_v4())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(taken["error"]["details"]["existing_kind"], Value::Null);
+    Ok(())
+}
+
+/// A metric view is written only where the organization may write now, in a managed catalog.
+#[tokio::test]
+async fn a_metric_view_write_needs_a_managed_catalog_that_takes_writes() -> TestResult {
+    let m = metric_world().await?;
+    let MetricWorld { w, app, .. } = &m;
+    let (status, made) = metric(
+        app,
+        w,
+        w.asha,
+        "PUT",
+        "revenue",
+        Some(definition(Uuid::new_v4())),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let mut replace = definition(Uuid::new_v4());
+    replace["or_replace"] = json!(true);
+
+    // The schema is the personal one of a person who is gone.
+    change(
+        &m,
+        "UPDATE schemas SET personal_of = (SELECT principal_id FROM workspace_members \
+         WHERE principal_id <> added_by) WHERE id = $1",
+    )
+    .await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("UPDATE principals SET state = 'deactivated' WHERE id = $1")
+        .bind(m.bob)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for (name, body) in [
+        ("revenue", replace.clone()),
+        ("new", definition(Uuid::new_v4())),
+    ] {
+        let (status, refused) = metric(app, w, w.asha, "PUT", name, Some(body)).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name} {refused}");
+    }
+    change(&m, "UPDATE schemas SET personal_of = NULL WHERE id = $1").await?;
+
+    // Not a managed catalog.
+    change(
+        &m,
+        "UPDATE catalogs SET kind = 'shared_in', role = NULL \
+         WHERE id = (SELECT catalog_id FROM schemas WHERE id = $1)",
+    )
+    .await?;
+    let (status, refused) = metric(app, w, w.asha, "PUT", "revenue", Some(replace.clone())).await?;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED, "{refused}");
+    change(
+        &m,
+        "UPDATE catalogs SET kind = 'managed' WHERE id = (SELECT catalog_id FROM schemas WHERE id = $1)",
+    )
+    .await?;
+
+    // The organization is being deleted.
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("UPDATE organizations SET state = 'deleting' WHERE id = $1")
+        .bind(w.org)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, refused) = metric(app, w, w.asha, "PUT", "revenue", Some(replace)).await?;
+    assert!(!status.is_success(), "{refused}");
     Ok(())
 }

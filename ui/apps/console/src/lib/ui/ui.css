@@ -1243,6 +1243,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     justify-content: space-between;
     min-height: 44px;
   }
+  .k-filter:has(> input[type="checkbox"]) {
+    justify-content: flex-start;
+  }
   .k-filter .k-select {
     width: 60%;
   }
@@ -2110,13 +2113,13 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   background: var(--err-bg);
   max-width: 72ch;
 }
-.k-error h3 {
+.k-error :is(h2, h3) {
   font: var(--t-section);
   display: flex;
   gap: 8px;
   align-items: center;
 }
-.k-error h3 svg {
+.k-error :is(h2, h3) svg {
   color: var(--err);
 }
 .k-error .cls {

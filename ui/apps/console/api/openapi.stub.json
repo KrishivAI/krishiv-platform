@@ -8937,6 +8937,17 @@
               "type": "string",
               "x-krishiv-open": true
             }
+          },
+          {
+            "description": "Also the principals that are members only through a team; `through` names the teams.",
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "enum": ["team_members"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
           }
         ],
         "responses": {
@@ -11548,7 +11559,7 @@
       },
       "post": {
         "operationId": "create_catalog",
-        "summary": "Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json.",
+        "summary": "Creates a managed catalog, or registers a database as one; needs CREATE CATALOG on the workspace, and CREATE FOREIGN CATALOG on the connection for a database. The database shape is a draft of the external Postgres API: not yet in openapi.json.",
         "parameters": [
           {
             "name": "ws",
@@ -11586,7 +11597,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateForeignCatalog"
+                "oneOf": [
+                  { "$ref": "#/components/schemas/CatalogCreate" },
+                  { "$ref": "#/components/schemas/CreateForeignCatalog" }
+                ]
               }
             }
           }
@@ -27082,6 +27096,20 @@
           }
         }
       },
+      "CatalogCreate": {
+        "type": "object",
+        "description": "POST /catalogs for a managed catalog.",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          }
+        }
+      },
       "CreateForeignCatalog": {
         "type": "object",
         "description": "POST /catalogs for a registered database.",
@@ -29490,6 +29518,13 @@
           "principal": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The principal."
+          },
+          "through": {
+            "description": "The teams that make it a member of the workspace, by name, when it has no membership of its own.",
+            "items": {
+              "$ref": "#/components/schemas/PrincipalRef"
+            },
+            "type": "array"
           }
         },
         "required": ["id", "principal", "name", "added_at"],

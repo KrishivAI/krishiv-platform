@@ -9168,6 +9168,8 @@ export interface components {
             name: string;
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
+            /** @description The teams that make it a member of the workspace, by name, when it has no membership of its own. */
+            through?: components["schemas"]["PrincipalRef"][];
         };
         /** @description The answer to `:move`. */
         MoveAnswer: {
@@ -23934,6 +23936,8 @@ export interface operations {
                 q?: string;
                 /** @description Only members of this kind. */
                 kind?: "person" | "team" | "service_principal";
+                /** @description Also the principals that are members only through a team; `through` names the teams. */
+                include?: "team_members";
             };
             header?: never;
             path: {

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+
+//! Rows of metric views. A metric view is an `objects` row of kind
+//! `metric_view` and a `metric_views` row holding its definition.
+
+use serde_json::Value;
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use super::Definition;
+use crate::iceberg::error::IcebergError;
+use crate::iceberg::store::{SchemaRow, Writer, is_unique_violation, lock_live_schema};
+use crate::{Name, NameLevel};
+
+/// The live relation that holds a name in a schema.
+pub(crate) struct Holder {
+    /// The object id.
+    pub(crate) id: Uuid,
+    /// The object's kind.
+    pub(crate) kind: String,
+    /// The object's name.
+    pub(crate) name: String,
+    /// The object's owner.
+    pub(crate) owner_id: Uuid,
+    /// The object's version.
+    pub(crate) version: i64,
+}
+
+/// The relation of `name` in the schema, locked until the transaction ends.
+pub(crate) async fn holder(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+) -> Result<Option<Holder>, sqlx::Error> {
+    relation(conn, schema_id, name, true).await
+}
+
+/// The relation of `name` in the schema, not locked.
+pub(crate) async fn find(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+) -> Result<Option<Holder>, sqlx::Error> {
+    relation(conn, schema_id, name, false).await
+}
+
+async fn relation(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+    lock: bool,
+) -> Result<Option<Holder>, sqlx::Error> {
+    let Some(name) = Name::lookup(name) else {
+        return Ok(None);
+    };
+    let query = if lock {
+        "SELECT id, kind, name, owner_id, version FROM objects WHERE schema_id = $1 AND name_key = $2 \
+         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' FOR UPDATE"
+    } else {
+        "SELECT id, kind, name, owner_id, version FROM objects WHERE schema_id = $1 AND name_key = $2 \
+         AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live'"
+    };
+    let row = sqlx::query(query)
+        .bind(schema_id)
+        .bind(&name.key)
+        .fetch_optional(&mut *conn)
+        .await?;
+    row.map(|row| {
+        Ok(Holder {
+            id: row.try_get("id")?,
+            kind: row.try_get("kind")?,
+            name: row.try_get("name")?,
+            owner_id: row.try_get("owner_id")?,
+            version: row.try_get("version")?,
+        })
+    })
+    .transpose()
+}
+
+/// The statement that last created or replaced the metric view.
+pub(crate) async fn written_by(conn: &mut PgConnection, id: Uuid) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar("SELECT created_by_statement FROM metric_views WHERE object_id = $1")
+        .bind(id)
+        .fetch_one(conn)
+        .await
+}
+
+/// Inserts a metric view and answers its id.
+pub(crate) async fn insert(
+    conn: &mut PgConnection,
+    writer: Writer,
+    schema: &SchemaRow,
+    name: &str,
+    definition: &Definition,
+) -> Result<(Uuid, String), IcebergError> {
+    let name = Name::new(NameLevel::Object, name)?;
+    lock_live_schema(conn, schema).await?;
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, comment, \
+         state, created_by) VALUES ($1, $2, $3, $4, 'metric_view', 'relation', $5, $6, $7, $8, 'live', $7)",
+    )
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(id)
+    .bind(schema.id)
+    .bind(&name.name)
+    .bind(&name.key)
+    .bind(writer.principal)
+    .bind(&definition.comment)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| {
+        if is_unique_violation(&e) {
+            IcebergError::NameTaken {
+                name: format!("{}.{}", schema.name, name.name),
+                existing_kind: None,
+            }
+        } else {
+            e.into()
+        }
+    })?;
+    sqlx::query(
+        "INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
+         source_ids, resolved_in, parse_options, fields, schema_json, properties, created_by_statement, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+    )
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(id)
+    .bind(&definition.yaml)
+    .bind(&definition.spec_version)
+    .bind(&definition.source_type)
+    .bind(&definition.source_text)
+    .bind(&definition.source_ids)
+    .bind(&definition.resolved_in)
+    .bind(&definition.parse_options)
+    .bind(&definition.fields)
+    .bind(&definition.schema_json)
+    .bind(&definition.properties)
+    .bind(definition.statement_id)
+    .bind(writer.principal)
+    .execute(&mut *conn)
+    .await
+    .map_err(stored)?;
+    Ok((id, name.name))
+}
+
+/// Replaces the definition, keeping the object's id and grants, and answers
+/// the new version.
+pub(crate) async fn replace(
+    conn: &mut PgConnection,
+    id: Uuid,
+    definition: &Definition,
+) -> Result<i64, IcebergError> {
+    sqlx::query(
+        "UPDATE metric_views SET yaml = $2, spec_version = $3, source_type = $4, source_text = $5, source_ids = $6, \
+         resolved_in = $7, parse_options = $8, fields = $9, schema_json = $10, properties = $11, \
+         created_by_statement = $12, updated_at = now() WHERE object_id = $1",
+    )
+    .bind(id)
+    .bind(&definition.yaml)
+    .bind(&definition.spec_version)
+    .bind(&definition.source_type)
+    .bind(&definition.source_text)
+    .bind(&definition.source_ids)
+    .bind(&definition.resolved_in)
+    .bind(&definition.parse_options)
+    .bind(&definition.fields)
+    .bind(&definition.schema_json)
+    .bind(&definition.properties)
+    .bind(definition.statement_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(stored)?;
+    let version = sqlx::query_scalar(
+        "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 RETURNING version",
+    )
+    .bind(id)
+    .bind(&definition.comment)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(version)
+}
+
+/// The column sizes are of the stored text, which may be longer than what was
+/// sent.
+fn stored(e: sqlx::Error) -> IcebergError {
+    let check = e
+        .as_database_error()
+        .is_some_and(|db| db.is_check_violation());
+    if check {
+        IcebergError::MetricViewTooLarge("stored size")
+    } else {
+        e.into()
+    }
+}
+
+/// What the load route answers.
+pub(crate) async fn load(conn: &mut PgConnection, id: Uuid) -> Result<Value, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object('id', o.id, 'version', o.version, 'yaml', m.yaml, 'spec_version', m.spec_version, \
+         'source_type', m.source_type, 'source_text', m.source_text, 'resolved_in', m.resolved_in, \
+         'parse_options', m.parse_options, 'schema_json', m.schema_json) \
+         FROM objects o JOIN metric_views m ON m.org_id = o.org_id AND m.workspace_id = o.workspace_id \
+         AND m.object_id = o.id WHERE o.id = $1",
+    )
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Moves the metric view to the trash and answers the new version.
+pub(crate) async fn trash(
+    conn: &mut PgConnection,
+    writer: Writer,
+    id: Uuid,
+    trash_micros: i64,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
+         updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL RETURNING version",
+    )
+    .bind(id)
+    .bind(trash_micros)
+    .bind(writer.principal)
+    .fetch_one(conn)
+    .await
+}

@@ -544,7 +544,10 @@ pub async fn lock_live_schema(
 }
 
 /// Refuses U+0000 in client text bound for `text` or `jsonb`.
-fn no_nul<'a>(what: &str, texts: impl IntoIterator<Item = &'a String>) -> Result<(), IcebergError> {
+pub(crate) fn no_nul<'a>(
+    what: &str,
+    texts: impl IntoIterator<Item = &'a String>,
+) -> Result<(), IcebergError> {
     if texts.into_iter().any(|t| t.contains('\0')) {
         return Err(IcebergError::BadRequest(format!("{what} hold no U+0000")));
     }
